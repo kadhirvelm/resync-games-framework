@@ -654,6 +654,26 @@ function drawAfterimages(
 }
 
 /**
+ * Computes the character's subtle sprite lean angle in radians.
+ * @param state - Current simulation snapshot
+ * @param isWalking - Whether the character is actively stepping
+ * @param isDodging - Whether the character is mid-dodge
+ * @param reducedMotion - Whether motion animations are disabled
+ * @returns Rotation angle in radians
+ */
+function computeCharacterTilt(
+  state: WandererState,
+  isWalking: boolean,
+  isDodging: boolean,
+  reducedMotion: boolean,
+): number {
+  if (reducedMotion) return 0;
+  if (isDodging) return state.facing * 0.28;
+  if (isWalking) return Math.sin(state.walkPhase) * 0.075;
+  return 0;
+}
+
+/**
  * Draws the character sprite with idle breathing, walk stride, dodge stretch,
  * shadow, and subtle diegetic cooldown ring.
  */
@@ -681,13 +701,7 @@ function drawCharacter(
     !reducedMotion && state.activity === "idle"
       ? Math.sin(state.idlePhase) * 0.035
       : 0;
-  const tilt = reducedMotion
-    ? 0
-    : isDodging
-      ? state.facing * 0.28
-      : isWalking
-        ? Math.sin(state.walkPhase) * 0.075
-        : 0;
+  const tilt = computeCharacterTilt(state, isWalking, isDodging, reducedMotion);
   const scaleX = isDodging ? 1.18 : 1 - breath * 0.6;
   const scaleY = isDodging ? 0.84 : 1 + breath;
   const shadowScale = 1 - Math.min(0.28, (bobY + dodgeLift) * 0.025);

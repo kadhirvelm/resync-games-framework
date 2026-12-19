@@ -7,13 +7,10 @@ import {
 } from "../logic/fogOfWar";
 import {
   canTriggerDodge,
-  canvasToGrid,
   clampToBounds,
-  computeGridViewport,
   createInitialWandererState,
   DEFAULT_GRID_BOUNDS,
   DEFAULT_WANDERER_CONFIG,
-  gridToCanvas,
   pickNextWanderTarget,
   requestDodge,
   screenToWorld,
@@ -211,19 +208,6 @@ describe("wandererSimulation", () => {
     const after = stepWanderer(paused, 0.1, DEFAULT_WANDERER_CONFIG);
     expect(after.position).toEqual(base.position);
     expect(after.isMoving).toBe(false);
-  });
-
-  test("round-trips grid coordinates through the canvas projection", () => {
-    const viewport = computeGridViewport(960, 640, DEFAULT_GRID_BOUNDS, 48);
-    const sample = { x: -3, y: 2 };
-    const px = gridToCanvas(sample, viewport);
-    const back = canvasToGrid(px.x, px.y, viewport, DEFAULT_GRID_BOUNDS);
-    expect(back).toEqual(sample);
-
-    // +Y in grid space should sit higher (smaller pixel Y) than the origin.
-    const originPx = gridToCanvas({ x: 0, y: 0 }, viewport);
-    expect(px.y).toBeLessThan(originPx.y);
-    expect(px.x).toBeLessThan(originPx.x);
   });
 
   test("round-trips world coordinates through the zoomed Phaser-style camera and enforces deadzone", () => {

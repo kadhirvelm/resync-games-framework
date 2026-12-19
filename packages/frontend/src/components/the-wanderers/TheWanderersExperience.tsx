@@ -125,6 +125,47 @@ function createInitialHud(exploredPercent = 8): WandererHudSnapshot {
 }
 
 /**
+ * Resolves the visual state token for the Dodge ability slot.
+ * @param isOnCooldown - Whether cooldown time remains
+ * @param isLowMana - Whether current mana is below dodge cost
+ * @param readyFlash - Whether the cooldown just completed
+ * @returns Slot `data-state` value
+ */
+function resolveDodgeSlotState(
+  isOnCooldown: boolean,
+  isLowMana: boolean,
+  readyFlash: boolean,
+): "cooldown" | "flash" | "ready" | "unaffordable" {
+  if (isOnCooldown) return "cooldown";
+  if (isLowMana) return "unaffordable";
+  if (readyFlash) return "flash";
+  return "ready";
+}
+
+/**
+ * Formats the accessible label for the Dodge ability button.
+ * @param isOnCooldown - Whether cooldown time remains
+ * @param cooldownRemaining - Seconds left on cooldown
+ * @param isLowMana - Whether current mana is below dodge cost
+ * @param manaCost - Dodge mana cost
+ * @returns Screen-reader label
+ */
+function formatDodgeAriaLabel(
+  isOnCooldown: boolean,
+  cooldownRemaining: number,
+  isLowMana: boolean,
+  manaCost: number,
+): string {
+  if (isOnCooldown) {
+    return `Dodge recharging, ${cooldownRemaining.toFixed(1)} seconds left`;
+  }
+  if (isLowMana) {
+    return `Dodge needs ${manaCost} mana`;
+  }
+  return `Dodge, costs ${manaCost} mana`;
+}
+
+/**
  * Standard dashing/sprinting silhouette from Game-icons.net (`lorc/sprint`)
  * licensed under CC BY 3.0 — https://game-icons.net/1x1/lorc/sprint.html
  */
@@ -288,13 +329,17 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
   const cooldownAngle = `${Math.round(cooldownRatio * 360)}deg`;
   const isOnCooldown = hud.dodgeCooldownRemaining > 0.01;
   const isLowMana = hud.mana < DEFAULT_WANDERER_CONFIG.dodgeManaCost;
-  const dodgeState = isOnCooldown
-    ? "cooldown"
-    : isLowMana
-      ? "unaffordable"
-      : hud.dodgeReadyFlash
-        ? "flash"
-        : "ready";
+  const dodgeState = resolveDodgeSlotState(
+    isOnCooldown,
+    isLowMana,
+    hud.dodgeReadyFlash,
+  );
+  const dodgeAriaLabel = formatDodgeAriaLabel(
+    isOnCooldown,
+    hud.dodgeCooldownRemaining,
+    isLowMana,
+    DEFAULT_WANDERER_CONFIG.dodgeManaCost,
+  );
   const slotStyle: CooldownSlotStyle = { "--cooldown-angle": cooldownAngle };
 
   return (
@@ -349,13 +394,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       {/* Slim bottom-center ability bar */}
       <section aria-label="Character abilities" className={styles.abilityBar}>
         <button
-          aria-label={
-            isOnCooldown
-              ? `Dodge recharging, ${hud.dodgeCooldownRemaining.toFixed(1)} seconds left`
-              : isLowMana
-                ? `Dodge needs ${DEFAULT_WANDERER_CONFIG.dodgeManaCost} mana`
-                : `Dodge, costs ${DEFAULT_WANDERER_CONFIG.dodgeManaCost} mana`
-          }
+          aria-label={dodgeAriaLabel}
           className={styles.abilitySlot}
           data-buffered={hud.dodgeBuffered}
           data-state={dodgeState}

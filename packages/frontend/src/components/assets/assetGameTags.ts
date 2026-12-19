@@ -53,7 +53,7 @@ export const THREE_D_SANDBOX_TAG: AssetGameTag = {
   label: "3D Sandbox",
 };
 
-export const THE_WANDERERS_TAG: AssetGameTag = {
+const THE_WANDERERS_TAG: AssetGameTag = {
   accent: "#4a78c2",
   id: "the-wanderers",
   label: "The Wanderers",

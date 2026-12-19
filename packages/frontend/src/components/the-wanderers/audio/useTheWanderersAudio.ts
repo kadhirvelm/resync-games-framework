@@ -13,7 +13,7 @@ import {
 import type { GroundSurface } from "../logic/worldMap";
 
 /** Playback options for one triggered non-footstep sound effect. */
-export interface PlayEffectOptions {
+interface PlayEffectOptions {
   /** Random pitch jitter range around `1.0` (e.g. `0.06` plays `0.94–1.06`). */
   pitchJitter?: number;
   /** Optional volume multiplier relative to the clip's default volume. */

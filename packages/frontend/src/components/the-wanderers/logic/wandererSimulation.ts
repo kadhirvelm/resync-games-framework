@@ -16,25 +16,16 @@ export interface GridBounds {
 }
 
 /** Whether the character roams automatically or waits for manual controls. */
-export type WandererMode = "auto" | "paused";
+type WandererMode = "auto" | "paused";
 
 /** High-level locomotion state used by animation and the HUD. */
 export type WandererActivity = "dodging" | "idle" | "walking" | "wandering";
 
-/** Fading silhouette spawned while dodging across the grid. */
-export interface DodgeAfterimage {
+/** Fading silhouette spawned while dodging across the world. */
+interface DodgeAfterimage {
   alpha: number;
   facing: -1 | 1;
   point: GridPoint;
-}
-
-/** Canvas dimensions and grid padding used to project between spaces. */
-export interface GridViewport {
-  cellSize: number;
-  height: number;
-  offsetX: number;
-  offsetY: number;
-  width: number;
 }
 
 /** Tunable parameters for walking, wandering, dodging, and resources. */
@@ -749,54 +740,6 @@ export function stepWanderer(
 }
 
 /**
- * Computes a centered grid viewport that fits the entire plane with padding.
- * @param width - Canvas CSS width in pixels
- * @param height - Canvas CSS height in pixels
- * @param bounds - Walkable grid bounds
- * @param paddingPx - Minimum margin around the outer grid lines
- * @returns Projection parameters shared by rendering and hit-testing
- */
-export function computeGridViewport(
-  width: number,
-  height: number,
-  bounds: GridBounds = DEFAULT_GRID_BOUNDS,
-  paddingPx = 68,
-): GridViewport {
-  const columns = bounds.maxX - bounds.minX;
-  const rows = bounds.maxY - bounds.minY;
-  const usableWidth = Math.max(120, width - paddingPx * 2);
-  const usableHeight = Math.max(120, height - paddingPx * 2 - 48);
-  const cellSize = Math.floor(
-    Math.min(
-      usableWidth / Math.max(1, columns),
-      usableHeight / Math.max(1, rows),
-    ),
-  );
-  const gridWidth = columns * cellSize;
-  const gridHeight = rows * cellSize;
-  const offsetX = (width - gridWidth) / 2 - bounds.minX * cellSize;
-  const offsetY = (height - gridHeight) / 2 - 22 + bounds.maxY * cellSize;
-
-  return { cellSize, height, offsetX, offsetY, width };
-}
-
-/**
- * Projects a grid coordinate (`+Y` up) into canvas pixel coordinates (`+Y` down).
- * @param point - Grid coordinate
- * @param viewport - Computed canvas projection
- * @returns Pixel position on the canvas
- */
-export function gridToCanvas(
-  point: GridPoint,
-  viewport: GridViewport,
-): { x: number; y: number } {
-  return {
-    x: viewport.offsetX + point.x * viewport.cellSize,
-    y: viewport.offsetY - point.y * viewport.cellSize,
-  };
-}
-
-/**
  * Returns effective screen pixels per world unit (`pixelsPerUnit * zoom`).
  * @param camera - Active camera
  * @returns Scaled pixels per world unit
@@ -920,23 +863,4 @@ export function screenToWorld(
     },
     bounds,
   );
-}
-
-/**
- * Converts a canvas pixel coordinate back to the nearest clamped integer grid cell.
- * @param px - Pointer X in canvas CSS pixels
- * @param py - Pointer Y in canvas CSS pixels
- * @param viewport - Computed canvas projection
- * @param bounds - Walkable grid bounds
- * @returns Nearest integer coordinate within bounds
- */
-export function canvasToGrid(
-  px: number,
-  py: number,
-  viewport: GridViewport,
-  bounds: GridBounds = DEFAULT_GRID_BOUNDS,
-): GridPoint {
-  const rawX = (px - viewport.offsetX) / viewport.cellSize;
-  const rawY = (viewport.offsetY - py) / viewport.cellSize;
-  return clampToBounds({ x: Math.round(rawX), y: Math.round(rawY) }, bounds);
 }

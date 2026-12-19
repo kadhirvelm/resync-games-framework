@@ -1,7 +1,7 @@
 import type { GridBounds, GridPoint } from "./wandererSimulation";
 
 /** Full open-world sketchbook bounds (`48 × 36` world units). */
-export const WORLD_BOUNDS: GridBounds = {
+const WORLD_BOUNDS: GridBounds = {
   maxX: 24,
   maxY: 18,
   minX: -24,
@@ -9,7 +9,7 @@ export const WORLD_BOUNDS: GridBounds = {
 };
 
 /** Named area shown on the minimap and region tag. */
-export interface WorldLandmark {
+interface WorldLandmark {
   color: string;
   id: string;
   name: string;
@@ -18,7 +18,7 @@ export interface WorldLandmark {
 }
 
 /** Soft organic ground patch painted underneath paths and props. */
-export interface MeadowPatch {
+interface MeadowPatch {
   color: string;
   radiusX: number;
   radiusY: number;
@@ -28,7 +28,7 @@ export interface MeadowPatch {
 }
 
 /** Walkable dirt/stone trail connecting landmarks across the map. */
-export interface WorldPath {
+interface WorldPath {
   points: GridPoint[];
   width: number;
 }
