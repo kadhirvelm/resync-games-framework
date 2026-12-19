@@ -35,13 +35,18 @@ const DEFAULT_IMAGE_GENERATION_CONFIG: ImageGenerationConfig = {
 };
 
 const TEXT_MODELS = [
-  "gemini-2.5-flash-lite",
-  "gemini-2.5-pro",
-  "gemini-2.5-flash",
+  "gemini-4-neon",
+  "gemini-4-hydrogen",
+  "gemini-4-carbon",
+  "gemini-3.8-flash",
+  "gemini-3.5-flash",
+  "gemini-3.5-flash-lite",
   "gemini-3.1-pro-preview",
   "gemini-3-flash-preview",
   "gemini-3.1-flash-lite-preview",
 ] as const;
+
+const DEFAULT_GEMINI_TEXT_MODEL = "gemini-4-hydrogen";
 
 /**
  * Vertex publisher model IDs for image output. Preview IDs get retired once the
@@ -51,12 +56,20 @@ const IMAGE_MODELS = [
   "gemini-2.5-flash-image",
   "gemini-3-pro-image",
   "gemini-3.1-flash-image-preview",
+  "gemini-3.1-flash-image",
+  "gemini-3.1-flash-lite-image",
+  "gemini-nano-banana-2.1",
+  "gemini-nano-banana-3",
 ] as const;
 
 const TTS_MODELS = [
+  "gemini-3.8-flash-tts",
+  "gemini-3.8-flash-lite-tts",
   "gemini-2.5-flash-preview-tts",
   "gemini-2.5-pro-preview-tts",
 ] as const;
+
+const DEFAULT_GEMINI_TTS_MODEL = "gemini-3.8-flash-tts";
 
 export const GEMINI_AVAILABLE_MODELS = [
   ...TEXT_MODELS,
@@ -150,7 +163,7 @@ export class GeminiService {
             role: "user",
           },
         ],
-        model: model ?? "gemini-2.5-pro",
+        model: model ?? DEFAULT_GEMINI_TEXT_MODEL,
       }),
     );
 
@@ -204,7 +217,7 @@ export class GeminiService {
         contents: [
           { parts: this.assembleParts(prompt, inputFiles), role: "user" },
         ],
-        model: model ?? "gemini-2.5-pro",
+        model: model ?? DEFAULT_GEMINI_TEXT_MODEL,
       }),
     );
     const textResponse = await this.handleStreamData(streamingResult, onEvent);
@@ -274,7 +287,7 @@ export class GeminiService {
               temperature,
             }),
             contents: currentContents,
-            model: model ?? "gemini-2.5-pro",
+            model: model ?? DEFAULT_GEMINI_TEXT_MODEL,
           }),
         );
         const textResponse = await this.convertResponseToText(result);
@@ -299,7 +312,7 @@ export class GeminiService {
             temperature,
           }),
           contents: currentContents,
-          model: model ?? "gemini-2.5-pro",
+          model: model ?? DEFAULT_GEMINI_TEXT_MODEL,
         }),
       );
       finalResponse = await this.convertResponseToText(finalResult);
@@ -377,7 +390,7 @@ export class GeminiService {
               temperature,
             }),
             contents: currentContents,
-            model: model ?? "gemini-2.5-pro",
+            model: model ?? DEFAULT_GEMINI_TEXT_MODEL,
           }),
         );
         const textResponse = await this.handleStreamData(
@@ -405,7 +418,7 @@ export class GeminiService {
             temperature,
           }),
           contents: currentContents,
-          model: model ?? "gemini-2.5-pro",
+          model: model ?? DEFAULT_GEMINI_TEXT_MODEL,
         }),
       );
       finalResponse = await this.handleStreamData(streamingResult, onEvent);
@@ -454,7 +467,7 @@ export class GeminiService {
 
     const ttsModel = (TTS_MODELS as readonly string[]).includes(params.model)
       ? params.model
-      : "gemini-2.5-flash-preview-tts";
+      : DEFAULT_GEMINI_TTS_MODEL;
     const voice = params.audioConfig?.voice ?? "Kore";
 
     const promptWithInstructions =

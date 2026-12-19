@@ -1,6 +1,6 @@
 /* Title scene, menus between climbs, overlays, and the climb HUD. */
 
-@use "../theme" as *;
+@use "../../../styles/theme" as *;
 
 /* Ambient scene */
 
@@ -14,9 +14,23 @@
 
 .ambientDusk {
   background:
-    radial-gradient(ellipse 60% 45% at 72% 30%, rgba($jade-glow, 0.16), transparent 70%),
-    radial-gradient(ellipse 80% 60% at 20% 10%, rgba($gold, 0.12), transparent 70%),
-    linear-gradient(180deg, #0b1511 0%, $night-mid 45%, #29473a 78%, #4d6f5a 100%);
+    radial-gradient(
+      ellipse 60% 45% at 72% 30%,
+      rgba($jade-glow, 0.16),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 80% 60% at 20% 10%,
+      rgba($gold, 0.12),
+      transparent 70%
+    ),
+    linear-gradient(
+      180deg,
+      #0b1511 0%,
+      $night-mid 45%,
+      #29473a 78%,
+      #4d6f5a 100%
+    );
 }
 
 .ambientPaper {
@@ -115,7 +129,11 @@
 }
 
 .mist {
-  background: radial-gradient(ellipse at center, rgba(#cfe3d6, 0.22), transparent 65%);
+  background: radial-gradient(
+    ellipse at center,
+    rgba(#cfe3d6, 0.22),
+    transparent 65%
+  );
   filter: blur(8px);
   height: 30vh;
   position: absolute;
@@ -173,7 +191,8 @@
   }
 
   50% {
-    transform: translate(calc(var(--drift, 0vw) * 0.6), 55vh) rotate(calc(var(--spin, 180deg) * 0.5));
+    transform: translate(calc(var(--drift, 0vw) * 0.6), 55vh)
+      rotate(calc(var(--spin, 180deg) * 0.5));
   }
 
   90% {
@@ -229,8 +248,13 @@
 /* Paper spreads from the middle like ink, holds, then lifts away. */
 .curtain {
   align-items: center;
-  background:
-    radial-gradient(ellipse at center, $paper-light, $paper 55%, $paper-deep 85%, rgba($jade-dark, 0.35));
+  background: radial-gradient(
+    ellipse at center,
+    $paper-light,
+    $paper 55%,
+    $paper-deep 85%,
+    rgba($jade-dark, 0.35)
+  );
   clip-path: circle(0% at 50% 50%);
   display: flex;
   inset: 0;
@@ -257,7 +281,12 @@
 
 .curtainInk {
   animation: ink-breathe 1.6s ease-in-out infinite;
-  background: radial-gradient(circle, rgba($jade, 0.22), rgba($sage, 0.12) 45%, transparent 70%);
+  background: radial-gradient(
+    circle,
+    rgba($jade, 0.22),
+    rgba($sage, 0.12) 45%,
+    transparent 70%
+  );
   border-radius: 50%;
   height: 60vmin;
   position: absolute;
@@ -353,7 +382,13 @@
       title-shimmer 7s ease-in-out 1.2s infinite,
       title-float 8s ease-in-out infinite;
     background:
-      linear-gradient(105deg, transparent 40%, rgba(#fff, 0.95) 50%, transparent 60%) 150% 0 / 250% 100% no-repeat,
+      linear-gradient(
+          105deg,
+          transparent 40%,
+          rgba(#fff, 0.95) 50%,
+          transparent 60%
+        )
+        150% 0 / 250% 100% no-repeat,
       linear-gradient(180deg, #fff9e8 20%, $gold-light 70%, $gold);
     background-clip: text;
     color: transparent;
@@ -700,14 +735,19 @@
     box-shadow:
       0 16px 32px rgba($jade-dark, 0.2),
       0 0 0 2px rgba($jade-glow, 0.35);
-    transform: perspective(800px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) translateY(-4px);
+    transform: perspective(800px) rotateX(var(--tilt-x, 0deg))
+      rotateY(var(--tilt-y, 0deg)) translateY(-4px);
     transition:
       transform 140ms $ease-out,
       box-shadow 220ms $ease-out;
   }
 
   &::after {
-    background: radial-gradient(circle at var(--glare-x, 50%) var(--glare-y, 0%), rgba(#fff, 0.5), transparent 55%);
+    background: radial-gradient(
+      circle at var(--glare-x, 50%) var(--glare-y, 0%),
+      rgba(#fff, 0.5),
+      transparent 55%
+    );
     content: "";
     inset: 0;
     mix-blend-mode: soft-light;
@@ -730,8 +770,15 @@
 }
 
 .towerCardArt {
-  background:
-    var(--art, radial-gradient(circle at 40% 30%, rgba($sage, 0.8), rgba($jade-dark, 0.9))) center / cover no-repeat;
+  background: var(
+      --art,
+      radial-gradient(
+        circle at 40% 30%,
+        rgba($sage, 0.8),
+        rgba($jade-dark, 0.9)
+      )
+    )
+    center / cover no-repeat;
   min-height: 96px;
   position: relative;
   transition: filter 300ms ease;
@@ -807,7 +854,15 @@
   align-items: flex-end;
   background:
     linear-gradient(180deg, transparent 30%, rgba($night, 0.82)),
-    var(--art, radial-gradient(ellipse at 70% 30%, rgba($sage, 0.9), rgba($jade-dark, 1))) center / cover no-repeat;
+    var(
+        --art,
+        radial-gradient(
+          ellipse at 70% 30%,
+          rgba($sage, 0.9),
+          rgba($jade-dark, 1)
+        )
+      )
+      center / cover no-repeat;
   color: $paper-light;
   display: flex;
   min-height: 220px;
@@ -1084,7 +1139,11 @@
 
 .upgradeMastered {
   background:
-    radial-gradient(ellipse at 100% 0%, rgba($gold-light, 0.45), transparent 55%),
+    radial-gradient(
+      ellipse at 100% 0%,
+      rgba($gold-light, 0.45),
+      transparent 55%
+    ),
     rgba($paper-light, 0.94);
   border-color: rgba($gold, 0.7);
 }
@@ -1603,7 +1662,11 @@
   animation: fade-in 260ms ease both;
   backdrop-filter: blur(4px);
   background:
-    radial-gradient(circle at 50% 42%, rgba($gold-light, 0.45), transparent 45%),
+    radial-gradient(
+      circle at 50% 42%,
+      rgba($gold-light, 0.45),
+      transparent 45%
+    ),
     rgba($night, 0.72);
   border: 0;
   color: $paper-light;
@@ -1624,7 +1687,13 @@
   animation:
     fade-in 600ms ease both,
     ring-spin 24s linear infinite;
-  background: repeating-conic-gradient(from 0deg at 50% 50%, rgba($gold-light, 0.22) 0deg 6deg, transparent 6deg 15deg, rgba($jade-glow, 0.12) 15deg 19deg, transparent 19deg 30deg);
+  background: repeating-conic-gradient(
+    from 0deg at 50% 50%,
+    rgba($gold-light, 0.22) 0deg 6deg,
+    transparent 6deg 15deg,
+    rgba($jade-glow, 0.12) 15deg 19deg,
+    transparent 19deg 30deg
+  );
   height: 220vmax;
   left: 50%;
   margin: -110vmax 0 0 -110vmax;
@@ -1648,7 +1717,14 @@
 
   &::before {
     animation: ring-spin 6s linear infinite;
-    background: conic-gradient(from 0deg, transparent, rgba($gold-light, 0.9), transparent 40%, rgba($jade-glow, 0.8), transparent 80%);
+    background: conic-gradient(
+      from 0deg,
+      transparent,
+      rgba($gold-light, 0.9),
+      transparent 40%,
+      rgba($jade-glow, 0.8),
+      transparent 80%
+    );
     border-radius: 50%;
     content: "";
     filter: blur(6px);
@@ -1935,7 +2011,11 @@
 .cultivatorHero {
   align-items: center;
   background:
-    radial-gradient(ellipse at 22% 60%, rgba($jade-glow, 0.28), transparent 60%),
+    radial-gradient(
+      ellipse at 22% 60%,
+      rgba($jade-glow, 0.28),
+      transparent 60%
+    ),
     linear-gradient(180deg, rgba($sage, 0.25), transparent);
   border-bottom: 1px solid rgba($stone, 0.25);
   display: grid;

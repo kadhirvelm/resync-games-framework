@@ -1,4 +1,10 @@
-$descent: var(--font-descent, "Plus Jakarta Sans", system-ui, -apple-system, sans-serif);
+$descent: var(
+  --font-descent,
+  "Plus Jakarta Sans",
+  system-ui,
+  -apple-system,
+  sans-serif
+);
 
 // Z-index layers:
 // - Stage/canvas (.mapFrame): 0
@@ -223,7 +229,11 @@ $descent: var(--font-descent, "Plus Jakarta Sans", system-ui, -apple-system, san
 .idleVillagerButton {
   align-items: center;
   appearance: none;
-  background: linear-gradient(180deg, rgb(214 148 54 / 32%), rgb(138 78 24 / 40%));
+  background: linear-gradient(
+    180deg,
+    rgb(214 148 54 / 32%),
+    rgb(138 78 24 / 40%)
+  );
   border: 1px solid var(--bronze-bright);
   border-radius: 6px;
   box-shadow: 0 0 12px rgb(239 201 119 / 22%);
@@ -237,7 +247,11 @@ $descent: var(--font-descent, "Plus Jakarta Sans", system-ui, -apple-system, san
   padding: 0 7px 0 5px;
 
   &:hover {
-    background: linear-gradient(180deg, rgb(232 168 68 / 45%), rgb(164 96 32 / 52%));
+    background: linear-gradient(
+      180deg,
+      rgb(232 168 68 / 45%),
+      rgb(164 96 32 / 52%)
+    );
   }
 }
 
@@ -423,8 +437,7 @@ $descent: var(--font-descent, "Plus Jakarta Sans", system-ui, -apple-system, san
 }
 
 .mapFrame {
-  background:
-    radial-gradient(circle at 50% 45%, #403024, #1f1712 68%, #100d0a);
+  background: radial-gradient(circle at 50% 45%, #403024, #1f1712 68%, #100d0a);
   height: 100%;
   inset: 0;
   overflow: hidden;
@@ -617,7 +630,9 @@ $descent: var(--font-descent, "Plus Jakarta Sans", system-ui, -apple-system, san
 
 .nodeSelected {
   border-color: #fff0bd;
-  box-shadow: 0 0 0 2px #9a6a31, 0 0 16px #f0c66d;
+  box-shadow:
+    0 0 0 2px #9a6a31,
+    0 0 16px #f0c66d;
 }
 
 .explorationCamp {
@@ -645,7 +660,9 @@ $descent: var(--font-descent, "Plus Jakarta Sans", system-ui, -apple-system, san
 }
 
 .explorationCampSelected {
-  box-shadow: 0 0 0 2px #9a6a31, 0 0 18px #f0c66d;
+  box-shadow:
+    0 0 0 2px #9a6a31,
+    0 0 18px #f0c66d;
 }
 
 .explorationCampMark {
@@ -806,7 +823,9 @@ $descent: var(--font-descent, "Plus Jakarta Sans", system-ui, -apple-system, san
 }
 
 .tokenSelected {
-  box-shadow: 0 0 0 2px #f4ecdf, 0 0 12px #f0c66d;
+  box-shadow:
+    0 0 0 2px #f4ecdf,
+    0 0 12px #f0c66d;
 }
 
 .tokenHorde.tokenSelected {
@@ -1337,9 +1356,7 @@ $descent: var(--font-descent, "Plus Jakarta Sans", system-ui, -apple-system, san
 
 // AoE-style bottom bar: command grid left, selection center, minimap right.
 .bottomHud {
-  background:
-    linear-gradient(180deg, #2b2015, #15100b 14%),
-    #15100b;
+  background: linear-gradient(180deg, #2b2015, #15100b 14%), #15100b;
   border-top: 1px solid #704c27;
   box-shadow: 0 -4px 16px rgb(0 0 0 / 36%);
   box-sizing: border-box;

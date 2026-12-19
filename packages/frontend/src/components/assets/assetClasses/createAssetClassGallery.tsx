@@ -27,6 +27,7 @@ export function createAssetClassGallery<ListResult>(options: {
   /**
    * @param props - Pending jobs and the refresh key from the workshop page
    */
+  // biome-ignore lint/correctness/noComponentHookFactories: factory called once at module level per asset class
   function AssetClassGallery(props: AssetGalleryProps) {
     const { clientServiceCallers } = useClientServiceCallers();
     const { error, isLoading, result } = useCallService(

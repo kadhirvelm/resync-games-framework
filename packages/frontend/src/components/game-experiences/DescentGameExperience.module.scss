@@ -4,7 +4,13 @@ $ember-deep: #7f2418;
 $cinder: #f2b544;
 $bone: #efe4d6;
 $display: var(--font-display, "Iowan Old Style", georgia, serif);
-$descent: var(--font-descent, "Plus Jakarta Sans", system-ui, -apple-system, sans-serif);
+$descent: var(
+  --font-descent,
+  "Plus Jakarta Sans",
+  system-ui,
+  -apple-system,
+  sans-serif
+);
 $ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 
 .startScreen {
@@ -31,8 +37,16 @@ $ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 
 .startScreen::before {
   background:
-    repeating-linear-gradient(116deg, transparent 0 74px, rgba(#fff, 0.014) 75px 76px),
-    repeating-linear-gradient(13deg, transparent 0 108px, rgba(#000, 0.13) 109px 112px);
+    repeating-linear-gradient(
+      116deg,
+      transparent 0 74px,
+      rgba(#fff, 0.014) 75px 76px
+    ),
+    repeating-linear-gradient(
+      13deg,
+      transparent 0 108px,
+      rgba(#000, 0.13) 109px 112px
+    );
   mix-blend-mode: soft-light;
   opacity: 0.7;
   z-index: 2;
@@ -40,8 +54,19 @@ $ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 
 .startScreen::after {
   background:
-    linear-gradient(90deg, rgba(#050303, 0.92), rgba($ash, 0.66) 27%, rgba($ash, 0.16) 53%, transparent 72%),
-    linear-gradient(180deg, rgba(#000, 0.22), transparent 26% 68%, rgba(#000, 0.56));
+    linear-gradient(
+      90deg,
+      rgba(#050303, 0.92),
+      rgba($ash, 0.66) 27%,
+      rgba($ash, 0.16) 53%,
+      transparent 72%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(#000, 0.22),
+      transparent 26% 68%,
+      rgba(#000, 0.56)
+    );
   box-shadow: inset 0 0 150px 24px rgba(#000, 0.62);
   z-index: 1;
 }
@@ -61,7 +86,12 @@ $ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 
 .cavernGlow {
   animation: cavern-breathe 5.6s ease-in-out infinite alternate;
-  background: radial-gradient(ellipse, rgba($cinder, 0.3), rgba($ember, 0.1) 34%, transparent 70%);
+  background: radial-gradient(
+    ellipse,
+    rgba($cinder, 0.3),
+    rgba($ember, 0.1) 34%,
+    transparent 70%
+  );
   bottom: -24%;
   filter: blur(14px);
   height: 70%;
@@ -235,7 +265,11 @@ $ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .primaryAction {
-    background: linear-gradient(100deg, rgba($ember-deep, 0.64), rgba($ember, 0.2));
+    background: linear-gradient(
+      100deg,
+      rgba($ember-deep, 0.64),
+      rgba($ember, 0.2)
+    );
     border-color: rgba($cinder, 0.52);
     border-left-color: $cinder;
     box-shadow: 0 10px 40px rgba(#000, 0.24);
@@ -296,8 +330,18 @@ $ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 
   .startScreen::after {
     background:
-      linear-gradient(90deg, rgba(#050303, 0.88), rgba($ash, 0.58) 52%, rgba($ash, 0.22)),
-      linear-gradient(180deg, rgba(#000, 0.26), transparent 32% 66%, rgba(#000, 0.64));
+      linear-gradient(
+        90deg,
+        rgba(#050303, 0.88),
+        rgba($ash, 0.58) 52%,
+        rgba($ash, 0.22)
+      ),
+      linear-gradient(
+        180deg,
+        rgba(#000, 0.26),
+        transparent 32% 66%,
+        rgba(#000, 0.64)
+      );
   }
 
   .startContent {
@@ -314,7 +358,6 @@ $ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   .titleBlock h1 {
     font-size: clamp(74px, 24vw, 112px);
   }
-
 }
 
 @media (prefers-reduced-motion: reduce) {

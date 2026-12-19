@@ -26,8 +26,8 @@ export type VertexModelId = Parameters<GoogleVertexProvider>[0];
  * // Pass as part of a mixed model fallback chain:
  * agentConfig: {
  *   model: [
- *     { provider: "google-vertex", model: "gemini-2.5-pro", maxRetries: 3 },
- *     { id: "fallback-anthropic", model: "anthropic/claude-sonnet-4-5", maxRetries: 2 },
+ *     { provider: "google-vertex", model: "gemini-4-hydrogen", maxRetries: 3 },
+ *     { id: "fallback-anthropic", model: "anthropic/claude-sonnet-5-5", maxRetries: 2 },
  *   ],
  * }
  *
@@ -39,7 +39,7 @@ export type VertexModelId = Parameters<GoogleVertexProvider>[0];
 export interface GeminiModelConfig {
   /** Discriminator - must be `"google-vertex"`. */
   provider: "google-vertex";
-  /** Vertex model ID, e.g. `"gemini-2.5-pro"` or `"gemini-2.5-flash"`. */
+  /** Vertex model ID, e.g. `"gemini-4-hydrogen"` or `"gemini-3.8-flash"`. */
   model: VertexModelId;
   /** Optional stable identifier used for logging / observability. */
   id?: string;

@@ -30,14 +30,7 @@ export function smoothAngle(
 
 /** Canonical animation clips that can be played by a Descent character. */
 export type CharacterClip =
-  | "attack"
-  | "death"
-  | "hit"
-  | "idle"
-  | "meditate"
-  | "run"
-  | "walk"
-  | "work";
+  "attack" | "death" | "hit" | "idle" | "meditate" | "run" | "walk" | "work";
 
 const VILLAGER_WORK_ACTIVITY_PREFIXES = [
   "Gathering",

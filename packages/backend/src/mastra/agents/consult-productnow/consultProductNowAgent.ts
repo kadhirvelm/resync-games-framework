@@ -25,7 +25,7 @@ import { throwIfAborted } from "../generationCancelled";
 export const CONSULT_PRODUCTNOW_AGENT_NAME = "consult-productnow";
 
 /** Mastra model that researches one ProductNow question. */
-const CONSULT_PRODUCTNOW_MODEL = "openai/gpt-5.4";
+const CONSULT_PRODUCTNOW_MODEL = "openai/gpt-6.2-sol";
 
 /** Research steps, including the reply that answers the question. */
 const MAX_CONSULT_PRODUCTNOW_STEPS = 6;

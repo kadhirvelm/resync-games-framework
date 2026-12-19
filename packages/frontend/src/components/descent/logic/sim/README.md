@@ -55,7 +55,13 @@ export const economyModule: SimModule = {
     },
   },
   processors: [
-    { id: "economy-gather", phase: "economy", run(context) { /* … */ } },
+    {
+      id: "economy-gather",
+      phase: "economy",
+      run(context) {
+        /* … */
+      },
+    },
   ],
 };
 ```

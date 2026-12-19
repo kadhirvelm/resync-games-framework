@@ -15,7 +15,6 @@ coverage/
 .env.prod
 .vercel
 .certs/
-.claude/settings.local.json
 .superpowers/
 
 # OS and editor files

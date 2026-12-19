@@ -175,9 +175,7 @@ export interface PlannedDungeonSpriteSlot extends PlannedDungeonSlotBase {
 
 /** One prompt the planner recorded for a later agent. */
 export type PlannedDungeonSlot =
-  | PlannedDungeonAssetSlot
-  | PlannedDungeonCardSlot
-  | PlannedDungeonSpriteSlot;
+  PlannedDungeonAssetSlot | PlannedDungeonCardSlot | PlannedDungeonSpriteSlot;
 
 /** Prompts for a dungeon package, with no assets created yet. */
 export interface DungeonCoordinatorResult {

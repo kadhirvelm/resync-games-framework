@@ -4,6 +4,7 @@ export * from "./audio";
 export * from "./battleBackground";
 export * from "./cardCharacter";
 export * from "./enemy";
+export * from "./frameInbetween";
 export * from "./playableCard";
 export * from "./spriteSheet";
 export * from "./staticImage";

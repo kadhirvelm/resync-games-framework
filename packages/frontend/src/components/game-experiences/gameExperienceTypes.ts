@@ -2,10 +2,7 @@ import type { ComponentType } from "react";
 
 /** Stable identifiers used by navigation and future experience-specific data. */
 export type GameExperienceId =
-  | "descent"
-  | "three-d-sandbox"
-  | "towers-of-coreborn"
-  | "crossword-crypt";
+  "descent" | "three-d-sandbox" | "towers-of-coreborn" | "crossword-crypt";
 
 /** Whether a game is played alone or with other people online. */
 export type GameExperiencePlayers = "Multiplayer" | "Solo";
@@ -57,8 +54,7 @@ export type ExperienceNavigationState = GameExperienceId | null;
 
 /** Navigation events emitted by selector and experience-shell controls. */
 export type ExperienceNavigationAction =
-  | { id: GameExperienceId; type: "open" }
-  | { type: "close" };
+  { id: GameExperienceId; type: "open" } | { type: "close" };
 
 /**
  * Moves between the selector and one game experience.

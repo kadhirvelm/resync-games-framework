@@ -20,9 +20,7 @@ const ANIMATION_ROUTE = "/v1/animations";
 const CHARACTER_ACTION_IDS = [0, 30, 99, 178, 189] as const;
 
 type MeshyTaskRoute =
-  | typeof TEXT_TO_3D_ROUTE
-  | typeof RIGGING_ROUTE
-  | typeof ANIMATION_ROUTE;
+  typeof TEXT_TO_3D_ROUTE | typeof RIGGING_ROUTE | typeof ANIMATION_ROUTE;
 type MeshyReport = (
   stage: string,
   progress: number,

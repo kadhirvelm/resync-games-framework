@@ -109,7 +109,10 @@ $ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   gap: 6px;
   padding: 7px 14px 7px 10px;
   text-decoration: none;
-  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+  transition:
+    background 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
 
   &:hover {
     background: $surface-soft;
@@ -320,7 +323,9 @@ $ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   padding: 6px 8px;
   position: relative;
   text-align: left;
-  transition: background 140ms ease, color 140ms ease;
+  transition:
+    background 140ms ease,
+    color 140ms ease;
   width: 100%;
 
   &:hover {
@@ -366,8 +371,14 @@ $ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 @keyframes nav-badge-pulse {
-  0%, 100% { opacity: 0.75; }
-  50% { opacity: 1; }
+  0%,
+  100% {
+    opacity: 0.75;
+  }
+
+  50% {
+    opacity: 1;
+  }
 }
 
 .navBadgeRunning,
@@ -471,7 +482,9 @@ $ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   flex-direction: column;
   gap: 8px;
   padding: 12px 14px;
-  transition: border-color 150ms ease, background 150ms ease;
+  transition:
+    border-color 150ms ease,
+    background 150ms ease;
 
   &:focus-within {
     background: $surface;
@@ -568,7 +581,9 @@ $ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   font-weight: 600;
   gap: 8px;
   padding: 9px 18px;
-  transition: opacity 150ms ease, transform 150ms ease;
+  transition:
+    opacity 150ms ease,
+    transform 150ms ease;
 
   &:hover:not(:disabled) {
     opacity: 0.88;
@@ -702,7 +717,10 @@ $ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   font-weight: 600;
   gap: 7px;
   padding: 6px 13px;
-  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
 
   &:hover {
     border-color: $line-strong;
@@ -828,7 +846,9 @@ $ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 @keyframes spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .loadingSpinner {
@@ -843,7 +863,8 @@ $ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 
 /* ── Pending generation tiles ────────────────────────────────────────────── */
 @keyframes pending-pulse {
-  0%, 100% {
+  0%,
+  100% {
     border-color: $line-strong;
   }
 
@@ -918,7 +939,9 @@ $ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   font-weight: 600;
   margin-top: 4px;
   padding: 6px 16px;
-  transition: border-color 140ms ease, color 140ms ease;
+  transition:
+    border-color 140ms ease,
+    color 140ms ease;
 }
 
 .pendingStop {
@@ -1295,7 +1318,11 @@ $ease: cubic-bezier(0.2, 0.8, 0.2, 1);
     linear-gradient(45deg, transparent 75%, rgb(24 24 27 / 4%) 75%),
     linear-gradient(-45deg, transparent 75%, rgb(24 24 27 / 4%) 75%),
     $surface-soft;
-  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
   background-size: 16px 16px;
   border-bottom: 1px solid $line;
   display: block;
@@ -1672,7 +1699,11 @@ article.backgroundCard {
     linear-gradient(-45deg, rgb(24 24 27 / 4%) 25%, transparent 25%),
     linear-gradient(45deg, transparent 75%, rgb(24 24 27 / 4%) 75%),
     linear-gradient(-45deg, transparent 75%, rgb(24 24 27 / 4%) 75%);
-  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
   background-size: 16px 16px;
   border-bottom: 1px solid $line;
   display: flex;

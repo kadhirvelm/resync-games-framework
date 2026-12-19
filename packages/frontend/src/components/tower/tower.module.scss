@@ -1,6 +1,6 @@
 /* Watercolor art direction: jade and sage washes, stone accents, paper surfaces, leaf-cornered frames. */
 
-@use "./theme" as *;
+@use "../../styles/theme" as *;
 
 .page {
   background:
@@ -145,7 +145,12 @@
 
   /* A glint of light crosses the button under the pointer. */
   &::after {
-    background: linear-gradient(110deg, transparent 30%, rgba(#fff, 0.45) 48%, transparent 64%);
+    background: linear-gradient(
+      110deg,
+      transparent 30%,
+      rgba(#fff, 0.45) 48%,
+      transparent 64%
+    );
     content: "";
     inset: 0;
     pointer-events: none;
@@ -191,7 +196,12 @@
   color: $ink;
 
   &::after {
-    background: linear-gradient(110deg, transparent 30%, rgba($gold-light, 0.45) 48%, transparent 64%);
+    background: linear-gradient(
+      110deg,
+      transparent 30%,
+      rgba($gold-light, 0.45) 48%,
+      transparent 64%
+    );
   }
 
   &:hover:not(:disabled) {
@@ -317,8 +327,16 @@
 .portraitStandIn {
   align-items: center;
   background:
-    radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--accent, #{$jade}) 35%, transparent), transparent 60%),
-    radial-gradient(circle at 70% 70%, color-mix(in srgb, var(--accent, #{$jade}) 22%, transparent), transparent 55%);
+    radial-gradient(
+      circle at 35% 30%,
+      color-mix(in srgb, var(--accent, #{$jade}) 35%, transparent),
+      transparent 60%
+    ),
+    radial-gradient(
+      circle at 70% 70%,
+      color-mix(in srgb, var(--accent, #{$jade}) 22%, transparent),
+      transparent 55%
+    );
   color: var(--accent, #{$jade});
   display: flex;
   font-family: $serif;
@@ -376,7 +394,12 @@
     border-color 160ms ease;
 
   &::after {
-    background: linear-gradient(115deg, transparent 35%, rgba(#fff, 0.55) 50%, transparent 65%);
+    background: linear-gradient(
+      115deg,
+      transparent 35%,
+      rgba(#fff, 0.55) 50%,
+      transparent 65%
+    );
     content: "";
     inset: 0;
     opacity: 0;
@@ -394,7 +417,8 @@
       0 22px 34px rgba($jade-dark, 0.28),
       0 0 0 3px rgba($gold, 0.3),
       0 0 26px rgba($gold-light, 0.45);
-    transform: perspective(700px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) translateY(-12px) scale(1.05);
+    transform: perspective(700px) rotateX(var(--tilt-x, 0deg))
+      rotateY(var(--tilt-y, 0deg)) translateY(-12px) scale(1.05);
     transition:
       transform 140ms $ease-out,
       box-shadow 220ms $ease-out,
@@ -432,7 +456,11 @@
 
 /* Light that follows the pointer across a tilted card. */
 .cardGlare {
-  background: radial-gradient(circle at var(--glare-x, 50%) var(--glare-y, 0%), rgba(#fff, 0.6), rgba(#fff, 0) 55%);
+  background: radial-gradient(
+    circle at var(--glare-x, 50%) var(--glare-y, 0%),
+    rgba(#fff, 0.6),
+    rgba(#fff, 0) 55%
+  );
   inset: 0;
   mix-blend-mode: soft-light;
   opacity: 0;
@@ -482,23 +510,43 @@
 }
 
 .kindAttack {
-  background: radial-gradient(circle at 40% 40%, rgba($ember, 0.3), rgba($ember, 0.06) 70%);
+  background: radial-gradient(
+    circle at 40% 40%,
+    rgba($ember, 0.3),
+    rgba($ember, 0.06) 70%
+  );
 }
 
 .kindDefend {
-  background: radial-gradient(circle at 40% 40%, rgba($steel, 0.3), rgba($steel, 0.06) 70%);
+  background: radial-gradient(
+    circle at 40% 40%,
+    rgba($steel, 0.3),
+    rgba($steel, 0.06) 70%
+  );
 }
 
 .kindAether {
-  background: radial-gradient(circle at 40% 40%, rgba($dew, 0.3), rgba($dew, 0.06) 70%);
+  background: radial-gradient(
+    circle at 40% 40%,
+    rgba($dew, 0.3),
+    rgba($dew, 0.06) 70%
+  );
 }
 
 .kindCombo {
-  background: radial-gradient(circle at 40% 40%, rgba($gold, 0.32), rgba($gold, 0.06) 70%);
+  background: radial-gradient(
+    circle at 40% 40%,
+    rgba($gold, 0.32),
+    rgba($gold, 0.06) 70%
+  );
 }
 
 .kindDraw {
-  background: radial-gradient(circle at 40% 40%, rgba($jade, 0.3), rgba($jade, 0.06) 70%);
+  background: radial-gradient(
+    circle at 40% 40%,
+    rgba($jade, 0.3),
+    rgba($jade, 0.06) 70%
+  );
 }
 
 .cardRules {
@@ -959,7 +1007,11 @@
 }
 
 .healthBar {
-  background: linear-gradient(90deg, var(--hp-color, var(--accent, #{$jade})) var(--fill, 100%), rgba($stone, 0.35) var(--fill, 100%));
+  background: linear-gradient(
+    90deg,
+    var(--hp-color, var(--accent, #{$jade})) var(--fill, 100%),
+    rgba($stone, 0.35) var(--fill, 100%)
+  );
   border: 1px solid $stone-dark;
   border-radius: 8px;
   box-shadow: inset 0 1px 0 rgba(#fff, 0.3);
@@ -982,7 +1034,11 @@
   align-items: center;
   animation: merge-ready 2.6s ease-in-out infinite;
   background:
-    radial-gradient(ellipse at 0% 50%, rgba($gold-light, 0.35), transparent 55%),
+    radial-gradient(
+      ellipse at 0% 50%,
+      rgba($gold-light, 0.35),
+      transparent 55%
+    ),
     rgba($paper, 0.65);
   border: 1.5px solid rgba($gold, 0.6);
   border-radius: $leaf-radius;
@@ -1200,7 +1256,12 @@
   /* A slow band of light passes over the room now and then. */
   &::after {
     animation: hero-sweep 7s ease-in-out 800ms infinite;
-    background: linear-gradient(105deg, transparent 38%, rgba($gold-light, 0.16) 50%, transparent 62%);
+    background: linear-gradient(
+      105deg,
+      transparent 38%,
+      rgba($gold-light, 0.16) 50%,
+      transparent 62%
+    );
     content: "";
     inset: 0;
     pointer-events: none;
@@ -1222,8 +1283,11 @@
 
 .roomHeroArt {
   animation: room-drift 28s ease-in-out infinite alternate;
-  background:
-    var(--room-image, radial-gradient(ellipse at 75% 40%, rgba($sage, 0.9), $jade-dark 70%)) center / cover no-repeat;
+  background: var(
+      --room-image,
+      radial-gradient(ellipse at 75% 40%, rgba($sage, 0.9), $jade-dark 70%)
+    )
+    center / cover no-repeat;
   inset: -4%;
   position: absolute;
 }
@@ -1239,7 +1303,12 @@
 }
 
 .roomHeroText {
-  background: linear-gradient(90deg, rgba($night, 0.82) 0%, rgba($night, 0.55) 45%, transparent 80%);
+  background: linear-gradient(
+    90deg,
+    rgba($night, 0.82) 0%,
+    rgba($night, 0.55) 45%,
+    transparent 80%
+  );
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1386,7 +1455,12 @@
 /* A halo that glides along the vine behind the party's floor. */
 .progressClimber {
   animation: climber-glow 1.8s ease-in-out infinite;
-  background: radial-gradient(circle, rgba($gold-light, 0.9), rgba($jade-glow, 0.45) 45%, transparent 70%);
+  background: radial-gradient(
+    circle,
+    rgba($gold-light, 0.9),
+    rgba($jade-glow, 0.45) 45%,
+    transparent 70%
+  );
   border-radius: 50%;
   height: 48px;
   left: calc(20px + (100% - 40px) * var(--progress, 0%) / 100%);
@@ -1525,7 +1599,12 @@
 .clearedSeal {
   align-items: center;
   animation: seal-stamp 700ms $ease-spring both;
-  background: radial-gradient(circle at 40% 35%, $jade-glow, $jade 60%, $jade-dark);
+  background: radial-gradient(
+    circle at 40% 35%,
+    $jade-glow,
+    $jade 60%,
+    $jade-dark
+  );
   border-radius: 50%;
   box-shadow:
     0 0 0 6px rgba($jade, 0.15),
@@ -1596,7 +1675,10 @@
 /* Rays of light turn slowly behind the summit crown. */
 .endVictory .endEmblem::before {
   animation: emblem-spin 14s linear infinite;
-  background: repeating-conic-gradient(rgba($gold-light, 0.55) 0deg 7deg, transparent 7deg 20deg);
+  background: repeating-conic-gradient(
+    rgba($gold-light, 0.55) 0deg 7deg,
+    transparent 7deg 20deg
+  );
   border-radius: 50%;
   content: "";
   inset: -70px;
@@ -1618,8 +1700,16 @@
   &::before {
     animation: ink-bloom 2.8s $ease-out both;
     background:
-      radial-gradient(ellipse 45% 55% at 50% 35%, rgba($ink, 0.2), transparent 70%),
-      radial-gradient(ellipse 30% 40% at 38% 50%, rgba($jade-dark, 0.12), transparent 70%);
+      radial-gradient(
+        ellipse 45% 55% at 50% 35%,
+        rgba($ink, 0.2),
+        transparent 70%
+      ),
+      radial-gradient(
+        ellipse 30% 40% at 38% 50%,
+        rgba($jade-dark, 0.12),
+        transparent 70%
+      );
     content: "";
     filter: blur(4px);
     inset: -40px -10%;
@@ -1648,7 +1738,12 @@
 }
 
 .endVictory .endEmblem {
-  background: radial-gradient(circle at 40% 35%, #fff4cf, $gold-light 45%, $gold);
+  background: radial-gradient(
+    circle at 40% 35%,
+    #fff4cf,
+    $gold-light 45%,
+    $gold
+  );
   box-shadow:
     0 0 0 8px rgba($gold, 0.18),
     0 0 60px rgba($gold-light, 0.7);
@@ -1656,7 +1751,12 @@
 }
 
 .endDefeat .endEmblem {
-  background: radial-gradient(circle at 40% 35%, $paper-light, $sage 70%, $stone);
+  background: radial-gradient(
+    circle at 40% 35%,
+    $paper-light,
+    $sage 70%,
+    $stone
+  );
   box-shadow: 0 0 0 8px rgba($stone, 0.18);
   color: $jade-dark;
 }
@@ -1869,7 +1969,12 @@
 
 .burstFlash {
   animation: burst-flash 720ms $ease-out both;
-  background: radial-gradient(circle, rgba($gold-light, 0.95), rgba($jade-glow, 0.35) 40%, transparent 70%);
+  background: radial-gradient(
+    circle,
+    rgba($gold-light, 0.95),
+    rgba($jade-glow, 0.35) 40%,
+    transparent 70%
+  );
   border-radius: 50%;
   height: 200px;
   left: -100px;
@@ -1926,7 +2031,8 @@
 
   100% {
     opacity: 0;
-    transform: rotate(var(--angle)) translateX(var(--distance)) rotate(var(--spin)) scale(1);
+    transform: rotate(var(--angle)) translateX(var(--distance))
+      rotate(var(--spin)) scale(1);
   }
 }
 

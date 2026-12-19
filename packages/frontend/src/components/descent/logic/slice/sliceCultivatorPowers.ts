@@ -22,9 +22,7 @@ import {
 
 /** Unit classes that channel Qi, meditate, and unleash active Dao Arts. */
 export type CultivatorClassId =
-  | "cultivator"
-  | "sword_sage"
-  | "formation_master";
+  "cultivator" | "sword_sage" | "formation_master";
 
 /** Aura radius of a completed Spirit Gathering Array. */
 export const SPIRIT_ARRAY_RADIUS = 6;

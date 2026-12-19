@@ -1,9 +1,10 @@
 {
   "author": "Resync Game Framework",
   "devDependencies": {
-    "@biomejs/biome": "^2.5.14",
-    "@types/bun": "^1.4.2",
-    "@types/node": "^25.9.8",
+    "@biomejs/biome": "^2.6.11",
+    "@types/bun": "^1.5.0",
+    "@types/node": "^25.9.13",
+    "knip": "6.38.0",
     "turbo": "2.11.4",
     "typescript": "6.0.3"
   },
@@ -20,7 +21,9 @@
     "check": "turbo run check",
     "ci": "turbo run ci",
     "dev": "bun install && bun run resync dev",
+    "knip": "knip --workspace packages/api --workspace packages/backend --workspace packages/frontend --workspace resync-cli --include files,dependencies,unlisted --no-config-hints",
     "lint": "turbo run lint",
+    "lint:fix": "biome check --fix && turbo run lint:fix",
     "test": "bun run resync run-tests all"
   },
   "trustedDependencies": [

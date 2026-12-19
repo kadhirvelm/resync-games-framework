@@ -239,7 +239,11 @@
 }
 
 .focusButton {
-  background: linear-gradient(180deg, rgb(232 191 106 / 28%), rgb(198 154 85 / 18%));
+  background: linear-gradient(
+    180deg,
+    rgb(232 191 106 / 28%),
+    rgb(198 154 85 / 18%)
+  );
   border: 1px solid rgb(232 191 106 / 62%);
   border-radius: 4px;
   color: #fff3da;
@@ -249,7 +253,11 @@
   padding: 4px 9px;
 
   &:hover {
-    background: linear-gradient(180deg, rgb(232 191 106 / 40%), rgb(198 154 85 / 28%));
+    background: linear-gradient(
+      180deg,
+      rgb(232 191 106 / 40%),
+      rgb(198 154 85 / 28%)
+    );
   }
 }
 

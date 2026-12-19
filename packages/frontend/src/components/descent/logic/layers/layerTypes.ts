@@ -8,20 +8,13 @@ import type { RankTitle, SchoolId } from "../types";
 export type { RankTitle, SchoolId };
 
 export type LayerId =
-  | "ashen_gate"
-  | "bone_wastes"
-  | "frozen_pit"
-  | "blood_sea"
-  | "throne_of_hell";
+  "ashen_gate" | "bone_wastes" | "frozen_pit" | "blood_sea" | "throne_of_hell";
 
 export type HazardId = "ember_vents" | "fog" | "cold" | "lifedrain";
 
 /** Which school effect a layer's favored modifier applies to. */
 export type SchoolEffectKind =
-  | "effect_damage"
-  | "lifesteal"
-  | "shield"
-  | "none";
+  "effect_damage" | "lifesteal" | "shield" | "none";
 
 /** A circular hazard or coverage area in map tile units. */
 export interface CircleVolume {
@@ -117,10 +110,7 @@ export interface LifedrainHazard {
 }
 
 export type HazardConfig =
-  | EmberVentsHazard
-  | FogHazard
-  | ColdHazard
-  | LifedrainHazard;
+  EmberVentsHazard | FogHazard | ColdHazard | LifedrainHazard;
 
 export interface HazardRotation {
   /** Hazards cycled in order, starting at layer start. */

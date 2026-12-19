@@ -35,6 +35,9 @@ jobs:
       - name: Lint
         run: bun run lint
 
+      - name: Verify agent routing and game isolation
+        run: bun test scripts/__tests__/agentRouting.test.ts
+
   type:
     name: type
     runs-on: ubuntu-latest
@@ -48,7 +51,7 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
-      
+
       - name: Build CLI package
         run: cd resync-cli && bun run build && bun install
 

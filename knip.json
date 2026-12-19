@@ -1,0 +1,25 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "bun": false,
+  "ignoreWorkspaces": ["packages/database"],
+  "tags": ["-lintignore"],
+  "workspaces": {
+    "packages/api": {
+      "entry": ["src/index.ts", "src/**/*.{test,spec}.ts"]
+    },
+    "packages/backend": {
+      "entry": ["src/runtimes/*.ts", "src/**/*.{test,spec}.ts"],
+      "ignoreDependencies": ["pino-pretty"]
+    },
+    "packages/frontend": {
+      "entry": [
+        "src/**/*.{test,spec}.{ts,tsx}",
+        "testing/happydom.ts",
+        "src/components/productNow/useProductNowLore.ts"
+      ]
+    },
+    "resync-cli": {
+      "entry": ["src/index.ts", "src/**/*.{test,spec}.ts"]
+    }
+  }
+}

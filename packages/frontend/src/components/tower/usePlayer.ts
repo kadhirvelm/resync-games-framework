@@ -29,8 +29,7 @@ const PAINTING_POLL_MS = 4000;
 
 /** What a cultivator change resolves to: the cultivator, or why it failed. */
 export type CultivatorResult =
-  | { cultivator: CultivatorRecord; ok: true }
-  | { error: string; ok: false };
+  { cultivator: CultivatorRecord; ok: true } | { error: string; ok: false };
 
 /** The player's cultivators and saved climbs, kept on the server. */
 export interface PlayerData {

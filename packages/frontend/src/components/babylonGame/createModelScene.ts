@@ -16,7 +16,8 @@ import type {
   ThreeDSceneEvent,
   ThreeDSceneInput,
 } from "@resync-game-framework/api";
-import { attachBabylonRuntimeLifecycle } from "./babylonRuntimeLifecycle";
+import { attachBabylonRuntimeLifecycle } from "@/lib/babylon/babylonRuntimeLifecycle";
+import { getCharacterModelScale } from "@/lib/babylon/modelSizing";
 import type { PrototypeRun } from "./logic/prototypeRun";
 import {
   fitModelCameraRadius,
@@ -25,7 +26,6 @@ import {
   type ModelCameraZoomDirection,
   zoomModelCameraRadius,
 } from "./modelCamera";
-import { getCharacterModelScale } from "./modelSizing";
 
 /** Imperative renderer handle; all gameplay state belongs to pure rules. */
 export interface ModelSceneHandle {

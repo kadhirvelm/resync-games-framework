@@ -18,13 +18,7 @@ export type WaveType = "scout" | "swarm" | "elite" | "boss";
 
 /** How a spawned body is treated by later ticks. */
 export type WaveRole =
-  | "scout"
-  | "swarm"
-  | "escort"
-  | "elite"
-  | "boss"
-  | "fodder"
-  | "vent_imp";
+  "scout" | "swarm" | "escort" | "elite" | "boss" | "fodder" | "vent_imp";
 
 /** Damage category armored elites care about. */
 export type DamageKind = "physical" | "spell";
@@ -317,8 +311,7 @@ export interface CasualtyResult {
 
 /** Descend answer shared with the layers runtime. */
 export type DescendGateResult =
-  | { ok: true }
-  | { ok: false; reason: "boss_gate_closed" | "final_layer" };
+  { ok: true } | { ok: false; reason: "boss_gate_closed" | "final_layer" };
 
 /**
  * The layers chunk owns the gate. Waves call `setBossGateCleared` only after

@@ -4,6 +4,7 @@ import { BATTLE_BACKGROUND_ASSET_CLASS } from "./battleBackgroundAssetClass";
 import { CARD_CHARACTER_ASSET_CLASS } from "./cardCharacterAssetClass";
 import { DUNGEON_ASSET_CLASS } from "./dungeonAssetClass";
 import { ENEMY_ASSET_CLASS } from "./enemyAssetClass";
+import { FRAME_INBETWEEN_ASSET_CLASS } from "./frameInbetweenAssetClass";
 import { PLAYABLE_CARD_ASSET_CLASS } from "./playableCardAssetClass";
 import { SPRITE_SHEET_ASSET_CLASS } from "./spriteSheetAssetClass";
 import { STATIC_IMAGE_ASSET_CLASS } from "./staticImageAssetClass";
@@ -21,6 +22,7 @@ export const ASSET_CLASSES: readonly AssetClassDefinition[] = [
   BATTLE_BACKGROUND_ASSET_CLASS,
   PLAYABLE_CARD_ASSET_CLASS,
   SPRITE_SHEET_ASSET_CLASS,
+  FRAME_INBETWEEN_ASSET_CLASS,
   STATIC_IMAGE_ASSET_CLASS,
   ...THREE_D_ASSET_CLASSES,
   AUDIO_ASSET_CLASS,

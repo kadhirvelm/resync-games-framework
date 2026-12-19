@@ -185,7 +185,7 @@ export class OpenAIService {
       }) as Promise<ModelRequestReturnType<Request>>;
     }
 
-    const resolvedModel = model ?? "gpt-5-mini";
+    const resolvedModel = model ?? "gpt-6-luna";
     const response = await this.requireClient().responses.create(
       {
         input: this.assembleInput(prompt, inputFiles),
@@ -250,7 +250,7 @@ export class OpenAIService {
       return filePath as ModelRequestReturnType<Request>;
     }
 
-    const resolvedModel = model ?? "gpt-5-mini";
+    const resolvedModel = model ?? "gpt-6-luna";
     const response = await this.requireClient().responses.create(
       {
         input: this.assembleInput(prompt, inputFiles),
@@ -344,7 +344,7 @@ export class OpenAIService {
       currentMessages.push({ content: message, role: "user" });
       const response = await this.requireClient().chat.completions.create({
         messages: currentMessages,
-        model: model ?? "gpt-5-mini",
+        model: model ?? "gpt-6-luna",
         ...this.getResponseFormatChat(
           schema,
           index !== inputMessagesOrdered.length - 1,
@@ -425,7 +425,7 @@ export class OpenAIService {
       currentMessages.push({ content: message, role: "user" });
       const response = await this.requireClient().chat.completions.create({
         messages: currentMessages,
-        model: model ?? "gpt-5-mini",
+        model: model ?? "gpt-6-luna",
         ...this.getResponseFormatChat(
           schema,
           index !== inputMessagesOrdered.length - 1,

@@ -13,7 +13,7 @@ import { AgentAssetGenerationController } from "../agentAssetGeneration.controll
  * @param method - Controller method name
  * @returns Recorded path, request method, and response status metadata
  */
-function route(method: "enqueue" | "status") {
+function route(method: "catalog" | "enqueue" | "status") {
   const handler = AgentAssetGenerationController.prototype[method];
   return {
     httpCode: Reflect.getMetadata(HTTP_CODE_METADATA, handler),
@@ -23,10 +23,15 @@ function route(method: "enqueue" | "status") {
 }
 
 describe("AgentAssetGenerationController", () => {
-  test("exposes an accepted POST and a job-id GET", () => {
+  test("exposes catalog GET, accepted POST, and job-id GET", () => {
     expect(
       Reflect.getMetadata(PATH_METADATA, AgentAssetGenerationController),
     ).toBe("agent/assets/generations");
+    expect(route("catalog")).toEqual({
+      httpCode: undefined,
+      method: RequestMethod.GET,
+      path: "/",
+    });
     expect(route("enqueue")).toEqual({
       httpCode: HttpStatus.ACCEPTED,
       method: RequestMethod.POST,

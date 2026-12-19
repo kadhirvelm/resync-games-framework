@@ -1,7 +1,6 @@
 .git
 .github
 .cursor
-.claude
 .certs
 .env
 .env.*

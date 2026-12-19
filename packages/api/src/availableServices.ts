@@ -8,6 +8,8 @@ import {
   CardCharacterServiceDefinition,
   EnemyServiceApi,
   EnemyServiceDefinition,
+  FrameInbetweenServiceApi,
+  FrameInbetweenServiceDefinition,
   PlayableCardServiceApi,
   PlayableCardServiceDefinition,
   SpriteSheetServiceApi,
@@ -47,6 +49,7 @@ export type AvailableServices = {
   cardCharacter: CardCharacterServiceApi;
   dungeon: DungeonServiceApi;
   enemy: EnemyServiceApi;
+  frameInbetween: FrameInbetweenServiceApi;
   playableCard: PlayableCardServiceApi;
   player: PlayerServiceApi;
   productNowLore: ProductNowLoreServiceApi;
@@ -65,6 +68,7 @@ export const AVAILABLE_SERVICES: AvailableServicesDefinition = {
   cardCharacter: CardCharacterServiceDefinition,
   dungeon: DungeonServiceDefinition,
   enemy: EnemyServiceDefinition,
+  frameInbetween: FrameInbetweenServiceDefinition,
   playableCard: PlayableCardServiceDefinition,
   player: PlayerServiceDefinition,
   productNowLore: ProductNowLoreServiceDefinition,

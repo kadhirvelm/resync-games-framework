@@ -12,8 +12,8 @@ The framework gives agents the tools they need to put web games together. It sup
 
 1. **Write the world.** My game concept specs live in [ProductNow](https://app.productnow.ai). You can always use markdown here in the repo instead, I just prefer a proper doc editor, especially if I'm trying to collaborate with someone else.
 2. **Pull the specs down** Then I hook up my coding harness to it via MCP and let it lose to implement. Theoretically you could hook a game up to it at runtime, though still exploring what's possible with that. Maybe fun for a living lore repository that you can contribute to easily?
-2. **Generate assets.** The **Blueprint Workshop** (`/assets`) lists every asset type: battle rooms, character portraits, enemies, sprite sheets, cards, icons and textures, audio, 3D models, and whole dungeon packages. Each type runs a dedicated agent. The agent reads the lore, then calls shared tools that paint images, render audio, or build 3D models. Should be easily extensible for your needs.
-3. **Play.** Each game loads the generated assets. When an asset is missing, it uses a built-in stand-in, so every game is playable before anything is generated.
+3. **Generate assets.** The **Blueprint Workshop** (`/assets`) lists every asset type: battle rooms, character portraits, enemies, sprite sheets, cards, icons and textures, audio, 3D models, and whole dungeon packages. Each type runs a dedicated agent. The agent reads the lore, then calls shared tools that paint images, render audio, or build 3D models. Should be easily extensible for your needs.
+4. **Play.** Each game loads the generated assets. When an asset is missing, it uses a built-in stand-in, so every game is playable before anything is generated.
 
 Generation runs on a job queue, so you can refresh the page or cancel a run without losing track of it. Agents have all the instructions they need to trigger the generation while you're running the framework.
 
@@ -46,13 +46,13 @@ However, once you want to generate new assets (in the Blueprint Workshop at `/as
 
 #### Summary of API Keys
 
-| Variable | Required? | Provider / Service | What It Powers |
-| --- | --- | --- | --- |
-| `ANTHROPIC_API_KEY` | **Required** (for asset generation) | [Anthropic Claude](https://console.anthropic.com/) | Powers Mastra agent reasoning, planning, and multi-step pipeline orchestration. |
-| `OPENAI_API_KEY` | **Required** (for asset generation) | [OpenAI](https://platform.openai.com/) | Used for text tasks and image generation (character portraits, rooms, sprite sheets, enemies, and icons). |
-| `GEMINI_CREDENTIALS` | **Required** (for asset generation) | [Google Cloud Vertex AI](https://cloud.google.com/vertex-ai) | Service-account JSON string or path to credentials file; powers Gemini agents and Vertex AI image painting. |
-| `ELEVENLABS_API_KEY` | **Optional** | [ElevenLabs](https://elevenlabs.io/) | AI-generated sound effects, ambient room loops, and instrumental music beds. If omitted, audio generation is skipped and games use built-in synthesized sound cues. |
-| `MESHY_API_KEY` | **Optional** | [Meshy](https://www.meshy.ai/) | High-detail textured 3D models and character rigging/animation. If omitted, 3D generation uses the built-in zero-credit procedural low-poly compiler. |
+| Variable             | Required?                           | Provider / Service                                           | What It Powers                                                                                                                                                      |
+| -------------------- | ----------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ANTHROPIC_API_KEY`  | **Required** (for asset generation) | [Anthropic Claude](https://console.anthropic.com/)           | Powers Mastra agent reasoning, planning, and multi-step pipeline orchestration.                                                                                     |
+| `OPENAI_API_KEY`     | **Required** (for asset generation) | [OpenAI](https://platform.openai.com/)                       | Used for text tasks and image generation (character portraits, rooms, sprite sheets, enemies, and icons).                                                           |
+| `GEMINI_CREDENTIALS` | **Required** (for asset generation) | [Google Cloud Vertex AI](https://cloud.google.com/vertex-ai) | Service-account JSON string or path to credentials file; powers Gemini agents and Vertex AI image painting.                                                         |
+| `ELEVENLABS_API_KEY` | **Optional**                        | [ElevenLabs](https://elevenlabs.io/)                         | AI-generated sound effects, ambient room loops, and instrumental music beds. If omitted, audio generation is skipped and games use built-in synthesized sound cues. |
+| `MESHY_API_KEY`      | **Optional**                        | [Meshy](https://www.meshy.ai/)                               | High-detail textured 3D models and character rigging/animation. If omitted, 3D generation uses the built-in zero-credit procedural low-poly compiler.               |
 
 #### Other Configuration Keys
 
@@ -60,8 +60,6 @@ However, once you want to generate new assets (in the Blueprint Workshop at `/as
 - **ProductNow Connection (Optional)**: Connect your lore documents via the **Connect ProductNow** button in the Blueprint Workshop. This requires ngrok (see [Connecting external MCP servers](#connecting-external-mcp-servers)).
 - `PRODUCTNOW_GAMES_FOLDER_ID`: The ProductNow folder that holds your game lore. Each game files its lore in a subfolder here, created on first use; Towers of Coreborn uses this folder directly. Lore storage is unavailable until this is set.
 - `PRODUCTNOW_LORE_DOCUMENT_ID` (optional): The document Towers of Coreborn treats as its canon. Without it, agents search for a document named "Lore".
-
-
 
 ------------------------ AGENTS FOCUSED README ------------------------
 
@@ -196,13 +194,13 @@ containers:
 docker compose -f docker-compose.yml up -d
 ```
 
-| Tool | URL | Use it to |
-| --- | --- | --- |
-| Gatus | http://localhost:8088 | See which services are up |
-| OpenObserve | http://localhost:5080 | Search container logs |
-| Redis Insight | http://localhost:5540 | Browse Redis and run commands |
-| pgweb | http://localhost:2000 | Browse Postgres |
-| Redis Commander | http://localhost:8081 | Lightweight Redis browser |
+| Tool            | URL                   | Use it to                     |
+| --------------- | --------------------- | ----------------------------- |
+| Gatus           | http://localhost:8088 | See which services are up     |
+| OpenObserve     | http://localhost:5080 | Search container logs         |
+| Redis Insight   | http://localhost:5540 | Browse Redis and run commands |
+| pgweb           | http://localhost:2000 | Browse Postgres               |
+| Redis Commander | http://localhost:8081 | Lightweight Redis browser     |
 
 ### Gatus
 

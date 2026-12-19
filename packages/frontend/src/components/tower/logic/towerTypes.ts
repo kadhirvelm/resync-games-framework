@@ -159,10 +159,7 @@ export interface TowerContent {
 
 /** Reward a room grants when its battle is won. */
 export type RoomRewardKind =
-  | "coreborn"
-  | "monster-cards"
-  | "techniques"
-  | "health";
+  "coreborn" | "monster-cards" | "techniques" | "health";
 
 /** One enemy placed in a room, scaled for that floor. */
 export interface EnemySpawn {
@@ -215,12 +212,7 @@ export type RewardOffer =
 
 /** Where the run is in its loop. */
 export type RunPhase =
-  | "recruit"
-  | "camp"
-  | "battle"
-  | "reward"
-  | "defeat"
-  | "victory";
+  "recruit" | "camp" | "battle" | "reward" | "defeat" | "victory";
 
 /** Running totals shown when the run ends. */
 export interface RunStats {

@@ -11,11 +11,7 @@ import { shouldApplyGameRoomSnapshot } from "./roomRevision";
 
 /** Connection and room lifecycle visible to multiplayer UI. */
 export type MultiplayerRoomStatus =
-  | "connected"
-  | "connecting"
-  | "error"
-  | "joined"
-  | "reconnecting";
+  "connected" | "connecting" | "error" | "joined" | "reconnecting";
 
 /** Configuration shared by every use of the multiplayer room hook. */
 export interface UseMultiplayerRoomOptions<State> {
