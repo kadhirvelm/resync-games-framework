@@ -20,7 +20,7 @@ export const ASSET_CLASS_GENERATION_TIMEOUT_MS = 15 * 60 * 1000;
  * The operations every asset-class service exposes.
  */
 export interface AssetClassOperations<
-  Api extends AssetClassServiceApi<unknown, unknown>,
+  Api extends AssetClassServiceApi<unknown, unknown, unknown>,
 > {
   cancel(payload: Api["cancel"]["payload"]): Promise<Api["cancel"]["response"]>;
   generate(
@@ -38,7 +38,7 @@ export interface AssetClassOperations<
  * @returns A controller class Nest can register
  */
 export function createAssetClassController<
-  Api extends AssetClassServiceApi<unknown, unknown>,
+  Api extends AssetClassServiceApi<unknown, unknown, unknown>,
 >(
   definition: ServiceDefinition<Api>,
   service: Type<AssetClassOperations<Api>>,

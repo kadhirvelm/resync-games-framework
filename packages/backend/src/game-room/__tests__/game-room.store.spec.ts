@@ -294,6 +294,225 @@ describe("GameRoomStore", () => {
     expect(afterExpiry.players.map((player) => player.id)).toContain("third");
   });
 
+  test("keeps The Wanderers lobby and run state server-authoritative", async () => {
+    const created = successfulRoom(
+      await store.createRoom(
+        createPayload({
+          gameId: "the-wanderers",
+          initialState: {
+            allowLabMutations: true,
+            defeatedEnemyIds: ["enemy-1-1"],
+            enemies: [],
+            members: {
+              [host.id]: {
+                downedReviveProgress: 0,
+                facing: 1,
+                health: 999,
+                id: host.id,
+                lastProcessedSeq: 0,
+                level: 99,
+                mana: 999,
+                maxHealth: 999,
+                maxMana: 999,
+                name: host.name,
+                position: { x: 0, y: 0 },
+                status: "alive",
+              },
+            },
+            phase: "playing",
+            runId: "forged-run",
+            runNonce: 9,
+            seed: 42,
+            tick: 120,
+          },
+          maxPlayers: 4,
+        }),
+        "socket-host",
+      ),
+    );
+    expect(created.gameState).toEqual({
+      allowLabMutations: false,
+      defeatedEnemyIds: [],
+      enemies: [],
+      members: {},
+      phase: "lobby",
+      runId: null,
+      runNonce: 0,
+      seed: 1,
+      tick: 0,
+    });
+
+    const overwritten = await store.updateRoomState(
+      created.id,
+      {
+        allowLabMutations: true,
+        defeatedEnemyIds: [],
+        enemies: [],
+        members: {},
+        phase: "victory",
+        runId: "forged-run",
+        runNonce: 1,
+        seed: 1,
+        tick: 0,
+      },
+      created.revision,
+      "socket-host",
+    );
+    expect(overwritten.ok).toBe(false);
+    if (!overwritten.ok) {
+      expect(overwritten.error.code).toBe("INVALID_REQUEST");
+    }
+
+    const joined = successfulRoom(
+      await store.joinRoom(
+        { gameId: "the-wanderers", player: guest, roomId: created.id },
+        "socket-guest",
+      ),
+    );
+    expect(joined.gameState).toEqual({
+      allowLabMutations: false,
+      defeatedEnemyIds: [],
+      enemies: [],
+      members: {},
+      phase: "lobby",
+      runId: null,
+      runNonce: 0,
+      seed: 1,
+      tick: 0,
+    });
+  });
+
+  test("reserves active Wanderers roster seats through reconnect grace and omits disconnected sockets from mutateServerRoom", async () => {
+    const p3 = { id: "player-3", name: "Three" };
+    const p4 = { id: "player-4", name: "Four" };
+    const p5 = { id: "player-5", name: "Five" };
+    const created = successfulRoom(
+      await store.createRoom(
+        createPayload({ gameId: "the-wanderers", maxPlayers: 4 }),
+        "sock-1",
+      ),
+    );
+    await store.joinRoom(
+      { gameId: "the-wanderers", player: guest, roomId: created.id },
+      "sock-2",
+    );
+    await store.joinRoom(
+      { gameId: "the-wanderers", player: p3, roomId: created.id },
+      "sock-3",
+    );
+    await store.joinRoom(
+      { gameId: "the-wanderers", player: p4, roomId: created.id },
+      "sock-4",
+    );
+
+    const started = await store.mutateServerRoom(
+      created.id,
+      "the-wanderers",
+      "sock-1",
+      async (room) => ({
+        gameState: {
+          allowLabMutations: false,
+          defeatedEnemyIds: [],
+          enemies: [],
+          members: Object.fromEntries(
+            room.players.map((player) => [
+              player.id,
+              {
+                downedReviveProgress: 0,
+                facing: 1,
+                health: 100,
+                id: player.id,
+                lastProcessedSeq: 0,
+                level: 1,
+                mana: 100,
+                maxHealth: 100,
+                maxMana: 100,
+                name: player.name,
+                position: { x: 0, y: 0 },
+                status: "alive",
+              },
+            ]),
+          ),
+          phase: "playing",
+          runId: "run-1",
+          runNonce: 1,
+          seed: 7,
+          tick: 0,
+        },
+        ok: true,
+        value: null,
+      }),
+    );
+    expect(started.result.ok).toBe(true);
+
+    const changed = await store.disconnect("sock-4");
+    expect(changed[0]?.players.map((player) => player.id)).toEqual([
+      host.id,
+      guest.id,
+      p3.id,
+    ]);
+    expect(
+      await store.findMember(created.id, "the-wanderers", "sock-4"),
+    ).toBeNull();
+
+    let seenMemberIds: string[] = [];
+    await store.mutateServerRoom(
+      created.id,
+      "the-wanderers",
+      "sock-1",
+      async (room, _callerId, members) => {
+        seenMemberIds = members.map((member) => member.id);
+        return {
+          gameState: room.gameState,
+          ok: true,
+          value: null,
+        };
+      },
+    );
+    expect(seenMemberIds).toEqual([host.id, guest.id, p3.id]);
+
+    const full = await store.joinRoom(
+      { gameId: "the-wanderers", player: p5, roomId: created.id },
+      "sock-5",
+    );
+    expect(full.ok).toBe(false);
+    if (!full.ok) {
+      expect(full.error.code).toBe("ROOM_FULL");
+    }
+
+    const rejoined = successfulRoom(
+      await store.joinRoom(
+        { gameId: "the-wanderers", player: p4, roomId: created.id },
+        "sock-4-new",
+      ),
+    );
+    expect(rejoined.players.map((player) => player.id)).toEqual([
+      host.id,
+      guest.id,
+      p3.id,
+      p4.id,
+    ]);
+
+    await store.disconnect("sock-4-new");
+    const stored = JSON.parse(
+      (await redis.get(`game-room:${created.id}`)) ?? "{}",
+    ) as {
+      players: { disconnectedAt?: string; id: string }[];
+    };
+    const reserved = stored.players.find((player) => player.id === p4.id);
+    if (!reserved) throw new Error("Expected a reserved Wanderers roster seat");
+    reserved.disconnectedAt = new Date(Date.now() - 61_000).toISOString();
+    await redis.set(`game-room:${created.id}`, JSON.stringify(stored));
+
+    const afterExpiry = successfulRoom(
+      await store.joinRoom(
+        { gameId: "the-wanderers", player: p5, roomId: created.id },
+        "sock-5",
+      ),
+    );
+    expect(afterExpiry.players.map((player) => player.id)).toContain(p5.id);
+  });
+
   test("transfers host ownership and deletes the room after the final leave", async () => {
     const created = successfulRoom(
       await store.createRoom(createPayload(), "socket-host"),

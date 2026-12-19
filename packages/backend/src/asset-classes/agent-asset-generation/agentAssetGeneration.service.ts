@@ -17,6 +17,7 @@ import {
   AUDIO_ROLES,
   type AudioGenerationPayload,
   type FrameInbetweenGeneratePayload,
+  type ImageVariationGeneratePayload,
   type ThreeDAssetKind,
   type ThreeDGenerationPayload,
 } from "@resync-game-framework/api";
@@ -27,6 +28,7 @@ import { BattleBackgroundService } from "../battle-background/battle-background.
 import { CardCharacterService } from "../card-character/card-character.service";
 import { EnemyService } from "../enemy/enemy.service";
 import { FrameInbetweenService } from "../frame-inbetween/frame-inbetween.service";
+import { ImageVariationService } from "../image-variation/image-variation.service";
 import { PlayableCardService } from "../playable-card/playable-card.service";
 import { requireGenerationId } from "../shared/requireGenerationId";
 import { SpriteSheetService } from "../sprite-sheet/sprite-sheet.service";
@@ -45,6 +47,7 @@ export class AgentAssetGenerationService {
     private readonly cardCharacter: CardCharacterService,
     private readonly enemy: EnemyService,
     private readonly frameInbetween: FrameInbetweenService,
+    private readonly imageVariation: ImageVariationService,
     private readonly playableCard: PlayableCardService,
     private readonly spriteSheet: SpriteSheetService,
     private readonly staticImage: StaticImageService,
@@ -126,6 +129,12 @@ export class AgentAssetGenerationService {
       );
       return;
     }
+    if (assetClass === "image-variation") {
+      await this.imageVariation.enqueue(
+        payload as unknown as ImageVariationGeneratePayload,
+      );
+      return;
+    }
     if (assetClass === "playable-card") {
       await this.playableCard.enqueue(
         payload as unknown as AssetGenerationPayload,
@@ -171,6 +180,18 @@ function validateRequestFields(
   input: Record<string, unknown>,
   assetClass: AgentAssetClass,
 ): void {
+  if (assetClass === "image-variation") {
+    if (input.prompt !== undefined && typeof input.prompt !== "string") {
+      throw new BadRequestException("Generation prompt must be a string.");
+    }
+    if (
+      input.generationId !== undefined &&
+      typeof input.generationId !== "string"
+    ) {
+      throw new BadRequestException("Generation id must be a UUID.");
+    }
+    return;
+  }
   if (typeof input.prompt !== "string") {
     throw new BadRequestException("Generation prompt must be a string.");
   }

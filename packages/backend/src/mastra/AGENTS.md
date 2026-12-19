@@ -19,6 +19,7 @@ Mastra agents live in `packages/backend/src/mastra/agents/<name>/` and shared to
 | `enemy`               | Paints one player-facing creature + repeating attack/defend pattern                                                                          |
 | `sprite-sheet`        | Paints pixel-art anchor + 4×6 sheet (idle/attack/defend/hurt on white) for backend keying/splitting                                          |
 | `frame-inbetween`     | Generates in-between animation frames between keyframes                                                                                      |
+| `image-variation`     | Studies 1–6 example images and generates a batch of distinct, style-matched variations                                                       |
 | `static-image`        | Paints one reusable icon, cutout, texture, illustration, or backdrop                                                                         |
 | `audio`               | Renders one SFX, ambience loop, or instrumental bed via ElevenLabs                                                                           |
 | `three-d`             | Designs structured low-poly 3D models or 3D world prototypes                                                                                 |

@@ -10,6 +10,7 @@ import {
   CROSSWORD_CRYPT_TAG,
   DESCENT_TAG,
   staticImageGameTags,
+  THE_WANDERERS_TAG,
   THREE_D_SANDBOX_TAG,
   TOWERS_OF_COREBORN_TAG,
   threeDAssetGameTags,
@@ -128,6 +129,20 @@ describe("audioGameTags", () => {
         title: "Coreborn victory bell",
       }),
     ).toEqual([TOWERS_OF_COREBORN_TAG]);
+
+    expect(
+      audioGameTags({
+        ...baseAudio,
+        prompt: "[the-wanderers:audio:dodge-dash] Crisp airy cartoon dash",
+      }),
+    ).toEqual([THE_WANDERERS_TAG]);
+
+    expect(
+      audioGameTags({
+        ...baseAudio,
+        prompt: "Soft grass step [the-wanderers:audio:footstep-grass]",
+      }),
+    ).toEqual([THE_WANDERERS_TAG]);
   });
 });
 

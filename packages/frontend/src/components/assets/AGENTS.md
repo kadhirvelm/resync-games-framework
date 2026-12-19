@@ -14,6 +14,7 @@ For the agent-facing HTTP generation API and backend asset-class modules, see `p
 - `useAssetGenerationJobs.ts` & `assetGenerationJobs.ts` — Client-side job tracking and polling for in-flight generations.
 - `DungeonList.tsx` & `DungeonSlotCard.tsx` — Dungeon package planner/slot launcher (Towers of Coreborn).
 - `FrameInbetweenPanel.tsx` — Keyframe in-between animation generator UI.
+- `ImageVariationPanel.tsx` & `ExampleSketchCanvas.tsx` — Sketchpad/upload UI for generating style-matched image variation batches from 1–6 examples.
 - `threeD/` — 3D Workshop (`ThreeDWorkshop.tsx`, `ThreeDModal.tsx`) for generating/importing GLBs, previewing models, and planning 3D world prototypes.
 
 ## Conventions

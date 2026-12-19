@@ -11,8 +11,10 @@ import {
   type GameRoomState,
   type GameRoomValue,
   type JoinGameRoomPayload,
+  WANDERERS_GAME_ID,
 } from "@resync-game-framework/api";
 import { RedisService } from "../infra/redis/redis.service";
+import { createInitialWanderersRoomState } from "./wanderers-combat.engine";
 
 const DEFAULT_MAX_PLAYERS = 4;
 const MAX_PLAYERS = 16;
@@ -312,7 +314,8 @@ export class GameRoomStore {
         }
         const reserveRosterSeat =
           preserveEmptyRoom &&
-          isActiveDescentRosterPlayer(room, leavingPlayer.id);
+          (isActiveDescentRosterPlayer(room, leavingPlayer.id) ||
+            isActiveWanderersRosterPlayer(room, leavingPlayer.id));
         if (reserveRosterSeat) {
           leavingPlayer.disconnectedAt = new Date().toISOString();
         } else {
@@ -408,6 +411,12 @@ export class GameRoomStore {
             "Descent state can only be changed through its authoritative commands.",
           );
         }
+        if (room.gameId === WANDERERS_GAME_ID) {
+          return failure(
+            "INVALID_REQUEST",
+            "The Wanderers state can only be changed through its authoritative commands.",
+          );
+        }
         if (room.revision !== expectedRevision) {
           return failure(
             "REVISION_CONFLICT",
@@ -470,6 +479,7 @@ export class GameRoomStore {
             ),
           };
         }
+        pruneExpiredDisconnectedPlayers(room);
         const caller = room.players.find(
           (player) =>
             player.socketId === socketId && isConnectedRoomPlayer(player),
@@ -483,7 +493,11 @@ export class GameRoomStore {
           };
         }
 
-        const members = room.players.map((player) => ({ ...player }));
+        const members: GameRoomServerMember[] = room.players
+          .filter(isConnectedRoomPlayer)
+          .map(({ disconnectedAt: _disconnectedAt, ...player }) => ({
+            ...player,
+          }));
         const decision = await apply(toPublicRoom(room), caller.id, members);
         if (!decision.ok) {
           return {
@@ -744,6 +758,31 @@ function isActiveDescentRosterPlayer(
 }
 
 /**
+ * Checks whether a player id belongs to the active Wanderers run roster.
+ * @param room - Stored room and game-owned state
+ * @param playerId - Identity whose seat may be reserved
+ * @returns Whether disconnect should retain the seat for reconnect
+ */
+function isActiveWanderersRosterPlayer(
+  room: StoredGameRoom,
+  playerId: string,
+): boolean {
+  if (room.gameId !== WANDERERS_GAME_ID) return false;
+  if (typeof room.gameState !== "object" || room.gameState === null) {
+    return false;
+  }
+  const state = room.gameState as { members?: unknown; phase?: unknown };
+  if (
+    state.phase !== "playing" ||
+    typeof state.members !== "object" ||
+    state.members === null
+  ) {
+    return false;
+  }
+  return Object.keys(state.members).includes(playerId);
+}
+
+/**
  * Drops reconnect reservations after the shared grace period. Connected
  * members and still-reserved roster seats remain untouched.
  * @param room - Stored room to prune in place
@@ -801,15 +840,21 @@ function validateCreateRoomPayload(
     };
   }
 
+  // Descent and The Wanderers runs can only start through their authoritative commands.
+  let resolvedInitialState = initialState.value;
+  if (gameId === DESCENT_GAME_ID) {
+    resolvedInitialState =
+      createInitialDescentRoomState() as unknown as GameRoomValue;
+  } else if (gameId === WANDERERS_GAME_ID) {
+    resolvedInitialState =
+      createInitialWanderersRoomState() as unknown as GameRoomValue;
+  }
+
   return {
     ok: true,
     value: {
       gameId,
-      // Descent matches can only start through the host's authoritative command.
-      initialState:
-        gameId === DESCENT_GAME_ID
-          ? (createInitialDescentRoomState() as unknown as GameRoomValue)
-          : initialState.value,
+      initialState: resolvedInitialState,
       maxPlayers,
       player: player.value,
     },

@@ -53,7 +53,7 @@ export const THREE_D_SANDBOX_TAG: AssetGameTag = {
   label: "3D Sandbox",
 };
 
-const THE_WANDERERS_TAG: AssetGameTag = {
+export const THE_WANDERERS_TAG: AssetGameTag = {
   accent: "#4a78c2",
   id: "the-wanderers",
   label: "The Wanderers",
@@ -155,7 +155,7 @@ export function audioGameTags(clip: AudioClip): AssetGameTag[] {
   }
 
   if (
-    prompt.startsWith(THE_WANDERERS_AUDIO_TAG_PREFIX) ||
+    prompt.includes(THE_WANDERERS_AUDIO_TAG_PREFIX) ||
     prompt.includes("the-wanderers") ||
     prompt.includes("the wanderers") ||
     title.includes("the wanderers")

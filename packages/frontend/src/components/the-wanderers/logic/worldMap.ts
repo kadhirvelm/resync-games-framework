@@ -454,6 +454,87 @@ export function resolveWorldPosition(
 }
 
 /**
+ * Checks whether a world coordinate overlaps the pond or any solid prop.
+ * @param point - Candidate world coordinate
+ * @param world - Active generated world map
+ * @param playerRadius - Character foot collision radius
+ * @returns True if `point` is blocked by bounds, water, or a solid prop
+ */
+function isWorldPointBlocked(
+  point: GridPoint,
+  world: WorldMapData,
+  playerRadius: number,
+): boolean {
+  if (
+    point.x < world.bounds.minX + 1.2 ||
+    point.x > world.bounds.maxX - 1.2 ||
+    point.y < world.bounds.minY + 1.2 ||
+    point.y > world.bounds.maxY - 1.2
+  ) {
+    return true;
+  }
+  if (isPointInPond(point, world.pond, world.bridge)) {
+    return true;
+  }
+  for (const prop of world.props) {
+    if (prop.collisionRadius <= 0) continue;
+    const minDist = prop.collisionRadius + playerRadius;
+    if (Math.hypot(point.x - prop.x, point.y - prop.y) < minDist - 0.002) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Resolves movement from `from` to `to` with smooth tangent wall-sliding and
+ * Celeste-style corner correction: when a walk or dash barely clips the outer
+ * lip of a tree, boulder, or ruin pillar, nudges laterally around the corner
+ * so momentum flows smoothly instead of snagging.
+ * @param from - Previous valid world coordinate
+ * @param to - Desired next world coordinate
+ * @param world - Active generated world map
+ * @param playerRadius - Character foot collision radius
+ * @returns Valid walkable position preserving tangential momentum
+ */
+export function resolveWorldStep(
+  from: GridPoint,
+  to: GridPoint,
+  world: WorldMapData,
+  playerRadius = 0.42,
+): GridPoint {
+  if (!isWorldPointBlocked(to, world, playerRadius)) {
+    return to;
+  }
+
+  const moveX = to.x - from.x;
+  const moveY = to.y - from.y;
+  const moveLen = Math.hypot(moveX, moveY);
+  if (moveLen < 0.0001) {
+    return resolveWorldPosition(to, world, playerRadius);
+  }
+
+  // Perpendicular unit vector for Celeste-style lateral corner nudge probes
+  const perpX = -moveY / moveLen;
+  const perpY = moveX / moveLen;
+  const nudgeDistances = [0.09, 0.18, 0.28];
+
+  for (const nudge of nudgeDistances) {
+    for (const sign of [1, -1]) {
+      const candidate = {
+        x: to.x + perpX * nudge * sign,
+        y: to.y + perpY * nudge * sign,
+      };
+      if (!isWorldPointBlocked(candidate, world, playerRadius)) {
+        return candidate;
+      }
+    }
+  }
+
+  return resolveWorldPosition(to, world, playerRadius);
+}
+
+/**
  * Computes shortest distance from `point` to line segment `a -> b`.
  * @param point - Query world coordinate
  * @param a - Segment start

@@ -1,0 +1,490 @@
+/* Enemy Lab layout & spatial rhythm layered on top of the shared Power Lab shell. */
+
+.rosterRail {
+  padding: 14px 10px 20px;
+}
+
+.rosterDivider {
+  border-top: 1px solid #dfd3bc;
+  margin-top: 18px;
+  padding-top: 16px;
+}
+
+.rosterDot {
+  border: 1.5px solid #263349;
+  border-radius: 999px;
+  flex-shrink: 0;
+  height: 12px;
+  margin-top: 3px;
+  width: 12px;
+}
+
+.rosterEmpty {
+  color: #6b6254;
+  font-size: 11.5px;
+  line-height: 1.45;
+  margin: 6px 10px 0;
+}
+
+.rosterRow {
+  align-items: flex-start;
+  display: flex;
+  gap: 4px;
+
+  > button:first-child {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.rosterRow .rosterDelete {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: #8a7f6c;
+  cursor: pointer;
+  display: flex;
+  flex-shrink: 0;
+  margin-top: 6px;
+  padding: 5px;
+  width: auto;
+
+  &:hover {
+    background: #fde2e2;
+    color: #b91c1c;
+  }
+}
+
+/* Middle editor spacing & vertical rhythm */
+.editorBody {
+  padding: 22px 26px 36px;
+}
+
+.editorHeader {
+  align-items: flex-start;
+  border-bottom: 1.5px solid #e4d9c3;
+  display: flex;
+  gap: 20px;
+  justify-content: space-between;
+  margin-bottom: 20px;
+  padding-bottom: 16px;
+}
+
+.titleMeta {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.nameInput {
+  background: transparent;
+  border: 0;
+  border-bottom: 1.5px dashed #c4b599;
+  color: #263349;
+  font: inherit;
+  font-size: 21px;
+  font-weight: 900;
+  letter-spacing: -0.01em;
+  padding: 0 0 4px;
+  width: 100%;
+
+  &:focus {
+    border-bottom-color: #263349;
+    outline: none;
+  }
+}
+
+.stepsStack {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+.stepBlock {
+  border-top: 1.5px solid #e4d9c3;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 22px;
+
+  &:first-child {
+    border-top: 0;
+    padding-top: 0;
+  }
+}
+
+.stepHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stepTitle {
+  align-items: center;
+  color: #263349;
+  display: flex;
+  font-size: 12.5px;
+  font-weight: 900;
+  gap: 9px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.stepBadge {
+  background: #263349;
+  border-radius: 999px;
+  color: #fffaf0;
+  display: inline-grid;
+  flex-shrink: 0;
+  font-size: 11px;
+  height: 22px;
+  letter-spacing: 0;
+  place-items: center;
+  width: 22px;
+}
+
+.groupBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.groupBlockSpaced {
+  border-top: 1px dashed #e2d6bf;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 16px;
+}
+
+.subLabel {
+  color: #6b6254;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  margin: 0;
+  text-transform: uppercase;
+}
+
+.cardGrid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(min(185px, 100%), 1fr));
+}
+
+.appearanceRow {
+  background: #faf4e8;
+  border: 1px solid #e4d9c3;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.inlineControl {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+
+  > .subLabel {
+    min-width: 44px;
+  }
+}
+
+.swatch {
+  border: 2px solid #fffdf8;
+  border-radius: 999px;
+  box-shadow: 0 0 0 1.5px #c4b599;
+  cursor: pointer;
+  height: 24px;
+  transition: transform 0.1s ease;
+  width: 24px;
+
+  &:hover {
+    transform: scale(1.08);
+  }
+
+  &[aria-pressed="true"] {
+    box-shadow: 0 0 0 2.5px #263349;
+  }
+}
+
+.statGrid {
+  align-items: end;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+
+  input[type="range"] {
+    accent-color: #2563eb;
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+    padding: 0;
+  }
+}
+
+.disclosure {
+  border-top: 1px solid #e2d6bf;
+  padding-top: 12px;
+
+  summary {
+    color: #3f3a31;
+    cursor: pointer;
+    font-size: 12.5px;
+    font-weight: 750;
+    padding: 2px 0;
+  }
+
+  &[open] summary {
+    margin-bottom: 10px;
+  }
+}
+
+.selectedNote,
+.previewNote {
+  background: #fff4bf;
+  border-left: 3px solid #df9c25;
+  border-radius: 0 10px 10px 0;
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 10px 14px;
+
+  p {
+    margin: 0;
+  }
+
+  p + p {
+    margin-top: 4px;
+  }
+}
+
+.slotTabs {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.attackDetailPanel {
+  background: #faf4e8;
+  border: 1px solid #e4d9c3;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 14px 16px;
+}
+
+/* Right live preview panel */
+.previewPane {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px 26px;
+
+  canvas {
+    margin: 0;
+  }
+}
+
+.previewHeader {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+
+  strong {
+    font-size: 15px;
+  }
+}
+
+.phaseChip {
+  background: #263349;
+  border-radius: 999px;
+  color: #fffaf0;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 4px 10px;
+
+  &[data-phase="telegraph"],
+  &[data-phase="arming-detonate"] {
+    background: #dc2626;
+  }
+
+  &[data-phase="stone-shell"] {
+    background: #ca8a04;
+  }
+
+  &[data-phase="disguised"] {
+    background: #57534e;
+  }
+
+  &[data-phase="burrowing"],
+  &[data-phase="emerging"] {
+    background: #92400e;
+  }
+
+  &[data-phase="leaping"],
+  &[data-phase="dashing"],
+  &[data-phase="teleporting"] {
+    background: #7e22ce;
+  }
+}
+
+.telemetryStrip {
+  background: #fffdf8;
+  border: 1px solid #dfd3bc;
+  border-radius: 10px;
+  color: #3f3a31;
+  display: grid;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  gap: 4px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 8px 10px;
+  text-align: center;
+}
+
+.telemetryItem {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+
+  span {
+    color: #7c715e;
+    font-size: 9.5px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  strong {
+    color: #263349;
+    font-size: 12.5px;
+    font-weight: 800;
+  }
+}
+
+.previewControlsCard {
+  background: #fffdf8;
+  border: 1px solid #dfd3bc;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.previewGroup {
+  align-items: center;
+  border-top: 1px dashed #e7dcc7;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+
+  &:first-child {
+    border-top: 0;
+    padding-top: 0;
+  }
+
+  > span {
+    color: #6b6254;
+    flex-shrink: 0;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    min-width: 68px;
+    text-transform: uppercase;
+  }
+}
+
+.previewNote {
+  font-size: 12.5px;
+  margin: 0;
+  padding: 12px 14px;
+}
+
+/* Footer spacing */
+.footerBar {
+  gap: 16px;
+  padding: 12px 18px;
+}
+
+.footerActions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.footerDivider {
+  background: #d6cbb5;
+  height: 28px;
+  margin: 0 2px;
+  width: 1px;
+}
+
+/* Movement tuning dials */
+.tuningGrid {
+  display: grid;
+  gap: 14px 18px;
+  grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr));
+}
+
+.tuningField {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+
+  > span {
+    color: #6b6254;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  input[type="number"] {
+    background: #fffdf8;
+    border: 1.5px solid #263349;
+    border-radius: 7px;
+    color: #263349;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 800;
+    min-height: 32px;
+    padding: 4px 8px;
+    width: 100%;
+  }
+
+  input[type="range"] {
+    accent-color: #263349;
+    height: 32px;
+    margin: 0;
+    width: 100%;
+  }
+}
+
+.toggleRow {
+  border-top: 1px dashed #e2d6bf;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 14px;
+}
+
+.statGrid > label {
+  min-width: 0;
+}

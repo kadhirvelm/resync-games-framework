@@ -10,6 +10,8 @@ import {
   EnemyServiceDefinition,
   FrameInbetweenServiceApi,
   FrameInbetweenServiceDefinition,
+  ImageVariationServiceApi,
+  ImageVariationServiceDefinition,
   PlayableCardServiceApi,
   PlayableCardServiceDefinition,
   SpriteSheetServiceApi,
@@ -38,6 +40,14 @@ import {
   ProductNowMcpServiceApi,
   ProductNowMcpServiceDefinition,
 } from "./services/productNowMcp";
+import {
+  SourceAssetServiceApi,
+  SourceAssetServiceDefinition,
+} from "./services/sourceAssets";
+import {
+  WanderersContentServiceApi,
+  WanderersContentServiceDefinition,
+} from "./services/wanderersContent";
 
 export type AvailableServices = {
   threeDProp: ThreeDAssetServiceApi;
@@ -50,12 +60,15 @@ export type AvailableServices = {
   dungeon: DungeonServiceApi;
   enemy: EnemyServiceApi;
   frameInbetween: FrameInbetweenServiceApi;
+  imageVariation: ImageVariationServiceApi;
   playableCard: PlayableCardServiceApi;
   player: PlayerServiceApi;
   productNowLore: ProductNowLoreServiceApi;
   productNowMcp: ProductNowMcpServiceApi;
+  sourceAsset: SourceAssetServiceApi;
   spriteSheet: SpriteSheetServiceApi;
   staticImage: StaticImageServiceApi;
+  wanderersContent: WanderersContentServiceApi;
 };
 
 export type AvailableServicesDefinition = {
@@ -69,14 +82,17 @@ export const AVAILABLE_SERVICES: AvailableServicesDefinition = {
   dungeon: DungeonServiceDefinition,
   enemy: EnemyServiceDefinition,
   frameInbetween: FrameInbetweenServiceDefinition,
+  imageVariation: ImageVariationServiceDefinition,
   playableCard: PlayableCardServiceDefinition,
   player: PlayerServiceDefinition,
   productNowLore: ProductNowLoreServiceDefinition,
   productNowMcp: ProductNowMcpServiceDefinition,
+  sourceAsset: SourceAssetServiceDefinition,
   spriteSheet: SpriteSheetServiceDefinition,
   staticImage: StaticImageServiceDefinition,
   threeDCharacter: ThreeDCharacterServiceDefinition,
   threeDEnvironment: ThreeDEnvironmentServiceDefinition,
   threeDProp: ThreeDPropServiceDefinition,
   threeDWorkshop: ThreeDWorkshopServiceDefinition,
+  wanderersContent: WanderersContentServiceDefinition,
 };

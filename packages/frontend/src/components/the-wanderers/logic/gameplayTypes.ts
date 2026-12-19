@@ -1,0 +1,752 @@
+import type { VisualSetDefinition } from "@resync-game-framework/api";
+import type {
+  AffinityPath,
+  BoostAbilityId,
+  BoostDefinition,
+  EnemyArchetype,
+  ForageSpot,
+  ItemDefinition,
+} from "../data/regionContent";
+import type {
+  ActiveAbilityDefinition,
+  GroundHazard,
+  PassiveTriggerDefinition,
+  PlayerBarrierState,
+  PlayerDefensiveState,
+} from "./abilities";
+import type { AuraCatalogId, AuraInstance, AuraModifier } from "./auras";
+import type { BossConstructBlueprint, BossEncounterRuntime } from "./bossLab";
+import type {
+  CompanionArchetypeId,
+  CompanionCombatRole,
+  CompanionInstance,
+  CompanionModifier,
+  PackFormation,
+} from "./companions";
+import type { AbilityChargeState, CooldownRefundRule } from "./cooldownLoops";
+import type {
+  EnemyBehaviorRuntime,
+  EnemyBodyShape,
+  EnemyConstructBlueprint,
+} from "./enemyLab";
+import type { BackpackState } from "./inventory/types";
+import type { EnemyMark } from "./marks";
+import type {
+  MeleeModifier,
+  MeleeWeaponKind,
+  PendingMeleeStrike,
+} from "./meleeSkills";
+import type {
+  ActiveNpcInteraction,
+  NpcInstance,
+  NpcWorldFlags,
+  PlayerWallet,
+} from "./npc/types";
+import type { PassiveDefinition } from "./passives";
+import type {
+  PowerLabRuntimeState,
+  WanderersDomainEvent,
+} from "./powerLab/types";
+import type {
+  PendingProjectileSpawn,
+  PlayerProjectile,
+  ProjectileModifier,
+} from "./rangedProjectiles";
+import type { GridBounds, GridPoint } from "./wandererSimulation";
+import type { GroundSurface } from "./worldMap";
+
+/** Hotbar slot indices for the 4 active ability slots (LMB, RMB, Q, E). */
+export type HotbarSlotIndex = 0 | 1 | 2 | 3;
+
+/** Ordered hotbar slot indices. */
+export const HOTBAR_SLOT_INDICES: readonly HotbarSlotIndex[] = [0, 1, 2, 3];
+
+/** Display keycap labels for each hotbar slot. */
+export const HOTBAR_SLOT_LABELS: Record<HotbarSlotIndex, string> = {
+  0: "LMB",
+  1: "RMB",
+  2: "Q",
+  3: "E",
+};
+
+/** Direct stat keys players allocate points into on level-up. */
+export type StatAllocationKey =
+  "attack" | "defense" | "health" | "mana" | "speed";
+
+/** Player-allocated points directly on the 5 core stats (reset on death). */
+export interface AllocatedStats {
+  attack: number;
+  defense: number;
+  health: number;
+  mana: number;
+  speed: number;
+}
+
+/** Zeroed starting stat allocation. */
+export const EMPTY_ALLOCATED_STATS: AllocatedStats = {
+  attack: 0,
+  defense: 0,
+  health: 0,
+  mana: 0,
+  speed: 0,
+};
+
+/** Stat points granted each time the character levels up. */
+export const STAT_POINTS_PER_LEVEL = 2;
+
+/** Root 5 core stats derived from character level + direct allocations. */
+export interface BaseStats {
+  baseAttack: number;
+  baseDefense: number;
+  baseManaRegen: number;
+  baseMaxHealth: number;
+  baseMaxMana: number;
+  baseMoveSpeed: number;
+}
+
+/** Final character stats combining Level + Direct Allocations -> Items & Boosts. */
+export interface DerivedCharacterStats {
+  attackColor: string;
+  attackCooldownMultiplier: number;
+  attackDamage: number;
+  base: BaseStats;
+  burnDamagePerSecond: number;
+  characterScale: number;
+  defense: number;
+  frostBonusDamage: number;
+  inkNovaDamage: number;
+  leechHealPerHit: number;
+  manaRegenPerSecond: number;
+  maxHealth: number;
+  maxMana: number;
+  moveSpeed: number;
+  visualStage: 1 | 2 | 3 | 4;
+}
+
+/** Runtime enemy instance active in the curated region. */
+export interface EnemyInstance {
+  /** Optional boss encounter arena center in world coordinates. */
+  arenaCenter?: GridPoint;
+  /** Optional boss encounter arena radius in world tiles. */
+  arenaRadius?: number;
+  attackCooldownSeconds: number;
+  behaviorState?: EnemyBehaviorRuntime;
+  bleedDamagePerSecond: number;
+  bleedRemainingSeconds: number;
+  bleedTickAccumulator: number;
+  bossConstruct?: BossConstructBlueprint;
+  /** Optional authored boss phase definitions tracked once per threshold. */
+  bossPhases?: CustomBossPhaseRuntime[];
+  bossRuntime?: BossEncounterRuntime;
+  burnDamagePerSecond: number;
+  burnRemainingSeconds: number;
+  burnTickAccumulator: number;
+  chillRemainingSeconds: number;
+  confusionBuildup: number;
+  confusionRemainingSeconds: number;
+  construct?: EnemyConstructBlueprint;
+  /** Optional authored content definition identifier bound to this enemy. */
+  contentDefId?: string;
+  /** Optional drop table entries emitted/referenced on defeat. */
+  dropTable?: Array<{ contentId: string; weight: number }>;
+  /** Optional encounter identifier recorded in `defeatedEncounterIds` on defeat. */
+  encounterId?: string;
+  /** Optional reward identifier granted when an encounter boss is defeated. */
+  encounterRewardId?: string;
+  /** Optional explicit XP reward for defeating an encounter boss. */
+  encounterRewardXp?: number;
+  facing: -1 | 1;
+  /** Fixed gameplay hitbox/footprint radius independent of art dimensions. */
+  footprintRadius?: number;
+  health: number;
+  hitFlashSeconds: number;
+  hitRecoilDir: GridPoint;
+  homePoint: GridPoint;
+  /** Optional safe icon URL for HUD or minimap displays. */
+  iconUrl?: string;
+  id: string;
+  isAlpha: boolean;
+  isBoss: boolean;
+  kind: EnemyArchetype["kind"];
+  marks: EnemyMark[];
+  maxHealth: number;
+  name: string;
+  patrolPhase: number;
+  poisonDamagePerSecond: number;
+  poisonRemainingSeconds: number;
+  poisonStacks: number;
+  poisonTickAccumulator: number;
+  position: GridPoint;
+  /** Optional elemental/damage resistances (`0.0` neutral, `0.5` = 50% reduced, negative = vulnerable). */
+  resistances?: Record<string, number>;
+  ring: 1 | 2 | 3;
+  stunRemainingSeconds: number;
+  telegraphRemainingSeconds: number;
+  telegraphTarget: GridPoint | null;
+  /** Optional boss encounter trigger radius in world tiles. */
+  triggerRadius?: number;
+  /** Phase IDs from `bossPhases` that have already triggered (strictly once per phase). */
+  triggeredPhaseIds?: string[];
+  velocity: GridPoint;
+  /** Policy governing whether defeating this boss triggers region victory or only encounter reward. */
+  victoryPolicy?: "encounter-reward" | "region-victory";
+  /** Optional renderer-neutral visual set overriding procedural art. */
+  visualSet?: VisualSetDefinition;
+}
+
+/** Optional gameplay effects granted when picking up a custom/sandbox world item. */
+export interface ItemPickupEffects {
+  auraIds?: readonly AuraCatalogId[];
+  auraModifiers?: readonly AuraModifier[];
+  companionModifiers?: readonly CompanionModifier[];
+  cooldownRefundRules?: readonly CooldownRefundRule[];
+  meleeModifiers?: readonly MeleeModifier[];
+  passives?: readonly PassiveDefinition[];
+  passiveTriggers?: readonly PassiveTriggerDefinition[];
+  rangedModifiers?: readonly ProjectileModifier[];
+}
+
+/** Runtime item definition extending `ItemDefinition` with optional studio metadata. */
+export interface CollectedItemDefinition extends ItemDefinition {
+  contentDefId?: string;
+  iconUrl?: string;
+  itemKind?: "consumable" | "equipment" | "quest" | "relic";
+  maxStacks?: number;
+  persistOnDeath?: boolean;
+}
+
+/** Custom authored evolution choice registered by a `contentStudio` `evolution` adapter. */
+export interface CustomEvolutionChoice {
+  accentColor: string;
+  affinityLabel: string;
+  branchId: string;
+  contentDefId: string;
+  description: string;
+  iconUrl?: string;
+  name: string;
+  parentBranch: AffinityPath | "any";
+  statMultipliers: Record<string, number>;
+  tier: number;
+  unlockLevel: number;
+  visualSet: VisualSetDefinition;
+}
+
+/** Flat stat bonuses optionally carried by a custom passive/aura while active. */
+export interface CustomPassiveStatBonuses {
+  attackBonus?: number;
+  defenseBonus?: number;
+  maxHealthBonus?: number;
+  moveSpeedBonus?: number;
+}
+
+/** Custom authored passive or aura grant registered by a `contentStudio` `passive` adapter. */
+export interface CustomPassiveGrant {
+  auraId?: AuraCatalogId;
+  contentDefId: string;
+  durationSeconds?: number;
+  iconUrl?: string;
+  id: string;
+  maxStacks?: number;
+  mode: "new" | "reskin";
+  name: string;
+  passive?: PassiveDefinition;
+  statBonuses?: CustomPassiveStatBonuses;
+  targetId?: string;
+  visualSet: VisualSetDefinition;
+}
+
+/** Live custom passive currently active on the player (clears cleanly on expiry/reset). */
+export interface ActiveCustomPassive extends CustomPassiveGrant {
+  remainingSeconds?: number;
+  stacks: number;
+}
+
+/** Weighted drop-table entry associated with an authored enemy or boss. */
+export interface CustomEnemyDropEntry {
+  contentId: string;
+  weight: number;
+}
+
+/** Health-gated phase runtime specification for an authored boss encounter. */
+export interface CustomBossPhaseRuntime {
+  abilityIds: string[];
+  hpThresholdRatio: number;
+  id: string;
+  name: string;
+  phaseIndex: number;
+  visualSlotOverride?: string;
+}
+
+/** Hydrated custom enemy or elite spawn descriptor produced by `encounterAdapters`. */
+export interface CustomEnemySpawn {
+  blueprint: EnemyConstructBlueprint;
+  contentDefId: string;
+  dropTable?: CustomEnemyDropEntry[];
+  /** Gameplay hitbox/footprint radius independent of rendered art dimensions. */
+  footprintRadius: number;
+  iconUrl?: string;
+  id: string;
+  isAlpha: boolean;
+  point: GridPoint;
+  resistances?: Record<string, number>;
+  ring: 1 | 2 | 3;
+  visualSet: VisualSetDefinition;
+}
+
+/** Hydrated custom boss encounter spawn descriptor produced by `encounterAdapters`. */
+export interface CustomBossEncounterSpawn {
+  arenaCenter: GridPoint;
+  arenaRadius: number;
+  bossConstruct: BossConstructBlueprint;
+  contentDefId: string;
+  dropTable?: CustomEnemyDropEntry[];
+  encounterId: string;
+  /** Gameplay hitbox/footprint radius independent of rendered art dimensions. */
+  footprintRadius: number;
+  healthBarName: string;
+  iconUrl?: string;
+  id: string;
+  phases: CustomBossPhaseRuntime[];
+  point: GridPoint;
+  rewardId?: string;
+  rewardXp: number;
+  ring: 1 | 2 | 3;
+  triggerRadius: number;
+  victoryPolicy: "encounter-reward" | "region-victory";
+  visualSet: VisualSetDefinition;
+}
+
+/** Custom companion spawn descriptor hydrated by a `contentStudio` `companion` adapter. */
+export interface CustomCompanionSpawn {
+  archetypeId: CompanionArchetypeId;
+  attackDamage: number;
+  attackRange: number;
+  color: string;
+  combatRole: CompanionCombatRole;
+  contentDefId: string;
+  followDistance?: number;
+  iconUrl?: string;
+  id: string;
+  lifetimeSeconds?: number;
+  maxHealth: number;
+  moveSpeed: number;
+  name: string;
+  point: GridPoint;
+  visualSet: VisualSetDefinition;
+}
+
+/** Repeat policy for interactable custom world props (shrines, NPCs, lore markers). */
+export type PropRepeatPolicy = "once" | "repeatable";
+
+/** Tiling configuration for a custom terrain layer. */
+export interface CustomTerrainTiling {
+  repeatX: boolean;
+  repeatY: boolean;
+  tileHeight: number;
+  tileWidth: number;
+}
+
+/**
+ * Hydrated custom terrain layer produced by `worldAdapters`.
+ * Structurally compatible with `GridPlaneCanvas`'s `CustomTerrainLayer`.
+ */
+export interface CustomTerrainLayerRuntime {
+  contentDefId: string;
+  /** Decorative layers must default to `false`. */
+  hasCollision: boolean;
+  iconUrl?: string;
+  id: string;
+  layer: "terrain-bg" | "terrain-fg";
+  layerOrder: number;
+  name: string;
+  parallax: number;
+  position: GridPoint;
+  scaleWorldUnits?: number;
+  slotName?: string;
+  /** Optional walkable surface override inside `worldBounds`. */
+  surfaceMaterial: GroundSurface | null;
+  tiling: CustomTerrainTiling;
+  visualSet: VisualSetDefinition;
+  worldBounds: GridBounds;
+}
+
+/** Safety diagnostic emitted when a colliding prop obstructs spawn or a key route. */
+export interface PropPlacementSafetyIssue {
+  code: "BLOCKS_BRIDGE_CORRIDOR" | "BLOCKS_ORIGIN_SPAWN";
+  distance: number;
+  message: string;
+  minSafeDistance: number;
+}
+
+/** Outcome of validating a custom prop placement against spawn and route clearances. */
+export interface PropPlacementSafetyResult {
+  issues: PropPlacementSafetyIssue[];
+  safe: boolean;
+  warnings: string[];
+}
+
+/**
+ * Hydrated custom world prop (obstacle, shrine, NPC, or lore marker) produced by `worldAdapters`.
+ * Structurally compatible with `GridPlaneCanvas`'s `CustomWorldProp`.
+ */
+export interface CustomWorldPropRuntime {
+  /** `0` or `undefined` means non-blocking. */
+  collisionRadius?: number;
+  contentDefId: string;
+  /** Ground-plane Y anchor used for walk-behind depth sorting (`actor.y > depthAnchorY` = behind). */
+  depthAnchorY: number;
+  destructible: boolean;
+  hasCollision: boolean;
+  iconUrl?: string;
+  id: string;
+  interactable: boolean;
+  interactionRadius: number;
+  interactionTag?: string;
+  loreText?: string;
+  maxHealth?: number;
+  name: string;
+  placementSafety?: PropPlacementSafetyResult;
+  position: GridPoint;
+  promptText?: string;
+  repeatPolicy: PropRepeatPolicy;
+  rewardContentId?: string;
+  scaleWorldUnits?: number;
+  slotName?: string;
+  visualSet: VisualSetDefinition;
+}
+
+/** Uncollected world item pickup. */
+export interface WorldItemPickup {
+  /** Optional authored content definition identifier bound to this pickup. */
+  contentDefId?: string;
+  /** Optional custom passive/aura granted when collecting this pickup. */
+  customPassive?: CustomPassiveGrant;
+  hidden: boolean;
+  /** Optional safe icon URL for HUD/tooltip previews. */
+  iconUrl?: string;
+  id: string;
+  item: CollectedItemDefinition;
+  /** Optional item category (`consumable`, `relic`, `equipment`, `quest`). */
+  itemKind?: "consumable" | "equipment" | "quest" | "relic";
+  /** Optional maximum stack count enforced when collecting this item. */
+  maxStacks?: number;
+  onPickup?: ItemPickupEffects;
+  point: GridPoint;
+  /** Optional renderer-neutral visual set overriding the pedestal emblem. */
+  visualSet?: VisualSetDefinition;
+}
+
+/** Uncollected wild boost shrine. */
+export interface WorldBoostPickup {
+  boost: BoostDefinition;
+  /** Optional authored content definition identifier bound to this shrine. */
+  contentDefId?: string;
+  /** Optional safe icon URL for HUD/tooltip previews. */
+  iconUrl?: string;
+  id: string;
+  point: GridPoint;
+  /** Optional renderer-neutral visual set overriding the altar prism. */
+  visualSet?: VisualSetDefinition;
+}
+
+/** Short-lived visual record of a defeated enemy playing its death animation. */
+export interface DyingEnemy {
+  /** Preserved Enemy Lab accent color for consistent death visuals. */
+  accentColor?: string;
+  /** Preserved Enemy Lab body shape so dying animation matches the living silhouette. */
+  bodyShape?: EnemyBodyShape;
+  durationSeconds: number;
+  facing: -1 | 1;
+  id: string;
+  isBoss: boolean;
+  kind: EnemyArchetype["kind"];
+  knockbackDir: GridPoint;
+  position: GridPoint;
+  remainingSeconds: number;
+  seed: number;
+  /** Optional renderer-neutral visual set preserved for death-slot playback. */
+  visualSet?: VisualSetDefinition;
+}
+
+/** Active melee slash, radial Ink Nova, hit spark, death burst, or golden level-up shockwave. */
+export interface ActiveAttackEffect {
+  affinity: AffinityPath | null;
+  angle: number;
+  color: string;
+  durationSeconds: number;
+  id: string;
+  kind: "death" | "hit-spark" | "levelup" | "nova" | "player-hit" | "slash";
+  origin: GridPoint;
+  radius: number;
+  remainingSeconds: number;
+  sweepDirection?: -1 | 1;
+  variant?: "combo-1" | "combo-2" | "dash-strike" | "finisher";
+  weaponKind?: MeleeWeaponKind;
+}
+
+/** Enemy projectile traveling across the world. */
+export interface EnemyProjectile {
+  boomerangOrigin?: GridPoint;
+  boomerangReturning?: boolean;
+  color: string;
+  damage: number;
+  distanceTraveled?: number;
+  homingTurnRate?: number;
+  id: string;
+  maxRange?: number;
+  piercing?: boolean;
+  position: GridPoint;
+  radius: number;
+  remainingSeconds: number;
+  /** Optional sticky web patch spawned when this projectile expires or hits. */
+  spawnWebOnHit?: boolean;
+  /** Optional slow duration (seconds) applied to the player on hit. */
+  slowDurationSeconds?: number;
+  /** Optional sticky slow fraction (`0`..`0.75`) applied to the player on hit. */
+  slowRatio?: number;
+  velocity: GridPoint;
+}
+
+/** Energy shard knocked off enemies in combat; magnetically pulled into the player to fuel abilities. */
+export interface CombatShard {
+  color: string;
+  id: string;
+  manaValue: number;
+  position: GridPoint;
+  remainingSeconds: number;
+  velocity: GridPoint;
+}
+
+/** Short-lived floating combat/XP/pickup text in world space. */
+export interface FloatingText {
+  color: string;
+  durationSeconds: number;
+  emphasis: "heavy" | "normal" | "player-hurt";
+  id: string;
+  point: GridPoint;
+  remainingSeconds: number;
+  text: string;
+}
+
+/** High-level run status (`"downed"` occurs in co-op while teammates are still alive). */
+export type RunStatus = "dead" | "downed" | "playing" | "victory";
+
+/**
+ * Whether the player can move, attack, and cast for the given run status.
+ * Solo `"victory"` stays controllable so players can keep wandering after defeating the boss.
+ * @param runStatus - Current run lifecycle status
+ * @param isOnline - True when an authoritative online room owns the run
+ * @returns `true` if player controls should be accepted
+ */
+export function isRunControllable(
+  runStatus: RunStatus,
+  isOnline = false,
+): boolean {
+  if (isOnline) {
+    return runStatus === "playing";
+  }
+  return runStatus === "playing" || runStatus === "victory";
+}
+
+/** Banner message displayed briefly at the top of the viewport. */
+export interface DiscoveryToast {
+  accentColor: string;
+  body: string;
+  remainingSeconds: number;
+  title: string;
+}
+
+/** Summary counters tracked for the current run (reset completely on death). */
+export interface RunStats {
+  bossDefeated: boolean;
+  enemiesDefeated: number;
+  itemsFound: number;
+  loreFound: number;
+}
+
+/** Discrete gameplay events emitted during a tick for sound/UI hooks. */
+export type GameplayEvent =
+  | "ability-cast"
+  | "attack"
+  | "boss-defeated"
+  | "boss-slam"
+  | "combo-finisher"
+  | "crit"
+  | "dash-strike"
+  | "enemy-hit"
+  | "enemy-killed"
+  | "level-up"
+  | "lore"
+  | "mark-detonated"
+  | "nova"
+  | "npc-interacted"
+  | "npc-purchase"
+  | "npc-sell"
+  | "npc-service"
+  | "pickup"
+  | "player-dodged"
+  | "player-hurt"
+  | "player-parried"
+  | "player-reflected"
+  | "projectile-recalled"
+  | "ranged-attack";
+
+/** Complete pure gameplay loop state for a single run. */
+export interface GameplayState {
+  /** Recorded actor position on isolated study frames only. */
+  studyPosition?: GridPoint;
+  abilityCharges: Record<string, AbilityChargeState>;
+  abilityCooldowns: Record<string, number>;
+  activeAuras: AuraInstance[];
+  /** Live custom passives/auras granted by content releases. */
+  activeCustomPassives?: ActiveCustomPassive[];
+  activeEffects: ActiveAttackEffect[];
+  affinityPath: AffinityPath | null;
+  allocatedStats: AllocatedStats;
+  attackBufferSeconds: number;
+  attackCooldownSeconds: number;
+  /** Slot-based backpack storing valuables, ingredients, consumables, keys, and quest items. */
+  backpack?: BackpackState;
+  auraModifiers: AuraModifier[];
+  boostPickups: WorldBoostPickup[];
+  bufferedAttackAim: GridPoint;
+  /** Selected custom evolution choice id (locks branch until reset). */
+  chosenCustomEvolutionId?: string | null;
+  collectedItems: CollectedItemDefinition[];
+  /** Active energy shards knocked loose in combat that magnetically refill mana. */
+  combatShards?: CombatShard[];
+  comboResetSeconds: number;
+  comboStep: 1 | 2 | 3;
+  companionModifiers: CompanionModifier[];
+  companions: CompanionInstance[];
+  cooldownRefundCooldowns: Record<string, number>;
+  cooldownRefundRules: CooldownRefundRule[];
+  /** Display name of the currently active/visible boss encounter for HUD bars. */
+  activeBossName?: string;
+  /** Hydrated custom boss encounters available from an active release overlay. */
+  customBossEncounters?: CustomBossEncounterSpawn[];
+  /** Hydrated custom companion spawns available from an active release overlay. */
+  customCompanionSpawns?: CustomCompanionSpawn[];
+  /** Hydrated custom enemy/elite spawns available from an active release overlay. */
+  customEnemySpawns?: CustomEnemySpawn[];
+  /** Hydrated custom evolution choices available from an active release overlay. */
+  customEvolutions?: CustomEvolutionChoice[];
+  /** Hydrated custom passive/aura grants available from an active release overlay. */
+  customPassives?: CustomPassiveGrant[];
+  /** Currently open NPC interaction session (shop, dialogue, service, or custom). */
+  activeNpcInteraction?: ActiveNpcInteraction | null;
+  /** Hydrated custom world props available from an active release overlay. */
+  customProps?: CustomWorldPropRuntime[];
+  /** Hydrated custom terrain layers available from an active release overlay. */
+  customTerrainLayers?: CustomTerrainLayerRuntime[];
+  /** Encounter IDs of custom bosses already defeated this run (rewards awarded once). */
+  defeatedEncounterIds?: string[];
+  /** IDs of custom interactable props discovered during this run. */
+  discoveredCustomPropIds?: string[];
+  discoveredLoreIds: string[];
+  dyingEnemies: DyingEnemy[];
+  enemies: EnemyInstance[];
+  equippedAbilities: ActiveAbilityDefinition[];
+  equippedAbilitySlotMap?: Partial<
+    Record<HotbarSlotIndex, ActiveAbilityDefinition>
+  >;
+  /** Custom movement ability replacing the default Space dodge dash. */
+  equippedMovementAbility?: ActiveAbilityDefinition;
+  floatingTexts: FloatingText[];
+  foragePickups: ForageSpot[];
+  groundHazards: GroundHazard[];
+  hitStopSeconds: number;
+  itemPickups: WorldItemPickup[];
+  level: number;
+  levelUpCelebrationSeconds: number;
+  maxCompanions: number;
+  meleeModifiers: MeleeModifier[];
+  /** Active non-player interactable characters and objects in the world. */
+  npcs?: NpcInstance[];
+  /** Multi-currency player wallet used by shop-like NPC constructs. */
+  wallet?: PlayerWallet;
+  /** Per-run key-value flags used for NPC availability, dialogue, and quest gating. */
+  worldFlags?: NpcWorldFlags;
+  nextEffectId: number;
+  novaBufferSeconds: number;
+  novaCooldownSeconds: number;
+  /** Active tactical formation for companions (`flank`, `vanguard`, `orbit`, `ring`). */
+  packFormation?: PackFormation;
+  passives: PassiveDefinition[];
+  passiveTriggers: PassiveTriggerDefinition[];
+  pendingEvolutionChoice: boolean;
+  pendingMeleeStrikes: PendingMeleeStrike[];
+  pendingProjectiles: PendingProjectileSpawn[];
+  /** Internal debounce preventing one dodge from triggering multiple Perfect Dodge rewards. */
+  perfectDodgeCooldownSeconds?: number;
+  /** Remaining empower window after dodging through an enemy attack (+35% next melee strike). */
+  perfectDodgeEmpowerSeconds?: number;
+  playerBarrier: PlayerBarrierState;
+  playerDefenseState: PlayerDefensiveState;
+  playerHurtDir: GridPoint;
+  playerHurtFlashSeconds: number;
+  playerInvulnSeconds: number;
+  playerProjectiles: PlayerProjectile[];
+  /** Art-only player skin visual set (never modifies combat stats). */
+  playerVisualSet?: VisualSetDefinition;
+  powerLab?: PowerLabRuntimeState;
+  projectiles: EnemyProjectile[];
+  rangedCooldownSeconds: number;
+  rangedModifiers: ProjectileModifier[];
+  runStats: RunStats;
+  runStatus: RunStatus;
+  screenShakeIntensity: number;
+  screenShakeSeconds: number;
+  stats: DerivedCharacterStats;
+  toast: DiscoveryToast | null;
+  triggerCooldowns: Record<string, number>;
+  unlockedAbilities: BoostAbilityId[];
+  unspentStatPoints: number;
+  xp: number;
+  xpToNextLevel: number;
+}
+
+/** Result returned by `stepGameplayLoop`. */
+export interface GameplayStepResult {
+  domainEvents?: WanderersDomainEvent[];
+  events: GameplayEvent[];
+  gameplay: GameplayState;
+  lungeDirection?: GridPoint;
+  lungeDistance?: number;
+  playerDamageTaken: number;
+  playerHealAmount: number;
+  playerManaRefund?: number;
+  playerPositionOverride?: GridPoint;
+}
+
+// Hades-inspired deliberate starting cadence (Jab 0.40s -> Cross 0.38s -> Haymaker 0.62s)
+// so punches have real commitment and enemies have time to telegraph. Dash cancels recovery.
+export const BASIC_ATTACK_COOLDOWN_SECONDS = 0.4;
+export const COMBO_FINISHER_COOLDOWN_SECONDS = 0.62;
+export const ATTACK_BUFFER_SECONDS = 0.14;
+export const NOVA_BUFFER_SECONDS = 0.15;
+export const COMBO_WINDOW_SECONDS = 1.0;
+export const DASH_STRIKE_WINDOW_SECONDS = 0.16;
+export const BASIC_ATTACK_RANGE = 1.95;
+export const DASH_STRIKE_RANGE = 2.5;
+export const BASIC_ATTACK_HALF_ANGLE_RAD = 0.42;
+export const INK_NOVA_COOLDOWN_SECONDS = 3.5;
+export const INK_NOVA_MANA_COST = 30;
+export const INK_NOVA_RADIUS = 3.5;
+export const ENEMY_HIT_FLASH_SECONDS = 0.24;
+export const PLAYER_HURT_FLASH_SECONDS = 0.42;
+export const PLAYER_HURT_HITSTOP_SECONDS = 0.045;
+export const ENEMY_DEATH_DURATION_SECONDS = 0.68;
+export const BOSS_DEATH_DURATION_SECONDS = 1.2;
+export const ENEMY_DEATH_HITSTOP_SECONDS = 0.055;
+export const BOSS_DEATH_HITSTOP_SECONDS = 0.13;
+export const PERFECT_DODGE_MANA_REFUND = 25;
+export const PERFECT_DODGE_EMPOWER_SECONDS = 2.2;
+export const PERFECT_DODGE_DAMAGE_MULTIPLIER = 1.35;
+export const PERFECT_DODGE_COOLDOWN_SECONDS = 0.35;
+export const PERFECT_DODGE_HITSTOP_SECONDS = 0.03;
+export const COMBAT_SHARD_LIFETIME_SECONDS = 9;
+export const COMBAT_SHARD_MAGNET_RADIUS = 2.75;
+export const COMBAT_SHARD_COLLECT_RADIUS = 0.65;
+export const COMBAT_SHARD_HIT_MANA = 10;
+export const COMBAT_SHARD_KILL_MANA = 12;

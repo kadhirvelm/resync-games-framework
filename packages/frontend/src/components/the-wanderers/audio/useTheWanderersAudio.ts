@@ -11,6 +11,11 @@ import {
   theWanderersAudioTag,
 } from "../data/audio";
 import type { GroundSurface } from "../logic/worldMap";
+import {
+  AMBIENCE_NORMALIZATION_OPTIONS,
+  normalizeAudioBuffer,
+  SFX_NORMALIZATION_OPTIONS,
+} from "./audioMix";
 
 /** Playback options for one triggered non-footstep sound effect. */
 interface PlayEffectOptions {
@@ -173,6 +178,14 @@ const SURFACE_ACOUSTICS: Record<GroundSurface, SurfaceAcoustics> = {
 const VOLUME_BY_ID: Record<TheWanderersAudioId, number> = Object.fromEntries(
   THE_WANDERERS_AUDIO_SPECS.map((spec) => [spec.id, spec.volume]),
 ) as Record<TheWanderersAudioId, number>;
+
+/** Footsteps stay on the 3-layer Web Audio synth for tight timing and even loudness. */
+const SYNTH_ONLY_IDS = new Set<TheWanderersAudioId>(
+  Object.values(SURFACE_FOOTSTEP_AUDIO_ID),
+);
+
+/** Playback gain for the RMS-normalized looping meadow ambience buffer. */
+const NORMALIZED_AMBIENCE_VOLUME = 0.1;
 
 const MIN_STEP_INTERVAL_MS = 120;
 
@@ -429,26 +442,148 @@ function playEffectSynthFallback(
     osc.connect(gain).connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.075);
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.enemyHit) {
+    // Crisp percussive slap + snappy noise burst so landed hits read unmistakably
+    const osc = ctx.createOscillator();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(340 * pitchMultiplier, now);
+    osc.frequency.exponentialRampToValueAtTime(
+      115 * pitchMultiplier,
+      now + 0.085,
+    );
+    const oscGain = ctx.createGain();
+    oscGain.gain.setValueAtTime(0.001, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.22 * gainScale, now + 0.006);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    osc.connect(oscGain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.1);
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(1850 * pitchMultiplier, now);
+    filter.Q.setValueAtTime(1.4, now);
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.001, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.16 * gainScale, now + 0.005);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    noise.connect(filter).connect(noiseGain).connect(ctx.destination);
+    noise.start(now, 0, 0.075);
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.enemyKilled) {
+    // Punchy low impact + crisp pop burst
+    const thud = ctx.createOscillator();
+    thud.type = "triangle";
+    thud.frequency.setValueAtTime(220 * pitchMultiplier, now);
+    thud.frequency.exponentialRampToValueAtTime(
+      62 * pitchMultiplier,
+      now + 0.16,
+    );
+    const thudGain = ctx.createGain();
+    thudGain.gain.setValueAtTime(0.001, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.26 * gainScale, now + 0.008);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    thud.connect(thudGain).connect(ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.19);
+
+    const pop = ctx.createOscillator();
+    pop.type = "sine";
+    pop.frequency.setValueAtTime(320 * pitchMultiplier, now + 0.045);
+    pop.frequency.exponentialRampToValueAtTime(
+      680 * pitchMultiplier,
+      now + 0.13,
+    );
+    const popGain = ctx.createGain();
+    popGain.gain.setValueAtTime(0.001, now + 0.045);
+    popGain.gain.exponentialRampToValueAtTime(0.15 * gainScale, now + 0.055);
+    popGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    pop.connect(popGain).connect(ctx.destination);
+    pop.start(now + 0.045);
+    pop.stop(now + 0.16);
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.playerHurt) {
+    // Heavy low thud + descending sawtooth crunch clearly distinct from outgoing hits
+    const osc = ctx.createOscillator();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(165 * pitchMultiplier, now);
+    osc.frequency.exponentialRampToValueAtTime(
+      52 * pitchMultiplier,
+      now + 0.19,
+    );
+    const lowpass = ctx.createBiquadFilter();
+    lowpass.type = "lowpass";
+    lowpass.frequency.setValueAtTime(560, now);
+    const oscGain = ctx.createGain();
+    oscGain.gain.setValueAtTime(0.001, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.25 * gainScale, now + 0.008);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+    osc.connect(lowpass).connect(oscGain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.22);
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(680, now);
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.001, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.18 * gainScale, now + 0.006);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    noise.connect(filter).connect(noiseGain).connect(ctx.destination);
+    noise.start(now, 0, 0.14);
   }
 }
 
 /**
+ * Plays a pre-decoded Web Audio `AudioBuffer` with zero DOM element allocation.
+ */
+function playDecodedAudioBuffer(
+  ctx: AudioContext,
+  buffer: AudioBuffer,
+  volume: number,
+  playbackRate: number,
+): void {
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.playbackRate.setValueAtTime(playbackRate, ctx.currentTime);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(Math.min(1, Math.max(0, volume)), ctx.currentTime);
+  source.connect(gain).connect(ctx.destination);
+  source.start(ctx.currentTime);
+}
+
+/**
  * Loads generated The Wanderers audio clips from the Blueprint Workshop
- * library, manages browser audio unlock, loops meadow ambience softly, and
- * provides surface-aware, animation-synced footsteps with a shuffle-bag
- * variation pool and tactile Web Audio fallback.
+ * library, manages browser audio unlock, pre-decodes SFX into Web Audio buffers
+ * for zero-latency playback, loops meadow ambience softly, and provides
+ * surface-aware, animation-synced footsteps with a Web Audio synth fallback.
  * @returns Audio playback and mute controls
  */
 export function useTheWanderersAudio(): TheWanderersAudioHandle {
   const { clientServiceCallers } = useClientServiceCallers();
   const clipsRef = useRef<Partial<Record<TheWanderersAudioId, AudioAsset>>>({});
-  const ambienceRef = useRef<HTMLAudioElement | null>(null);
+  const decodedBuffersRef = useRef<
+    Partial<Record<TheWanderersAudioId, AudioBuffer>>
+  >({});
+  const ambienceSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const noiseBufferRef = useRef<AudioBuffer | null>(null);
   const stepBagRef = useRef<number[]>([]);
   const lastVariationRef = useRef<number>(-1);
   const lastStepTimeRef = useRef<number>(0);
   const [loadedCount, setLoadedCount] = useState(0);
+  const [ambienceReady, setAmbienceReady] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
   const [muted, setMuted] = useState(false);
 
@@ -463,7 +598,7 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
         for (const id of Object.values(THE_WANDERERS_AUDIO_IDS)) {
           const tag = theWanderersAudioTag(id);
           const clip = response.clips.find((candidate) =>
-            candidate.prompt.startsWith(tag),
+            candidate.prompt.includes(tag),
           );
           if (clip) {
             clipsRef.current[id] = clip;
@@ -511,27 +646,87 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
     };
   }, []);
 
-  // Loop the sunlit meadow ambience softly once unlocked and unmuted.
+  // Pre-decode, silence-trim, and loudness-normalize Workshop clips when unlocked.
+  // Footsteps stay on the synth for tighter timing and balanced surface levels;
+  // near-silent duds (like an unusable hit clip) return null and fall back to synth.
   useEffect(() => {
-    const ambienceClip = clipsRef.current[THE_WANDERERS_AUDIO_IDS.ambience];
-    if (!unlocked || muted || !ambienceClip || loadedCount === 0) {
-      ambienceRef.current?.pause();
+    const ctx = audioCtxRef.current;
+    if (!unlocked || !ctx || loadedCount === 0) return;
+    let cancelled = false;
+
+    for (const [id, clip] of Object.entries(clipsRef.current) as Array<
+      [TheWanderersAudioId, AudioAsset | undefined]
+    >) {
+      if (!clip || SYNTH_ONLY_IDS.has(id) || decodedBuffersRef.current[id]) {
+        continue;
+      }
+      const options =
+        id === THE_WANDERERS_AUDIO_IDS.ambience
+          ? AMBIENCE_NORMALIZATION_OPTIONS
+          : SFX_NORMALIZATION_OPTIONS;
+      void fetch(clip.audioUrl)
+        .then((res) => (res.ok ? res.arrayBuffer() : null))
+        .then((buf) => (buf && !cancelled ? ctx.decodeAudioData(buf) : null))
+        .then((decoded) => {
+          if (!decoded || cancelled) return;
+          const normalized = normalizeAudioBuffer(ctx, decoded, options);
+          if (!normalized) return;
+          decodedBuffersRef.current[id] = normalized;
+          if (id === THE_WANDERERS_AUDIO_IDS.ambience) {
+            setAmbienceReady(true);
+          }
+        })
+        .catch(() => {
+          // Fallback to Web Audio synth if decode fails
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loadedCount, unlocked]);
+
+  // Loop the normalized meadow ambience softly through Web Audio once ready.
+  useEffect(() => {
+    const ctx = audioCtxRef.current;
+    const ambienceBuffer =
+      decodedBuffersRef.current[THE_WANDERERS_AUDIO_IDS.ambience];
+    if (!unlocked || muted || !ctx || !ambienceReady || !ambienceBuffer) {
+      if (ambienceSourceRef.current) {
+        try {
+          ambienceSourceRef.current.stop();
+        } catch {
+          // Node may already be stopped after context teardown.
+        }
+        ambienceSourceRef.current = null;
+      }
       return;
     }
 
-    const player =
-      ambienceRef.current?.src === ambienceClip.audioUrl
-        ? ambienceRef.current
-        : new Audio(ambienceClip.audioUrl);
-    player.loop = true;
-    player.volume = VOLUME_BY_ID[THE_WANDERERS_AUDIO_IDS.ambience];
-    ambienceRef.current = player;
-    void player.play().catch(() => undefined);
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => undefined);
+    }
+
+    const source = ctx.createBufferSource();
+    source.buffer = ambienceBuffer;
+    source.loop = true;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(NORMALIZED_AMBIENCE_VOLUME, ctx.currentTime);
+    source.connect(gain).connect(ctx.destination);
+    source.start(ctx.currentTime);
+    ambienceSourceRef.current = source;
 
     return () => {
-      player.pause();
+      try {
+        source.stop();
+      } catch {
+        // Node may already be stopped after context teardown.
+      }
+      if (ambienceSourceRef.current === source) {
+        ambienceSourceRef.current = null;
+      }
     };
-  }, [loadedCount, muted, unlocked]);
+  }, [ambienceReady, muted, unlocked]);
 
   const playFootstep = useCallback(
     (context: FootstepContext) => {
@@ -547,23 +742,6 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
       lastVariationRef.current = idx;
       const variation = STEP_VARIATIONS[idx] ?? STEP_VARIATIONS[0];
       if (!variation) return;
-
-      const clipId = SURFACE_FOOTSTEP_AUDIO_ID[context.surface];
-      const clip = clipsRef.current[clipId];
-      if (clip) {
-        const player = new Audio(clip.audioUrl);
-        const baseVolume = VOLUME_BY_ID[clipId] ?? 0.26;
-        const speedScale = Math.min(1.05, Math.max(0.5, context.speedRatio));
-        player.volume = Math.min(
-          1,
-          baseVolume * variation.gainScale * speedScale,
-        );
-        player.preservesPitch = false;
-        player.playbackRate =
-          variation.impactPitch * (context.foot === "left" ? 0.985 : 1.015);
-        void player.play().catch(() => undefined);
-        return;
-      }
 
       const ctx = audioCtxRef.current;
       const noise = noiseBufferRef.current;
@@ -584,20 +762,22 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
         jitter > 0 ? 1 + (Math.random() * 2 - 1) * jitter : 1;
       const scale = options?.volumeScale ?? 1;
 
-      const clip = clipsRef.current[id];
-      if (clip) {
-        const player = new Audio(clip.audioUrl);
-        const baseVolume = VOLUME_BY_ID[id] ?? 0.35;
-        player.volume = Math.min(1, Math.max(0, baseVolume * scale));
-        if (jitter > 0) {
-          player.preservesPitch = false;
-          player.playbackRate = pitchMultiplier;
+      const ctx = audioCtxRef.current;
+      const decoded = decodedBuffersRef.current[id];
+      if (ctx && decoded) {
+        if (ctx.state === "suspended") {
+          void ctx.resume().catch(() => undefined);
         }
-        void player.play().catch(() => undefined);
+        const baseVolume = VOLUME_BY_ID[id] ?? 0.35;
+        playDecodedAudioBuffer(
+          ctx,
+          decoded,
+          baseVolume * scale,
+          pitchMultiplier,
+        );
         return;
       }
 
-      const ctx = audioCtxRef.current;
       const noise = noiseBufferRef.current;
       if (!ctx || !noise) return;
       if (ctx.state === "suspended") {

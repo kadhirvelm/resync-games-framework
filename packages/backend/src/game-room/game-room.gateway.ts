@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
 import { ConnectedSocket, MessageBody } from "@nestjs/websockets";
 import {
   type CreateGameRoomPayload,
@@ -17,6 +17,7 @@ import {
 import { SocketGateway } from "src/websockets/socket.gateway";
 import { type TypedSocketClient } from "src/websockets/types";
 import { GameRoomStore } from "./game-room.store";
+import { WanderersRoomService } from "./wanderers-room.service";
 
 /**
  * Reusable multiplayer gateway for room membership and shared game snapshots.
@@ -30,7 +31,10 @@ export class GameRoomGateway
    * Creates the room gateway around the authoritative store.
    * @param gameRoomStore - Distributed room lifecycle and state store
    */
-  public constructor(private readonly gameRoomStore: GameRoomStore) {
+  public constructor(
+    private readonly gameRoomStore: GameRoomStore,
+    @Optional() private readonly wanderers?: WanderersRoomService,
+  ) {
     super(RoomEventsDefinition);
   }
 
@@ -97,6 +101,7 @@ export class GameRoomGateway
       return result;
     }
 
+    await this.wanderers?.handleExplicitLeave(payload.roomId, client.id);
     await client.leave(payload.roomId.trim().toUpperCase());
     if (result.room) {
       this.broadcastRoom(result.room);
