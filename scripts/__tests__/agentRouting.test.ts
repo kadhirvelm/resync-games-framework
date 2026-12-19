@@ -153,6 +153,7 @@ describe("Game isolation boundaries", () => {
     babylonGame: ["packages/frontend/src/components/babylonGame"],
     "crossword-crypt": ["packages/frontend/src/components/crossword-crypt"],
     descent: ["packages/frontend/src/components/descent"],
+    "the-wanderers": ["packages/frontend/src/components/the-wanderers"],
     tower: [
       "packages/frontend/src/components/tower",
       "packages/frontend/src/components/phaserGame",

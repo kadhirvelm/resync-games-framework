@@ -12,10 +12,15 @@ import {
 } from "../descent/data/layers/ashen_gate/audio";
 import { ASHEN_GATE_TEXTURES } from "../descent/data/layers/ashen_gate/environmentArt";
 import { ASHEN_GATE_3D_ASSETS } from "../descent/data/layers/ashen_gate/threeDAssets";
+import { THE_WANDERERS_AUDIO_TAG_PREFIX } from "../the-wanderers/data/audio";
 
 /** Identifiers for games that consume generated workshop assets. */
 export type AssetGameId =
-  "towers-of-coreborn" | "descent" | "crossword-crypt" | "three-d-sandbox";
+  | "towers-of-coreborn"
+  | "descent"
+  | "crossword-crypt"
+  | "the-wanderers"
+  | "three-d-sandbox";
 
 /** Display badge describing one game an asset belongs to. */
 export interface AssetGameTag {
@@ -46,6 +51,12 @@ export const THREE_D_SANDBOX_TAG: AssetGameTag = {
   accent: "#73b7ff",
   id: "three-d-sandbox",
   label: "3D Sandbox",
+};
+
+const THE_WANDERERS_TAG: AssetGameTag = {
+  accent: "#4a78c2",
+  id: "the-wanderers",
+  label: "The Wanderers",
 };
 
 const DESCENT_3D_NAMES = new Set<string>(
@@ -141,6 +152,15 @@ export function audioGameTags(clip: AudioClip): AssetGameTag[] {
     title.includes("coreborn")
   ) {
     tags.push(TOWERS_OF_COREBORN_TAG);
+  }
+
+  if (
+    prompt.startsWith(THE_WANDERERS_AUDIO_TAG_PREFIX) ||
+    prompt.includes("the-wanderers") ||
+    prompt.includes("the wanderers") ||
+    title.includes("the wanderers")
+  ) {
+    tags.push(THE_WANDERERS_TAG);
   }
 
   return tags;

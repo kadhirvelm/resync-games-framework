@@ -50,6 +50,7 @@ Read the nearest `AGENTS.md` before editing files in that area:
   - Towers of Coreborn (`towers-of-coreborn`): `packages/frontend/src/components/tower/AGENTS.md`
   - Descent (`descent`): `packages/frontend/src/components/descent/AGENTS.md`
   - Crossword Crypt (`crossword-crypt`): `packages/frontend/src/components/crossword-crypt/AGENTS.md`
+  - The Wanderers (`the-wanderers`): `packages/frontend/src/components/the-wanderers/AGENTS.md`
   - 3D Sandbox (`three-d-sandbox`): `packages/frontend/src/components/babylonGame/AGENTS.md`
 
 ## Universal boundaries & invariants

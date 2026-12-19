@@ -24,7 +24,7 @@ export function GameExperienceHost({ gameId }: { gameId: GameExperienceId }) {
 
   return (
     <div className={styles.experienceHost}>
-      {gameId === "descent" ? null : (
+      {gameId === "descent" || gameId === "the-wanderers" ? null : (
         <button
           aria-label="Return to the game selector"
           className={styles.libraryButton}

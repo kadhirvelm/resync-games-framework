@@ -19,6 +19,7 @@ import { RecordProductNowLoreToolService } from "./tools/recordProductNowLoreToo
   exports: [
     ConsultProductNowAgent,
     ElevenLabsClient,
+    GenerateImageToolService,
     ResyncGameFrameworkAgentService,
     ResyncGameFrameworkAgentToolRegistry,
   ],

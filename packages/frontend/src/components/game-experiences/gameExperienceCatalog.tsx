@@ -58,6 +58,14 @@ const CrosswordCryptExperience = dynamic(
   { loading: ExperienceLoading, ssr: false },
 );
 
+const TheWanderersExperience = dynamic(
+  () =>
+    import("../the-wanderers/TheWanderersExperience").then(
+      (module) => module.TheWanderersExperience,
+    ),
+  { loading: ExperienceLoading, ssr: false },
+);
+
 /** Every game available from the home-route selector. */
 export const gameExperienceCatalog = [
   {
@@ -135,6 +143,24 @@ export const gameExperienceCatalog = [
     launchLabel: "Enter the crypt",
     name: "Crossword Crypt",
     players: "Multiplayer",
+    status: "Prototype",
+  },
+  {
+    artwork: {
+      accent: "#4a78c2",
+      glow: "#f5c542",
+      label: "A pencil mark over a clean X-Y coordinate grid",
+      monogram: "✎",
+    },
+    capabilities: { generatedAssets: true, localSaves: false },
+    description:
+      "Explore a sunlit sketchbook world with fluid movement, a buffered dodge, and a fog-of-war minimap.",
+    entry: TheWanderersExperience,
+    genre: "Drawing sandbox",
+    id: "the-wanderers",
+    launchLabel: "Begin wandering",
+    name: "The Wanderers",
+    players: "Solo",
     status: "Prototype",
   },
 ] as const satisfies readonly GameExperienceDefinition[];
