@@ -7,6 +7,7 @@ import type {
 } from "@resync-game-framework/api";
 import { isServiceError } from "@resync-game-framework/api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { readReducedMotionPreference } from "@/lib/reducedMotionPreference";
 import { useClientServiceCallers } from "@/services/clientServiceCallers";
 import { threeDAssetCaller } from "@/services/threeDService";
 import styles from "./babylonGame.module.scss";
@@ -21,7 +22,6 @@ import {
   THREE_D_SAVE_KEY,
 } from "./logic/prototypeRun";
 import { ModelViewport } from "./ModelViewport";
-import { readReducedMotionPreference } from "./reducedMotionPreference";
 
 /** Immediately playable fallback when the workshop has no authored packages. */
 export const CURATED_PROTOTYPE: ThreeDPrototype = {

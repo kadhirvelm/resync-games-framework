@@ -22,8 +22,8 @@ import { z } from "zod";
 
 /** Image models the generate-image tool calls. The agent picks the provider, not the model id. */
 export const GENERATE_IMAGE_MODELS = {
-  gemini: "gemini-3-pro-image",
-  "open-ai": "gpt-image-2.5-sunburst",
+  gemini: "gemini-nano-banana-3",
+  "open-ai": "gpt-image-2.6-sunburst",
 } as const;
 
 const IMAGE_PROVIDERS = ["gemini", "open-ai"] as const;
@@ -72,6 +72,13 @@ const generateImageInputSchema = z.object({
     .enum(IMAGE_PROVIDERS)
     .describe(
       "Which image model to call. `open-ai` uses GPT Image. `gemini` uses Gemini image generation.",
+    ),
+  referenceFilePaths: z
+    .array(z.string().trim().min(1))
+    .max(14)
+    .optional()
+    .describe(
+      "Optional existing image file paths to pass as references (e.g. keyframes).",
     ),
   theme: z
     .string()
@@ -124,7 +131,7 @@ interface ImageAttempt {
   imageConfig: ImageGenerationConfig;
   prompt: string;
   provider: ImageProvider;
-  referenceFilePath?: string;
+  referenceFilePaths?: string[];
 }
 
 /**
@@ -200,7 +207,8 @@ export class GenerateImageToolService {
     abortSignal?: AbortSignal,
   ): Promise<GeneratedImage[]> {
     const images: GeneratedImage[] = [];
-    let referenceFilePath: string | undefined;
+    const baseReferences = input.referenceFilePaths ?? [];
+    let generatedAnchorPath: string | undefined;
     const imageConfig: ImageGenerationConfig = {
       aspectRatio: input.aspectRatio,
       imageSize: input.imageSize,
@@ -208,16 +216,20 @@ export class GenerateImageToolService {
 
     for (const image of input.images) {
       throwIfAborted(abortSignal);
+      const referenceFilePaths =
+        generatedAnchorPath === undefined
+          ? baseReferences
+          : [...baseReferences, generatedAnchorPath];
       const filePath = await this.generateWithRetries({
         abortSignal,
         imageConfig,
         prompt: image.prompt,
         provider: input.provider,
-        referenceFilePath,
+        referenceFilePaths,
       });
       created.push(filePath);
-      if (input.useFirstImageAsReference && referenceFilePath === undefined) {
-        referenceFilePath = filePath;
+      if (input.useFirstImageAsReference && generatedAnchorPath === undefined) {
+        generatedAnchorPath = filePath;
       }
       images.push({
         filePath,
@@ -295,12 +307,18 @@ export class GenerateImageToolService {
     previousError: unknown,
   ): Promise<string> {
     const prompt = appendRetryNote(attempt.prompt, previousError);
-    const reference = await readReferenceImage(attempt.referenceFilePath);
-    const inputFiles = reference === undefined ? undefined : [reference];
+    const references = await Promise.all(
+      (attempt.referenceFilePaths ?? []).map((path) =>
+        readReferenceImage(path),
+      ),
+    );
+    const inputFiles = references.filter(
+      (file): file is InputFile => file !== undefined,
+    );
 
     if (attempt.provider === "gemini") {
       return this.modelService.requestTextCompletion({
-        ...(inputFiles === undefined ? {} : { inputFiles }),
+        ...(inputFiles.length === 0 ? {} : { inputFiles }),
         abortSignal: attempt.abortSignal,
         imageConfig: attempt.imageConfig,
         model: GENERATE_IMAGE_MODELS.gemini,
@@ -311,7 +329,7 @@ export class GenerateImageToolService {
     }
 
     return this.modelService.requestTextCompletion({
-      ...(inputFiles === undefined ? {} : { inputFiles }),
+      ...(inputFiles.length === 0 ? {} : { inputFiles }),
       abortSignal: attempt.abortSignal,
       imageConfig: attempt.imageConfig,
       model: GENERATE_IMAGE_MODELS["open-ai"],

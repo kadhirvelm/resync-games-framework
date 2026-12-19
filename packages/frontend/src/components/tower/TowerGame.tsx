@@ -39,11 +39,7 @@ import { useTowerRun } from "./useTowerRun";
 
 /** Screens reachable from the title when no climb is open. */
 type ShellScreen =
-  | "menu"
-  | "towers"
-  | "cultivators"
-  | "cultivation"
-  | "chronicle";
+  "menu" | "towers" | "cultivators" | "cultivation" | "chronicle";
 
 /**
  * The whole game: the title menu, cultivators, tower select, cultivation,

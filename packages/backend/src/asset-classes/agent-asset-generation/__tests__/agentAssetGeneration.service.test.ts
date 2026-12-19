@@ -4,6 +4,7 @@ import type {
   AgentAssetGenerationStatus,
   AssetGenerationPayload,
   AudioGenerationPayload,
+  FrameInbetweenGeneratePayload,
 } from "@resync-game-framework/api";
 import { AgentAssetGenerationService } from "../agentAssetGeneration.service";
 
@@ -31,6 +32,12 @@ function createHarness(status?: AgentAssetGenerationStatus) {
       calls.target = "audio";
     },
   };
+  const frameInbetween = {
+    enqueue: async (payload: FrameInbetweenGeneratePayload) => {
+      calls.payload = payload;
+      calls.target = "frame-inbetween";
+    },
+  };
   const threeD = {
     start: async (payload: Record<string, unknown>) => {
       calls.kind = String(payload.kind);
@@ -46,6 +53,7 @@ function createHarness(status?: AgentAssetGenerationStatus) {
       promptService("battle-background") as never,
       promptService("card-character") as never,
       promptService("enemy") as never,
+      frameInbetween as never,
       promptService("playable-card") as never,
       promptService("sprite-sheet") as never,
       promptService("static-image") as never,
@@ -55,6 +63,26 @@ function createHarness(status?: AgentAssetGenerationStatus) {
 }
 
 describe("AgentAssetGenerationService", () => {
+  test("returns a self-describing catalog covering every agent asset class", () => {
+    const { service } = createHarness();
+    const catalog = service.catalog();
+
+    expect(catalog.enqueueEndpoint).toBe("/agent/assets/generations");
+    expect(catalog.statusEndpointTemplate).toBe(
+      "/agent/assets/generations/:jobId",
+    );
+    expect(catalog.assetClasses.length).toBe(11);
+    expect(
+      catalog.assetClasses.find(
+        (entry) => entry.assetClass === "frame-inbetween",
+      )?.requiredFields,
+    ).toEqual(["startFrameDataUrl", "endFrameDataUrl", "prompt"]);
+    expect(
+      catalog.assetClasses.find((entry) => entry.assetClass === "playable-card")
+        ?.requiresProductNow,
+    ).toBe(true);
+  });
+
   test("creates an id and queues prompt-only assets without waiting", async () => {
     const { calls, service } = createHarness();
 
@@ -130,7 +158,38 @@ describe("AgentAssetGenerationService", () => {
     expect(service.status(GENERATION_ID)).rejects.toThrow(NotFoundException);
   });
 
-  test("rejects malformed prompt and audio option fields", async () => {
+  test("dispatches frame-inbetween payloads and preserves options", async () => {
+    const { calls, service } = createHarness();
+    const startFrameDataUrl = "data:image/png;base64,AAAA";
+    const endFrameDataUrl = "data:image/png;base64,BBBB";
+
+    const accepted = await service.enqueue({
+      assetClass: "frame-inbetween",
+      endFrameDataUrl,
+      fps: 12,
+      generationId: GENERATION_ID,
+      inbetweenCount: 4,
+      loop: true,
+      prompt: "Smooth sword swing from guard to follow-through",
+      provider: "gemini",
+      startFrameDataUrl,
+    });
+
+    expect(accepted.jobId).toBe(GENERATION_ID);
+    expect(calls.target).toBe("frame-inbetween");
+    expect(calls.payload).toEqual({
+      endFrameDataUrl,
+      fps: 12,
+      generationId: GENERATION_ID,
+      inbetweenCount: 4,
+      loop: true,
+      prompt: "Smooth sword swing from guard to follow-through",
+      provider: "gemini",
+      startFrameDataUrl,
+    });
+  });
+
+  test("rejects malformed prompt, frame-inbetween, and audio option fields", async () => {
     const { service } = createHarness();
 
     expect(
@@ -146,5 +205,14 @@ describe("AgentAssetGenerationService", () => {
         prompt: "A short sting",
       } as never),
     ).rejects.toThrow("Audio cue must be one of");
+    expect(
+      service.enqueue({
+        assetClass: "frame-inbetween",
+        endFrameDataUrl: "data:image/png;base64,BBBB",
+        loop: "yes",
+        prompt: "A smooth jump",
+        startFrameDataUrl: "data:image/png;base64,AAAA",
+      } as never),
+    ).rejects.toThrow("Frame in-between loop must be a boolean");
   });
 });

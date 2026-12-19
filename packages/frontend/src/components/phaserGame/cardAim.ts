@@ -49,8 +49,7 @@ export function arrowMarkCount(
 
 /** What letting go of a held card does. */
 export type CardRelease =
-  | { kind: "play"; targetId?: string }
-  | { kind: "cancel" };
+  { kind: "play"; targetId?: string } | { kind: "cancel" };
 
 /** Where a held card was let go. */
 export interface CardReleaseInput {

@@ -17,7 +17,8 @@
     "build": "tsc && chmod +x dist/index.js",
     "check": "tsc --noEmit",
     "dev": "tsc --watch",
-    "lint": "biome check"
+    "lint": "biome check",
+    "lint:fix": "biome check --fix"
   },
   "type": "module",
   "version": "0.1.0"

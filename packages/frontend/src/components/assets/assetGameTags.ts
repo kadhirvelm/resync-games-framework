@@ -15,10 +15,7 @@ import { ASHEN_GATE_3D_ASSETS } from "../descent/data/layers/ashen_gate/threeDAs
 
 /** Identifiers for games that consume generated workshop assets. */
 export type AssetGameId =
-  | "towers-of-coreborn"
-  | "descent"
-  | "crossword-crypt"
-  | "three-d-sandbox";
+  "towers-of-coreborn" | "descent" | "crossword-crypt" | "three-d-sandbox";
 
 /** Display badge describing one game an asset belongs to. */
 export interface AssetGameTag {

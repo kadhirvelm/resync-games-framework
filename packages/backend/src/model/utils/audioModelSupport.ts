@@ -13,6 +13,8 @@ import { AvailableProviders } from "../types/modelRequestTypes";
 export const AUDIO_OUTPUT_MODELS: Record<AvailableProviders, Set<string>> = {
   anthropic: new Set(),
   gemini: new Set([
+    "gemini-3.8-flash-tts",
+    "gemini-3.8-flash-lite-tts",
     "gemini-2.5-flash-preview-tts",
     "gemini-2.5-pro-preview-tts",
   ]),

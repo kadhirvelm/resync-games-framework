@@ -1,4 +1,3 @@
-
 .sandbox {
   --scrollbar-thumb: rgb(184 217 209 / 32%);
   --scrollbar-thumb-hover: rgb(184 217 209 / 55%);
@@ -115,7 +114,9 @@
   margin: 18px 0;
 }
 
-.gameToolbar select, .gameToolbar button, .movementControls button {
+.gameToolbar select,
+.gameToolbar button,
+.movementControls button {
   background: #244a4b;
   border: 1px solid #698f87;
   border-radius: 6px;

@@ -11,9 +11,9 @@ import dynamic from "next/dynamic";
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { threeDSandboxHref } from "@/components/game-experiences/gameExperiencePaths";
+import { readReducedMotionPreference } from "@/lib/reducedMotionPreference";
 import { useClientServiceCallers } from "@/services/clientServiceCallers";
 import { readGlbUpload, threeDAssetCaller } from "@/services/threeDService";
-import { readReducedMotionPreference } from "../../babylonGame/reducedMotionPreference";
 import { ASHEN_GATE_3D_ASSETS } from "../../descent/data/layers/ashen_gate/threeDAssets";
 import {
   type AssetGameId,

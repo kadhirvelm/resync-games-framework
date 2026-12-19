@@ -5,10 +5,7 @@ export type DescentSoloMode = "exploration" | "siege";
 
 /** Terrain-focused map archetypes inspired by Age of Empires skirmish maps. */
 export type AshenGateMapType =
-  | "ashen_crossings"
-  | "highlands"
-  | "king_of_the_hill"
-  | "open_steppe";
+  "ashen_crossings" | "highlands" | "king_of_the_hill" | "open_steppe";
 
 /** Difficulty presets controlling wave timing and horde strength. */
 export type DescentDifficulty = "standard" | "moderate" | "hard" | "brutal";

@@ -2,7 +2,13 @@
 // selection panel in the middle (the minimap well lives in the shell).
 // Theme variables (--bronze, --parchment, …) come from `.shell`.
 
-$descent: var(--font-descent, "Plus Jakarta Sans", system-ui, -apple-system, sans-serif);
+$descent: var(
+  --font-descent,
+  "Plus Jakarta Sans",
+  system-ui,
+  -apple-system,
+  sans-serif
+);
 
 %hudPanel {
   background:

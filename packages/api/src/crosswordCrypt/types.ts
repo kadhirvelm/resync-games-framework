@@ -22,10 +22,7 @@ export type CrosswordCryptDifficulty = "easy" | "expert" | "standard";
 
 /** Puzzle presentations included in the first playable chain. */
 export type CrosswordCryptRoomType =
-  | "anagram"
-  | "crossword"
-  | "riddle"
-  | "vault";
+  "anagram" | "crossword" | "riddle" | "vault";
 
 /** Collectible co-op assists available in the MVP. */
 export type CrosswordCryptRelic =
@@ -37,12 +34,7 @@ export type CrosswordCryptRelic =
 
 /** Public phase rendered by the shared table. */
 export type CrosswordCryptPhase =
-  | "escaped"
-  | "lobby"
-  | "relic"
-  | "room"
-  | "sealed"
-  | "vault";
+  "escaped" | "lobby" | "relic" | "room" | "sealed" | "vault";
 
 /** One answer position safe to show on the table. */
 export interface CrosswordCryptAnswerCell {

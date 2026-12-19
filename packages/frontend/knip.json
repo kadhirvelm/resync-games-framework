@@ -1,6 +1,9 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
-  "entry": ["src/**/*.{test,spec}.{ts,tsx}", "testing/happydom.ts"],
-  "ignoreBinaries": ["biome"],
+  "entry": [
+    "src/**/*.{test,spec}.{ts,tsx}",
+    "testing/happydom.ts",
+    "src/components/productNow/useProductNowLore.ts"
+  ],
   "tags": ["-lintignore"]
 }

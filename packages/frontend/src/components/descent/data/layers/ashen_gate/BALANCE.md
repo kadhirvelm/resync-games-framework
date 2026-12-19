@@ -5,17 +5,17 @@ Values are simulation time, not wall time at accelerated game speed.
 
 ## Budget and throughput
 
-| Lever | Before | Now |
-| --- | --- | --- |
-| Warden cost | 30 Food / 15 Water | 60 Food / 30 Water |
-| Villager cost | 10 Food / 8 Water | 20 Food / 16 Water |
-| Soldier training | 10 seconds | 20 seconds |
-| Villager training | 12 seconds | 24 seconds |
-| Base population | 100 shared | 8 per allied player |
-| Housing | 30 Wood / 20 Stone for +10 pop | 60 Wood / 40 Stone for +10 pop |
-| Barracks | 40 Wood / 20 Stone | 60 Wood / 30 Stone |
-| Well | 20 Wood / 10 Stone | 30 Wood / 15 Stone |
-| Other functional buildings and tier upgrades | Original costs | Twice the original costs |
+| Lever                                        | Before                         | Now                            |
+| -------------------------------------------- | ------------------------------ | ------------------------------ |
+| Warden cost                                  | 30 Food / 15 Water             | 60 Food / 30 Water             |
+| Villager cost                                | 10 Food / 8 Water              | 20 Food / 16 Water             |
+| Soldier training                             | 10 seconds                     | 20 seconds                     |
+| Villager training                            | 12 seconds                     | 24 seconds                     |
+| Base population                              | 100 shared                     | 8 per allied player            |
+| Housing                                      | 30 Wood / 20 Stone for +10 pop | 60 Wood / 40 Stone for +10 pop |
+| Barracks                                     | 40 Wood / 20 Stone             | 60 Wood / 30 Stone             |
+| Well                                         | 20 Wood / 10 Stone             | 30 Wood / 15 Stone             |
+| Other functional buildings and tier upgrades | Original costs                 | Twice the original costs       |
 
 Combat recruitment costs double consistently in both the combat and economy
 catalogs. HP, damage, gathering, deposits, renewable output, build times and
@@ -62,13 +62,14 @@ Hold owners when no roster exists.
 
 Finite deposits plus starting supplies contain 1,100 Wood / 710 Stone. All three
 Hold upgrades consume 280 Wood / 350 Stone. Barracks + Well + Farm + Storehouse
-+ Housing consume another 250 Wood / 95 Stone. That leaves 570 Wood / 265 Stone
-for defenses, cultivation or replacements: building every branch is deliberately
-not free. This finite-map budget does not assume a renewable timber building. Two extra
-nearby wood patches (180 Wood each) double the opening timber reserve from
-360 to 720 Wood; every co-op Camp likewise gains two 180-Wood patches. These
-are harvestable resource nodes, not decorative scenery. Food/Water reserves
-and harvest rates remain unchanged, so extra timber does not fund unit spam.
+
+- Housing consume another 250 Wood / 95 Stone. That leaves 570 Wood / 265 Stone
+  for defenses, cultivation or replacements: building every branch is deliberately
+  not free. This finite-map budget does not assume a renewable timber building. Two extra
+  nearby wood patches (180 Wood each) double the opening timber reserve from
+  360 to 720 Wood; every co-op Camp likewise gains two 180-Wood patches. These
+  are harvestable resource nodes, not decorative scenery. Food/Water reserves
+  and harvest rates remain unchanged, so extra timber does not fund unit spam.
 
 ## Validation and limits
 

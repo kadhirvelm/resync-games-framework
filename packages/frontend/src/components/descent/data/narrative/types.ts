@@ -1,10 +1,6 @@
 /** Stable ids for the five playable layers. */
 export type NarrativeLayerId =
-  | "ashen_gate"
-  | "bone_wastes"
-  | "frozen_pit"
-  | "blood_sea"
-  | "throne_of_hell";
+  "ashen_gate" | "bone_wastes" | "frozen_pit" | "blood_sea" | "throne_of_hell";
 
 /** Stable ids used to load boss introductions. */
 export type NarrativeBossId =

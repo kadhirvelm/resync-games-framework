@@ -243,7 +243,7 @@ const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
  * Coordinator model for asset-class agents. A class can pass a different model
  * to {@link ResyncGameFrameworkAgentService#runGenerationCoordinator}.
  */
-export const ASSET_CLASS_COORDINATOR_MODEL = "openai/gpt-6-astra";
+export const ASSET_CLASS_COORDINATOR_MODEL = "openai/gpt-6.3-astra";
 
 /** How many steps a generation coordinator gets: one tool call, then a short reply. */
 const GENERATION_COORDINATOR_MAX_STEPS = 2;

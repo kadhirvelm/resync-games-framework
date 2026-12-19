@@ -16,6 +16,15 @@ export class AgentAssetGenerationController {
   public constructor(private readonly service: AgentAssetGenerationService) {}
 
   /**
+   * Lists every asset class supported by this endpoint and its accepted options.
+   * @returns Self-describing catalog for coding agents
+   */
+  @Get()
+  public catalog() {
+    return this.service.catalog();
+  }
+
+  /**
    * Queues one generation and returns immediately.
    * @param request - Asset class, prompt, optional id, and class-specific options
    * @returns Accepted job id and its polling URL

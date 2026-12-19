@@ -31,15 +31,11 @@ export const DESCENT_PLAYER_COLOR_NAMES = [
 
 /** Playable multiplayer map identifier. */
 export type DescentMapId =
-  | "ashen_crucible"
-  | "ashen_crucible_tutorial"
-  | DescentCampaignMissionId;
+  "ashen_crucible" | "ashen_crucible_tutorial" | DescentCampaignMissionId;
 
 /** Supported Ashen Crucible campaign scenarios, not unfinished deeper layers. */
 export type DescentCampaignMissionId =
-  | "ashen_campaign_1"
-  | "ashen_campaign_2"
-  | "ashen_campaign_3";
+  "ashen_campaign_1" | "ashen_campaign_2" | "ashen_campaign_3";
 
 /**
  * Shared scenarios for the existing Ashen Crucible sim, ending at Cinderjaw.

@@ -134,10 +134,7 @@ export interface ThreeDPrototype {
 }
 /** Billable Meshy submission stages journaled before their task IDs exist. */
 export type ThreeDProviderSubmissionPhase =
-  | "preview"
-  | "refine"
-  | "rig"
-  | "animation";
+  "preview" | "refine" | "rig" | "animation";
 /** Persisted generation state allows workshop refreshes during slow jobs. */
 export interface ThreeDJob {
   requestHash?: string;

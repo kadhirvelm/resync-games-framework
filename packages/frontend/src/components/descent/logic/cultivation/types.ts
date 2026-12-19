@@ -212,8 +212,7 @@ export interface BreakthroughOutcome {
  * entry fails) or a function asked once per finishing channel.
  */
 export type BreakthroughRolls =
-  | Readonly<Record<string, number>>
-  | ((unitId: string) => number);
+  Readonly<Record<string, number>> | ((unitId: string) => number);
 
 /** JSON-safe cultivation state stored on the sim world. */
 export interface CultivationSystemState {

@@ -1,7 +1,13 @@
 // Non-blocking Hold tier-up unlock banner.
 // Theme variables (--bronze, --bronze-bright, --parchment, …) come from `.shell`.
 
-$descent: var(--font-descent, "Plus Jakarta Sans", system-ui, -apple-system, sans-serif);
+$descent: var(
+  --font-descent,
+  "Plus Jakarta Sans",
+  system-ui,
+  -apple-system,
+  sans-serif
+);
 
 @keyframes tier-banner-enter {
   from {

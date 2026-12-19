@@ -53,11 +53,7 @@ export type RealmId =
 
 /** Player-facing rank titles for each realm. */
 export type RankTitle =
-  | "Ashborn"
-  | "Sworn"
-  | "Veteran"
-  | "Champion"
-  | "Ascended";
+  "Ashborn" | "Sworn" | "Veteran" | "Champion" | "Ascended";
 
 /**
  * Every player action. Input adapters build one of these and pass it to

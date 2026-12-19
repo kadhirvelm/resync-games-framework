@@ -8,12 +8,7 @@ import {
 
 /** The command represented by the pointer over the battlefield. */
 export type CommandCursorKind =
-  | "attack"
-  | "build"
-  | "gather"
-  | "mineral"
-  | "move"
-  | "wood";
+  "attack" | "build" | "gather" | "mineral" | "move" | "wood";
 
 /** Resource marker fields needed to choose a gathering tool. */
 export interface CommandCursorNode extends OrderNode {

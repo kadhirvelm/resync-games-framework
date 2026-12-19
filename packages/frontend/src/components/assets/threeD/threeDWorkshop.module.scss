@@ -69,7 +69,9 @@ $ease: cubic-bezier(0.2, 0.8, 0.2, 1);
     font-size: 12px;
     font-weight: 600;
     padding: 7px 13px;
-    transition: background 140ms ease, border-color 140ms ease;
+    transition:
+      background 140ms ease,
+      border-color 140ms ease;
 
     &:hover:not(:disabled) {
       background: $surface-soft;

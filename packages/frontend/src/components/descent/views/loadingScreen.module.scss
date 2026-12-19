@@ -1,7 +1,13 @@
 // Opening load screen. It covers the whole shell, so theme variables
 // (--bronze, --parchment, …) come from `.shell`.
 
-$descent: var(--font-descent, "Plus Jakarta Sans", system-ui, -apple-system, sans-serif);
+$descent: var(
+  --font-descent,
+  "Plus Jakarta Sans",
+  system-ui,
+  -apple-system,
+  sans-serif
+);
 $display: var(--font-display, "Iowan Old Style", georgia, serif);
 $ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 
@@ -33,8 +39,18 @@ $ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 .artwork {
   animation: artwork-drift 22s ease-in-out infinite alternate;
   background:
-    radial-gradient(ellipse at 50% 58%, transparent 0%, rgb(11 8 7 / 72%) 62%, #0b0807 100%),
-    linear-gradient(180deg, rgb(11 8 7 / 55%), rgb(11 8 7 / 30%) 40%, rgb(11 8 7 / 88%)),
+    radial-gradient(
+      ellipse at 50% 58%,
+      transparent 0%,
+      rgb(11 8 7 / 72%) 62%,
+      #0b0807 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgb(11 8 7 / 55%),
+      rgb(11 8 7 / 30%) 40%,
+      rgb(11 8 7 / 88%)
+    ),
     url("/descent/title-ashen-gate.webp") center / cover no-repeat;
   filter: saturate(0.85) brightness(0.62);
   inset: -2%;

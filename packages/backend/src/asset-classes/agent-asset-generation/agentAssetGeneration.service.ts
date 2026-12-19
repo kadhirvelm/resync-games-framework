@@ -5,7 +5,9 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import {
+  AGENT_ASSET_CLASS_CATALOG,
   AGENT_ASSET_CLASSES,
+  type AgentAssetCatalogResponse,
   type AgentAssetClass,
   type AgentAssetGenerationAccepted,
   type AgentAssetGenerationRequest,
@@ -14,6 +16,7 @@ import {
   AUDIO_CUES,
   AUDIO_ROLES,
   type AudioGenerationPayload,
+  type FrameInbetweenGeneratePayload,
   type ThreeDAssetKind,
   type ThreeDGenerationPayload,
 } from "@resync-game-framework/api";
@@ -23,6 +26,7 @@ import { AudioService } from "../audio/audio.service";
 import { BattleBackgroundService } from "../battle-background/battle-background.service";
 import { CardCharacterService } from "../card-character/card-character.service";
 import { EnemyService } from "../enemy/enemy.service";
+import { FrameInbetweenService } from "../frame-inbetween/frame-inbetween.service";
 import { PlayableCardService } from "../playable-card/playable-card.service";
 import { requireGenerationId } from "../shared/requireGenerationId";
 import { SpriteSheetService } from "../sprite-sheet/sprite-sheet.service";
@@ -40,11 +44,24 @@ export class AgentAssetGenerationService {
     private readonly battleBackground: BattleBackgroundService,
     private readonly cardCharacter: CardCharacterService,
     private readonly enemy: EnemyService,
+    private readonly frameInbetween: FrameInbetweenService,
     private readonly playableCard: PlayableCardService,
     private readonly spriteSheet: SpriteSheetService,
     private readonly staticImage: StaticImageService,
     private readonly threeD: ThreeDService,
   ) {}
+
+  /**
+   * Returns the catalog of asset classes accepted by the agent generation API.
+   * @returns Supported classes, optional fields, and endpoint templates
+   */
+  public catalog(): AgentAssetCatalogResponse {
+    return {
+      assetClasses: AGENT_ASSET_CLASS_CATALOG,
+      enqueueEndpoint: STATUS_ROUTE,
+      statusEndpointTemplate: `${STATUS_ROUTE}/:jobId`,
+    };
+  }
 
   /**
    * Validates and durably queues one asset generation.
@@ -103,6 +120,12 @@ export class AgentAssetGenerationService {
       await this.audio.enqueue(payload as unknown as AudioGenerationPayload);
       return;
     }
+    if (assetClass === "frame-inbetween") {
+      await this.frameInbetween.enqueue(
+        payload as unknown as FrameInbetweenGeneratePayload,
+      );
+      return;
+    }
     if (assetClass === "playable-card") {
       await this.playableCard.enqueue(
         payload as unknown as AssetGenerationPayload,
@@ -156,6 +179,10 @@ function validateRequestFields(
     typeof input.generationId !== "string"
   ) {
     throw new BadRequestException("Generation id must be a UUID.");
+  }
+  if (assetClass === "frame-inbetween") {
+    requireOptionalBoolean(input.loop, "Frame in-between loop");
+    return;
   }
   if (assetClass !== "audio") return;
   requireOptionalMember(input.cue, AUDIO_CUES, "Audio cue");

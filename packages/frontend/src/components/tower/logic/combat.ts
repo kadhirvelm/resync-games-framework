@@ -115,8 +115,7 @@ export type PlayCardFailure =
 
 /** Result of trying to play a card. */
 export type PlayCardResult =
-  | { ok: true; step: CombatStep }
-  | { ok: false; reason: PlayCardFailure };
+  { ok: true; step: CombatStep } | { ok: false; reason: PlayCardFailure };
 
 /** Everything a battle starts from. */
 export interface CombatSetup {

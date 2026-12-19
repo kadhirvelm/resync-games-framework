@@ -88,8 +88,7 @@ export type ValidServiceControllerResponse<
  * The return type for a file download endpoint in the controller.
  */
 export type ValidServiceControllerFileDownloadReturnType =
-  | StreamableFile
-  | Promise<StreamableFile>;
+  StreamableFile | Promise<StreamableFile>;
 
 /**
  * The response type for a file download endpoint.

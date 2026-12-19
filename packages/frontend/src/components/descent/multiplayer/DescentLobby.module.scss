@@ -160,7 +160,9 @@
   font-size: 0.92rem;
   font-weight: 600;
   padding: 10px 16px;
-  transition: transform 120ms ease, background 120ms ease;
+  transition:
+    transform 120ms ease,
+    background 120ms ease;
 
   &:disabled {
     cursor: not-allowed;

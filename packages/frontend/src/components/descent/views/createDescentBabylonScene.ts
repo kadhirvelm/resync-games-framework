@@ -33,11 +33,11 @@ import type { Node } from "@babylonjs/core/node";
 import { Scene } from "@babylonjs/core/scene";
 import "@babylonjs/loaders/glTF/2.0/glTFLoader";
 import type { ThreeDAsset } from "@resync-game-framework/api";
-import { attachBabylonRuntimeLifecycle } from "../../babylonGame/babylonRuntimeLifecycle";
+import { attachBabylonRuntimeLifecycle } from "@/lib/babylon/babylonRuntimeLifecycle";
 import {
   getCharacterModelScale,
   getModelHeight,
-} from "../../babylonGame/modelSizing";
+} from "@/lib/babylon/modelSizing";
 import type { AshenGateTextureSet } from "../data/layers/ashen_gate/environmentArt";
 import {
   type AshenGateAssetRole,
