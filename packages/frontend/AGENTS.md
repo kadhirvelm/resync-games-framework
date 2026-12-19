@@ -26,6 +26,7 @@ bun run resync run-tests frontend [path/to/file.test.ts]
   - Towers of Coreborn (`/towers-of-coreborn`): `src/components/tower/AGENTS.md`
   - Descent (`/descent`): `src/components/descent/AGENTS.md`
   - Crossword Crypt (`/crossword-crypt`): `src/components/crossword-crypt/AGENTS.md`
+  - The Wanderers (`/the-wanderers`): `src/components/the-wanderers/AGENTS.md`
   - 3D Sandbox (`/three-d-sandbox`): `src/components/babylonGame/AGENTS.md`
 
 ## ProductNow lore

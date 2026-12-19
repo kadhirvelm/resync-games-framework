@@ -14,6 +14,7 @@ describe("game experience paths", () => {
     expect(gameExperiencePath("descent")).toBe("/descent");
     expect(gameExperiencePath("three-d-sandbox")).toBe("/three-d-sandbox");
     expect(gameExperiencePath("crossword-crypt")).toBe("/crossword-crypt");
+    expect(gameExperiencePath("the-wanderers")).toBe("/the-wanderers");
     expect(isGameExperienceId("assets")).toBe(false);
   });
 

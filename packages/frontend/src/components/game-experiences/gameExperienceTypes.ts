@@ -2,7 +2,11 @@ import type { ComponentType } from "react";
 
 /** Stable identifiers used by navigation and future experience-specific data. */
 export type GameExperienceId =
-  "descent" | "three-d-sandbox" | "towers-of-coreborn" | "crossword-crypt";
+  | "descent"
+  | "three-d-sandbox"
+  | "towers-of-coreborn"
+  | "crossword-crypt"
+  | "the-wanderers";
 
 /** Whether a game is played alone or with other people online. */
 export type GameExperiencePlayers = "Multiplayer" | "Solo";

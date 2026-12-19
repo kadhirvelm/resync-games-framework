@@ -1,0 +1,59 @@
+<svg fill="none" viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg" >
+  <title>Doodle Buddy placeholder character</title>
+  <!-- Placeholder hand-drawn doodle character for The Wanderers -->
+  <g stroke="#1f2937" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Little pencil-sprout antenna -->
+    <path d="M64 26 C63 18, 66 13, 72 10" stroke-width="3.5" />
+    <path d="M72 10 C79 9, 82 14, 78 19 C75 22, 70 20, 72 10 Z" fill="#f5c542" stroke-width="3" />
+
+    <!-- Waving arms -->
+    <path d="M36 68 C25 63, 21 54, 24 47" stroke-width="4.5" />
+    <path d="M92 66 C103 61, 108 52, 104 44" stroke-width="4.5" />
+
+    <!-- Sketchy legs and boots -->
+    <path d="M52 94 L49 112" stroke-width="4.5" />
+    <path d="M49 112 C44 112, 41 116, 44 118 L55 118 C57 115, 55 112, 49 112 Z" fill="#e86a42" stroke-width="3" />
+    <path d="M76 94 L80 112" stroke-width="4.5" />
+    <path d="M80 112 C76 112, 74 116, 77 118 L89 118 C92 116, 87 112, 80 112 Z" fill="#e86a42" stroke-width="3" />
+
+    <!-- Round scribbled body -->
+    <path
+      d="M64 27 C84 26, 97 41, 96 63 C95 85, 84 97, 63 97 C43 97, 31 85, 32 63 C33 41, 44 28, 64 27 Z"
+      fill="#fffaf0"
+      stroke-width="4.5"
+    />
+    <!-- Subtle inner double-stroke sketch line -->
+    <path
+      d="M63 30 C81 30, 92 43, 92 62 C91 81, 81 93, 64 93"
+      opacity="0.22"
+      stroke="#4a78c2"
+      stroke-width="2.5"
+    />
+
+    <!-- Scarf -->
+    <path
+      d="M36 73 C49 80, 79 80, 92 72"
+      stroke="#4a78c2"
+      stroke-width="7"
+    />
+    <path
+      d="M74 77 L81 93 L71 91 L67 79"
+      fill="#4a78c2"
+      stroke="#1f2937"
+      stroke-width="2.5"
+    />
+
+    <!-- Expressive doodle eyes -->
+    <ellipse cx="52" cy="54" fill="#1f2937" rx="4" ry="5.5" stroke-width="1" />
+    <circle cx="53.5" cy="52" fill="#ffffff" r="1.5" stroke="none" />
+    <ellipse cx="77" cy="54" fill="#1f2937" rx="4" ry="5.5" stroke-width="1" />
+    <circle cx="78.5" cy="52" fill="#ffffff" r="1.5" stroke="none" />
+
+    <!-- Rosy cheeks -->
+    <ellipse cx="43" cy="63" fill="#f4978e" opacity="0.7" rx="5.5" ry="3.5" stroke="none" />
+    <ellipse cx="86" cy="63" fill="#f4978e" opacity="0.7" rx="5.5" ry="3.5" stroke="none" />
+
+    <!-- Happy smile -->
+    <path d="M57 63 C61 69, 69 69, 73 63" stroke-width="3.5" />
+  </g>
+</svg>
