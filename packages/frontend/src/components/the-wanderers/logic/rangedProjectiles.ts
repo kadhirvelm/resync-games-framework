@@ -31,18 +31,27 @@ export type RangedWeaponKind =
   | "bow"
   | "chakram"
   | "crossbow"
+  | "grenade-launcher"
+  | "hand-cannon"
+  | "machine-gun"
+  | "pistol"
   | "repeater-crossbow"
+  | "shotgun"
   | "skull-cannon"
+  | "sniper-rifle"
   | "throwing-cards"
   | "torches";
 
 /** Ranged weapon blueprint defining projectile silhouette, cadence, flight traits, and signature feel. */
 export interface RangedWeaponDefinition {
   color: string;
+  /** Optional fire-cadence multiplier (`< 1` fires faster, `> 1` fires slower). */
+  cooldownMultiplier?: number;
   critChanceBonus: number;
   critMultiplierBonus?: number;
   damageMultiplier: number;
   defaultBoomerang?: BoomerangConfig;
+  defaultCharge?: ChargeConfig;
   defaultExtendedBehaviors?: readonly ExtendedProjectileBehavior[];
   defaultHoming?: HomingConfig;
   defaultMultiShot?: MultiShotConfig;
@@ -57,6 +66,7 @@ export interface RangedWeaponDefinition {
   rangeMultiplier: number;
   signatureLabel: string;
   speedMultiplier: number;
+  weaponClass?: "classic" | "firearm";
 }
 
 /** Composable modifier applied to a base ranged attack spec. */
@@ -468,6 +478,105 @@ export const RANGED_WEAPON_CATALOG: Record<
       "Heavy Bolt: +65% damage, fast flight, +1 pierce & 2.1× knockback",
     speedMultiplier: 1.55,
   },
+  "grenade-launcher": {
+    color: "#ea580c",
+    cooldownMultiplier: 1.45,
+    critChanceBonus: 0.08,
+    damageMultiplier: 1.35,
+    defaultExtendedBehaviors: [
+      {
+        damageMultiplier: 0.85,
+        delaySeconds: 0.12,
+        kind: "delayed-explosion",
+        radius: 2.35,
+      },
+    ],
+    defaultStatusEffect: {
+      durationSeconds: 2.5,
+      kind: "chill",
+      magnitude: 0.45,
+    },
+    description:
+      "Lobbed explosive shell that detonates in a wide blast zone and slows caught enemies.",
+    hint: "Explosive shell · wide blast & slow",
+    id: "grenade-launcher",
+    knockbackMultiplier: 1.7,
+    label: "Grenade Launcher",
+    radiusMultiplier: 1.38,
+    rangeMultiplier: 1.02,
+    signatureLabel:
+      "Dirty Gunpowder: detonates in a 2.35u blast radius & slows targets",
+    speedMultiplier: 0.94,
+    weaponClass: "firearm",
+  },
+  "hand-cannon": {
+    color: "#f97316",
+    cooldownMultiplier: 1.32,
+    critChanceBonus: 0.24,
+    critMultiplierBonus: 0.5,
+    damageMultiplier: 1.72,
+    defaultPierceBonus: 1,
+    defaultStatusEffect: {
+      durationSeconds: 2.4,
+      kind: "burn",
+      magnitude: 6,
+    },
+    description:
+      "Heavy-caliber blazing revolver slug with massive knockback, piercing punch, and burn.",
+    hint: "Heavy slug · huge knockback & burn",
+    id: "hand-cannon",
+    knockbackMultiplier: 2.35,
+    label: "Hand Cannon",
+    radiusMultiplier: 1.22,
+    rangeMultiplier: 0.92,
+    signatureLabel:
+      "Blazing Slug: +72% damage, 2.35× knockback, +1 pierce & applies burn",
+    speedMultiplier: 1.48,
+    weaponClass: "firearm",
+  },
+  "machine-gun": {
+    color: "#f59e0b",
+    cooldownMultiplier: 0.82,
+    critChanceBonus: 0.06,
+    damageMultiplier: 0.34,
+    defaultMultiShot: {
+      count: 5,
+      pattern: "burst",
+      spreadRad: 0.14,
+      staggerSeconds: 0.048,
+    },
+    description:
+      "Sustained rapid-fire automatic gun unleashing a tight 5-round suppression stream.",
+    hint: "Rapid 5-round auto stream",
+    id: "machine-gun",
+    knockbackMultiplier: 0.35,
+    label: "Machine Gun",
+    radiusMultiplier: 0.64,
+    rangeMultiplier: 1.05,
+    signatureLabel:
+      "Suppression Barrage: fires 5 rapid automatic rounds per trigger pull",
+    speedMultiplier: 1.5,
+    weaponClass: "firearm",
+  },
+  pistol: {
+    color: "#eab308",
+    cooldownMultiplier: 0.65,
+    critChanceBonus: 0.22,
+    critMultiplierBonus: 0.3,
+    damageMultiplier: 0.96,
+    description:
+      "Nimble, fast-drawing sidearm with crisp bullet velocity, snappy cooldown, and sharp crits.",
+    hint: "Fast sidearm · snappy & high crit",
+    id: "pistol",
+    knockbackMultiplier: 0.75,
+    label: "Pistol",
+    radiusMultiplier: 0.72,
+    rangeMultiplier: 1.1,
+    signatureLabel:
+      "Quick Draw: 35% faster cadence, +58% bullet speed & +22% crit chance",
+    speedMultiplier: 1.58,
+    weaponClass: "firearm",
+  },
   "repeater-crossbow": {
     color: "#fb923c",
     critChanceBonus: 0.1,
@@ -488,6 +597,31 @@ export const RANGED_WEAPON_CATALOG: Record<
     rangeMultiplier: 1.12,
     signatureLabel: "Quick Volley: fires 3 staggered bolts per cast",
     speedMultiplier: 1.32,
+  },
+  shotgun: {
+    color: "#fb923c",
+    cooldownMultiplier: 1.28,
+    critChanceBonus: 0.1,
+    critMultiplierBonus: 0.2,
+    damageMultiplier: 0.48,
+    defaultMultiShot: {
+      count: 5,
+      pattern: "cone",
+      spreadRad: 0.56,
+      staggerSeconds: 0.02,
+    },
+    description:
+      "Close-quarters scattergun firing a wide 5-pellet buckshot blast with heavy knockback.",
+    hint: "Close range · 5-pellet blast",
+    id: "shotgun",
+    knockbackMultiplier: 1.85,
+    label: "Shotgun",
+    radiusMultiplier: 0.72,
+    rangeMultiplier: 0.68,
+    signatureLabel:
+      "Buckshot Blast: 5-pellet cone at close range with 1.85× knockback",
+    speedMultiplier: 1.38,
+    weaponClass: "firearm",
   },
   "skull-cannon": {
     color: "#e11d48",
@@ -516,6 +650,40 @@ export const RANGED_WEAPON_CATALOG: Record<
     rangeMultiplier: 0.96,
     signatureLabel: "Blast Hit: explodes in a 1.85u area & burns hit targets",
     speedMultiplier: 0.86,
+  },
+  "sniper-rifle": {
+    color: "#38bdf8",
+    cooldownMultiplier: 1.65,
+    critChanceBonus: 0.32,
+    critMultiplierBonus: 0.65,
+    damageMultiplier: 2.05,
+    defaultCharge: {
+      bonusPierceAtFull: 2,
+      damageMultiplierMax: 2.8,
+      maxChargeSeconds: 1.0,
+      minChargeSeconds: 0.16,
+      radiusMultiplierMax: 1.25,
+      rangeMultiplierMax: 1.5,
+      speedMultiplierMax: 1.35,
+    },
+    defaultPierceBonus: 3,
+    defaultStatusEffect: {
+      durationSeconds: 0.8,
+      kind: "stun",
+      magnitude: 1,
+    },
+    description:
+      "Long-range high-velocity rifle firing a penetrating round that stuns and scales hard with charge.",
+    hint: "Extreme range · pierces & stuns",
+    id: "sniper-rifle",
+    knockbackMultiplier: 1.45,
+    label: "Sniper Rifle",
+    radiusMultiplier: 0.78,
+    rangeMultiplier: 1.85,
+    signatureLabel:
+      "Precision Shot: +3 pierce, +85% range, +32% crit, stun & 2.8× full-charge shot",
+    speedMultiplier: 2.25,
+    weaponClass: "firearm",
   },
   "throwing-cards": {
     color: "#ec4899",
@@ -583,6 +751,12 @@ export const RANGED_WEAPON_ORDER: readonly RangedWeaponKind[] = [
   "throwing-cards",
   "skull-cannon",
   "torches",
+  "pistol",
+  "machine-gun",
+  "shotgun",
+  "hand-cannon",
+  "sniper-rifle",
+  "grenade-launcher",
 ];
 
 /** Baseline ranged bolt spec (supports hold-to-charge out of the box). */
@@ -721,6 +895,7 @@ export function composeRangedSpec(
   let rangeMult = 1;
   let damageMult = 1;
   let radiusMult = 1;
+  let cooldownMult = 1;
   let color = base.color;
   let weaponKind: RangedWeaponKind = base.weaponKind ?? "arcane-bolt";
   let critChanceBonus = base.critChanceBonus ?? 0;
@@ -760,6 +935,7 @@ export function composeRangedSpec(
           rangeMult * weapon.rangeMultiplier,
         );
         radiusMult *= weapon.radiusMultiplier;
+        cooldownMult *= weapon.cooldownMultiplier ?? 1;
         critChanceBonus = Math.min(
           1,
           Math.max(0, critChanceBonus + weapon.critChanceBonus),
@@ -770,6 +946,9 @@ export function composeRangedSpec(
           pierceCount = Number.isFinite(pierceCount)
             ? pierceCount + weapon.defaultPierceBonus
             : Number.POSITIVE_INFINITY;
+        }
+        if (weapon.defaultCharge) {
+          charge = { ...weapon.defaultCharge };
         }
         if (weapon.defaultBoomerang) {
           boomerang = { ...weapon.defaultBoomerang };
@@ -1000,6 +1179,10 @@ export function composeRangedSpec(
     chain,
     charge,
     color,
+    cooldownSeconds: Math.max(
+      0.14,
+      Number((base.cooldownSeconds * cooldownMult).toFixed(3)),
+    ),
     critChanceBonus,
     critMultiplierBonus,
     damage: Math.max(1, Math.round(base.damage * damageMult)),

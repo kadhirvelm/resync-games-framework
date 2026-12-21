@@ -2,6 +2,7 @@ import type { AssetGenerationPayload } from "./assetClassService";
 import type { AudioGenerationPayload } from "./audio";
 import type { FrameInbetweenGeneratePayload } from "./frameInbetween";
 import type { ImageVariationGeneratePayload } from "./imageVariation";
+import type { StaticImageGeneratePayload } from "./staticImage";
 import type { ThreeDGenerationPayload } from "./threeD";
 
 /** Asset classes that coding agents can submit to the durable queue. */
@@ -26,8 +27,19 @@ export type AgentAssetClass = (typeof AGENT_ASSET_CLASSES)[number];
 /** Classes whose generation input is just an id and natural-language prompt. */
 export type PromptAgentAssetClass = Exclude<
   AgentAssetClass,
-  "audio" | "frame-inbetween" | "image-variation" | `three-d-${string}`
+  | "audio"
+  | "frame-inbetween"
+  | "image-variation"
+  | "static-image"
+  | `three-d-${string}`
 >;
+
+/** A standalone image generation with optional reference drawings to flesh out. */
+export interface StaticImageAgentAssetGenerationRequest
+  extends Partial<Pick<StaticImageGeneratePayload, "generationId">>,
+    Omit<StaticImageGeneratePayload, "generationId"> {
+  assetClass: "static-image";
+}
 
 /** A prompt-only generation submitted by a coding agent. */
 export interface PromptAgentAssetGenerationRequest
@@ -70,6 +82,7 @@ export type AgentAssetGenerationRequest =
   | FrameInbetweenAgentAssetGenerationRequest
   | ImageVariationAgentAssetGenerationRequest
   | PromptAgentAssetGenerationRequest
+  | StaticImageAgentAssetGenerationRequest
   | ThreeDAgentAssetGenerationRequest;
 
 /** Queue lifecycle states exposed without leaking BullMQ terminology. */
@@ -193,7 +206,9 @@ export const AGENT_ASSET_CLASS_CATALOG: readonly AgentAssetClassDescriptor[] = [
   {
     assetClass: "static-image",
     medium: "2d",
-    optionalFields: ["generationId"],
+    notes:
+      "referenceImageDataUrls accepts 1-6 optional base64 data:image/... drawings/sketches to flesh out into a production game asset.",
+    optionalFields: ["generationId", "referenceImageDataUrls"],
     requiredFields: ["prompt"],
     requiresProductNow: false,
     summary: "One reusable icon, cutout, texture, illustration, or backdrop.",

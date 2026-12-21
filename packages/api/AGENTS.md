@@ -6,7 +6,7 @@ Shared TypeScript contracts imported by both `packages/backend` and `packages/fr
 
 - `src/availableServices.ts` — Master registry (`AVAILABLE_SERVICES`) of backend HTTP services.
 - `src/services/assetClasses/` — Asset-class request/response contracts (`audio.ts`, `battleBackground.ts`, `cardCharacter.ts`, `enemy.ts`, `frameInbetween.ts`, `imageVariation.ts`, `playableCard.ts`, `spriteSheet.ts`, `staticImage.ts`, `threeD.ts`, `agentAssetGeneration.ts`).
-- `src/services/` — Domain services (`dungeon.ts`, `player.ts`, `productNowLore.ts`, `productNowMcp.ts`, `sourceAssets.ts`, `wanderersContent.ts`).
+- `src/services/` — Domain services (`dungeon.ts`, `player.ts`, `productNowLore.ts`, `productNowMcp.ts`, `sourceAssets.ts`, `wanderersContent.ts`, `wanderersProgression.ts`).
 - `src/agents/tools.ts` — `AgentTool` enum, `AllAgentTools`, and `AgentTools` typing for Mastra agents.
 - `src/websockets/` — Shared Socket.IO contracts (`game.ts` for `GameRoomState`, `descent.ts` for Descent campaign/multiplayer, `wanderers.ts` for The Wanderers authoritative co-op combat).
 - `src/wanderers/` — Versioned JSON-safe `PowerRecipe`, `WanderersCombatCommand`, `WanderersDomainEvent`, seeded PRNG, and drawing-to-playable-content contracts (`content.ts`, `contentValidation.ts`, `contentFixtures.ts`) shared between Wanderers frontend and backend.

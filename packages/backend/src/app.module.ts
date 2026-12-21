@@ -14,6 +14,7 @@ import { ProductNowLoreModule } from "./product-now-lore/product-now-lore.module
 import { ProductNowMcpModule } from "./product-now-mcp/product-now-mcp.module";
 import { SourceAssetsModule } from "./source-assets/sourceAssets.module";
 import { WanderersContentModule } from "./wanderers-content/wanderersContent.module";
+import { WanderersProgressionModule } from "./wanderers-progression/wanderersProgression.module";
 
 export const SharedModules = [
   ConfigurationModule,
@@ -34,6 +35,7 @@ export const SharedModules = [
     DescentModule,
     SourceAssetsModule,
     WanderersContentModule,
+    WanderersProgressionModule,
     ...SharedModules,
   ],
   providers: [AllExceptionsFilter],

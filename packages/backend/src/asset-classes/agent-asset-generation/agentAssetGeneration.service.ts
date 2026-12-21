@@ -18,6 +18,7 @@ import {
   type AudioGenerationPayload,
   type FrameInbetweenGeneratePayload,
   type ImageVariationGeneratePayload,
+  type StaticImageGeneratePayload,
   type ThreeDAssetKind,
   type ThreeDGenerationPayload,
 } from "@resync-game-framework/api";
@@ -166,7 +167,9 @@ export class AgentAssetGenerationService {
       await this.spriteSheet.enqueue(promptPayload);
       return;
     }
-    await this.staticImage.enqueue(promptPayload);
+    await this.staticImage.enqueue(
+      payload as unknown as StaticImageGeneratePayload,
+    );
   }
 }
 

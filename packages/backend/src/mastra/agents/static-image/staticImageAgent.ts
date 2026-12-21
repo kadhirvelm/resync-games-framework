@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { AgentTool } from "@resync-game-framework/api";
+import { stageReferenceDrawings } from "src/asset-classes/shared/referenceDrawingFiles";
 import { readStaticImageResult } from "src/asset-classes/static-image/readStaticImageResult";
 import { STATIC_IMAGE_AGENT_INSTRUCTIONS } from "src/asset-classes/static-image/staticImagePrompt";
 import { StaticImageToolService } from "src/asset-classes/static-image/staticImageTool.service";
@@ -7,6 +8,7 @@ import { ResyncGameFrameworkAgentService } from "src/mastra/shared/resyncGameFra
 import {
   collectImageFilePaths,
   deleteImageFiles,
+  GenerateImageToolService,
 } from "src/mastra/tools/generateImageTool.service";
 import { GenerationAbortCoordinator } from "../generationAbort.coordinator";
 import { throwIfAborted } from "../generationCancelled";
@@ -27,6 +29,8 @@ export interface StaticImageInput {
   generationId: string;
   /** Natural-language image request. */
   prompt: string;
+  /** Optional 1-6 base64 `data:image/...` drawing URLs to flesh out into a game asset. */
+  referenceImageDataUrls?: string[];
 }
 
 /** Result of one static-image query. */
@@ -45,6 +49,7 @@ export class StaticImageAgent
   public constructor(
     private readonly agents: ResyncGameFrameworkAgentService,
     private readonly toolService: StaticImageToolService,
+    private readonly generateImageTool: GenerateImageToolService,
     private readonly generationAbort: GenerationAbortCoordinator,
   ) {}
 
@@ -65,19 +70,39 @@ export class StaticImageAgent
   public async query(input: StaticImageInput): Promise<StaticImageAgentResult> {
     return this.generationAbort.run(input.generationId, async (signal) => {
       let toolOutput: unknown;
+      const staged = await stageReferenceDrawings(
+        input.referenceImageDataUrls ?? [],
+      );
+      const hasReferences = staged.filePaths.length > 0;
+      const prompt = hasReferences
+        ? `${input.prompt}\n\n[${staged.filePaths.length} user reference drawing(s) are already attached automatically to ${StaticImageAgentTool.GenerateImage}. Preserve the drawing's silhouette, pose, proportions, and core visual idea while finishing it into a polished game asset.]`
+        : input.prompt;
       try {
-        const result = await this.agents.runGenerationCoordinator({
-          abortSignal: signal,
-          agentId: "static-image-generation-agent",
-          instructions: STATIC_IMAGE_AGENT_INSTRUCTIONS,
-          maxSteps: STATIC_IMAGE_COORDINATOR_STEPS,
-          outputLabel: "Static image generation",
-          prompt: input.prompt,
-          readToolOutput: (raw) => raw,
-          supportingToolIds: [],
-          toolId: StaticImageAgentTool.GenerateImage,
-          tools: StaticImageAgentTool,
-        });
+        const result = hasReferences
+          ? await this.agents.runGenerationCoordinator({
+              abortSignal: signal,
+              agentId: "static-image-generation-agent",
+              instructions: STATIC_IMAGE_AGENT_INSTRUCTIONS,
+              maxSteps: STATIC_IMAGE_COORDINATOR_STEPS,
+              outputLabel: "Static image generation",
+              prompt,
+              readToolOutput: (raw) => raw,
+              supportingToolIds: [],
+              tool: this.generateImageTool.createTool(staged.filePaths),
+              toolId: StaticImageAgentTool.GenerateImage,
+            })
+          : await this.agents.runGenerationCoordinator({
+              abortSignal: signal,
+              agentId: "static-image-generation-agent",
+              instructions: STATIC_IMAGE_AGENT_INSTRUCTIONS,
+              maxSteps: STATIC_IMAGE_COORDINATOR_STEPS,
+              outputLabel: "Static image generation",
+              prompt,
+              readToolOutput: (raw) => raw,
+              supportingToolIds: [],
+              toolId: StaticImageAgentTool.GenerateImage,
+              tools: StaticImageAgentTool,
+            });
         toolOutput = result.toolOutput;
         throwIfAborted(signal);
         const image = readStaticImageResult(toolOutput);
@@ -92,6 +117,8 @@ export class StaticImageAgent
       } catch (error) {
         await deleteImageFiles(collectImageFilePaths(toolOutput));
         throw error;
+      } finally {
+        await staged.cleanup();
       }
     });
   }

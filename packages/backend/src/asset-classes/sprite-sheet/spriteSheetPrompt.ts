@@ -21,6 +21,7 @@ A pixel-art battle sprite of one character: a neutral identity anchor, then one 
 
 ## Tool arguments for \`${AgentTool.GenerateImage}\`
 - provider: \`gemini\` unless the user asks for OpenAI, then \`open-ai\`.
+- taskProfile: \`multi-ref-consistency\`
 - aspectRatio: \`${SPRITE_SHEET_IMAGE_CONFIG.aspectRatio}\`
 - imageSize: \`${SPRITE_SHEET_IMAGE_CONFIG.imageSize}\`
 - useFirstImageAsReference: true, so the sheet is painted from the anchor.

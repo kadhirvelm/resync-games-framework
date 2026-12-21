@@ -48,6 +48,7 @@ pattern is the ordered cycle of actions this enemy takes in battle. It performs 
 
 ## Tool arguments
 - provider: \`gemini\` unless the user asks for OpenAI, then \`open-ai\`.
+- taskProfile: \`precision-edit\`
 - aspectRatio: \`${ENEMY_IMAGE_CONFIG.aspectRatio}\`
 - imageSize: \`${ENEMY_IMAGE_CONFIG.imageSize}\`
 - useFirstImageAsReference: false

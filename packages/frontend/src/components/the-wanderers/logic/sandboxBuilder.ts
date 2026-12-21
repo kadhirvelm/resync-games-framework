@@ -536,12 +536,14 @@ export function buildSandboxSearchIndex(): SandboxSearchEntry[] {
 
   for (const weaponKind of RANGED_WEAPON_ORDER) {
     const weapon = RANGED_WEAPON_CATALOG[weaponKind];
+    const firearmKeywords =
+      weapon.weaponClass === "firearm" ? " gun guns firearm bullet" : "";
     entries.push({
       category: "weapon",
       description: weapon.description,
       family: "ranged",
       featureId: `ranged-weapon:${weapon.id}`,
-      keywords: `ranged weapon projectile ${weapon.id} ${weapon.label} ${weapon.hint} ${weapon.description}`,
+      keywords: `ranged weapon projectile${firearmKeywords} ${weapon.id} ${weapon.label} ${weapon.hint} ${weapon.description}`,
       label: `Ranged Weapon · ${weapon.label}`,
       patch: { rangedWeapon: weaponKind },
       root: "ability",

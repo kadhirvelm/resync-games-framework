@@ -11,6 +11,7 @@ import {
   GenerationQueueService,
 } from "src/generation-queue/generationQueue.service";
 import { StaticImageAgent } from "src/mastra/agents/static-image/staticImageAgent";
+import { requireOptionalReferenceImageDataUrls } from "../shared/referenceDrawingFiles";
 import { requireGenerationId } from "../shared/requireGenerationId";
 import { requireGenerationPrompt } from "../shared/requireGenerationPrompt";
 import { readStaticImage, readStaticImages } from "./readStaticImages";
@@ -105,12 +106,18 @@ export class StaticImageService implements OnModuleInit {
   private prepareGeneration(
     payload: StaticImageServiceApi["generate"]["payload"],
   ): QueuedStaticImage {
+    const referenceImageDataUrls = requireOptionalReferenceImageDataUrls(
+      payload.referenceImageDataUrls,
+    );
     return {
       generationId: requireGenerationId(payload.generationId),
       prompt: requireGenerationPrompt(
         payload.prompt,
         "Describe the static image to generate.",
       ),
+      ...(referenceImageDataUrls === undefined
+        ? {}
+        : { referenceImageDataUrls }),
     };
   }
 
@@ -160,4 +167,5 @@ export class StaticImageService implements OnModuleInit {
 interface QueuedStaticImage {
   generationId: string;
   prompt: string;
+  referenceImageDataUrls?: string[];
 }

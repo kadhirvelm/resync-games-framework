@@ -271,6 +271,8 @@ interface GridPlaneCanvasProps {
   teammatesRef?: MutableRefObject<CoopPartyMember[]>;
   viewportSizeRef: MutableRefObject<{ height: number; width: number }>;
   world: WorldMapData;
+  /** Active zone (`"home"` disables combat/difficulty rings; `"wilds"` is the action world). */
+  zone?: "home" | "wilds";
 }
 
 const MOVEMENT_KEYS = new Set([
@@ -1294,6 +1296,7 @@ export function GridPlaneCanvas({
   teammatesRef,
   viewportSizeRef,
   world,
+  zone = "wilds",
 }: GridPlaneCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
@@ -1324,6 +1327,11 @@ export function GridPlaneCanvas({
   const playerVisualSetRef = useRef(playerVisualSet);
   const customPropsRef = useRef(customProps);
   const customTerrainLayersRef = useRef(customTerrainLayers);
+  const zoneRef = useRef(zone);
+
+  useEffect(() => {
+    zoneRef.current = zone;
+  }, [zone]);
 
   useEffect(() => {
     playerVisualSetRef.current = playerVisualSet;
@@ -2249,10 +2257,12 @@ export function GridPlaneCanvas({
         terrainCache,
         customTerrainLayersRef.current,
       );
-      if (inView(0, 0)) {
-        drawEngravedOriginControls(ctx, nextCamera, width, height);
+      if (zoneRef.current !== "home") {
+        if (inView(0, 0)) {
+          drawEngravedOriginControls(ctx, nextCamera, width, height);
+        }
+        drawDifficultyRings(ctx, nextCamera, width, height);
       }
-      drawDifficultyRings(ctx, nextCamera, width, height);
       drawActiveAuras(
         ctx,
         gameplayRef.current.activeAuras,
@@ -2974,6 +2984,19 @@ export function GridPlaneCanvas({
     if (event.button !== 0 && event.button !== 2) return;
     if (event.button === 2) {
       event.preventDefault();
+    }
+    if (zoneRef.current === "home") {
+      if (event.button === 0) {
+        const interacted = interactWithNearestNpc(
+          gameplayRef.current,
+          stateRef.current.position,
+        );
+        if (interacted.opened) {
+          gameplayRef.current = interacted.gameplay;
+          onNpcInteractRef.current?.();
+        }
+      }
+      return;
     }
     const aimDir = getMouseAimDir(event);
     if (!aimDir) return;

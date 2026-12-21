@@ -2,6 +2,7 @@ import type { ServiceDefinition } from "../../genericTypes/service";
 import {
   ASSET_CLASS_ENDPOINTS,
   type AssetClassServiceApi,
+  type AssetGenerationPayload,
 } from "./assetClassService";
 
 /** Aspect ratios supported by the shared image generator. */
@@ -35,10 +36,17 @@ export interface ListStaticImagesResponse {
   staticImages: StaticImageAsset[];
 }
 
-/** Static images: one prompt becomes one stored 2D image. */
+/** Generate request for a standalone image, with optional reference drawings to flesh out. */
+export interface StaticImageGeneratePayload extends AssetGenerationPayload {
+  /** Optional 1-6 base64 `data:image/...` drawing/sketch URLs to refine into a game asset. */
+  referenceImageDataUrls?: string[];
+}
+
+/** Static images: one prompt (plus optional reference drawings) becomes one stored 2D image. */
 export type StaticImageServiceApi = AssetClassServiceApi<
   StaticImageAsset,
-  ListStaticImagesResponse
+  ListStaticImagesResponse,
+  StaticImageGeneratePayload
 >;
 
 export const StaticImageServiceDefinition: ServiceDefinition<StaticImageServiceApi> =

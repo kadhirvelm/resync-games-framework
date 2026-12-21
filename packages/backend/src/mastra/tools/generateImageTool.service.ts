@@ -14,23 +14,31 @@ import {
   throwIfAborted,
 } from "src/mastra/agents/generationCancelled";
 import { ModelService } from "src/model/model.service";
-import type {
-  ImageGenerationConfig,
-  InputFile,
+import {
+  type AvailableModel,
+  type ImageGenerationConfig,
+  type InputFile,
 } from "src/model/types/modelRequestTypes";
 import { z } from "zod";
+import {
+  BACKEND_IMAGE_MODELS,
+  type ConcreteImageProvider,
+  IMAGE_TASK_PROFILES,
+  routeImageModel,
+} from "./imageModelRouting";
 
-/** Image models the generate-image tool calls. The agent picks the provider, not the model id. */
+/** Default image models the generate-image tool calls when no taskProfile is passed. */
 export const GENERATE_IMAGE_MODELS = {
-  gemini: "gemini-nano-banana-3",
-  "open-ai": "gpt-image-2.6-sunburst",
+  gemini: BACKEND_IMAGE_MODELS.geminiNanoBanana3,
+  "open-ai": BACKEND_IMAGE_MODELS.openAiSunburst,
 } as const;
 
-const IMAGE_PROVIDERS = ["gemini", "open-ai"] as const;
+const CONCRETE_IMAGE_PROVIDERS = ["gemini", "open-ai"] as const;
+const IMAGE_PROVIDER_CHOICES = ["auto", "gemini", "open-ai"] as const;
 const ASPECT_RATIOS = ["1:1", "3:4", "4:3", "9:16", "16:9"] as const;
 const IMAGE_SIZES = ["1K", "2K"] as const;
 
-type ImageProvider = (typeof IMAGE_PROVIDERS)[number];
+type ImageProvider = ConcreteImageProvider;
 
 /** Attempts per image when the model returns an unusable file. */
 const MAX_IMAGE_ATTEMPTS = 2;
@@ -69,9 +77,10 @@ const generateImageInputSchema = z.object({
     .max(MAX_IMAGES_PER_CALL)
     .describe("Images to generate, in order."),
   provider: z
-    .enum(IMAGE_PROVIDERS)
+    .enum(IMAGE_PROVIDER_CHOICES)
+    .optional()
     .describe(
-      "Which image model to call. `open-ai` uses GPT Image. `gemini` uses Gemini image generation.",
+      "Which provider to use: `auto` (default, routes by taskProfile/prompt), `gemini`, or `open-ai`.",
     ),
   referenceFilePaths: z
     .array(z.string().trim().min(1))
@@ -79,6 +88,12 @@ const generateImageInputSchema = z.object({
     .optional()
     .describe(
       "Optional existing image file paths to pass as references (e.g. keyframes).",
+    ),
+  taskProfile: z
+    .enum(IMAGE_TASK_PROFILES)
+    .optional()
+    .describe(
+      "Optional routing profile: `precision-edit` (alpha/cutouts/icons/sprites), `multi-ref-consistency` (anchors/sheets), `illustration-hero` (painterly backdrops/cards), `typography-layout` (dense text/posters), `fast-draft` (rapid 1K), `workhorse` (general 1K-4K), or `complex-reasoning` (hardest style+character).",
     ),
   theme: z
     .string()
@@ -105,7 +120,7 @@ const generateImageOutputSchema = z.object({
   imageSize: z.enum(IMAGE_SIZES),
   images: z.array(generatedImageSchema),
   model: z.string(),
-  provider: z.enum(IMAGE_PROVIDERS),
+  provider: z.enum(CONCRETE_IMAGE_PROVIDERS),
   theme: z.string(),
   usedFirstImageAsReference: z.boolean(),
 });
@@ -129,6 +144,7 @@ export type GenerateImageResult = z.infer<typeof generateImageOutputSchema>;
 interface ImageAttempt {
   abortSignal?: AbortSignal;
   imageConfig: ImageGenerationConfig;
+  model: string;
   prompt: string;
   provider: ImageProvider;
   referenceFilePaths?: string[];
@@ -146,17 +162,30 @@ export class GenerateImageToolService {
 
   /**
    * Tool definition registered for {@link AgentTool.GenerateImage}.
+   * @param defaultReferenceFilePaths - Optional staged reference drawings merged into every call
    * @returns The Mastra tool agents call to generate images
    */
-  public createTool() {
+  public createTool(defaultReferenceFilePaths?: readonly string[]) {
     return createTool({
       description:
-        "Generate one or more images with Gemini or OpenAI. Set provider to `gemini` or `open-ai`. When useFirstImageAsReference is true, images after the first keep the subject of the first image.",
+        "Generate one or more images via Gemini (Nano Banana 3 / 2.1 / Pro / Flash-Lite) or OpenAI (GPT Image 2.6 Sunburst / Flare). Prefer provider `auto` with a taskProfile (`precision-edit`, `multi-ref-consistency`, `illustration-hero`, `typography-layout`, `fast-draft`, `workhorse`, `complex-reasoning`), or pass `gemini` / `open-ai` explicitly. When useFirstImageAsReference is true, images after the first keep the subject of the first image.",
       execute: async (
         input: GenerateImageInput,
         context?: { abortSignal?: AbortSignal },
       ) => {
-        return this.generate(input, context?.abortSignal);
+        const referenceFilePaths =
+          defaultReferenceFilePaths && defaultReferenceFilePaths.length > 0
+            ? [
+                ...defaultReferenceFilePaths,
+                ...(input.referenceFilePaths ?? []),
+              ]
+            : input.referenceFilePaths;
+        return this.generate(
+          referenceFilePaths === undefined
+            ? input
+            : { ...input, referenceFilePaths },
+          context?.abortSignal,
+        );
       },
       id: AgentTool.GenerateImage,
       inputSchema: generateImageInputSchema,
@@ -177,15 +206,33 @@ export class GenerateImageToolService {
     abortSignal?: AbortSignal,
   ): Promise<GenerateImageResult> {
     const created: string[] = [];
+    const route = routeImageModel({
+      imageSize: input.imageSize,
+      prompt: input.images.map((image) => image.prompt).join("\n"),
+      provider: input.provider ?? "auto",
+      referenceCount: input.referenceFilePaths?.length ?? 0,
+      taskProfile: input.taskProfile,
+      usesFirstImageAsReference:
+        input.useFirstImageAsReference && input.images.length > 1,
+    });
+    this.logger.log(
+      `Routing generate-image (${route.profile}) -> ${route.provider}/${route.model}: ${route.reason}`,
+    );
 
     try {
-      const images = await this.generateImages(input, created, abortSignal);
+      const images = await this.generateImages(
+        input,
+        route.provider,
+        route.model,
+        created,
+        abortSignal,
+      );
       return {
         aspectRatio: input.aspectRatio,
         imageSize: input.imageSize,
         images,
-        model: GENERATE_IMAGE_MODELS[input.provider],
-        provider: input.provider,
+        model: route.model,
+        provider: route.provider,
         theme: input.theme ?? "",
         usedFirstImageAsReference:
           input.useFirstImageAsReference && images.length > 1,
@@ -198,11 +245,15 @@ export class GenerateImageToolService {
 
   /**
    * @param input - The tool input
+   * @param provider - Resolved concrete image provider
+   * @param model - Resolved image model id
    * @param created - File paths to delete if a later image fails
    * @returns Generated images in request order
    */
   private async generateImages(
     input: GenerateImageInput,
+    provider: ImageProvider,
+    model: string,
     created: string[],
     abortSignal?: AbortSignal,
   ): Promise<GeneratedImage[]> {
@@ -223,8 +274,9 @@ export class GenerateImageToolService {
       const filePath = await this.generateWithRetries({
         abortSignal,
         imageConfig,
+        model,
         prompt: image.prompt,
-        provider: input.provider,
+        provider,
         referenceFilePaths,
       });
       created.push(filePath);
@@ -321,7 +373,7 @@ export class GenerateImageToolService {
         ...(inputFiles.length === 0 ? {} : { inputFiles }),
         abortSignal: attempt.abortSignal,
         imageConfig: attempt.imageConfig,
-        model: GENERATE_IMAGE_MODELS.gemini,
+        model: attempt.model as AvailableModel<"gemini">,
         prompt,
         schema: "image",
         type: "gemini",
@@ -332,7 +384,7 @@ export class GenerateImageToolService {
       ...(inputFiles.length === 0 ? {} : { inputFiles }),
       abortSignal: attempt.abortSignal,
       imageConfig: attempt.imageConfig,
-      model: GENERATE_IMAGE_MODELS["open-ai"],
+      model: attempt.model as AvailableModel<"open-ai">,
       prompt,
       schema: "image",
       type: "open-ai",

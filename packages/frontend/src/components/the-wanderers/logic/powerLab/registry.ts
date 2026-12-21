@@ -334,7 +334,7 @@ export function createDefaultPowerRegistry(): PowerNodeRegistry {
     });
   }
 
-  // 1b. Ranged weapons (8) — playable
+  // 1b. Ranged weapons (14) — playable
   for (const [key, weapon] of Object.entries(RANGED_WEAPON_CATALOG)) {
     registerPowerNode(registry, {
       applicableSources: ["ability"],
@@ -351,16 +351,13 @@ export function createDefaultPowerRegistry(): PowerNodeRegistry {
             magnitude: weapon.defaultStatusEffect.magnitude,
           });
         }
+        const rawCooldown =
+          weapon.cooldownMultiplier !== undefined
+            ? stats.cooldownSeconds * weapon.cooldownMultiplier
+            : stats.cooldownSeconds / Math.max(0.35, weapon.speedMultiplier);
         return {
           ...stats,
-          cooldownSeconds: Math.max(
-            0.18,
-            Number(
-              (
-                stats.cooldownSeconds / Math.max(0.35, weapon.speedMultiplier)
-              ).toFixed(3),
-            ),
-          ),
+          cooldownSeconds: Math.max(0.14, Number(rawCooldown.toFixed(3))),
           critChance: Math.min(
             1,
             Math.max(0, stats.critChance + weapon.critChanceBonus),
