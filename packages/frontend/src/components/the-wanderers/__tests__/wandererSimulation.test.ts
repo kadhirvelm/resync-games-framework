@@ -6,17 +6,23 @@ import {
   revealFogAt,
 } from "../logic/fogOfWar";
 import {
+  applyAttackLunge,
+  cancelDodgeIntoStrike,
   canTriggerDodge,
   clampToBounds,
   createInitialWandererState,
   DEFAULT_GRID_BOUNDS,
   DEFAULT_WANDERER_CONFIG,
+  DODGE_ACTION_SLOT,
+  detectDashLifecycleTransition,
+  isNumberedAbilitySlot,
   pickNextWanderTarget,
   requestDodge,
   screenToWorld,
   setWandererTarget,
   stepCamera,
   stepWanderer,
+  stepWandererWithTelemetry,
   triggerDodge,
   worldToScreen,
 } from "../logic/wandererSimulation";
@@ -27,6 +33,7 @@ import {
   isPointInPond,
   isPointOnBridge,
   resolveWorldPosition,
+  resolveWorldStep,
 } from "../logic/worldMap";
 
 describe("wandererSimulation", () => {
@@ -300,5 +307,116 @@ describe("wandererSimulation", () => {
     expect(getSurfaceAt({ x: -12, y: -9 }, world)).toBe("stone");
     expect(getSurfaceAt({ x: -8, y: 5 }, world)).toBe("dirt");
     expect(getSurfaceAt({ x: 18, y: -12 }, world)).toBe("grass");
+  });
+
+  test("applies turn-around boost, seamless dash exit, combat lunge, and corner correction", () => {
+    // 1. Reversing direction accelerates faster than starting from rest
+    const base = {
+      ...createInitialWandererState(DEFAULT_GRID_BOUNDS),
+      mode: "paused" as const,
+      velocity: { x: 4, y: 0 },
+    };
+    const reversed = stepWanderer(
+      base,
+      0.04,
+      DEFAULT_WANDERER_CONFIG,
+      Math.random,
+      { x: -1, y: 0 },
+    );
+    expect(4 - reversed.velocity.x).toBeGreaterThan(
+      DEFAULT_WANDERER_CONFIG.walkAcceleration * 0.04,
+    );
+
+    // 2. Holding WASD through the end of a dodge hands off full walk speed with zero hitch
+    const nearDodgeEnd = {
+      ...triggerDodge(base, { x: 1, y: 0 }, DEFAULT_WANDERER_CONFIG),
+      dodgeRemainingSeconds: 0.02,
+    };
+    const exited = stepWanderer(
+      nearDodgeEnd,
+      0.04,
+      DEFAULT_WANDERER_CONFIG,
+      Math.random,
+      { x: 1, y: 0 },
+    );
+    expect(exited.activity).toBe("walking");
+    expect(exited.velocity.x).toBeCloseTo(
+      DEFAULT_WANDERER_CONFIG.walkSpeedCellsPerSecond,
+      2,
+    );
+
+    // 3. Forward combat micro-lunge steps forward cleanly
+    const lunging = applyAttackLunge(base, { x: 1, y: 0 }, 0.36, 0.08);
+    const afterLunge = stepWanderer(lunging, 0.05, DEFAULT_WANDERER_CONFIG);
+    expect(afterLunge.position.x).toBeGreaterThan(base.position.x);
+
+    // 4. Corner correction slips smoothly around the outer lip of an obstacle
+    const world = generateSketchWorld();
+    const signpost = world.props.find((p) => p.kind === "signpost");
+    expect(signpost).toBeDefined();
+    if (!signpost) return;
+    const edgeY = signpost.y + signpost.collisionRadius + 0.34;
+    const from = { x: signpost.x - 0.8, y: edgeY };
+    const to = { x: signpost.x, y: edgeY };
+    const slipped = resolveWorldStep(from, to, world);
+    expect(slipped.x).toBeCloseTo(to.x, 2);
+    expect(slipped.y).toBeGreaterThan(edgeY);
+  });
+
+  test("keeps Space dodge separate from numbered ability slots and emits one start/end pair per dash", () => {
+    expect(isNumberedAbilitySlot(DODGE_ACTION_SLOT)).toBe(false);
+    expect(isNumberedAbilitySlot(0)).toBe(true);
+    expect(isNumberedAbilitySlot(1)).toBe(true);
+    expect(isNumberedAbilitySlot(2)).toBe(true);
+
+    let state: ReturnType<typeof createInitialWandererState> = {
+      ...createInitialWandererState(DEFAULT_GRID_BOUNDS),
+      mode: "paused",
+    };
+
+    // Normal full dodge produces exactly one on-dash-start and one on-dash-end.
+    const started = triggerDodge(
+      state,
+      { x: 1, y: 0 },
+      DEFAULT_WANDERER_CONFIG,
+    );
+    const events: string[] = [...detectDashLifecycleTransition(state, started)];
+    state = started;
+
+    for (let i = 0; i < 20; i += 1) {
+      const tel = stepWandererWithTelemetry(
+        state,
+        0.02,
+        DEFAULT_WANDERER_CONFIG,
+        Math.random,
+        { x: 1, y: 0 },
+      );
+      events.push(...tel.events);
+      expect(tel.sweptSegment.from).toEqual(state.position);
+      expect(tel.sweptSegment.to).toEqual(tel.nextState.position);
+      state = tel.nextState;
+    }
+
+    expect(events.filter((e) => e === "on-dash-start")).toHaveLength(1);
+    expect(events.filter((e) => e === "on-dash-end")).toHaveLength(1);
+
+    // Early cancel into strike still closes the dash pair cleanly.
+    const refreshed = {
+      ...state,
+      dodgeCooldownRemainingSeconds: 0,
+      mana: DEFAULT_WANDERER_CONFIG.maxMana,
+    };
+    const dash2 = triggerDodge(
+      refreshed,
+      { x: 1, y: 0 },
+      DEFAULT_WANDERER_CONFIG,
+    );
+    const cancelled = cancelDodgeIntoStrike(dash2, { x: 1, y: 0 });
+    expect(detectDashLifecycleTransition(refreshed, dash2)).toEqual([
+      "on-dash-start",
+    ]);
+    expect(detectDashLifecycleTransition(dash2, cancelled)).toEqual([
+      "on-dash-end",
+    ]);
   });
 });

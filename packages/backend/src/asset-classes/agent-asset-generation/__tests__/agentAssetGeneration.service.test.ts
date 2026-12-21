@@ -5,6 +5,7 @@ import type {
   AssetGenerationPayload,
   AudioGenerationPayload,
   FrameInbetweenGeneratePayload,
+  ImageVariationGeneratePayload,
 } from "@resync-game-framework/api";
 import { AgentAssetGenerationService } from "../agentAssetGeneration.service";
 
@@ -38,6 +39,12 @@ function createHarness(status?: AgentAssetGenerationStatus) {
       calls.target = "frame-inbetween";
     },
   };
+  const imageVariation = {
+    enqueue: async (payload: ImageVariationGeneratePayload) => {
+      calls.payload = payload;
+      calls.target = "image-variation";
+    },
+  };
   const threeD = {
     start: async (payload: Record<string, unknown>) => {
       calls.kind = String(payload.kind);
@@ -54,6 +61,7 @@ function createHarness(status?: AgentAssetGenerationStatus) {
       promptService("card-character") as never,
       promptService("enemy") as never,
       frameInbetween as never,
+      imageVariation as never,
       promptService("playable-card") as never,
       promptService("sprite-sheet") as never,
       promptService("static-image") as never,
@@ -71,12 +79,17 @@ describe("AgentAssetGenerationService", () => {
     expect(catalog.statusEndpointTemplate).toBe(
       "/agent/assets/generations/:jobId",
     );
-    expect(catalog.assetClasses.length).toBe(11);
+    expect(catalog.assetClasses.length).toBe(12);
     expect(
       catalog.assetClasses.find(
         (entry) => entry.assetClass === "frame-inbetween",
       )?.requiredFields,
     ).toEqual(["startFrameDataUrl", "endFrameDataUrl", "prompt"]);
+    expect(
+      catalog.assetClasses.find(
+        (entry) => entry.assetClass === "image-variation",
+      )?.requiredFields,
+    ).toEqual(["exampleImageDataUrls"]);
     expect(
       catalog.assetClasses.find((entry) => entry.assetClass === "playable-card")
         ?.requiresProductNow,
@@ -186,6 +199,35 @@ describe("AgentAssetGenerationService", () => {
       prompt: "Smooth sword swing from guard to follow-through",
       provider: "gemini",
       startFrameDataUrl,
+    });
+  });
+
+  test("dispatches image-variation payloads with optional prompt", async () => {
+    const { calls, service } = createHarness();
+    const exampleImageDataUrls = [
+      "data:image/png;base64,AAAA",
+      "data:image/png;base64,BBBB",
+    ];
+
+    const accepted = await service.enqueue({
+      aspectRatio: "1:1",
+      assetClass: "image-variation",
+      backgroundMode: "transparent",
+      exampleImageDataUrls,
+      generationId: GENERATION_ID,
+      provider: "gemini",
+      variationCount: 6,
+    });
+
+    expect(accepted.jobId).toBe(GENERATION_ID);
+    expect(calls.target).toBe("image-variation");
+    expect(calls.payload).toEqual({
+      aspectRatio: "1:1",
+      backgroundMode: "transparent",
+      exampleImageDataUrls,
+      generationId: GENERATION_ID,
+      provider: "gemini",
+      variationCount: 6,
     });
   });
 

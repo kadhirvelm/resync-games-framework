@@ -1,27 +1,82 @@
 "use client";
 
+import type { ContentReleaseManifest } from "@resync-game-framework/api";
 import {
+  Backpack,
+  Crown,
   Droplet,
+  Flame,
   Grid3x3,
   Heart,
+  Leaf,
   LogOut,
   Play,
   RotateCcw,
+  Skull,
+  Snowflake,
   Sparkle,
+  Sparkles,
+  Swords,
+  Users,
   Volume2,
   VolumeX,
+  Wrench,
+  Zap,
 } from "lucide-react";
 import Image from "next/image";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { GameExperienceEntryProps } from "@/components/game-experiences/gameExperienceTypes";
+import { useWanderersRoom } from "@/services/multiplayer/useWanderersRoom";
 import { useTheWanderersAudio } from "./audio/useTheWanderersAudio";
 import { THE_WANDERERS_AUDIO_IDS } from "./data/audio";
+import type { AffinityPath } from "./data/regionContent";
+import { buildWanderersReleaseOverlay } from "./logic/contentStudio";
 import {
   createFogOfWar,
   DEFAULT_FOG_REVEAL_RADIUS,
   getExploredPercent,
 } from "./logic/fogOfWar";
+import type { GameplayState } from "./logic/gameplayLoop";
+import {
+  allocateStatPoint,
+  castEquippedAbility,
+  computeDerivedStats,
+  createInitialGameplayState,
+  DEFAULT_PUNCH_ABILITY,
+  EMPTY_ALLOCATED_STATS,
+  getEquippedAbilityInSlot,
+  getEquippedMovementAbility,
+  getXpForNextLevel,
+  HOTBAR_SLOT_INDICES,
+  HOTBAR_SLOT_LABELS,
+  type HotbarSlotIndex,
+  INK_NOVA_COOLDOWN_SECONDS,
+  INK_NOVA_MANA_COST,
+  requestInkNova,
+  resetComboOnDodge,
+  type StatAllocationKey,
+  selectEvolutionChoice,
+  triggerEnemyConstructAttack,
+  withDefaultLoadout,
+} from "./logic/gameplayLoop";
+import {
+  consumeBackpackSlot,
+  dropBackpackSlot,
+  getBackpackState,
+  getBackpackUsedSlots,
+  sortBackpack,
+} from "./logic/inventory";
+import { castEquippedMovementAbility, castLivePower } from "./logic/livePower";
+import {
+  closeNpcInteraction,
+  executeNpcService,
+  purchaseNpcShopOffer,
+  selectNpcDialogueChoice,
+  sellBackpackItemToNpc,
+  sellItemToNpc,
+} from "./logic/npc";
+import { onlineScene, projectOnlineFrame } from "./logic/onlineProjection";
 import {
   createInitialWandererState,
   DEFAULT_WANDERER_CONFIG,
@@ -34,11 +89,20 @@ import {
 } from "./logic/wandererSimulation";
 import { generateSketchWorld, resolveWorldPosition } from "./logic/worldMap";
 import styles from "./TheWanderersExperience.module.scss";
+import { AdminDebugDrawer } from "./views/AdminDebugDrawer";
+import { BackpackModal } from "./views/BackpackModal";
+import { BossLabModal } from "./views/bossLab";
+import { CharacterSheetModal } from "./views/CharacterSheetModal";
+import { CoopLobbyModal } from "./views/CoopLobbyModal";
+import { EvolutionChoiceModal } from "./views/EvolutionChoiceModal";
+import { EnemyLabModal } from "./views/enemyLab";
 import {
   GridPlaneCanvas,
   type WandererHudSnapshot,
 } from "./views/GridPlaneCanvas";
 import { MiniMap } from "./views/MiniMap";
+import { NpcInteractionModal } from "./views/NpcInteractionModal";
+import { StatusBadgeTray } from "./views/StatusBadgeTray";
 
 /**
  * Base pixels/unit paired with integer `zoom: 2` (`76px/unit`) following
@@ -48,7 +112,22 @@ import { MiniMap } from "./views/MiniMap";
 const BASE_PIXELS_PER_UNIT = 38;
 const CAMERA_ZOOM = 2;
 
-const EMPTY_ABILITY_SLOTS = ["1", "2", "3"] as const;
+const PLAYER_ID_STORAGE_KEY = "the-wanderers:coop-player-id";
+
+/**
+ * Returns a stable browser-persisted player identity for `useMultiplayerRoom`.
+ */
+function getStablePlayerIdentity(): { id: string; name: string } {
+  if (typeof window === "undefined") {
+    return { id: "wanderer-ssr", name: "Wanderer" };
+  }
+  let stored = window.sessionStorage.getItem(PLAYER_ID_STORAGE_KEY);
+  if (!stored) {
+    stored = `w-${Math.random().toString(36).slice(2, 8)}`;
+    window.sessionStorage.setItem(PLAYER_ID_STORAGE_KEY, stored);
+  }
+  return { id: stored, name: `Wanderer ${stored.slice(-3).toUpperCase()}` };
+}
 
 type CooldownSlotStyle = CSSProperties & {
   "--cooldown-angle": string;
@@ -60,10 +139,10 @@ type CooldownSlotStyle = CSSProperties & {
  */
 function createInitialCamera(): WorldCamera {
   return {
-    deadzoneHeight: 80,
-    deadzoneWidth: 110,
-    lerpX: 0.1,
-    lerpY: 0.1,
+    deadzoneHeight: 38,
+    deadzoneWidth: 52,
+    lerpX: 0.14,
+    lerpY: 0.14,
     pixelsPerUnit: BASE_PIXELS_PER_UNIT,
     roundPixels: true,
     x: 0,
@@ -106,21 +185,51 @@ function toPercent(value: number, max: number): number {
  * @returns Starting HUD snapshot
  */
 function createInitialHud(exploredPercent = 8): WandererHudSnapshot {
+  const initialGameplay = createInitialGameplayState(DEFAULT_WANDERER_CONFIG);
   return {
     activity: "idle",
+    affinityPath: null,
+    allocatedStats: { ...EMPTY_ALLOCATED_STATS },
+    attackDamage: initialGameplay.stats.attackDamage,
+    boss: null,
+    burnDamagePerSecond: initialGameplay.stats.burnDamagePerSecond,
     canDodge: true,
+    characterScale: initialGameplay.stats.characterScale,
+    collectedItems: [],
+    defense: initialGameplay.stats.defense,
+    discoveredLoreIds: [],
     dodgeBuffered: false,
     dodgeCooldownRemaining: 0,
     dodgeReadyFlash: false,
+    equippedAbilitySlots: [],
     exploredPercent,
     facing: 1,
+    frostBonusDamage: initialGameplay.stats.frostBonusDamage,
     health: DEFAULT_WANDERER_CONFIG.maxHealth,
+    inkNovaDamage: initialGameplay.stats.inkNovaDamage,
+    leechHealPerHit: initialGameplay.stats.leechHealPerHit,
+    level: 1,
+    levelUpCelebration: false,
     mana: DEFAULT_WANDERER_CONFIG.maxMana,
+    manaRegenPerSecond: initialGameplay.stats.manaRegenPerSecond,
     maxHealth: DEFAULT_WANDERER_CONFIG.maxHealth,
     maxMana: DEFAULT_WANDERER_CONFIG.maxMana,
+    moveSpeed: initialGameplay.stats.moveSpeed,
+    novaCooldownRemaining: 0,
+    pendingEvolutionChoice: false,
+    playerHurtFlash: false,
+    playerStatuses: [],
     position: { x: 0, y: 0 },
     regionName: "Origin Clearing",
+    runStats: initialGameplay.runStats,
+    runStatus: "playing",
     target: { x: 0, y: 0 },
+    toast: initialGameplay.toast,
+    unlockedAbilities: [],
+    unspentStatPoints: 0,
+    visualStage: 1,
+    xp: 0,
+    xpToNextLevel: getXpForNextLevel(1),
   };
 }
 
@@ -155,14 +264,26 @@ function formatDodgeAriaLabel(
   cooldownRemaining: number,
   isLowMana: boolean,
   manaCost: number,
+  label = "Dodge",
 ): string {
   if (isOnCooldown) {
-    return `Dodge recharging, ${cooldownRemaining.toFixed(1)} seconds left`;
+    return `${label} recharging, ${cooldownRemaining.toFixed(1)} seconds left`;
   }
   if (isLowMana) {
-    return `Dodge needs ${manaCost} mana`;
+    return `${label} needs ${manaCost} mana`;
   }
-  return `Dodge, costs ${manaCost} mana`;
+  return `${label}, costs ${manaCost} mana`;
+}
+
+/**
+ * Extracts a compact 3-letter badge code for a custom movement ability name.
+ * @param name - Display name such as `"Move (Blink)"`
+ * @returns Uppercase 3-letter code such as `"BLI"`
+ */
+function formatMovementShortCode(name: string): string {
+  const match = /\(([^)]+)\)/.exec(name);
+  const label = (match?.[1] ?? name).trim();
+  return label.slice(0, 3).toUpperCase();
 }
 
 /**
@@ -243,6 +364,41 @@ function VitalMeter({
 }
 
 /**
+ * Renders a custom HUD icon URL inside an ability slot with clean fallback
+ * to the ability's short text code if the URL fails to load.
+ */
+function AbilitySlotIcon({
+  color,
+  iconUrl,
+  shortCode,
+}: {
+  color: string;
+  iconUrl?: string;
+  shortCode: string;
+}) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  if (!iconUrl || failedUrl === iconUrl) {
+    return (
+      <span className={styles.slotShortCode} style={{ color }}>
+        {shortCode}
+      </span>
+    );
+  }
+  return (
+    // biome-ignore lint/performance/noImgElement: dynamic runtime rendition URL from content release
+    <img
+      alt=""
+      aria-hidden="true"
+      height={30}
+      onError={() => setFailedUrl(iconUrl)}
+      src={iconUrl}
+      style={{ borderRadius: 4, objectFit: "contain" }}
+      width={30}
+    />
+  );
+}
+
+/**
  * Entry shell for The Wanderers: an open sketchbook world focused on fluid
  * character feel with a keyboard-triggered Escape menu, clean bottom-left
  * vitals frame, slim bottom-center ability bar, and bottom-right fog-of-war
@@ -253,6 +409,9 @@ function VitalMeter({
 export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
   const world = useMemo(() => generateSketchWorld(), []);
   const stateRef = useRef(createManualStartState(world.bounds));
+  const gameplayRef = useRef(
+    withDefaultLoadout(createInitialGameplayState(DEFAULT_WANDERER_CONFIG)),
+  );
   const cameraRef = useRef<WorldCamera>(createInitialCamera());
   const fogRef = useRef(
     createFogOfWar(world.bounds, { x: 0, y: 0 }, DEFAULT_FOG_REVEAL_RADIUS),
@@ -260,27 +419,334 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
   const viewportSizeRef = useRef({ height: 720, width: 1280 });
   const [characterSrc] = useState(DUMMY_CHARACTER_SRC);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [evolutionOpen, setEvolutionOpen] = useState(false);
+  const [coopOpen, setCoopOpen] = useState(false);
+  const [debugOpen, setDebugOpen] = useState(false);
+  const [enemyLabOpen, setEnemyLabOpen] = useState(false);
+  const [bossLabOpen, setBossLabOpen] = useState(false);
+  const [backpackOpen, setBackpackOpen] = useState(false);
+  const [backpackStatusMessage, setBackpackStatusMessage] = useState<
+    string | null
+  >(null);
+  const [npcModalOpen, setNpcModalOpen] = useState(false);
+  const [npcStatusMessage, setNpcStatusMessage] = useState<string | null>(null);
+  const [, setNpcVersion] = useState(0);
+  const [activeRelease] = useState<ContentReleaseManifest | null>(null);
+  const releaseOverlay = useMemo(
+    () => buildWanderersReleaseOverlay(activeRelease),
+    [activeRelease],
+  );
+  const releaseOverlayRef = useRef(releaseOverlay);
+  releaseOverlayRef.current = releaseOverlay;
+  const [victoryDismissed, setVictoryDismissed] = useState(false);
   const [showGuides, setShowGuides] = useState(false);
   const audio = useTheWanderersAudio();
+  const [localPlayer] = useState(() => getStablePlayerIdentity());
+  const solo = useRef<{ game: GameplayState; actor: WandererState } | null>(
+    null,
+  );
+  const multiplayer = useWanderersRoom({
+    onRoomChanged: (room) => {
+      if (room || !solo.current) return;
+      gameplayRef.current = solo.current.game;
+      stateRef.current = solo.current.actor;
+      solo.current = null;
+    },
+    onRunStarted: () => {
+      solo.current ??= { actor: stateRef.current, game: gameplayRef.current };
+      gameplayRef.current = onlineScene();
+      stateRef.current = createManualStartState(world.bounds);
+      setCoopOpen(false);
+      setMenuOpen(false);
+      setDebugOpen(false);
+      setBackpackOpen(false);
+      setBackpackStatusMessage(null);
+      setNpcModalOpen(false);
+      setNpcStatusMessage(null);
+      setVictoryDismissed(false);
+    },
+    onStateReconciled: (net) => {
+      const frame = projectOnlineFrame(
+        net,
+        gameplayRef.current,
+        stateRef.current,
+      );
+      if (!frame) return;
+      gameplayRef.current = frame.gameplay;
+      stateRef.current = frame.wanderer;
+    },
+    player: localPlayer,
+  });
+  const { teammatesRef, hasLivingTeammatesRef } = multiplayer;
+  const online =
+    multiplayer.isOnlineRoom && multiplayer.serverState?.runId
+      ? multiplayer
+      : undefined;
   const [hud, setHud] = useState<WandererHudSnapshot>(() =>
     createInitialHud(getExploredPercent(fogRef.current)),
   );
 
+  const handleReset = useCallback(() => {
+    if (online) {
+      setMenuOpen(false);
+      setCoopOpen(true);
+      return;
+    }
+    const partySize = multiplayer.room ? multiplayer.room.players.length : 1;
+    stateRef.current = createManualStartState(world.bounds);
+    gameplayRef.current = withDefaultLoadout(
+      createInitialGameplayState(
+        DEFAULT_WANDERER_CONFIG,
+        partySize,
+        releaseOverlayRef.current,
+      ),
+    );
+    cameraRef.current = createInitialCamera();
+    fogRef.current = createFogOfWar(
+      world.bounds,
+      { x: 0, y: 0 },
+      DEFAULT_FOG_REVEAL_RADIUS,
+    );
+    setVictoryDismissed(false);
+    setSheetOpen(false);
+    setEvolutionOpen(false);
+    setBackpackOpen(false);
+    setBackpackStatusMessage(null);
+    setNpcModalOpen(false);
+    setNpcStatusMessage(null);
+    setHud(createInitialHud(getExploredPercent(fogRef.current)));
+    setMenuOpen(false);
+  }, [multiplayer.room, online, world.bounds]);
+
+  const handleStartCoopRun = useCallback(async () => {
+    if (multiplayer.serverState?.phase !== "playing")
+      await multiplayer.startRun();
+  }, [multiplayer]);
+
+  const handleAllocateStat = useCallback(
+    (stat: StatAllocationKey) => {
+      const result = allocateStatPoint(gameplayRef.current, stat);
+      gameplayRef.current = result.gameplay;
+      const nextStats = result.gameplay.stats;
+      stateRef.current = {
+        ...stateRef.current,
+        health: Math.min(
+          nextStats.maxHealth,
+          stateRef.current.health + result.healAmount,
+        ),
+        mana: Math.min(
+          nextStats.maxMana,
+          stateRef.current.mana + result.manaAmount,
+        ),
+        maxHealth: nextStats.maxHealth,
+        maxMana: nextStats.maxMana,
+      };
+      setHud((current) => ({
+        ...current,
+        allocatedStats: result.gameplay.allocatedStats,
+        attackDamage: nextStats.attackDamage,
+        burnDamagePerSecond: nextStats.burnDamagePerSecond,
+        characterScale: nextStats.characterScale,
+        defense: nextStats.defense,
+        frostBonusDamage: nextStats.frostBonusDamage,
+        health: stateRef.current.health,
+        inkNovaDamage: nextStats.inkNovaDamage,
+        mana: stateRef.current.mana,
+        manaRegenPerSecond: nextStats.manaRegenPerSecond,
+        maxHealth: nextStats.maxHealth,
+        maxMana: nextStats.maxMana,
+        moveSpeed: nextStats.moveSpeed,
+        unspentStatPoints: result.gameplay.unspentStatPoints,
+      }));
+      audio.playEffect(THE_WANDERERS_AUDIO_IDS.waypoint, {
+        pitchJitter: 0.05,
+        volumeScale: 0.8,
+      });
+    },
+    [audio],
+  );
+
+  const handleSelectEvolution = useCallback(
+    (choice: AffinityPath) => {
+      const result = selectEvolutionChoice(
+        gameplayRef.current,
+        choice,
+        stateRef.current.position,
+      );
+      gameplayRef.current = result.gameplay;
+      const nextStats = result.gameplay.stats;
+      stateRef.current = {
+        ...stateRef.current,
+        health: Math.min(
+          nextStats.maxHealth,
+          stateRef.current.health + result.healAmount,
+        ),
+        maxHealth: nextStats.maxHealth,
+        maxMana: nextStats.maxMana,
+      };
+      setHud((current) => ({
+        ...current,
+        affinityPath: choice,
+        attackDamage: nextStats.attackDamage,
+        burnDamagePerSecond: nextStats.burnDamagePerSecond,
+        characterScale: nextStats.characterScale,
+        frostBonusDamage: nextStats.frostBonusDamage,
+        health: stateRef.current.health,
+        inkNovaDamage: nextStats.inkNovaDamage,
+        leechHealPerHit: nextStats.leechHealPerHit,
+        maxHealth: nextStats.maxHealth,
+        maxMana: nextStats.maxMana,
+        moveSpeed: nextStats.moveSpeed,
+        pendingEvolutionChoice: false,
+        toast: result.gameplay.toast,
+      }));
+      setEvolutionOpen(false);
+      audio.playEffect(THE_WANDERERS_AUDIO_IDS.dodgeReady, {
+        pitchJitter: 0.04,
+        volumeScale: 1,
+      });
+    },
+    [audio],
+  );
+
   useEffect(() => {
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.code !== "Escape" || event.repeat) return;
-      event.preventDefault();
-      setMenuOpen((open) => !open);
+    const handleKeys = (event: KeyboardEvent) => {
+      if (event.repeat) return;
+      const target = event.target as HTMLElement | null;
+      const isTextField =
+        target !== null &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (isTextField && event.code !== "Escape") return;
+      if (
+        (debugOpen || enemyLabOpen || bossLabOpen || npcModalOpen) &&
+        !["Escape", "Backquote", "F2", "F3", "F4"].includes(event.code)
+      )
+        return;
+      if (event.code === "Escape") {
+        event.preventDefault();
+        if (npcModalOpen) {
+          gameplayRef.current = closeNpcInteraction(gameplayRef.current);
+          setNpcModalOpen(false);
+          setNpcStatusMessage(null);
+          return;
+        }
+        if (backpackOpen) {
+          setBackpackOpen(false);
+          setBackpackStatusMessage(null);
+          return;
+        }
+        if (bossLabOpen) {
+          setBossLabOpen(false);
+          return;
+        }
+        if (enemyLabOpen) {
+          setEnemyLabOpen(false);
+          return;
+        }
+        if (debugOpen) {
+          setDebugOpen(false);
+          return;
+        }
+        if (evolutionOpen) {
+          setEvolutionOpen(false);
+          return;
+        }
+        if (sheetOpen) {
+          setSheetOpen(false);
+          return;
+        }
+        setMenuOpen((open) => !open);
+        return;
+      }
+      if (
+        event.code === "KeyE" &&
+        !menuOpen &&
+        !sheetOpen &&
+        gameplayRef.current.runStatus !== "dead" &&
+        gameplayRef.current.pendingEvolutionChoice &&
+        !getEquippedAbilityInSlot(gameplayRef.current, 3)
+      ) {
+        event.preventDefault();
+        setEvolutionOpen((open) => !open);
+        return;
+      }
+      if (
+        (event.code === "KeyB" || event.code === "KeyI") &&
+        !menuOpen &&
+        !evolutionOpen &&
+        !npcModalOpen &&
+        gameplayRef.current.runStatus !== "dead"
+      ) {
+        event.preventDefault();
+        setBackpackStatusMessage(null);
+        setBackpackOpen((open) => !open);
+        return;
+      }
+      if (
+        event.code === "KeyC" &&
+        !menuOpen &&
+        !evolutionOpen &&
+        gameplayRef.current.runStatus !== "dead"
+      ) {
+        event.preventDefault();
+        setSheetOpen((open) => !open);
+        return;
+      }
+      if (event.code === "Backquote" || event.code === "F2") {
+        event.preventDefault();
+        setEnemyLabOpen(false);
+        setBossLabOpen(false);
+        setDebugOpen((open) => !open);
+        return;
+      }
+      if (event.code === "F3") {
+        event.preventDefault();
+        setDebugOpen(false);
+        setBossLabOpen(false);
+        setEnemyLabOpen((open) => !open);
+        return;
+      }
+      if (event.code === "F4") {
+        event.preventDefault();
+        setDebugOpen(false);
+        setEnemyLabOpen(false);
+        setBossLabOpen((open) => !open);
+        return;
+      }
+      if (event.code === "KeyR" && gameplayRef.current.runStatus === "dead") {
+        event.preventDefault();
+        handleReset();
+      }
     };
-    window.addEventListener("keydown", handleEscape);
+    window.addEventListener("keydown", handleKeys);
     return () => {
-      window.removeEventListener("keydown", handleEscape);
+      window.removeEventListener("keydown", handleKeys);
     };
-  }, []);
+  }, [
+    bossLabOpen,
+    backpackOpen,
+    debugOpen,
+    enemyLabOpen,
+    evolutionOpen,
+    handleReset,
+    menuOpen,
+    npcModalOpen,
+    sheetOpen,
+  ]);
 
   const handleNavigate = useCallback(
     (point: GridPoint) => {
-      if (menuOpen) return;
+      if (
+        menuOpen ||
+        gameplayRef.current.runStatus === "dead" ||
+        gameplayRef.current.runStatus === "downed"
+      )
+        return;
+      if (online) return;
       const safe = resolveWorldPosition(point, world);
       stateRef.current = setWandererTarget(
         { ...stateRef.current, mode: "auto" },
@@ -291,11 +757,37 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         pitchJitter: 0.08,
       });
     },
-    [audio, menuOpen, world],
+    [audio, menuOpen, world, online],
   );
 
   const handleTriggerDodge = () => {
-    if (menuOpen) return;
+    if (
+      menuOpen ||
+      gameplayRef.current.runStatus === "dead" ||
+      gameplayRef.current.runStatus === "downed"
+    )
+      return;
+    if (online) {
+      void online.submitDodge({ x: stateRef.current.facing, y: 0 });
+      return;
+    }
+    gameplayRef.current = resetComboOnDodge(gameplayRef.current);
+    if (getEquippedMovementAbility(gameplayRef.current)) {
+      const castRes = castEquippedMovementAbility(
+        gameplayRef.current,
+        stateRef.current,
+        { x: stateRef.current.facing, y: 0 },
+        world,
+      );
+      if (castRes.castSucceeded) {
+        gameplayRef.current = castRes.gameplay;
+        stateRef.current = castRes.wanderer;
+        audio.playEffect(THE_WANDERERS_AUDIO_IDS.dodge, {
+          pitchJitter: 0.06,
+        });
+      }
+      return;
+    }
     stateRef.current = requestDodge(
       stateRef.current,
       { x: 0, y: 0 },
@@ -303,127 +795,684 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     );
   };
 
-  const handleReset = () => {
-    stateRef.current = createManualStartState(world.bounds);
-    cameraRef.current = createInitialCamera();
-    fogRef.current = createFogOfWar(
-      world.bounds,
-      { x: 0, y: 0 },
-      DEFAULT_FOG_REVEAL_RADIUS,
-    );
-    setHud(createInitialHud(getExploredPercent(fogRef.current)));
-    setMenuOpen(false);
+  const handleTriggerAbilitySlot = (slotIndex: HotbarSlotIndex) => {
+    if (
+      menuOpen ||
+      gameplayRef.current.runStatus === "dead" ||
+      gameplayRef.current.runStatus === "downed"
+    )
+      return;
+    if (online) {
+      if (slotIndex <= 2) {
+        void online.submitCastSlot(slotIndex as 0 | 1 | 2, {
+          x: stateRef.current.facing,
+          y: 0,
+        });
+      }
+      return;
+    }
+    const slotAb = getEquippedAbilityInSlot(gameplayRef.current, slotIndex);
+    if (slotAb?.id === DEFAULT_PUNCH_ABILITY.id) {
+      const punch = castEquippedAbility(
+        gameplayRef.current,
+        slotIndex,
+        stateRef.current.position,
+        { x: stateRef.current.facing, y: 0 },
+        stateRef.current.mana,
+        (point) => resolveWorldPosition(point, world),
+      );
+      gameplayRef.current = punch.gameplay;
+      return;
+    }
+    if (slotAb?.powerRecipe) {
+      const cast = castLivePower(
+        gameplayRef.current,
+        stateRef.current,
+        slotIndex,
+        { x: stateRef.current.facing, y: 0 },
+        world,
+      );
+      gameplayRef.current = cast.gameplay;
+      stateRef.current = cast.wanderer;
+      return;
+    }
+    if (slotAb) {
+      const castRes = castEquippedAbility(
+        gameplayRef.current,
+        slotIndex,
+        stateRef.current.position,
+        { x: stateRef.current.facing, y: 0 },
+        stateRef.current.mana,
+        (point) => resolveWorldPosition(point, world),
+      );
+      gameplayRef.current = castRes.gameplay;
+      if (castRes.manaSpent > 0 || castRes.events.length > 0) {
+        stateRef.current = {
+          ...stateRef.current,
+          health: Math.min(
+            castRes.gameplay.stats.maxHealth,
+            stateRef.current.health + castRes.playerHealAmount,
+          ),
+          mana: Math.max(0, stateRef.current.mana - castRes.manaSpent),
+          maxHealth: castRes.gameplay.stats.maxHealth,
+        };
+        audio.playEffect(THE_WANDERERS_AUDIO_IDS.dodgeReady, {
+          pitchJitter: 0.08,
+        });
+      }
+      return;
+    }
+    if (slotIndex === 2) {
+      handleTriggerInkNova();
+    }
   };
 
+  const handleTriggerInkNova = () => {
+    if (
+      menuOpen ||
+      gameplayRef.current.runStatus === "dead" ||
+      gameplayRef.current.runStatus === "downed"
+    )
+      return;
+    if (online) {
+      void online.submitCastSlot("ink-nova", {
+        x: stateRef.current.facing,
+        y: 0,
+      });
+      return;
+    }
+    const result = requestInkNova(
+      gameplayRef.current,
+      stateRef.current.position,
+      stateRef.current.mana,
+      (point) => resolveWorldPosition(point, world),
+    );
+    gameplayRef.current = result.gameplay;
+    if (result.manaSpent > 0) {
+      stateRef.current = {
+        ...stateRef.current,
+        health: Math.min(
+          result.gameplay.stats.maxHealth,
+          stateRef.current.health + result.playerHealAmount,
+        ),
+        mana: Math.max(0, stateRef.current.mana - result.manaSpent),
+        maxHealth: result.gameplay.stats.maxHealth,
+      };
+      audio.playEffect(THE_WANDERERS_AUDIO_IDS.dodgeReady, {
+        pitchJitter: 0.08,
+      });
+    }
+  };
+
+  const customMovement = online ? null : (hud.equippedMovementSlot ?? null);
+  const movementLabel = customMovement ? customMovement.name : "Dodge";
+  const movementManaCost = customMovement
+    ? customMovement.manaCost
+    : DEFAULT_WANDERER_CONFIG.dodgeManaCost;
+  const movementCooldownRemaining = customMovement
+    ? customMovement.cooldownRemaining
+    : hud.dodgeCooldownRemaining;
+  const movementCooldownTotal = customMovement
+    ? customMovement.cooldownTotal
+    : DEFAULT_WANDERER_CONFIG.dodgeCooldownSeconds;
   const cooldownRatio =
-    DEFAULT_WANDERER_CONFIG.dodgeCooldownSeconds > 0
+    movementCooldownTotal > 0
       ? Math.min(
           1,
-          Math.max(
-            0,
-            hud.dodgeCooldownRemaining /
-              DEFAULT_WANDERER_CONFIG.dodgeCooldownSeconds,
-          ),
+          Math.max(0, movementCooldownRemaining / movementCooldownTotal),
         )
       : 0;
   const cooldownAngle = `${Math.round(cooldownRatio * 360)}deg`;
-  const isOnCooldown = hud.dodgeCooldownRemaining > 0.01;
-  const isLowMana = hud.mana < DEFAULT_WANDERER_CONFIG.dodgeManaCost;
+  const isOnCooldown = movementCooldownRemaining > 0.01;
+  const isLowMana = hud.mana < movementManaCost;
   const dodgeState = resolveDodgeSlotState(
     isOnCooldown,
     isLowMana,
-    hud.dodgeReadyFlash,
+    customMovement ? false : hud.dodgeReadyFlash,
   );
   const dodgeAriaLabel = formatDodgeAriaLabel(
     isOnCooldown,
-    hud.dodgeCooldownRemaining,
+    movementCooldownRemaining,
     isLowMana,
-    DEFAULT_WANDERER_CONFIG.dodgeManaCost,
+    movementManaCost,
+    movementLabel,
   );
-  const slotStyle: CooldownSlotStyle = { "--cooldown-angle": cooldownAngle };
+  const slotStyle: CooldownSlotStyle = customMovement
+    ? { "--cooldown-angle": cooldownAngle, borderColor: customMovement.color }
+    : { "--cooldown-angle": cooldownAngle };
+  const movementTitle = customMovement
+    ? `${customMovement.name} (Space) · ${movementManaCost} MP — ${customMovement.description}`
+    : `Dodge (Space) · ${movementManaCost} MP`;
+  let dodgeButtonContent = <DashIcon className={styles.slotGlyph} />;
+  if (isOnCooldown) {
+    dodgeButtonContent = (
+      <span className={styles.slotTimer}>
+        {movementCooldownRemaining.toFixed(1)}
+      </span>
+    );
+  } else if (customMovement) {
+    dodgeButtonContent = (
+      <AbilitySlotIcon
+        color={customMovement.color}
+        iconUrl={getEquippedMovementAbility(gameplayRef.current)?.iconUrl}
+        shortCode={formatMovementShortCode(customMovement.name)}
+      />
+    );
+  }
+
+  const hasInkNova = hud.unlockedAbilities.includes("ink-nova");
+  const novaRatio =
+    INK_NOVA_COOLDOWN_SECONDS > 0
+      ? Math.min(
+          1,
+          Math.max(0, hud.novaCooldownRemaining / INK_NOVA_COOLDOWN_SECONDS),
+        )
+      : 0;
+  const novaSlotStyle: CooldownSlotStyle = {
+    "--cooldown-angle": `${Math.round(novaRatio * 360)}deg`,
+  };
+  const isNovaOnCooldown = hud.novaCooldownRemaining > 0.01;
+  const isNovaLowMana = hud.mana < INK_NOVA_MANA_COST;
+  const novaState = resolveDodgeSlotState(
+    isNovaOnCooldown,
+    isNovaLowMana,
+    false,
+  );
+  const xpPercent = toPercent(hud.xp, hud.xpToNextLevel);
+
+  const victoryModalOpen = hud.runStatus === "victory" && !victoryDismissed;
+  const anyModalOpen =
+    menuOpen ||
+    sheetOpen ||
+    evolutionOpen ||
+    coopOpen ||
+    debugOpen ||
+    enemyLabOpen ||
+    bossLabOpen ||
+    backpackOpen ||
+    npcModalOpen ||
+    victoryModalOpen;
 
   return (
-    <main className={styles.screen}>
+    <main
+      className={styles.screen}
+      onContextMenu={(event) => {
+        if (!anyModalOpen) {
+          event.preventDefault();
+        }
+      }}
+    >
       <GridPlaneCanvas
         cameraRef={cameraRef}
         characterImageSrc={characterSrc}
         config={DEFAULT_WANDERER_CONFIG}
+        customProps={releaseOverlay?.customProps}
+        customTerrainLayers={releaseOverlay?.customTerrainLayers}
         fogRef={fogRef}
-        menuOpen={menuOpen}
+        gameplayRef={gameplayRef}
+        hasLivingTeammatesRef={hasLivingTeammatesRef}
+        menuOpen={anyModalOpen}
         onHudUpdate={setHud}
-        onMapClick={handleNavigate}
+        online={online}
+        onNpcInteract={() => {
+          setNpcStatusMessage(null);
+          setNpcModalOpen(true);
+          setNpcVersion((v) => v + 1);
+        }}
         onPlayFootstep={audio.playFootstep}
         onPlaySound={audio.playEffect}
+        playerVisualSet={releaseOverlay?.playerVisualSet}
         showCoordinates={showGuides}
         stateRef={stateRef}
+        teammatesRef={teammatesRef}
         viewportSizeRef={viewportSizeRef}
         world={world}
       />
 
-      {/* Bottom-left clean vitals frame (portrait + HP/MP only) */}
-      <section aria-label="Character vitals" className={styles.vitalsFrame}>
-        <div
-          className={styles.portraitFrame}
-          data-dashing={hud.activity === "dodging"}
-        >
-          <Image
-            alt=""
-            height={60}
-            src={characterSrc}
-            unoptimized={true}
-            width={60}
-          />
-          <Sparkle
-            aria-hidden="true"
-            className={styles.sparkle}
-            fill="#ffcf44"
-            size={19}
-          />
-        </div>
-        <div className={styles.metersStack}>
-          <VitalMeter label="Health" max={hud.maxHealth} value={hud.health} />
-          <VitalMeter
-            cost={DEFAULT_WANDERER_CONFIG.dodgeManaCost}
-            label="Mana"
-            max={hud.maxMana}
-            value={hud.mana}
-          />
-        </div>
-      </section>
-
-      {/* Slim bottom-center ability bar */}
-      <section aria-label="Character abilities" className={styles.abilityBar}>
-        <button
-          aria-label={dodgeAriaLabel}
-          className={styles.abilitySlot}
-          data-buffered={hud.dodgeBuffered}
-          data-state={dodgeState}
-          onClick={handleTriggerDodge}
-          style={slotStyle}
-          title={`Dodge (Space) · ${DEFAULT_WANDERER_CONFIG.dodgeManaCost} MP`}
-          type="button"
-        >
-          {isOnCooldown ? (
-            <span aria-hidden="true" className={styles.cooldownRadial} />
+      {/* Top-right Co-op Lobby & Character/Enemy Lab buttons */}
+      <div className={styles.coopHudCluster}>
+        <div className={styles.topRightBtnRow}>
+          <button
+            className={styles.coopPillButton}
+            onClick={() => {
+              setBackpackStatusMessage(null);
+              setBackpackOpen((open) => !open);
+            }}
+            title="Toggle Backpack (B or I)"
+            type="button"
+          >
+            <Backpack aria-hidden="true" size={14} />
+            Pack ({getBackpackUsedSlots(getBackpackState(gameplayRef.current))}/
+            {getBackpackState(gameplayRef.current).capacity})
+          </button>
+          <button
+            className={styles.coopPillButton}
+            onClick={() => {
+              setEnemyLabOpen(false);
+              setBossLabOpen(false);
+              setDebugOpen((open) => !open);
+            }}
+            title="Toggle Character Power Lab (` or F2)"
+            type="button"
+          >
+            <Wrench aria-hidden="true" size={14} />
+            Character Powers
+          </button>
+          <button
+            className={styles.coopPillButton}
+            onClick={() => {
+              setDebugOpen(false);
+              setBossLabOpen(false);
+              setEnemyLabOpen((open) => !open);
+            }}
+            title="Toggle Enemy Lab (F3)"
+            type="button"
+          >
+            <Skull aria-hidden="true" size={14} />
+            Enemy Lab
+          </button>
+          <button
+            className={styles.coopPillButton}
+            onClick={() => {
+              setDebugOpen(false);
+              setEnemyLabOpen(false);
+              setBossLabOpen((open) => !open);
+            }}
+            title="Toggle Boss Lab (F4)"
+            type="button"
+          >
+            <Crown aria-hidden="true" size={14} />
+            Boss Lab
+          </button>
+          {!online &&
+          gameplayRef.current.enemies.some((e) => Boolean(e.construct)) ? (
+            <button
+              className={styles.coopPillButton}
+              onClick={() => {
+                const res = triggerEnemyConstructAttack(
+                  gameplayRef.current,
+                  stateRef.current.position,
+                  (pt) => resolveWorldPosition(pt, world),
+                );
+                if (res.triggeredCount > 0) {
+                  gameplayRef.current = res.gameplay;
+                }
+              }}
+              title="Trigger every spawned enemy to attack using its pattern"
+              type="button"
+            >
+              <Zap aria-hidden="true" size={14} />
+              Enemy Attack
+            </button>
           ) : null}
-          {isOnCooldown ? (
-            <span className={styles.slotTimer}>
-              {hud.dodgeCooldownRemaining.toFixed(1)}
-            </span>
-          ) : (
-            <DashIcon className={styles.slotGlyph} />
-          )}
-          <span aria-hidden="true" className={styles.slotKey}>
-            ␣
-          </span>
-        </button>
+          <button
+            className={styles.coopPillButton}
+            onClick={() => setCoopOpen(true)}
+            type="button"
+          >
+            <Users aria-hidden="true" size={14} />
+            {multiplayer.room
+              ? `Party ${multiplayer.room.players.length}/${multiplayer.room.maxPlayers}`
+              : "Co-op (1–4)"}
+          </button>
+        </div>
 
-        {EMPTY_ABILITY_SLOTS.map((keyLabel) => (
-          <div aria-hidden="true" className={styles.emptySlot} key={keyLabel}>
-            <span className={styles.slotKeyMuted}>{keyLabel}</span>
+        {multiplayer.room && multiplayer.room.players.length > 1 ? (
+          <section aria-label="Party members" className={styles.partyStrip}>
+            {multiplayer.room.players
+              .filter((p) => p.id !== localPlayer.id)
+              .map((player) => {
+                const member = multiplayer.room?.gameState.members[player.id];
+                const hpPct = member
+                  ? toPercent(member.health, member.maxHealth)
+                  : 100;
+                const downed = member?.status === "downed";
+                return (
+                  <div
+                    className={styles.partyCard}
+                    data-downed={downed}
+                    key={player.id}
+                  >
+                    <span
+                      className={styles.coopSeatDot}
+                      style={{ background: member?.color ?? "#2563eb" }}
+                    />
+                    <div className={styles.partyCardBody}>
+                      <span className={styles.partyCardName}>
+                        {player.name}
+                        {downed ? " · DOWNED" : ""}
+                      </span>
+                      <div className={styles.partyHpTrack}>
+                        <div
+                          className={styles.partyHpFill}
+                          style={{ width: `${downed ? 0 : hpPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+          </section>
+        ) : null}
+      </div>
+
+      {/* Top-center Boss HP bar, Downed notice, Level-Up banner & Discovery/Lore toast */}
+      <div className={styles.topStack}>
+        {hud.runStatus === "downed" ? (
+          <aside aria-live="assertive" className={styles.downedBanner}>
+            <strong>YOU ARE DOWNED!</strong> A living teammate can stand in your
+            revive circle to resurrect you.
+          </aside>
+        ) : null}
+        {hud.boss ? (
+          <section aria-label="Boss health" className={styles.bossBanner}>
+            <div className={styles.bossHeader}>
+              <Crown aria-hidden="true" size={16} />
+              <span>{hud.boss.name || "Boss"}</span>
+              <span className={styles.bossHpText}>
+                {Math.ceil(hud.boss.health)}/{hud.boss.maxHealth}
+              </span>
+            </div>
+            <div className={styles.bossTrack}>
+              <div
+                className={styles.bossFill}
+                style={{
+                  width: `${toPercent(hud.boss.health, hud.boss.maxHealth)}%`,
+                }}
+              />
+            </div>
+            <StatusBadgeTray
+              ariaLabel="Boss status effects"
+              badges={hud.boss.statuses}
+              compact={true}
+            />
+          </section>
+        ) : null}
+
+        {hud.pendingEvolutionChoice && !evolutionOpen && !sheetOpen ? (
+          <button
+            className={styles.levelUpBanner}
+            onClick={() => setEvolutionOpen(true)}
+            type="button"
+          >
+            <Sparkles aria-hidden="true" size={16} />
+            <span>
+              <strong>EVOLUTION READY!</strong> Click or press [E] to choose
+              your path
+            </span>
+          </button>
+        ) : null}
+
+        {hud.toast ? (
+          <aside
+            aria-live="polite"
+            className={styles.discoveryToast}
+            style={{ borderLeftColor: hud.toast.accentColor }}
+          >
+            <strong className={styles.toastTitle}>{hud.toast.title}</strong>
+            <span className={styles.toastBody}>{hud.toast.body}</span>
+          </aside>
+        ) : null}
+      </div>
+
+      {/* Bottom-left vitals frame + active status tray + level/XP/items strip */}
+      <div className={styles.bottomLeftStack}>
+        <StatusBadgeTray
+          ariaLabel="Active player buffs"
+          badges={hud.playerStatuses}
+        />
+        {hud.collectedItems.length > 0 ? (
+          <section aria-label="Collected items" className={styles.itemsStrip}>
+            {hud.collectedItems.map((item) => (
+              <span
+                className={styles.itemChip}
+                key={item.id}
+                style={{ borderColor: item.color }}
+                title={`${item.name}: ${item.description}`}
+              >
+                <span
+                  className={styles.itemDot}
+                  style={{ background: item.color }}
+                />
+                {item.name}
+              </span>
+            ))}
+          </section>
+        ) : null}
+
+        <section
+          aria-label="Character vitals"
+          className={styles.vitalsFrame}
+          data-hurt={hud.playerHurtFlash}
+        >
+          <button
+            aria-label="Inspect character sheet (C)"
+            className={styles.portraitFrame}
+            data-dashing={hud.activity === "dodging"}
+            data-has-points={hud.unspentStatPoints > 0}
+            onClick={() => setSheetOpen(true)}
+            title="Inspect Character [C]"
+            type="button"
+          >
+            <Image
+              alt=""
+              height={60}
+              src={characterSrc}
+              unoptimized={true}
+              width={60}
+            />
+            <span className={styles.levelBadge}>Lv.{hud.level}</span>
+            {hud.unspentStatPoints > 0 ? (
+              <span className={styles.pointsBadge}>
+                +{hud.unspentStatPoints}
+              </span>
+            ) : (
+              <Sparkle
+                aria-hidden="true"
+                className={styles.sparkle}
+                fill="#ffcf44"
+                size={19}
+              />
+            )}
+          </button>
+          <div className={styles.metersStack}>
+            <div className={styles.statsHeader}>
+              <span className={styles.atkTag}>
+                <Swords aria-hidden="true" size={12} />
+                {hud.attackDamage} ATK
+              </span>
+              {hud.affinityPath === "ember" ? (
+                <span className={styles.affinityPill} data-affinity="ember">
+                  <Flame aria-hidden="true" size={12} />
+                  Ember
+                </span>
+              ) : null}
+              {hud.affinityPath === "frost" ? (
+                <span className={styles.affinityPill} data-affinity="frost">
+                  <Snowflake aria-hidden="true" size={12} />
+                  Frost
+                </span>
+              ) : null}
+              {hud.affinityPath === "verdant" ? (
+                <span className={styles.affinityPill} data-affinity="verdant">
+                  <Leaf aria-hidden="true" size={12} />
+                  Verdant
+                </span>
+              ) : null}
+              <span className={styles.xpLabel}>
+                XP {hud.xp}/{hud.xpToNextLevel}
+              </span>
+            </div>
+            <VitalMeter label="Health" max={hud.maxHealth} value={hud.health} />
+            <VitalMeter
+              cost={DEFAULT_WANDERER_CONFIG.dodgeManaCost}
+              label="Mana"
+              max={hud.maxMana}
+              value={hud.mana}
+            />
+            <div aria-hidden="true" className={styles.xpTrack}>
+              <div
+                className={styles.xpFill}
+                style={{ width: `${xpPercent}%` }}
+              />
+            </div>
           </div>
-        ))}
-      </section>
+        </section>
+      </div>
+
+      {/* Bottom-center action dock: standalone circular Dodge (movement) left of the ability bar */}
+      <div className={styles.actionDock}>
+        <div className={styles.dodgeWrap}>
+          <button
+            aria-label={dodgeAriaLabel}
+            className={styles.dodgeControl}
+            data-buffered={customMovement ? false : hud.dodgeBuffered}
+            data-state={dodgeState}
+            onClick={handleTriggerDodge}
+            style={slotStyle}
+            title={movementTitle}
+            type="button"
+          >
+            {isOnCooldown ? (
+              <span aria-hidden="true" className={styles.dodgeCooldownRadial} />
+            ) : null}
+            {dodgeButtonContent}
+          </button>
+          <span aria-hidden="true" className={styles.dodgeKey}>
+            Space
+          </span>
+        </div>
+
+        <section aria-label="Character abilities" className={styles.abilityBar}>
+          {HOTBAR_SLOT_INDICES.map((slotIdx) => {
+            const keyLabel = HOTBAR_SLOT_LABELS[slotIdx];
+            if (online) {
+              const name = ["Wet", "Shock", "Triad", "—"][slotIdx];
+              return (
+                <button
+                  className={styles.abilitySlot}
+                  disabled={hud.runStatus !== "playing" || slotIdx === 3}
+                  key={keyLabel}
+                  onClick={() => handleTriggerAbilitySlot(slotIdx)}
+                  type="button"
+                >
+                  <span className={styles.slotShortCode}>{name}</span>
+                  <span className={styles.slotKey}>{keyLabel}</span>
+                </button>
+              );
+            }
+            const equipped = hud.equippedAbilitySlots[slotIdx];
+            if (equipped) {
+              const cdRatio =
+                equipped.cooldownTotal > 0
+                  ? Math.min(
+                      1,
+                      Math.max(
+                        0,
+                        equipped.cooldownRemaining / equipped.cooldownTotal,
+                      ),
+                    )
+                  : 0;
+              const isSlotCd = equipped.cooldownRemaining > 0.01;
+              const isSlotLowMp = hud.mana < equipped.manaCost;
+              const slotVisualState = resolveDodgeSlotState(
+                isSlotCd,
+                isSlotLowMp,
+                false,
+              );
+              const abSlotStyle: CooldownSlotStyle = {
+                "--cooldown-angle": `${Math.round(cdRatio * 360)}deg`,
+                borderColor: equipped.color,
+              };
+              return (
+                <button
+                  aria-label={`${equipped.name} (${keyLabel}), costs ${equipped.manaCost} mana`}
+                  className={styles.abilitySlot}
+                  data-state={slotVisualState}
+                  key={keyLabel}
+                  onClick={() => handleTriggerAbilitySlot(slotIdx)}
+                  style={abSlotStyle}
+                  title={`${equipped.name} (${keyLabel}) · ${equipped.manaCost} MP — ${equipped.description}`}
+                  type="button"
+                >
+                  {isSlotCd ? (
+                    <span
+                      aria-hidden="true"
+                      className={styles.cooldownRadial}
+                    />
+                  ) : null}
+                  {isSlotCd ? (
+                    <span className={styles.slotTimer}>
+                      {equipped.cooldownRemaining.toFixed(1)}
+                    </span>
+                  ) : (
+                    <AbilitySlotIcon
+                      color={equipped.color}
+                      iconUrl={
+                        getEquippedAbilityInSlot(gameplayRef.current, slotIdx)
+                          ?.iconUrl
+                      }
+                      shortCode={equipped.name.slice(0, 3).toUpperCase()}
+                    />
+                  )}
+                  {equipped.maxCharges && equipped.maxCharges > 1 ? (
+                    <span className={styles.slotChargeBadge}>
+                      {equipped.charges ?? 0}
+                    </span>
+                  ) : null}
+                  <span aria-hidden="true" className={styles.slotKey}>
+                    {keyLabel}
+                  </span>
+                </button>
+              );
+            }
+            if (slotIdx === 2 && hasInkNova) {
+              return (
+                <button
+                  aria-label={`Ink Nova, costs ${INK_NOVA_MANA_COST} mana`}
+                  className={styles.abilitySlot}
+                  data-state={novaState}
+                  key={keyLabel}
+                  onClick={handleTriggerInkNova}
+                  style={novaSlotStyle}
+                  title={`Ink Nova (Q) · ${INK_NOVA_MANA_COST} MP`}
+                  type="button"
+                >
+                  {isNovaOnCooldown ? (
+                    <span
+                      aria-hidden="true"
+                      className={styles.cooldownRadial}
+                    />
+                  ) : null}
+                  {isNovaOnCooldown ? (
+                    <span className={styles.slotTimer}>
+                      {hud.novaCooldownRemaining.toFixed(1)}
+                    </span>
+                  ) : (
+                    <Sparkles
+                      aria-hidden="true"
+                      className={styles.slotGlyph}
+                      size={22}
+                    />
+                  )}
+                  <span aria-hidden="true" className={styles.slotKey}>
+                    {keyLabel}
+                  </span>
+                </button>
+              );
+            }
+            return (
+              <div
+                aria-hidden="true"
+                className={styles.emptySlot}
+                key={keyLabel}
+              >
+                <span className={styles.slotKeyMuted}>{keyLabel}</span>
+              </div>
+            );
+          })}
+        </section>
+      </div>
 
       {/* Bottom-right fog-of-war minimap */}
       <MiniMap
@@ -457,7 +1506,8 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
               The Wanderers
             </h2>
             <p className={styles.menuSubtitle}>
-              WASD / Arrows to walk · Space to dodge · Click to travel
+              WASD to walk · Left-click / J to attack · Space to dodge · 1 for
+              Ink Nova
             </p>
 
             <div className={styles.menuActions}>
@@ -511,6 +1561,457 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
             </div>
           </div>
         </div>
+      ) : null}
+      {/* Simple 1–4 player Co-op Lobby modal */}
+      {coopOpen ? (
+        <CoopLobbyModal
+          error={multiplayer.error}
+          isHost={multiplayer.isHost}
+          localPlayerId={localPlayer.id}
+          onClose={() => setCoopOpen(false)}
+          onCreateRoom={async () => {
+            await multiplayer.createRoom();
+          }}
+          onJoinRoom={async (code) => {
+            await multiplayer.joinRoom(code);
+          }}
+          onLeaveRoom={async () => {
+            await multiplayer.leaveRoom();
+          }}
+          onStartRun={handleStartCoopRun}
+          room={multiplayer.room}
+          status={multiplayer.status}
+        />
+      ) : null}
+
+      {/* Wild Evolution Choice modal (opened on demand via [E] or banner) */}
+      {evolutionOpen &&
+      hud.pendingEvolutionChoice &&
+      hud.runStatus !== "dead" ? (
+        <EvolutionChoiceModal onSelect={handleSelectEvolution} />
+      ) : null}
+
+      {/* Character Inspection Sheet (click portrait or press C) */}
+      {sheetOpen && hud.runStatus !== "dead" ? (
+        <CharacterSheetModal
+          characterSrc={characterSrc}
+          hud={hud}
+          onAllocateStat={handleAllocateStat}
+          onClose={() => setSheetOpen(false)}
+        />
+      ) : null}
+
+      {/* Death overlay — full restart at Origin Clearing with zero carry-over */}
+      {hud.runStatus === "dead" ? (
+        <div className={styles.menuBackdrop}>
+          <div
+            aria-labelledby="wanderers-death-title"
+            aria-modal="true"
+            className={styles.menuCard}
+            role="dialog"
+          >
+            <div className={styles.overlayBadge} data-tone="death">
+              <Skull aria-hidden="true" size={24} />
+            </div>
+            <h2 className={styles.menuTitle} id="wanderers-death-title">
+              You Fell in the Wilds
+            </h2>
+            <p className={styles.menuSubtitle}>
+              Every run restarts at Origin Clearing at Level 1 with nothing
+              carried over.
+            </p>
+            <div className={styles.runSummaryGrid}>
+              <div>
+                <span>Level</span>
+                <strong>{hud.level}</strong>
+              </div>
+              <div>
+                <span>Defeated</span>
+                <strong>{hud.runStats.enemiesDefeated}</strong>
+              </div>
+              <div>
+                <span>Items</span>
+                <strong>{hud.runStats.itemsFound}</strong>
+              </div>
+              <div>
+                <span>Explored</span>
+                <strong>{hud.exploredPercent}%</strong>
+              </div>
+            </div>
+            <div className={styles.menuActions}>
+              <button
+                className={styles.menuPrimary}
+                onClick={handleReset}
+                type="button"
+              >
+                <RotateCcw aria-hidden="true" size={15} />
+                Restart at Origin Clearing (R)
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Victory overlay when a region-victory boss is defeated */}
+      {victoryModalOpen ? (
+        <div className={styles.menuBackdrop}>
+          <div
+            aria-labelledby="wanderers-victory-title"
+            aria-modal="true"
+            className={styles.menuCard}
+            role="dialog"
+          >
+            <div className={styles.overlayBadge} data-tone="victory">
+              <Crown aria-hidden="true" size={24} />
+            </div>
+            <h2 className={styles.menuTitle} id="wanderers-victory-title">
+              {hud.toast?.title === "Region Boss Defeated!" &&
+              !hud.toast.body.includes("Meadow Golem")
+                ? "Region Conquered!"
+                : "Sunlit Meadow Conquered!"}
+            </h2>
+            <p className={styles.menuSubtitle}>
+              {hud.toast?.title === "Region Boss Defeated!" &&
+              !hud.toast.body.includes("Meadow Golem")
+                ? `${hud.toast.body} Keep exploring for secrets or try another path!`
+                : "You defeated the Meadow Golem. Keep exploring for secrets or try the other evolution path!"}
+            </p>
+            <div className={styles.runSummaryGrid}>
+              <div>
+                <span>Level</span>
+                <strong>{hud.level}</strong>
+              </div>
+              <div>
+                <span>Path</span>
+                <strong>{hud.affinityPath ?? "None"}</strong>
+              </div>
+              <div>
+                <span>Items</span>
+                <strong>{hud.runStats.itemsFound}</strong>
+              </div>
+              <div>
+                <span>Lore</span>
+                <strong>{hud.runStats.loreFound}</strong>
+              </div>
+            </div>
+            <div className={styles.menuActions}>
+              <button
+                className={styles.menuPrimary}
+                onClick={() => setVictoryDismissed(true)}
+                type="button"
+              >
+                <Play aria-hidden="true" size={15} />
+                Keep Wandering
+              </button>
+              <button
+                className={styles.menuItem}
+                onClick={handleReset}
+                type="button"
+              >
+                <RotateCcw aria-hidden="true" size={15} />
+                Start Fresh Run
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {/* Character Power Lab (` or F2) */}
+      {debugOpen ? (
+        <AdminDebugDrawer
+          gameplayRef={gameplayRef}
+          onClose={() => setDebugOpen(false)}
+          onSyncNow={() => {
+            const g = gameplayRef.current;
+            setHud((cur) => ({
+              ...cur,
+              unspentStatPoints: g.unspentStatPoints,
+            }));
+          }}
+          previewOnly={Boolean(multiplayer.room)}
+          stateRef={stateRef}
+          world={world}
+        />
+      ) : null}
+      {/* Enemy Lab (F3) */}
+      {enemyLabOpen ? (
+        <EnemyLabModal
+          gameplayRef={gameplayRef}
+          onClose={() => setEnemyLabOpen(false)}
+          onSyncNow={() => {
+            const g = gameplayRef.current;
+            setHud((cur) => ({
+              ...cur,
+              unspentStatPoints: g.unspentStatPoints,
+            }));
+          }}
+          previewOnly={Boolean(multiplayer.room)}
+          stateRef={stateRef}
+          world={world}
+        />
+      ) : null}
+      {/* Boss Lab (F4) */}
+      {bossLabOpen ? (
+        <BossLabModal
+          gameplayRef={gameplayRef}
+          onClose={() => setBossLabOpen(false)}
+          onSyncNow={() => {
+            const g = gameplayRef.current;
+            setHud((cur) => ({
+              ...cur,
+              unspentStatPoints: g.unspentStatPoints,
+            }));
+          }}
+          previewOnly={Boolean(multiplayer.room)}
+          stateRef={stateRef}
+          world={world}
+        />
+      ) : null}
+      {/* Wanderer Backpack (B or I) */}
+      {backpackOpen ? (
+        <BackpackModal
+          gameplay={gameplayRef.current}
+          onClose={() => {
+            setBackpackOpen(false);
+            setBackpackStatusMessage(null);
+          }}
+          onDropSlot={(slotIndex, quantity) => {
+            const res = dropBackpackSlot(
+              gameplayRef.current,
+              slotIndex,
+              quantity,
+            );
+            gameplayRef.current = res.gameplay;
+            setBackpackStatusMessage(
+              res.ok
+                ? `Dropped ${res.removedItem?.name ?? "item"}.`
+                : "This item cannot be dropped.",
+            );
+            setNpcVersion((v) => v + 1);
+          }}
+          onSort={() => {
+            const bag = getBackpackState(gameplayRef.current);
+            gameplayRef.current = {
+              ...gameplayRef.current,
+              backpack: sortBackpack(bag),
+            };
+            setBackpackStatusMessage("Backpack sorted.");
+            setNpcVersion((v) => v + 1);
+          }}
+          onUseSlot={(slotIndex) => {
+            const res = consumeBackpackSlot(gameplayRef.current, slotIndex);
+            gameplayRef.current = res.gameplay;
+            if (res.ok) {
+              const nextStats = res.gameplay.stats;
+              const nextHealth = res.fullHeal
+                ? nextStats.maxHealth
+                : stateRef.current.health + res.healAmount;
+              const nextMana = res.fullHeal
+                ? nextStats.maxMana
+                : stateRef.current.mana + res.manaAmount;
+              stateRef.current = {
+                ...stateRef.current,
+                health: Math.min(nextStats.maxHealth, Math.max(1, nextHealth)),
+                mana: Math.min(nextStats.maxMana, Math.max(0, nextMana)),
+                maxHealth: nextStats.maxHealth,
+                maxMana: nextStats.maxMana,
+              };
+              setBackpackStatusMessage(`Used ${res.usedItem?.name ?? "item"}.`);
+            } else {
+              setBackpackStatusMessage(res.reason ?? "Cannot use item.");
+            }
+            setNpcVersion((v) => v + 1);
+          }}
+          statusMessage={backpackStatusMessage}
+        />
+      ) : null}
+      {/* NPC Interaction Modal (Shop / Dialogue / Service / Custom) */}
+      {npcModalOpen && gameplayRef.current.activeNpcInteraction ? (
+        <NpcInteractionModal
+          gameplay={gameplayRef.current}
+          onBuyOffer={(npcId, offerId, interactionId) => {
+            const res = purchaseNpcShopOffer(
+              gameplayRef.current,
+              npcId,
+              offerId,
+              {
+                health: stateRef.current.health,
+                mana: stateRef.current.mana,
+                maxHealth: stateRef.current.maxHealth,
+                maxMana: stateRef.current.maxMana,
+                recomputeStats: (g) => {
+                  const chosenEvo = g.chosenCustomEvolutionId
+                    ? (g.customEvolutions?.find(
+                        (e) => e.branchId === g.chosenCustomEvolutionId,
+                      ) ?? null)
+                    : null;
+                  return computeDerivedStats(
+                    g.level,
+                    g.collectedItems,
+                    g.affinityPath,
+                    DEFAULT_WANDERER_CONFIG,
+                    g.allocatedStats,
+                    g.activeCustomPassives ?? [],
+                    chosenEvo,
+                  );
+                },
+              },
+              interactionId,
+            );
+            gameplayRef.current = res.gameplay;
+            if (res.ok) {
+              const nextStats = res.gameplay.stats;
+              const nextHealth = Math.min(
+                nextStats.maxHealth,
+                Math.max(
+                  1,
+                  stateRef.current.health - res.spentHealth + res.healAmount,
+                ),
+              );
+              const nextMana = Math.min(
+                nextStats.maxMana,
+                Math.max(
+                  0,
+                  stateRef.current.mana - res.spentMana + res.manaAmount,
+                ),
+              );
+              stateRef.current = {
+                ...stateRef.current,
+                health: nextHealth,
+                mana: nextMana,
+                maxHealth: nextStats.maxHealth,
+                maxMana: nextStats.maxMana,
+              };
+              setNpcStatusMessage("Purchase complete.");
+            } else {
+              setNpcStatusMessage(res.reason ?? "Cannot purchase offer.");
+            }
+            setNpcVersion((v) => v + 1);
+          }}
+          onClose={() => {
+            gameplayRef.current = closeNpcInteraction(gameplayRef.current);
+            setNpcModalOpen(false);
+            setNpcStatusMessage(null);
+          }}
+          onExecuteService={(npcId, serviceId, interactionId) => {
+            const res = executeNpcService(
+              gameplayRef.current,
+              npcId,
+              serviceId,
+              {
+                health: stateRef.current.health,
+                mana: stateRef.current.mana,
+                maxHealth: stateRef.current.maxHealth,
+                maxMana: stateRef.current.maxMana,
+              },
+              interactionId,
+            );
+            gameplayRef.current = res.gameplay;
+            if (res.ok) {
+              const nextStats = res.gameplay.stats;
+              const healedHealth = res.fullHeal
+                ? nextStats.maxHealth
+                : stateRef.current.health - res.spentHealth + res.healAmount;
+              const nextMana = res.fullHeal
+                ? nextStats.maxMana
+                : stateRef.current.mana - res.spentMana + res.manaAmount;
+              stateRef.current = {
+                ...stateRef.current,
+                health: Math.min(
+                  nextStats.maxHealth,
+                  Math.max(1, healedHealth),
+                ),
+                mana: Math.min(nextStats.maxMana, Math.max(0, nextMana)),
+                maxHealth: nextStats.maxHealth,
+                maxMana: nextStats.maxMana,
+              };
+              setNpcStatusMessage(
+                res.action ? `${res.action.label} applied.` : "Done.",
+              );
+            } else {
+              setNpcStatusMessage(res.reason ?? "Cannot use service.");
+            }
+            setNpcVersion((v) => v + 1);
+          }}
+          onSelectDialogueChoice={(choiceId) => {
+            const res = selectNpcDialogueChoice(gameplayRef.current, choiceId);
+            gameplayRef.current = res.gameplay;
+            if (res.closed) {
+              setNpcModalOpen(false);
+              setNpcStatusMessage(null);
+              return;
+            }
+            setNpcStatusMessage(null);
+            setNpcVersion((v) => v + 1);
+          }}
+          onSellBackpackItem={(npcId, slotIndex, quantity, interactionId) => {
+            const res = sellBackpackItemToNpc(
+              gameplayRef.current,
+              npcId,
+              slotIndex,
+              quantity,
+              interactionId,
+            );
+            gameplayRef.current = res.gameplay;
+            if (res.ok) {
+              setNpcStatusMessage(
+                `Sold ${res.soldItem?.name ?? "item"} ×${res.quantitySold} for ${res.earned} ${res.currencyId ?? "coins"}.`,
+              );
+            } else {
+              setNpcStatusMessage(res.reason ?? "Cannot sell item.");
+            }
+            setNpcVersion((v) => v + 1);
+          }}
+          onSellItem={(npcId, itemIndex, interactionId) => {
+            const res = sellItemToNpc(
+              gameplayRef.current,
+              npcId,
+              itemIndex,
+              {
+                recomputeStats: (g) => {
+                  const chosenEvo = g.chosenCustomEvolutionId
+                    ? (g.customEvolutions?.find(
+                        (e) => e.branchId === g.chosenCustomEvolutionId,
+                      ) ?? null)
+                    : null;
+                  return computeDerivedStats(
+                    g.level,
+                    g.collectedItems,
+                    g.affinityPath,
+                    DEFAULT_WANDERER_CONFIG,
+                    g.allocatedStats,
+                    g.activeCustomPassives ?? [],
+                    chosenEvo,
+                  );
+                },
+              },
+              interactionId,
+            );
+            gameplayRef.current = res.gameplay;
+            if (res.ok) {
+              const nextStats = res.gameplay.stats;
+              stateRef.current = {
+                ...stateRef.current,
+                health: Math.min(stateRef.current.health, nextStats.maxHealth),
+                mana: Math.min(stateRef.current.mana, nextStats.maxMana),
+                maxHealth: nextStats.maxHealth,
+                maxMana: nextStats.maxMana,
+              };
+              setNpcStatusMessage(
+                `Sold ${res.soldItem?.name ?? "item"} for ${res.earned} ${res.currencyId ?? "coins"}.`,
+              );
+            } else {
+              setNpcStatusMessage(res.reason ?? "Cannot sell item.");
+            }
+            setNpcVersion((v) => v + 1);
+          }}
+          playerContext={{
+            health: stateRef.current.health,
+            mana: stateRef.current.mana,
+            maxHealth: stateRef.current.maxHealth,
+            maxMana: stateRef.current.maxMana,
+          }}
+          statusMessage={npcStatusMessage}
+        />
       ) : null}
     </main>
   );

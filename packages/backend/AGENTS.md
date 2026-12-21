@@ -20,6 +20,7 @@ Debugger listens on `localhost:9229` during `bun run dev`.
 - Configuration: `src/configuration/` — always read env values through `ConfigurationService` outside startup/configuration code.
 - Database & Redis: `src/database/` (`PrismaService`; use transactions for multi-step writes) and `src/infra/redis/`.
 - **Asset generation & Blueprint Workshop**: `src/asset-classes/AGENTS.md`
+- **Source drawings & Wanderers content releases**: `src/source-assets/` (private original storage via `src/library/privateAssetsRoot.ts` + non-destructive `sharp` renditions under `/static/source-renditions/`) and `src/wanderers-content/` (draft/validate/approve/publish/rollback release lifecycle).
 - **Mastra agents & tools**: `src/mastra/AGENTS.md`
 - **Multiplayer rooms (`src/game-room/`)**: `GameRoomGateway` and `GameRoomStore` own room codes, membership, capacity, host transfer, disconnect cleanup (explicit final leave deletes room; unexpected final disconnect retains 60s), Redis persistence, and revision-checked state updates. For game-specific server-authoritative commands, add the event/ack to `packages/api/src/websockets/`, handle it with `@getSocketDecorator`, mutate through a Redis-locked store, and broadcast via `getServerEmitter(roomId)`.
 - **Game backend modules (keep isolated)**:

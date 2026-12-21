@@ -6,6 +6,7 @@ import { BattleBackgroundModule } from "./battle-background/battle-background.mo
 import { CardCharacterModule } from "./card-character/card-character.module";
 import { EnemyModule } from "./enemy/enemy.module";
 import { FrameInbetweenModule } from "./frame-inbetween/frame-inbetween.module";
+import { ImageVariationModule } from "./image-variation/image-variation.module";
 import { PlayableCardModule } from "./playable-card/playable-card.module";
 import { SpriteSheetModule } from "./sprite-sheet/sprite-sheet.module";
 import { StaticImageModule } from "./static-image/static-image.module";
@@ -24,6 +25,7 @@ import { ThreeDModule } from "./three-d/three-d.module";
     CardCharacterModule,
     EnemyModule,
     FrameInbetweenModule,
+    ImageVariationModule,
     PlayableCardModule,
     SpriteSheetModule,
     StaticImageModule,

@@ -34,6 +34,7 @@ export function makeGetRequest<ReturnValue>(
 
       const makeRequest = async (tokenOverride?: string) => {
         return fetch(url, {
+          credentials: "include",
           headers: await constructHeaders(
             getAccessToken,
             additionalHeaders,

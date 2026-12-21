@@ -89,3 +89,189 @@ model Climb {
 
   @@index([playerId, updatedAt])
 }
+
+/// Private original image asset owned by one browser player. Originals live
+/// outside `PUBLIC_ASSETS_ROOT`; derived renditions are published under `/static`.
+model SourceAsset {
+  id                 String           @id @default(uuid())
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  ownerId            String
+  /// `private`, `shared`, or `public-release`
+  accessScope        String           @default("private")
+  /// `upload`, `scan`, `drawing`, `generated`, or `imported`
+  origin             String
+  originalFilename   String
+  /// Relative key inside the private assets root (never served under `/static`)
+  originalStorageKey String
+  /// SHA-256 hex digest of the original uploaded image bytes
+  contentHash        String
+  mimeType           String
+  width              Int
+  height             Int
+  byteSize           Int
+  hasAlpha           Boolean          @default(false)
+  revision           Int              @default(1)
+  title              String
+  notes              String?
+  tags               String[]         @default([])
+  metadata           Json?
+  idempotencyKey     String?
+  renditions         AssetRendition[]
+
+  @@unique([ownerId, contentHash])
+  @@unique([ownerId, idempotencyKey])
+  @@index([ownerId, createdAt])
+  @@index([accessScope, origin])
+}
+
+/// Derived, content-addressed PNG rendition produced non-destructively from a
+/// `SourceAsset` and served safely under `/static/source-renditions/...`.
+model AssetRendition {
+  id                String      @id @default(uuid())
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+  sourceAssetId     String
+  sourceAsset       SourceAsset @relation(fields: [sourceAssetId], references: [id], onDelete: Cascade)
+  sourceRevision    Int         @default(1)
+  revision          Int         @default(1)
+  purpose           String
+  transformSettings Json
+  /// SHA-256 hex digest of the derived rendition bytes
+  outputHash        String
+  /// Relative key under `PUBLIC_ASSETS_ROOT`
+  storageKey        String
+  mimeType          String
+  width             Int
+  height            Int
+  byteSize          Int
+  publicUrl         String
+  attribution       String?
+  provenance        Json?
+  idempotencyKey    String?
+
+  @@unique([sourceAssetId, idempotencyKey])
+  @@index([sourceAssetId, createdAt])
+  @@index([sourceAssetId, outputHash])
+}
+
+/// Mutable head pointer for one authored Wanderers content definition. Every
+/// saved revision is also written as an immutable `WanderersContentRevision`.
+model WanderersContentDefinition {
+  id                   String                     @id
+  createdAt            DateTime                   @default(now())
+  updatedAt            DateTime                   @updatedAt
+  ownerId              String
+  slug                 String
+  name                 String
+  description          String
+  role                 String
+  /// `draft`, `validated`, `approved`, `published`, or `archived`
+  status               String                     @default("draft")
+  revision             Int                        @default(1)
+  schemaVersion        Int                        @default(1)
+  compatibilityVersion Int                        @default(1)
+  sourceAssetIds       String[]                   @default([])
+  renditionIds         String[]                   @default([])
+  visualSet            Json
+  mechanics            Json
+  tags                 String[]                   @default([])
+  createdBy            String?
+  approvedBy           String?
+  notes                String?
+  idempotencyKey       String?
+  revisions            WanderersContentRevision[]
+
+  @@unique([ownerId, idempotencyKey])
+  @@index([ownerId, status, updatedAt])
+  @@index([ownerId, role])
+}
+
+/// Immutable snapshot of one Wanderers content definition revision pinned by releases.
+model WanderersContentRevision {
+  id                   String                     @id @default(uuid())
+  createdAt            DateTime                   @default(now())
+  contentId            String
+  definition           WanderersContentDefinition @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  ownerId              String
+  revision             Int
+  /// `draft`, `validated`, `approved`, `published`, or `archived`
+  status               String
+  schemaVersion        Int                        @default(1)
+  compatibilityVersion Int                        @default(1)
+  slug                 String
+  name                 String
+  description          String
+  role                 String
+  sourceAssetIds       String[]                   @default([])
+  renditionIds         String[]                   @default([])
+  visualSet            Json
+  mechanics            Json
+  tags                 String[]                   @default([])
+  createdBy            String?
+  approvedBy           String?
+  notes                String?
+  snapshot             Json
+  idempotencyKey       String?
+
+  @@unique([contentId, revision])
+  @@index([ownerId, contentId, revision])
+}
+
+/// World placement anchoring a specific content definition revision in a region.
+model WanderersContentPlacement {
+  id                   String   @id
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  ownerId              String
+  contentId            String
+  contentRevision      Int
+  regionId             String
+  positionX            Float
+  positionY            Float
+  rotationDeg          Float?
+  scale                Float?
+  layerOverride        String?
+  spawnWeight          Float?
+  maxCount             Int?
+  enabled              Boolean  @default(true)
+  tags                 String[] @default([])
+  schemaVersion        Int      @default(1)
+  compatibilityVersion Int      @default(1)
+  revision             Int      @default(1)
+  idempotencyKey       String?
+
+  @@unique([ownerId, idempotencyKey])
+  @@index([ownerId, regionId])
+  @@index([ownerId, contentId, contentRevision])
+}
+
+/// Immutable published Wanderers content release manifest with rollback history.
+model WanderersContentRelease {
+  id                   String    @id
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+  ownerId              String
+  scope                String    @default("player")
+  releaseVersion       Int
+  label                String
+  notes                String?
+  /// `active`, `superseded`, or `rolled-back`
+  status               String    @default("active")
+  schemaVersion        Int       @default(1)
+  compatibilityVersion Int       @default(1)
+  /// Deterministic SHA-256 hex digest of the canonical manifest content
+  manifestHash         String
+  previousReleaseId    String?
+  publishedBy          String?
+  publishedAt          DateTime  @default(now())
+  rolledBackAt         DateTime?
+  sourceAssetIds       String[]  @default([])
+  renditionIds         String[]  @default([])
+  resolvedContents     Json
+  idempotencyKey       String?
+
+  @@unique([ownerId, scope, releaseVersion])
+  @@unique([ownerId, idempotencyKey])
+  @@index([ownerId, scope, status, publishedAt])
+}

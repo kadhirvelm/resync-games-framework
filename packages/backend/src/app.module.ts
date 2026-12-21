@@ -12,6 +12,8 @@ import { ResyncGameFrameworkLoggerModule } from "./logger/logger.module";
 import { PlayerModule } from "./player/player.module";
 import { ProductNowLoreModule } from "./product-now-lore/product-now-lore.module";
 import { ProductNowMcpModule } from "./product-now-mcp/product-now-mcp.module";
+import { SourceAssetsModule } from "./source-assets/sourceAssets.module";
+import { WanderersContentModule } from "./wanderers-content/wanderersContent.module";
 
 export const SharedModules = [
   ConfigurationModule,
@@ -30,6 +32,8 @@ export const SharedModules = [
     ProductNowMcpModule,
     CrosswordCryptModule,
     DescentModule,
+    SourceAssetsModule,
+    WanderersContentModule,
     ...SharedModules,
   ],
   providers: [AllExceptionsFilter],

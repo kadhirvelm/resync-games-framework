@@ -115,12 +115,17 @@ async function bootstrap() {
   // because the Logger provider isn't available until the DI container is built.
   app.useLogger(app.get(Logger));
 
+  // Allow up to 24mb JSON payloads for base64 source-image ingestion (15 MiB binary limit).
+  app.use(["/source-assets/ingest"], json({ limit: "24mb" }));
+
   // Increase body size limits above the Express default of 100kb to support
   app.use(
     [
       "/three-d-props/ingest",
       "/three-d-environments/ingest",
       "/three-d-characters/ingest",
+      "/image-variations/generate",
+      "/agent/assets/generations",
     ],
     json({ limit: "28mb" }),
   );

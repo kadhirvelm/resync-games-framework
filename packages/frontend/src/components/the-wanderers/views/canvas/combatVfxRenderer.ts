@@ -1,0 +1,1574 @@
+import type { GroundHazard } from "../../logic/abilities";
+import type { AuraInstance } from "../../logic/auras";
+import {
+  type ActiveAttackEffect,
+  type CombatShard,
+  type EnemyProjectile,
+  type FloatingText,
+  PLAYER_HURT_FLASH_SECONDS,
+} from "../../logic/gameplayLoop";
+import type { PlayerProjectile } from "../../logic/rangedProjectiles";
+import {
+  type GridPoint,
+  type WorldCamera,
+  worldToScreen,
+} from "../../logic/wandererSimulation";
+import { drawVisualSetSlot } from "./visualSetResolver";
+
+/**
+ * Draws persistent ground hazards (flame pools, toxic slime puddles, cobwebs)
+ * beneath enemies and the player.
+ * @param ctx - Canvas 2D rendering context
+ * @param hazards - Active ground hazard zones
+ * @param camera - Active follow camera
+ * @param width - Viewport width in CSS pixels
+ * @param height - Viewport height in CSS pixels
+ * @param timeSeconds - Monotonic animation clock in seconds
+ */
+export function drawGroundHazards(
+  ctx: CanvasRenderingContext2D,
+  hazards: readonly GroundHazard[],
+  camera: WorldCamera,
+  width: number,
+  height: number,
+  timeSeconds: number,
+): void {
+  const ppu = camera.pixelsPerUnit * camera.zoom;
+
+  for (const hazard of hazards) {
+    const sp = worldToScreen(hazard.position, camera, width, height);
+    const fade = Math.min(1, hazard.remainingSeconds / 0.6);
+    const pulse = 1 + Math.sin(timeSeconds * 4.5 + hazard.position.x) * 0.04;
+    const rx = hazard.radius * ppu * pulse;
+    const ry = rx * 0.68;
+
+    ctx.save();
+    ctx.globalAlpha = fade * 0.85;
+    if (hazard.kind === "web") {
+      ctx.fillStyle = "rgba(226, 232, 240, 0.32)";
+      ctx.strokeStyle = "rgba(100, 116, 139, 0.68)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(sp.x, sp.y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      for (let i = 0; i < 8; i += 1) {
+        const a = (i * Math.PI) / 4;
+        ctx.beginPath();
+        ctx.moveTo(sp.x, sp.y);
+        ctx.lineTo(sp.x + Math.cos(a) * rx, sp.y + Math.sin(a) * ry);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.ellipse(sp.x, sp.y, rx * 0.52, ry * 0.52, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (hazard.kind === "poison") {
+      ctx.fillStyle = "rgba(132, 204, 22, 0.28)";
+      ctx.strokeStyle = "#65a30d";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.ellipse(sp.x, sp.y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = "rgba(249, 115, 22, 0.26)";
+      ctx.strokeStyle = "#ea580c";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.ellipse(sp.x, sp.y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+/**
+ * Draws active player-centered auras as soft pulsing watercolor rings on the ground.
+ * @param ctx - Canvas 2D context
+ * @param auras - Active player auras
+ * @param playerPos - Current player world position
+ * @param camera - Active follow camera
+ * @param width - Viewport CSS width
+ * @param height - Viewport CSS height
+ * @param timeSeconds - Elapsed animation time
+ */
+export function drawActiveAuras(
+  ctx: CanvasRenderingContext2D,
+  auras: readonly AuraInstance[],
+  playerPos: GridPoint,
+  camera: WorldCamera,
+  width: number,
+  height: number,
+  timeSeconds: number,
+): void {
+  if (auras.length === 0) return;
+  const sp = worldToScreen(playerPos, camera, width, height);
+  const ppu = camera.pixelsPerUnit * camera.zoom;
+
+  for (const aura of auras) {
+    const pulse = 1 + Math.sin(timeSeconds * 3.4) * 0.025;
+    const radiusPx = aura.radius * ppu * pulse;
+    const tickRatio = Math.max(
+      0,
+      Math.min(
+        1,
+        aura.tickAccumulator / Math.max(0.1, aura.tickIntervalSeconds),
+      ),
+    );
+    const flash = Math.max(0, Math.min(1, aura.pulseFlashSeconds / 0.3));
+
+    ctx.save();
+
+    // Base low-contrast field + crisp boundary ring (readable even in grayscale)
+    ctx.fillStyle = `${aura.color}14`;
+    ctx.strokeStyle = `${aura.color}aa`;
+    ctx.lineWidth = aura.kind === "shield" ? 3.2 : 2.2;
+    if (aura.kind !== "shield" && aura.kind !== "pulse") {
+      ctx.setLineDash([8, 7]);
+      ctx.lineDashOffset = -timeSeconds * 12;
+    }
+    ctx.beginPath();
+    ctx.arc(sp.x, sp.y, radiusPx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Quiet charge sweep ring filling up toward next pulse
+    ctx.globalAlpha = 0.28;
+    ctx.strokeStyle = aura.color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(
+      sp.x,
+      sp.y,
+      radiusPx *
+        (aura.kind === "gravity"
+          ? 1 - tickRatio * 0.65
+          : 0.2 + tickRatio * 0.8),
+      0,
+      Math.PI * 2,
+    );
+    ctx.stroke();
+
+    // Expanding/contracting high-contrast ring on tick pulse
+    if (flash > 0.02) {
+      const expand = 1 - flash;
+      ctx.globalAlpha = flash * 0.82;
+      ctx.strokeStyle = aura.color;
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(
+        sp.x,
+        sp.y,
+        aura.kind === "gravity"
+          ? radiusPx * (1.02 - expand * 0.72)
+          : radiusPx * (0.45 + expand * 0.58),
+        0,
+        Math.PI * 2,
+      );
+      ctx.stroke();
+    }
+
+    // Kind-specific visual accents so every aura reads distinctly at a glance
+    ctx.globalAlpha = 0.88;
+    ctx.fillStyle = aura.color;
+    ctx.strokeStyle = aura.color;
+
+    if (aura.kind === "ember") {
+      for (let i = 0; i < 6; i += 1) {
+        const a = timeSeconds * 1.9 + (i * Math.PI * 2) / 6;
+        const ex = sp.x + Math.cos(a) * radiusPx * 0.88;
+        const ey = sp.y + Math.sin(a) * radiusPx * 0.88;
+        ctx.beginPath();
+        ctx.arc(ex, ey, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (aura.kind === "frost") {
+      for (let i = 0; i < 6; i += 1) {
+        const a = -timeSeconds * 1.3 + (i * Math.PI * 2) / 6;
+        const fx = sp.x + Math.cos(a) * radiusPx * 0.84;
+        const fy = sp.y + Math.sin(a) * radiusPx * 0.84;
+        ctx.beginPath();
+        ctx.moveTo(fx, fy - 6);
+        ctx.lineTo(fx + 4.5, fy);
+        ctx.lineTo(fx, fy + 6);
+        ctx.lineTo(fx - 4.5, fy);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (aura.kind === "gravity") {
+      // Inward spiral pull arcs
+      ctx.lineWidth = 2.4;
+      for (let i = 0; i < 4; i += 1) {
+        const a0 = -timeSeconds * 3.0 + (i * Math.PI) / 2;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, radiusPx * 0.68, a0, a0 + 0.85);
+        ctx.stroke();
+      }
+    } else if (aura.kind === "repulsion") {
+      // Outward chevron ticks
+      ctx.lineWidth = 2.4;
+      for (let i = 0; i < 8; i += 1) {
+        const a = (i * Math.PI * 2) / 8;
+        const rIn = radiusPx * 0.72;
+        const rOut = radiusPx * 0.9;
+        ctx.beginPath();
+        ctx.moveTo(sp.x + Math.cos(a) * rIn, sp.y + Math.sin(a) * rIn);
+        ctx.lineTo(sp.x + Math.cos(a) * rOut, sp.y + Math.sin(a) * rOut);
+        ctx.stroke();
+      }
+    } else if (aura.kind === "shield") {
+      // Subtle translucent dome ring
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, radiusPx * 0.92, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (aura.kind === "venom") {
+      for (let i = 0; i < 6; i += 1) {
+        const a = timeSeconds * 1.1 + i * 1.05;
+        const dist = radiusPx * (0.35 + ((i * 37) % 50) / 100);
+        const bx = sp.x + Math.cos(a) * dist;
+        const by =
+          sp.y + Math.sin(a) * dist - ((timeSeconds * 14 + i * 9) % 10);
+        ctx.globalAlpha = 0.55;
+        ctx.beginPath();
+        ctx.arc(bx, by, 4 + (i % 3) * 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (aura.kind === "tempo") {
+      // Counter-rotating speed arc segments
+      ctx.lineWidth = 3;
+      for (let i = 0; i < 3; i += 1) {
+        const a0 = timeSeconds * 4.2 + (i * Math.PI * 2) / 3;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, radiusPx * 0.85, a0, a0 + 0.65);
+        ctx.stroke();
+      }
+    } else if (aura.kind === "pulse") {
+      // Concentric rings representing ramping intensity
+      const stacks = Math.min(5, aura.pulseCount);
+      ctx.lineWidth = 2.2;
+      for (let i = 1; i <= stacks; i += 1) {
+        ctx.globalAlpha = 0.25 + i * 0.12;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, radiusPx * (0.28 + i * 0.14), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (aura.kind === "sanctuary") {
+      // Gentle emerald plus-glints
+      ctx.lineWidth = 2.4;
+      for (let i = 0; i < 4; i += 1) {
+        const a = timeSeconds * 0.8 + (i * Math.PI) / 2;
+        const cx = sp.x + Math.cos(a) * radiusPx * 0.72;
+        const cy = sp.y + Math.sin(a) * radiusPx * 0.72;
+        ctx.beginPath();
+        ctx.moveTo(cx - 5, cy);
+        ctx.lineTo(cx + 5, cy);
+        ctx.moveTo(cx, cy - 5);
+        ctx.lineTo(cx, cy + 5);
+        ctx.stroke();
+      }
+    } else if (aura.kind === "pack") {
+      // Rising golden rally motes
+      for (let i = 0; i < 5; i += 1) {
+        const a = timeSeconds * 1.4 + (i * Math.PI * 2) / 5;
+        const mx = sp.x + Math.cos(a) * radiusPx * 0.78;
+        const my = sp.y + Math.sin(a) * radiusPx * 0.78;
+        ctx.beginPath();
+        ctx.arc(mx, my, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Active lightning arcs (`storm`) & crimson siphon threads (`drain`) on pulse
+    if (flash > 0.02 && aura.recentTargets.length > 0) {
+      if (aura.kind === "storm") {
+        ctx.globalAlpha = flash;
+        ctx.strokeStyle = "#facc15";
+        ctx.lineWidth = 3;
+        for (const tgt of aura.recentTargets) {
+          const tsp = worldToScreen(tgt, camera, width, height);
+          const midX = (sp.x + tsp.x) * 0.5 + Math.sin(timeSeconds * 40) * 8;
+          const midY = (sp.y + tsp.y) * 0.5 - 10;
+          ctx.beginPath();
+          ctx.moveTo(sp.x, sp.y - 12);
+          ctx.lineTo(midX, midY);
+          ctx.lineTo(tsp.x, tsp.y - 8);
+          ctx.stroke();
+        }
+      } else if (aura.kind === "drain") {
+        ctx.globalAlpha = flash * 0.9;
+        ctx.strokeStyle = "#be123c";
+        ctx.lineWidth = 3;
+        for (const tgt of aura.recentTargets) {
+          const tsp = worldToScreen(tgt, camera, width, height);
+          ctx.beginPath();
+          ctx.moveTo(tsp.x, tsp.y - 8);
+          ctx.quadraticCurveTo(
+            (sp.x + tsp.x) * 0.5,
+            (sp.y + tsp.y) * 0.5 - 18,
+            sp.x,
+            sp.y - 10,
+          );
+          ctx.stroke();
+        }
+      }
+    }
+
+    ctx.restore();
+  }
+}
+
+/**
+ * Draws weapon-specific sketchbook melee FX (Spear thrust, Polearm halberd sweep,
+ * Nunchucks chain-baton spin, Greatsword broad crescent, Twin Daggers cross-glint,
+ * Warhammer ground slam, Scythe hooked reap, Whip curved lash).
+ */
+function drawNonPunchWeaponSlash(
+  ctx: CanvasRenderingContext2D,
+  effect: ActiveAttackEffect,
+  sp: GridPoint,
+  ppu: number,
+  progress: number,
+): void {
+  const screenAngle = -effect.angle;
+  const reachPx = effect.radius * ppu;
+  const centerY = sp.y - ppu * 0.32;
+  const dir = effect.sweepDirection ?? 1;
+  const weapon = effect.weaponKind ?? "punch";
+  const color = effect.color;
+
+  ctx.save();
+  ctx.translate(sp.x, centerY);
+  ctx.rotate(screenAngle);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  if (weapon === "spear") {
+    const snap = Math.min(1, progress / 0.3);
+    const tipX = reachPx * (0.35 + snap * 0.65);
+    const shaftStart = reachPx * 0.08;
+    ctx.strokeStyle = "#263349";
+    ctx.lineWidth = 8.5 * (1 - progress * 0.25);
+    ctx.beginPath();
+    ctx.moveTo(shaftStart, 0);
+    ctx.lineTo(tipX - 18, 0);
+    ctx.stroke();
+    ctx.strokeStyle = "#a16207";
+    ctx.lineWidth = 4.5 * (1 - progress * 0.25);
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(tipX + 10, 0);
+    ctx.lineTo(tipX - 14, -9);
+    ctx.lineTo(tipX - 8, 0);
+    ctx.lineTo(tipX - 14, 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = "#fffaf0";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(tipX + 8, 0);
+    ctx.lineTo(tipX - 32, -14);
+    ctx.moveTo(tipX + 8, 0);
+    ctx.lineTo(tipX - 32, 14);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (weapon === "whip") {
+    const snap = Math.min(1, progress / 0.36);
+    const len = reachPx * (0.3 + snap * 0.7);
+    const amp = 16 * dir * (1 - progress * 0.7);
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 6.5 * (1 - progress * 0.35);
+    ctx.beginPath();
+    ctx.moveTo(6, 0);
+    ctx.bezierCurveTo(len * 0.32, -amp, len * 0.68, amp, len, 0);
+    ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3.4 * (1 - progress * 0.35);
+    ctx.stroke();
+    if (progress > 0.12) {
+      const sparkR = 13 * (1 - progress * 0.5);
+      ctx.strokeStyle = "#fef08a";
+      ctx.lineWidth = 2.6;
+      for (let i = 0; i < 6; i += 1) {
+        const a = (i * Math.PI) / 3 + progress * 2;
+        ctx.beginPath();
+        ctx.moveTo(len, 0);
+        ctx.lineTo(len + Math.cos(a) * sparkR, Math.sin(a) * sparkR);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (weapon === "warhammer") {
+    const smashX = reachPx * 0.78;
+    const impactR = reachPx * 0.38 * (0.55 + progress * 0.65);
+    ctx.fillStyle = "rgba(234, 179, 8, 0.22)";
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(smashX, 0, impactR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(smashX, 0, impactR * 0.72, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let i = 0; i < 6; i += 1) {
+      const a = (i * Math.PI) / 3 + 0.2;
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(
+        smashX + Math.cos(a) * impactR * 0.35,
+        Math.sin(a) * impactR * 0.35,
+      );
+      ctx.lineTo(
+        smashX + Math.cos(a) * impactR * 1.15,
+        Math.sin(a) * impactR * 1.15,
+      );
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#64748b";
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(smashX - 10, -16, 20, 32, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (weapon === "nunchucks") {
+    const sweep = dir * (-1.15 + progress * 2.3);
+    const orbitR = reachPx * 0.72;
+    const batonX = Math.cos(sweep) * orbitR;
+    const batonY = Math.sin(sweep) * orbitR;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 7 * (1 - progress * 0.3);
+    ctx.beginPath();
+    ctx.arc(0, 0, orbitR, sweep - dir * 1.35, sweep, dir < 0);
+    ctx.stroke();
+    ctx.strokeStyle = "#fffaf0";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, orbitR, sweep - dir * 0.9, sweep, dir < 0);
+    ctx.stroke();
+    ctx.strokeStyle = "#1e293b";
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(10, 0);
+    ctx.lineTo(batonX, batonY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#b45309";
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(batonX, batonY, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (weapon === "katana") {
+    const snap = Math.min(1, progress / 0.25);
+    const bladeLen = reachPx * (0.4 + snap * 0.65);
+    // Razor iaido draw-cut beam with twin wind streaks
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 9 * (1 - progress * 0.45);
+    ctx.beginPath();
+    ctx.moveTo(-reachPx * 0.12, 0);
+    ctx.lineTo(bladeLen, 0);
+    ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 5 * (1 - progress * 0.4);
+    ctx.stroke();
+    ctx.strokeStyle = "#fffaf0";
+    ctx.lineWidth = 2.4 * (1 - progress * 0.35);
+    ctx.beginPath();
+    ctx.moveTo(reachPx * 0.04, 0);
+    ctx.lineTo(bladeLen + 8, 0);
+    ctx.stroke();
+    // Curved iaido glint arc at the strike apex
+    const glintR = reachPx * 0.56;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3.2 * (1 - progress * 0.5);
+    ctx.beginPath();
+    ctx.arc(reachPx * 0.38, 0, glintR * 0.42, -0.75 * dir, 0.75 * dir, dir < 0);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (weapon === "claws") {
+    const halfArc = 0.88;
+    const sweepProgress = Math.min(1, progress / 0.4);
+    const startA = -halfArc * dir;
+    const endA = (-halfArc + halfArc * 2 * sweepProgress) * dir;
+    for (const rScale of [0.72, 0.86, 1.0]) {
+      const r = reachPx * rScale;
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 6.5 * (1 - progress * 0.35);
+      ctx.beginPath();
+      ctx.arc(0, 0, r, startA, endA, dir < 0);
+      ctx.stroke();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3.6 * (1 - progress * 0.35);
+      ctx.stroke();
+      ctx.strokeStyle = "#fffaf0";
+      ctx.lineWidth = 1.6 * (1 - progress * 0.4);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (weapon === "shield") {
+    const thrust = reachPx * (0.35 + Math.min(1, progress / 0.32) * 0.52);
+    const shieldHalfH = Math.max(18, reachPx * 0.36);
+    // Kinetic bash chevron ahead of the shield face
+    ctx.strokeStyle = "#fffaf0";
+    ctx.lineWidth = 4 * (1 - progress * 0.4);
+    ctx.beginPath();
+    ctx.moveTo(thrust + 6, -shieldHalfH * 0.85);
+    ctx.lineTo(thrust + 20, 0);
+    ctx.lineTo(thrust + 6, shieldHalfH * 0.85);
+    ctx.stroke();
+    // Rounded shield rim
+    ctx.fillStyle = color;
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.arc(thrust - 12, 0, shieldHalfH, -Math.PI * 0.42, Math.PI * 0.42);
+    ctx.lineTo(thrust - 12, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = "#facc15";
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(
+      thrust - 12,
+      0,
+      shieldHalfH * 0.72,
+      -Math.PI * 0.34,
+      Math.PI * 0.34,
+    );
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (weapon === "twin-daggers") {
+    const halfArc = 0.78;
+    const r = reachPx * 0.88;
+    for (const offset of [-0.14, 0.14]) {
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 7 * (1 - progress * 0.3);
+      ctx.beginPath();
+      ctx.arc(
+        0,
+        0,
+        r * (1 + offset * 0.5),
+        -halfArc + offset,
+        halfArc + offset,
+      );
+      ctx.stroke();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 4 * (1 - progress * 0.3);
+      ctx.stroke();
+      ctx.strokeStyle = "#fffaf0";
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Wide sweeping crescent family: Greatsword, Polearm, Scythe, and Dreadnought Anchor
+  let halfArc = 1.12;
+  let bandWidth = 14;
+  if (weapon === "greatsword") {
+    halfArc = 1.38;
+    bandWidth = 22;
+  } else if (weapon === "scythe") {
+    halfArc = 1.28;
+    bandWidth = 16;
+  } else if (weapon === "anchor") {
+    halfArc = 1.32;
+    bandWidth = 20;
+  }
+  const outerR = reachPx * (0.76 + Math.min(1, progress / 0.32) * 0.24);
+  const sweepProg = Math.min(1, 0.25 + (progress / 0.42) * 0.75);
+  const arcStart = -halfArc * dir;
+  const arcEnd = (-halfArc + halfArc * 2 * sweepProg) * dir;
+  const ccw = dir < 0;
+
+  if (weapon === "polearm") {
+    const haftAngle = arcEnd;
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(
+      Math.cos(haftAngle) * outerR * 0.82,
+      Math.sin(haftAngle) * outerR * 0.82,
+    );
+    ctx.stroke();
+    ctx.strokeStyle = "#a16207";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+
+  if (weapon === "anchor") {
+    const chainAngle = arcEnd;
+    const ax = Math.cos(chainAngle) * outerR * 0.86;
+    const ay = Math.sin(chainAngle) * outerR * 0.86;
+    ctx.strokeStyle = "#1e293b";
+    ctx.setLineDash([5, 4]);
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(ax, ay);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Heavy iron anchor flukes at the sweeping tip
+    ctx.save();
+    ctx.translate(ax, ay);
+    ctx.rotate(chainAngle + (dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5));
+    ctx.fillStyle = "#475569";
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(0, 0, 12, -Math.PI * 0.75, Math.PI * 0.75);
+    ctx.lineTo(0, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.strokeStyle = "#1e293b";
+  ctx.lineWidth = (bandWidth + 6) * (1 - progress * 0.35);
+  ctx.beginPath();
+  ctx.arc(0, 0, outerR * 0.86, arcStart, arcEnd, ccw);
+  ctx.stroke();
+
+  ctx.strokeStyle = color;
+  ctx.lineWidth = bandWidth * (1 - progress * 0.35);
+  ctx.beginPath();
+  ctx.arc(0, 0, outerR * 0.86, arcStart, arcEnd, ccw);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#fffaf0";
+  ctx.lineWidth = Math.max(2.5, bandWidth * 0.32 * (1 - progress * 0.35));
+  ctx.beginPath();
+  ctx.arc(0, 0, outerR * 0.94, arcStart * 0.9, arcEnd * 0.95, ccw);
+  ctx.stroke();
+
+  if (weapon === "scythe") {
+    const hookAngle = arcEnd;
+    const hx = Math.cos(hookAngle) * outerR * 0.9;
+    const hy = Math.sin(hookAngle) * outerR * 0.9;
+    ctx.fillStyle = "#faf5ff";
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(hx, hy);
+    ctx.lineTo(hx - Math.cos(hookAngle) * 18, hy - Math.sin(hookAngle) * 18);
+    ctx.lineTo(
+      hx - Math.cos(hookAngle - dir * 0.6) * 14,
+      hy - Math.sin(hookAngle - dir * 0.6) * 14,
+    );
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Draws active melee slashes and radial Ink Nova / boss slam rings.
+ */
+export function drawAttackEffects(
+  ctx: CanvasRenderingContext2D,
+  effects: readonly ActiveAttackEffect[],
+  camera: WorldCamera,
+  width: number,
+  height: number,
+): void {
+  const ppu = camera.pixelsPerUnit * camera.zoom;
+
+  for (const effect of effects) {
+    const sp = worldToScreen(effect.origin, camera, width, height);
+    const progress =
+      1 - effect.remainingSeconds / Math.max(0.01, effect.durationSeconds);
+    const alpha = Math.max(0, 1 - progress);
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (effect.kind === "slash") {
+      if (effect.weaponKind && effect.weaponKind !== "punch") {
+        drawNonPunchWeaponSlash(ctx, effect, sp, ppu, progress);
+        ctx.restore();
+        continue;
+      }
+      // Concentrated brawler punch aimed straight along the mouse vector
+      const screenAngle = -effect.angle;
+      const dx = Math.cos(screenAngle);
+      const dy = Math.sin(screenAngle);
+      const perpX = -dy;
+      const perpY = dx;
+      const isFinisher = effect.variant === "finisher";
+      const isDashStrike = effect.variant === "dash-strike";
+      const isHeavy = isFinisher || isDashStrike;
+      const handSide = effect.sweepDirection ?? 1;
+
+      const reachPx = effect.radius * ppu;
+      // Fast 2-frame snap out to impact point, then slight recoil
+      const snapOut = Math.min(1, progress / 0.34);
+      const recoil = progress > 0.34 ? (progress - 0.34) * 0.16 : 0;
+      const extendRatio = 0.32 + snapOut * 0.68 - recoil;
+
+      const centerY = sp.y - ppu * 0.32;
+      const shoulderShift = isHeavy ? 0 : handSide * 8.5;
+      const startX = sp.x + perpX * shoulderShift + dx * ppu * 0.18;
+      const startY = centerY + perpY * shoulderShift + dy * ppu * 0.18;
+      const fistX = sp.x + dx * reachPx * extendRatio;
+      const fistY = centerY + dy * reachPx * extendRatio;
+      const punchColor =
+        isFinisher && !effect.affinity ? "#f59e0b" : effect.color;
+
+      // Dash-Punch flanking speed streaks
+      if (isDashStrike) {
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = Math.max(1.8, 4 * (1 - progress));
+        ctx.lineCap = "round";
+        for (const offset of [-11, 11]) {
+          ctx.beginPath();
+          ctx.moveTo(sp.x + perpX * offset, centerY + perpY * offset);
+          ctx.lineTo(
+            fistX + perpX * offset * 0.5 - dx * 10,
+            fistY + perpY * offset * 0.5 - dy * 10,
+          );
+          ctx.stroke();
+        }
+      }
+
+      // Tapered ink-rimmed punch thrust streak from shoulder to fist
+      ctx.lineCap = "round";
+      ctx.strokeStyle = "#263349";
+      ctx.lineWidth = (isHeavy ? 18 : 13) * (1 - progress * 0.35);
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      ctx.lineTo(fistX, fistY);
+      ctx.stroke();
+
+      ctx.strokeStyle = punchColor;
+      ctx.lineWidth = (isHeavy ? 12 : 8.5) * (1 - progress * 0.35);
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      ctx.lineTo(fistX, fistY);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#fffaf0";
+      ctx.lineWidth = isHeavy ? 4.2 : 2.8;
+      ctx.beginPath();
+      ctx.moveTo(
+        startX + (fistX - startX) * 0.3,
+        startY + (fistY - startY) * 0.3,
+      );
+      ctx.lineTo(fistX, fistY);
+      ctx.stroke();
+
+      // Perpendicular compressed-air shockwave ring right around the punch axis
+      const ringCenter = 0.72;
+      const ringX = startX + (fistX - startX) * ringCenter;
+      const ringY = startY + (fistY - startY) * ringCenter;
+      const ringRadius = (isHeavy ? 20 : 13) * (0.7 + progress * 0.55);
+      ctx.save();
+      ctx.translate(ringX, ringY);
+      ctx.rotate(screenAngle);
+      ctx.strokeStyle = "#fffaf0";
+      ctx.lineWidth = isHeavy ? 3.2 : 2.2;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, ringRadius * 0.36, ringRadius, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // Chunky sketchbook impact fist / knuckle pop at the focal endpoint
+      const fistR = (isHeavy ? 14.5 : 10.5) * (1 - progress * 0.22);
+      ctx.save();
+      ctx.translate(fistX, fistY);
+      ctx.rotate(screenAngle);
+      ctx.fillStyle = punchColor;
+      ctx.strokeStyle = "#263349";
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.roundRect(-fistR * 0.85, -fistR * 0.78, fistR * 1.7, fistR * 1.56, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      // Bright knuckle highlight glint on the leading edge of the fist
+      ctx.fillStyle = "#fffaf0";
+      ctx.beginPath();
+      ctx.roundRect(0, -fistR * 0.52, fistR * 0.55, fistR * 1.04, 3);
+      ctx.fill();
+      ctx.restore();
+    } else if (effect.kind === "hit-spark") {
+      // Bright impact core flash + directional spark rays oriented along the strike vector
+      const screenAngle = -effect.angle;
+      const centerY = sp.y - ppu * 0.34;
+      const reach = effect.radius * ppu * (0.5 + progress * 0.85);
+
+      if (progress < 0.45) {
+        const coreR = reach * 0.34 * (1 - progress * 1.4);
+        ctx.fillStyle = "#fffaf0";
+        ctx.strokeStyle = "#ef4444";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(sp.x, centerY, Math.max(3, coreR), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      ctx.lineCap = "round";
+      for (const spread of [-0.52, -0.22, 0, 0.22, 0.52]) {
+        const rayAngle = screenAngle + spread;
+        const inner = reach * 0.2 * (1 + progress);
+        const outer = reach * (Math.abs(spread) < 0.25 ? 1.24 : 0.88);
+        ctx.strokeStyle = "#263349";
+        ctx.lineWidth = 5 * (1 - progress * 0.45);
+        ctx.beginPath();
+        ctx.moveTo(
+          sp.x + Math.cos(rayAngle) * inner,
+          centerY + Math.sin(rayAngle) * inner,
+        );
+        ctx.lineTo(
+          sp.x + Math.cos(rayAngle) * outer,
+          centerY + Math.sin(rayAngle) * outer,
+        );
+        ctx.stroke();
+
+        ctx.strokeStyle = Math.abs(spread) < 0.25 ? "#fffaf0" : "#ef4444";
+        ctx.lineWidth = 2.8 * (1 - progress * 0.45);
+        ctx.stroke();
+      }
+    } else if (effect.kind === "player-hit") {
+      // Unmistakable crimson shock ring + radial danger spikes when an enemy hits the player
+      const centerY = sp.y - ppu * 0.4;
+      const outerR = effect.radius * ppu * (0.35 + progress * 0.85);
+      ctx.fillStyle = `rgba(239, 68, 68, ${(0.28 * (1 - progress)).toFixed(3)})`;
+      ctx.strokeStyle = "#dc2626";
+      ctx.lineWidth = Math.max(2, 6.5 * (1 - progress));
+      ctx.beginPath();
+      ctx.arc(sp.x, centerY, outerR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.lineCap = "round";
+      for (let i = 0; i < 8; i += 1) {
+        const a = effect.angle + (i * Math.PI) / 4;
+        const inner = outerR * 0.52;
+        const outer = outerR * (1.18 + (i % 2 === 0 ? 0.2 : 0));
+        ctx.strokeStyle = "#263349";
+        ctx.lineWidth = Math.max(1.5, 4.5 * (1 - progress));
+        ctx.beginPath();
+        ctx.moveTo(sp.x + Math.cos(a) * inner, centerY + Math.sin(a) * inner);
+        ctx.lineTo(sp.x + Math.cos(a) * outer, centerY + Math.sin(a) * outer);
+        ctx.stroke();
+
+        ctx.strokeStyle = i % 2 === 0 ? "#ef4444" : "#fffaf0";
+        ctx.lineWidth = Math.max(1, 2.4 * (1 - progress));
+        ctx.stroke();
+      }
+    } else if (effect.kind === "death") {
+      // Crisp high-contrast death shockwave + radial comic starburst spikes
+      const centerY = sp.y - ppu * 0.25;
+      const outerR = effect.radius * ppu * (0.28 + progress * 0.92);
+      ctx.strokeStyle = "#dc2626";
+      ctx.lineWidth = Math.max(1.5, 6 * (1 - progress));
+      ctx.beginPath();
+      ctx.arc(sp.x, centerY, outerR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#fffaf0";
+      ctx.lineWidth = Math.max(1, 3.5 * (1 - progress));
+      ctx.beginPath();
+      ctx.arc(sp.x, centerY, outerR * 0.72, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const spikeCount = 8;
+      ctx.strokeStyle = "#263349";
+      ctx.lineWidth = Math.max(1, 3 * (1 - progress));
+      ctx.lineCap = "round";
+      for (let i = 0; i < spikeCount; i += 1) {
+        const a = effect.angle + (i * Math.PI * 2) / spikeCount;
+        const inner = outerR * (0.45 + progress * 0.35);
+        const outer = outerR * (1.02 + (i % 2 === 0 ? 0.24 : 0.08));
+        ctx.beginPath();
+        ctx.moveTo(sp.x + Math.cos(a) * inner, centerY + Math.sin(a) * inner);
+        ctx.lineTo(sp.x + Math.cos(a) * outer, centerY + Math.sin(a) * outer);
+        ctx.stroke();
+      }
+    } else if (effect.kind === "levelup") {
+      // Unmistakable double golden shockwave + vertical light pillar on level up
+      const outerR = effect.radius * ppu * (0.2 + progress * 0.95);
+      const innerR = outerR * 0.65;
+      ctx.fillStyle = "rgba(250, 204, 21, 0.16)";
+      ctx.strokeStyle = "#facc15";
+      ctx.lineWidth = 7 * (1 - progress * 0.45);
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, outerR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = "#fffaf0";
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, innerR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const pillarW = ppu * 1.1 * (1 - progress * 0.5);
+      const pillarH = ppu * 3.4;
+      const grad = ctx.createLinearGradient(sp.x, sp.y, sp.x, sp.y - pillarH);
+      grad.addColorStop(0, "rgba(250, 204, 21, 0.55)");
+      grad.addColorStop(1, "rgba(250, 204, 21, 0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(sp.x - pillarW / 2, sp.y - pillarH, pillarW, pillarH);
+    } else {
+      const currentR = effect.radius * ppu * (0.25 + progress * 0.8);
+      ctx.fillStyle = `${effect.color}28`;
+      ctx.strokeStyle = effect.color;
+      ctx.lineWidth = 6 * (1 - progress * 0.5);
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, currentR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+/**
+ * Draws active enemy projectiles (thorn darts).
+ */
+export function drawEnemyProjectiles(
+  ctx: CanvasRenderingContext2D,
+  projectiles: readonly EnemyProjectile[],
+  camera: WorldCamera,
+  width: number,
+  height: number,
+): void {
+  const ppu = camera.pixelsPerUnit * camera.zoom;
+
+  for (const proj of projectiles) {
+    const sp = worldToScreen(proj.position, camera, width, height);
+    ctx.save();
+    ctx.fillStyle = proj.color;
+    ctx.strokeStyle = "#263349";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(
+      sp.x,
+      sp.y - 6,
+      Math.max(5, proj.radius * ppu * 0.7),
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/**
+ * Draws player-thrown ranged projectiles with motion trails and distinct
+ * silhouettes for boomerang, homing, piercing, orbiting, and charged shots.
+ * @param ctx - Canvas 2D rendering context
+ * @param projectiles - Active live player projectiles
+ * @param camera - Active follow camera
+ * @param width - Viewport width in CSS pixels
+ * @param height - Viewport height in CSS pixels
+ * @param timeSeconds - Monotonic animation clock in seconds
+ */
+export function drawPlayerProjectiles(
+  ctx: CanvasRenderingContext2D,
+  projectiles: readonly PlayerProjectile[],
+  camera: WorldCamera,
+  width: number,
+  height: number,
+  timeSeconds: number,
+): void {
+  const ppu = camera.pixelsPerUnit * camera.zoom;
+
+  for (const proj of projectiles) {
+    const sp = worldToScreen(proj.position, camera, width, height);
+    const radiusPx = Math.max(6, proj.radius * ppu * 0.78);
+    const centerY = sp.y - ppu * 0.25;
+
+    ctx.save();
+    // Tapered motion trail
+    if (proj.trail.length > 1) {
+      for (let i = 1; i < proj.trail.length; i += 1) {
+        const prev = proj.trail[i - 1];
+        const curr = proj.trail[i];
+        if (!prev || !curr) continue;
+        const p1 = worldToScreen(prev, camera, width, height);
+        const p2 = worldToScreen(curr, camera, width, height);
+        const frac = i / proj.trail.length;
+        ctx.strokeStyle = proj.color;
+        ctx.globalAlpha = frac * 0.45;
+        ctx.lineWidth = Math.max(2, radiusPx * 1.1 * frac);
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y - ppu * 0.25);
+        ctx.lineTo(p2.x, p2.y - ppu * 0.25);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // Golden charge aura for powered-up throws
+    if (proj.chargeRatio > 0.2) {
+      ctx.fillStyle = `rgba(250, 204, 21, ${(0.22 + proj.chargeRatio * 0.24).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(sp.x, centerY, radiusPx * 1.55, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (
+      drawVisualSetSlot(ctx, proj.visualSet, "flight", {
+        defaultSlot: "idle",
+        elapsedMs: proj.elapsedSeconds * 1000,
+        facingDirX: 1,
+        ppu,
+        rotationRad: -proj.angle,
+        scaleWorldUnits: Math.max(0.4, proj.radius * 1.9),
+        screenX: sp.x,
+        screenY: centerY,
+        timeSeconds,
+      })
+    ) {
+      ctx.restore();
+      continue;
+    }
+
+    ctx.translate(sp.x, centerY);
+    const rangedWeapon = proj.weaponKind ?? "arcane-bolt";
+    if (rangedWeapon === "chakram") {
+      ctx.rotate(timeSeconds * 18);
+      ctx.fillStyle = proj.color;
+      ctx.strokeStyle = "#263349";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, radiusPx * 1.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#fffaf0";
+      ctx.beginPath();
+      ctx.arc(0, 0, radiusPx * 0.48, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = "#facc15";
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 4; i += 1) {
+        const a = (i * Math.PI) / 2;
+        ctx.beginPath();
+        ctx.moveTo(
+          Math.cos(a) * radiusPx * 0.85,
+          Math.sin(a) * radiusPx * 0.85,
+        );
+        ctx.lineTo(
+          Math.cos(a + 0.3) * radiusPx * 1.45,
+          Math.sin(a + 0.3) * radiusPx * 1.45,
+        );
+        ctx.stroke();
+      }
+    } else if (rangedWeapon === "bow") {
+      const screenAngle = -proj.angle;
+      ctx.rotate(screenAngle);
+      // Wooden arrow shaft
+      ctx.strokeStyle = "#78350f";
+      ctx.lineWidth = 3;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(-radiusPx * 1.5, 0);
+      ctx.lineTo(radiusPx * 1.2, 0);
+      ctx.stroke();
+      // Broadhead tip
+      ctx.fillStyle = proj.color;
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(radiusPx * 1.9, 0);
+      ctx.lineTo(radiusPx * 0.65, -radiusPx * 0.62);
+      ctx.lineTo(radiusPx * 0.9, 0);
+      ctx.lineTo(radiusPx * 0.65, radiusPx * 0.62);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Feathered fletching
+      ctx.strokeStyle = "#fffaf0";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(-radiusPx * 1.15, 0);
+      ctx.lineTo(-radiusPx * 1.65, -radiusPx * 0.55);
+      ctx.moveTo(-radiusPx * 1.15, 0);
+      ctx.lineTo(-radiusPx * 1.65, radiusPx * 0.55);
+      ctx.stroke();
+    } else if (
+      rangedWeapon === "crossbow" ||
+      rangedWeapon === "repeater-crossbow"
+    ) {
+      const screenAngle = -proj.angle;
+      ctx.rotate(screenAngle);
+      const isHeavy = rangedWeapon === "crossbow";
+      // Thick steel quarrel shaft
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = isHeavy ? 5.2 : 3.8;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(-radiusPx * 1.25, 0);
+      ctx.lineTo(radiusPx * 1.1, 0);
+      ctx.stroke();
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.lineWidth = isHeavy ? 2.4 : 1.8;
+      ctx.stroke();
+      // Heavy iron quarrel head
+      ctx.fillStyle = proj.color;
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(radiusPx * 1.75, 0);
+      ctx.lineTo(radiusPx * 0.5, -radiusPx * 0.72);
+      ctx.lineTo(radiusPx * 0.5, radiusPx * 0.72);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (rangedWeapon === "throwing-cards") {
+      ctx.rotate(timeSeconds * 15);
+      const w = radiusPx * 1.55;
+      const h = radiusPx * 1.1;
+      ctx.fillStyle = "#fffaf0";
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-w / 2, -h / 2, w, h, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = proj.color;
+      ctx.beginPath();
+      ctx.moveTo(0, -h * 0.3);
+      ctx.lineTo(w * 0.22, 0);
+      ctx.lineTo(0, h * 0.3);
+      ctx.lineTo(-w * 0.22, 0);
+      ctx.closePath();
+      ctx.fill();
+    } else if (rangedWeapon === "skull-cannon") {
+      const screenAngle = -proj.angle;
+      ctx.rotate(screenAngle);
+      ctx.fillStyle = "#fffaf0";
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, radiusPx * 1.05, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Glowing ember eye sockets
+      ctx.fillStyle = proj.color;
+      ctx.beginPath();
+      ctx.arc(
+        radiusPx * 0.3,
+        -radiusPx * 0.28,
+        radiusPx * 0.24,
+        0,
+        Math.PI * 2,
+      );
+      ctx.arc(radiusPx * 0.3, radiusPx * 0.28, radiusPx * 0.24, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (rangedWeapon === "torches") {
+      const screenAngle = -proj.angle;
+      ctx.rotate(screenAngle);
+      ctx.fillStyle = proj.color;
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(radiusPx * 1.35, 0);
+      ctx.quadraticCurveTo(0, -radiusPx * 1.05, -radiusPx * 1.15, 0);
+      ctx.quadraticCurveTo(0, radiusPx * 1.05, radiusPx * 1.35, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#fef08a";
+      ctx.beginPath();
+      ctx.arc(radiusPx * 0.15, 0, radiusPx * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (proj.boomerang) {
+      ctx.rotate(timeSeconds * 16);
+      ctx.fillStyle = proj.color;
+      ctx.strokeStyle = "#263349";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, radiusPx * 1.1, -Math.PI * 0.72, Math.PI * 0.72);
+      ctx.quadraticCurveTo(
+        0,
+        0,
+        Math.cos(-Math.PI * 0.72) * radiusPx * 1.1,
+        Math.sin(-Math.PI * 0.72) * radiusPx * 1.1,
+      );
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (proj.phase === "orbit") {
+      ctx.rotate(timeSeconds * 4.5);
+      ctx.fillStyle = proj.color;
+      ctx.strokeStyle = "#263349";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, -radiusPx * 1.25);
+      ctx.lineTo(radiusPx * 0.9, 0);
+      ctx.lineTo(0, radiusPx * 1.25);
+      ctx.lineTo(-radiusPx * 0.9, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      const screenAngle = -proj.angle;
+      ctx.rotate(screenAngle);
+      ctx.fillStyle = proj.color;
+      ctx.strokeStyle = "#263349";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      if (proj.pierceRemaining > 0 || proj.homing) {
+        // Pointed bolt / dart silhouette for piercing & homing shots
+        ctx.moveTo(radiusPx * 1.4, 0);
+        ctx.lineTo(-radiusPx * 0.8, -radiusPx * 0.8);
+        ctx.lineTo(-radiusPx * 0.35, 0);
+        ctx.lineTo(-radiusPx * 0.8, radiusPx * 0.8);
+        ctx.closePath();
+      } else {
+        ctx.arc(0, 0, radiusPx, 0, Math.PI * 2);
+      }
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#fffaf0";
+      ctx.beginPath();
+      ctx.arc(
+        radiusPx * 0.25,
+        -radiusPx * 0.15,
+        Math.max(2, radiusPx * 0.32),
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+/**
+ * Draws a diegetic hold-to-charge ring around the character and directional
+ * aim chevron for both close-up melee and ranged charge-ups.
+ * @param ctx - Canvas 2D rendering context
+ * @param playerPos - Current player world position
+ * @param chargeRatio - Normalized charge progress in `[0, 1]`
+ * @param mode - `"melee"` (amber/gold) or `"ranged"` (blue/gold)
+ * @param aimDir - Current aim vector
+ * @param camera - Active follow camera
+ * @param width - Viewport width in CSS pixels
+ * @param height - Viewport height in CSS pixels
+ */
+export function drawChargeIndicator(
+  ctx: CanvasRenderingContext2D,
+  playerPos: GridPoint,
+  chargeRatio: number,
+  mode: "melee" | "ranged",
+  aimDir: GridPoint,
+  camera: WorldCamera,
+  width: number,
+  height: number,
+): void {
+  if (chargeRatio <= 0.02) return;
+  const sp = worldToScreen(playerPos, camera, width, height);
+  const ppu = camera.pixelsPerUnit * camera.zoom;
+  const isFull = chargeRatio >= 0.99;
+  const accent = isFull ? "#facc15" : mode === "melee" ? "#f97316" : "#38bdf8";
+  const ringR = ppu * (0.58 + chargeRatio * 0.14);
+
+  ctx.save();
+  ctx.strokeStyle = "rgba(38, 51, 73, 0.32)";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(sp.x, sp.y + 4, ringR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = isFull ? 5.5 : 4.2;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.arc(
+    sp.x,
+    sp.y + 4,
+    ringR,
+    -Math.PI / 2,
+    -Math.PI / 2 + Math.PI * 2 * Math.min(1, chargeRatio),
+  );
+  ctx.stroke();
+
+  // Directional aim chevron showing release vector
+  const screenAngle = -Math.atan2(aimDir.y, aimDir.x);
+  const tipDist = ringR + 12 + chargeRatio * 8;
+  ctx.translate(sp.x, sp.y + 4);
+  ctx.rotate(screenAngle);
+  ctx.fillStyle = accent;
+  ctx.strokeStyle = "#263349";
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(tipDist + 8, 0);
+  ctx.lineTo(tipDist - 4, -6);
+  ctx.lineTo(tipDist - 1, 0);
+  ctx.lineTo(tipDist - 4, 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Draws floating damage, XP, and pickup numbers in world space with a crisp
+ * pop-in bounce so outgoing and incoming damage read immediately.
+ * Starts small, pops larger, and fades out quickly for crisp readability.
+ */
+export function drawFloatingTexts(
+  ctx: CanvasRenderingContext2D,
+  texts: readonly FloatingText[],
+  camera: WorldCamera,
+  width: number,
+  height: number,
+): void {
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  for (const entry of texts) {
+    const sp = worldToScreen(entry.point, camera, width, height);
+    const duration = Math.max(0.01, entry.durationSeconds);
+    const elapsed = Math.max(0, duration - entry.remainingSeconds);
+    const progress = Math.min(1, elapsed / duration);
+    const isNumber = /^[+-]?\d/.test(entry.text.trim());
+
+    let baseFontPx = isNumber ? 24 : 18;
+    if (entry.emphasis === "heavy") baseFontPx = isNumber ? 30 : 22;
+    if (entry.emphasis === "player-hurt") baseFontPx = isNumber ? 32 : 24;
+
+    let peakScale = 1.28;
+    if (entry.emphasis === "heavy") peakScale = 1.42;
+    if (entry.emphasis === "player-hurt") peakScale = 1.45;
+
+    // Ease quickly from small (0.45) to large (peakScale), then drift slightly bigger as it fades.
+    const growPhase = Math.min(1, progress / 0.28);
+    const easedGrow = 1 - (1 - growPhase) ** 3;
+    const scale =
+      progress <= 0.28
+        ? 0.45 + (peakScale - 0.45) * easedGrow
+        : peakScale + ((progress - 0.28) / 0.72) * 0.14;
+
+    // Hold crisp while popping in, then fade away quickly over the final 45%.
+    const fadeProgress =
+      progress <= 0.55 ? 0 : Math.min(1, (progress - 0.55) / 0.45);
+    const alpha = (1 - fadeProgress) ** 1.5;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(sp.x, sp.y - progress * 14);
+    ctx.scale(scale, scale);
+    ctx.font = `900 ${baseFontPx}px var(--font-inter), system-ui, sans-serif`;
+    ctx.lineWidth = entry.emphasis === "normal" ? 5 : 6;
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = entry.emphasis === "player-hurt" ? "#450a0a" : "#1e293b";
+    ctx.strokeText(entry.text, 0, 0);
+    ctx.fillStyle = entry.color;
+    ctx.fillText(entry.text, 0, 0);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+let cachedVignetteW = 0;
+let cachedVignetteH = 0;
+let cachedVignetteGrad: CanvasGradient | null = null;
+
+/**
+ * Draws a fast-in, smooth-out crimson screen-edge damage vignette whenever
+ * an enemy hits the player so incoming damage is impossible to miss.
+ * Caches the radial gradient per viewport size to avoid per-frame allocations.
+ * @param ctx - Canvas 2D rendering context
+ * @param hurtFlashSeconds - Remaining player hurt flash time in seconds
+ * @param width - Viewport width in CSS pixels
+ * @param height - Viewport height in CSS pixels
+ */
+export function drawPlayerHurtVignette(
+  ctx: CanvasRenderingContext2D,
+  hurtFlashSeconds: number,
+  width: number,
+  height: number,
+): void {
+  if (hurtFlashSeconds <= 0) return;
+  const ratio = Math.min(
+    1,
+    hurtFlashSeconds / Math.max(0.01, PLAYER_HURT_FLASH_SECONDS),
+  );
+
+  if (
+    !cachedVignetteGrad ||
+    cachedVignetteW !== width ||
+    cachedVignetteH !== height
+  ) {
+    const outerR = Math.hypot(width, height) * 0.56;
+    const innerR = Math.min(width, height) * 0.24;
+    const grad = ctx.createRadialGradient(
+      width / 2,
+      height / 2,
+      innerR,
+      width / 2,
+      height / 2,
+      outerR,
+    );
+    grad.addColorStop(0, "rgba(220, 38, 38, 0)");
+    grad.addColorStop(0.55, "rgba(220, 38, 38, 0.13)");
+    grad.addColorStop(1, "rgba(185, 28, 28, 0.46)");
+    cachedVignetteGrad = grad;
+    cachedVignetteW = width;
+    cachedVignetteH = height;
+  }
+
+  ctx.save();
+  ctx.globalAlpha = ratio;
+  ctx.fillStyle = cachedVignetteGrad;
+  ctx.fillRect(0, 0, width, height);
+
+  // Thin crisp red border flash around viewport edge on initial impact
+  if (ratio > 0.45) {
+    ctx.globalAlpha = Math.min(1, (ratio - 0.45) * 1.3);
+    ctx.strokeStyle = "#ef4444";
+    ctx.lineWidth = 8;
+    ctx.strokeRect(4, 4, width - 8, height - 8);
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws glowing combat-dropped Ink Shards bobbing on the sketchbook plane
+ * before they magnetically snap into the player to refill mana.
+ * @param ctx - Canvas 2D rendering context
+ * @param shards - Active combat shards
+ * @param camera - Active follow camera
+ * @param width - Viewport width in CSS pixels
+ * @param height - Viewport height in CSS pixels
+ * @param timeSeconds - Monotonic animation clock in seconds
+ */
+export function drawCombatShards(
+  ctx: CanvasRenderingContext2D,
+  shards: readonly CombatShard[],
+  camera: WorldCamera,
+  width: number,
+  height: number,
+  timeSeconds: number,
+): void {
+  if (shards.length === 0) return;
+  const ppu = camera.pixelsPerUnit * camera.zoom;
+
+  for (const shard of shards) {
+    const sp = worldToScreen(shard.position, camera, width, height);
+    const fade = Math.min(1, shard.remainingSeconds / 1.4);
+    const bob = Math.sin(timeSeconds * 6.5 + shard.position.x * 2.1) * 3.2;
+    const size = Math.max(4.5, ppu * 0.11);
+
+    ctx.save();
+    ctx.globalAlpha = fade * 0.92;
+    // Soft cyan halo
+    ctx.fillStyle = "rgba(56, 189, 248, 0.28)";
+    ctx.beginPath();
+    ctx.arc(sp.x, sp.y - 4 + bob, size * 1.65, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp faceted diamond crystal
+    ctx.translate(sp.x, sp.y - 4 + bob);
+    ctx.fillStyle = shard.color;
+    ctx.strokeStyle = "#e0f2fe";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -size * 1.25);
+    ctx.lineTo(size * 0.82, 0);
+    ctx.lineTo(0, size * 1.15);
+    ctx.lineTo(-size * 0.82, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/**
+ * Draws a pulsing gold/cyan Fated Strike ring beneath the player while
+ * Perfect Dodge empower is active.
+ * @param ctx - Canvas 2D rendering context
+ * @param playerPos - Current player world position
+ * @param empowerRemainingSeconds - Remaining Perfect Dodge empower window
+ * @param camera - Active follow camera
+ * @param width - Viewport width in CSS pixels
+ * @param height - Viewport height in CSS pixels
+ * @param timeSeconds - Monotonic animation clock in seconds
+ */
+export function drawPerfectDodgeEmpowerRing(
+  ctx: CanvasRenderingContext2D,
+  playerPos: GridPoint,
+  empowerRemainingSeconds: number,
+  camera: WorldCamera,
+  width: number,
+  height: number,
+  timeSeconds: number,
+): void {
+  if (empowerRemainingSeconds <= 0) return;
+  const sp = worldToScreen(playerPos, camera, width, height);
+  const ppu = camera.pixelsPerUnit * camera.zoom;
+  const fade = Math.min(1, empowerRemainingSeconds / 0.45);
+  const pulse = 1 + Math.sin(timeSeconds * 12) * 0.08;
+  const rx = ppu * 0.56 * pulse;
+  const ry = rx * 0.65;
+
+  ctx.save();
+  ctx.globalAlpha = fade * 0.85;
+  ctx.strokeStyle = "#facc15";
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.ellipse(sp.x, sp.y + 4, rx, ry, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(56, 189, 248, 0.7)";
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.ellipse(sp.x, sp.y + 4, rx * 1.18, ry * 1.18, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}

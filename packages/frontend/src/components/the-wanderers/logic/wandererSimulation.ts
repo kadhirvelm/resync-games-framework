@@ -43,6 +43,7 @@ export interface WandererConfig {
   maxTrailLength: number;
   minPauseSeconds: number;
   speedCellsPerSecond: number;
+  turnAccelerationMultiplier: number;
   walkAcceleration: number;
   walkDeceleration: number;
   walkSpeedCellsPerSecond: number;
@@ -61,6 +62,8 @@ export interface WandererState {
   health: number;
   idlePhase: number;
   isMoving: boolean;
+  lungeRemainingSeconds: number;
+  lungeVelocity: GridPoint;
   mana: number;
   maxHealth: number;
   maxMana: number;
@@ -97,24 +100,25 @@ export const DEFAULT_GRID_BOUNDS: GridBounds = {
   minY: -18,
 };
 
-/** Default simulation settings for a lively stroll, fluid walk, and buffered dodge. */
+/** Default simulation settings tuned for Celeste/Hades-style snappy pivots, crisp stops, and buffered dodge. */
 export const DEFAULT_WANDERER_CONFIG: WandererConfig = {
   bounds: DEFAULT_GRID_BOUNDS,
-  dodgeBufferSeconds: 0.16,
-  dodgeCooldownSeconds: 1.5,
-  dodgeDistanceCells: 3.1,
-  dodgeDurationSeconds: 0.24,
+  dodgeBufferSeconds: 0.18,
+  dodgeCooldownSeconds: 1.15,
+  dodgeDistanceCells: 3.2,
+  dodgeDurationSeconds: 0.22,
   dodgeManaCost: 25,
-  manaRegenPerSecond: 14,
+  manaRegenPerSecond: 16,
   maxHealth: 100,
   maxMana: 100,
   maxPauseSeconds: 1.6,
   maxTrailLength: 36,
   minPauseSeconds: 0.55,
   speedCellsPerSecond: 2.35,
-  walkAcceleration: 32,
-  walkDeceleration: 24,
-  walkSpeedCellsPerSecond: 4.6,
+  turnAccelerationMultiplier: 2.25,
+  walkAcceleration: 56,
+  walkDeceleration: 50,
+  walkSpeedCellsPerSecond: 4.8,
 };
 
 const ARRIVAL_EPSILON = 0.001;
@@ -179,6 +183,8 @@ export function createInitialWandererState(
     health: config.maxHealth,
     idlePhase: 0,
     isMoving: false,
+    lungeRemainingSeconds: 0,
+    lungeVelocity: { x: 0, y: 0 },
     mana: config.maxMana,
     maxHealth: config.maxHealth,
     maxMana: config.maxMana,
@@ -367,6 +373,8 @@ export function triggerDodge(
     dodgeRemainingSeconds: config.dodgeDurationSeconds,
     facing,
     isMoving: true,
+    lungeRemainingSeconds: 0,
+    lungeVelocity: { x: 0, y: 0 },
     mana: clamp(state.mana - config.dodgeManaCost, 0, state.maxMana),
     pauseRemainingSeconds: 0,
     target: clampToBounds(
@@ -407,6 +415,68 @@ export function requestDodge(
     ...state,
     dodgeBufferRemainingSeconds: config.dodgeBufferSeconds,
   };
+}
+
+/**
+ * Applies a short forward combat micro-lunge along `direction` so melee swings
+ * step tactically into the strike without locking out WASD or dodge cancels.
+ * @param state - Current wanderer state
+ * @param direction - Strike aim vector
+ * @param distanceCells - Total forward step distance in world units
+ * @param durationSeconds - Lunge duration in seconds
+ * @returns Updated state with active lunge impulse
+ */
+export function applyAttackLunge(
+  state: WandererState,
+  direction: GridPoint,
+  distanceCells = 0.32,
+  durationSeconds = 0.085,
+): WandererState {
+  const unit = normalizeVector(direction) ?? { x: state.facing, y: 0 };
+  const safeDuration = Math.max(0.02, durationSeconds);
+  return {
+    ...state,
+    facing: nextFacing(state.facing, unit.x),
+    lungeRemainingSeconds: safeDuration,
+    lungeVelocity: {
+      x: (unit.x * distanceCells) / safeDuration,
+      y: (unit.y * distanceCells) / safeDuration,
+    },
+    mode: "paused",
+    target: state.position,
+  };
+}
+
+/**
+ * Cancels the tail of an active dodge early into an offensive Dash-Strike,
+ * trading remaining dodge immunity for immediate forward strike momentum
+ * (mirroring Hades's dash-strike commitment rule).
+ * @param state - Current wanderer state
+ * @param strikeDirection - Aim vector for the dash-strike
+ * @param lungeDistanceCells - Forward thrust distance
+ * @returns Updated state exited out of dodge into a crisp strike lunge
+ */
+export function cancelDodgeIntoStrike(
+  state: WandererState,
+  strikeDirection: GridPoint,
+  lungeDistanceCells = 0.62,
+): WandererState {
+  const unit = normalizeVector(strikeDirection) ??
+    normalizeVector(state.dodgeDirection) ?? { x: state.facing, y: 0 };
+  return applyAttackLunge(
+    {
+      ...state,
+      activity: "walking",
+      dodgeRemainingSeconds: 0,
+      velocity: {
+        x: unit.x * 3.2,
+        y: unit.y * 3.2,
+      },
+    },
+    unit,
+    lungeDistanceCells,
+    0.1,
+  );
 }
 
 /**
@@ -520,14 +590,17 @@ export function stepWanderer(
   config: WandererConfig = DEFAULT_WANDERER_CONFIG,
   rng: () => number = Math.random,
   moveInput: GridPoint = { x: 0, y: 0 },
-  resolvePosition?: (point: GridPoint) => GridPoint,
+  resolvePosition?: (point: GridPoint, from: GridPoint) => GridPoint,
 ): WandererState {
   const dt = clamp(dtSeconds, 0, MAX_STEP_DT_SECONDS);
   if (dt === 0) return state;
 
-  const applyBounds = (point: GridPoint): GridPoint =>
+  const applyBounds = (
+    point: GridPoint,
+    from: GridPoint = state.position,
+  ): GridPoint =>
     resolvePosition
-      ? resolvePosition(point)
+      ? resolvePosition(point, from)
       : clampToBounds(point, config.bounds);
 
   const timers = tickTimers(state, dt, config);
@@ -542,17 +615,35 @@ export function stepWanderer(
     return triggerDodge({ ...state, ...timers }, moveInput, config);
   }
 
-  // 1. Active dodge dash
+  // 1. Active dodge dash with shaped burst curve & seamless exit handoff
   if (state.dodgeRemainingSeconds > 0) {
+    const totalDur = Math.max(0.01, config.dodgeDurationSeconds);
     const stepTime = Math.min(dt, state.dodgeRemainingSeconds);
-    const dodgeSpeed =
-      config.dodgeDistanceCells / Math.max(0.01, config.dodgeDurationSeconds);
+    const progress = clamp(1 - state.dodgeRemainingSeconds / totalDur, 0, 1);
+    // Explosive early burst (1.24x) easing smoothly into exit (0.76x), mean = 1.0
+    const curveMult = 1.24 - 0.48 * progress;
+    const baseDodgeSpeed = config.dodgeDistanceCells / totalDur;
+    const instantSpeed = baseDodgeSpeed * curveMult;
     const nextPosition = applyBounds({
-      x: state.position.x + state.dodgeDirection.x * dodgeSpeed * stepTime,
-      y: state.position.y + state.dodgeDirection.y * dodgeSpeed * stepTime,
+      x: state.position.x + state.dodgeDirection.x * instantSpeed * stepTime,
+      y: state.position.y + state.dodgeDirection.y * instantSpeed * stepTime,
     });
     const nextRemaining = Math.max(0, state.dodgeRemainingSeconds - dt);
     const finished = nextRemaining <= 0;
+    const heldExitDir = finished ? normalizeVector(moveInput) : null;
+    const exitVelocity = heldExitDir
+      ? {
+          x: heldExitDir.x * config.walkSpeedCellsPerSecond,
+          y: heldExitDir.y * config.walkSpeedCellsPerSecond,
+        }
+      : {
+          x: state.dodgeDirection.x * config.walkSpeedCellsPerSecond * 0.55,
+          y: state.dodgeDirection.y * config.walkSpeedCellsPerSecond * 0.55,
+        };
+    let exitActivity: WandererActivity = "dodging";
+    if (finished) {
+      exitActivity = heldExitDir ? "walking" : "idle";
+    }
     const spawnedAfterimage =
       timers.afterimages.length < 6
         ? [
@@ -564,39 +655,54 @@ export function stepWanderer(
     return {
       ...state,
       ...timers,
-      activity: finished ? "idle" : "dodging",
+      activity: exitActivity,
       afterimages: spawnedAfterimage,
       dodgeRemainingSeconds: nextRemaining,
-      isMoving: !finished,
-      pauseRemainingSeconds: finished ? 0.25 : 0,
+      facing: heldExitDir
+        ? nextFacing(state.facing, heldExitDir.x)
+        : state.facing,
+      isMoving: !finished || Boolean(heldExitDir),
+      lungeRemainingSeconds: 0,
+      lungeVelocity: { x: 0, y: 0 },
+      pauseRemainingSeconds: finished && !heldExitDir ? 0.2 : 0,
       position: nextPosition,
       target: finished ? nextPosition : state.target,
       trail: appendTrailPoint(state.trail, nextPosition, config.maxTrailLength),
-      velocity: finished
-        ? {
-            x: state.dodgeDirection.x * config.walkSpeedCellsPerSecond * 0.45,
-            y: state.dodgeDirection.y * config.walkSpeedCellsPerSecond * 0.45,
-          }
-        : state.velocity,
-      walkPhase: finished ? 0 : state.walkPhase + dt * 20,
+      velocity: finished ? exitVelocity : state.velocity,
+      walkPhase: finished ? state.walkPhase : state.walkPhase + dt * 20,
     };
   }
 
-  // 2. Fluid manual walking with snappy acceleration & smooth turn blending
+  // Advance any short combat micro-lunge displacement
+  const lungeStep = Math.min(dt, Math.max(0, state.lungeRemainingSeconds));
+  const nextLungeRemaining = Math.max(0, state.lungeRemainingSeconds - dt);
+  const nextLungeVel =
+    nextLungeRemaining > 0 ? state.lungeVelocity : { x: 0, y: 0 };
+  const lungeDx = state.lungeVelocity.x * lungeStep;
+  const lungeDy = state.lungeVelocity.y * lungeStep;
+
+  // 2. Fluid manual walking with snappy turn-around boost & corner sliding
   const manualDirection = normalizeVector(moveInput);
   if (manualDirection) {
     const targetVelocity = {
       x: manualDirection.x * config.walkSpeedCellsPerSecond,
       y: manualDirection.y * config.walkSpeedCellsPerSecond,
     };
+    const dot =
+      state.velocity.x * manualDirection.x +
+      state.velocity.y * manualDirection.y;
+    const accelRate =
+      dot < 0
+        ? config.walkAcceleration * (config.turnAccelerationMultiplier || 2.25)
+        : config.walkAcceleration;
     const nextVelocity = moveTowardsVelocity(
       state.velocity,
       targetVelocity,
-      config.walkAcceleration * dt,
+      accelRate * dt,
     );
     const nextPosition = applyBounds({
-      x: state.position.x + nextVelocity.x * dt,
-      y: state.position.y + nextVelocity.y * dt,
+      x: state.position.x + nextVelocity.x * dt + lungeDx,
+      y: state.position.y + nextVelocity.y * dt + lungeDy,
     });
     const speed = Math.hypot(nextVelocity.x, nextVelocity.y);
     const moving = speed > 0.15;
@@ -606,12 +712,39 @@ export function stepWanderer(
       activity: moving ? "walking" : "idle",
       facing: nextFacing(state.facing, manualDirection.x),
       isMoving: moving,
+      lungeRemainingSeconds: nextLungeRemaining,
+      lungeVelocity: nextLungeVel,
       pauseRemainingSeconds: MANUAL_IDLE_RESUME_SECONDS,
       position: nextPosition,
       target: nextPosition,
       trail: appendTrailPoint(state.trail, nextPosition, config.maxTrailLength),
       velocity: nextVelocity,
       walkPhase: state.walkPhase + dt * (6 + speed * 1.9),
+    };
+  }
+
+  // Apply combat micro-lunge when standing still without WASD held
+  if (lungeStep > 0) {
+    const lungedPos = applyBounds({
+      x: state.position.x + lungeDx,
+      y: state.position.y + lungeDy,
+    });
+    return {
+      ...state,
+      ...timers,
+      activity: "walking",
+      isMoving: nextLungeRemaining > 0,
+      lungeRemainingSeconds: nextLungeRemaining,
+      lungeVelocity: nextLungeVel,
+      position: lungedPos,
+      target: lungedPos,
+      trail: appendTrailPoint(state.trail, lungedPos, config.maxTrailLength),
+      velocity: moveTowardsVelocity(
+        state.velocity,
+        { x: 0, y: 0 },
+        config.walkDeceleration * dt,
+      ),
+      walkPhase: state.walkPhase + dt * 10,
     };
   }
 
@@ -739,6 +872,100 @@ export function stepWanderer(
   };
 }
 
+/** Canonical slot identifier reserving `Space` dodge separately from numbered ability slots (`0 | 1 | 2`). */
+export const DODGE_ACTION_SLOT = "dodge" as const;
+
+/** Numbered active ability slot indices. Dodge is never assigned to these slots. */
+export type NumberedAbilitySlot = 0 | 1 | 2;
+
+/**
+ * Checks whether a slot identifier refers to a numbered ability slot (`0 | 1 | 2`)
+ * rather than the dedicated `Space` dodge slot.
+ * @param slot - Slot identifier to inspect
+ * @returns True only for numbered ability slots `0`, `1`, or `2`
+ */
+export function isNumberedAbilitySlot(
+  slot: NumberedAbilitySlot | typeof DODGE_ACTION_SLOT,
+): slot is NumberedAbilitySlot {
+  return slot === 0 || slot === 1 || slot === 2;
+}
+
+/** Dash lifecycle transition emitted strictly once at dash start and once at dash end. */
+export type DashLifecycleEventKind = "on-dash-end" | "on-dash-start";
+
+/** Swept segment and dash lifecycle telemetry emitted alongside a simulation step. */
+export interface WandererStepTelemetry {
+  dashEnded: boolean;
+  dashStarted: boolean;
+  distanceMoved: number;
+  events: DashLifecycleEventKind[];
+  from: GridPoint;
+  nextState: WandererState;
+  sweptSegment: { from: GridPoint; to: GridPoint };
+  to: GridPoint;
+}
+
+/**
+ * Detects dash start/end transitions between two consecutive `WandererState` snapshots.
+ * Guarantees a single `on-dash-start` when entering dodge and a single `on-dash-end`
+ * when exiting dodge (including early `cancelDodgeIntoStrike` cancels).
+ * @param prev - Previous simulation state
+ * @param next - Next simulation state
+ * @returns Ordered dash lifecycle events (`[]`, `["on-dash-start"]`, or `["on-dash-end"]`)
+ */
+export function detectDashLifecycleTransition(
+  prev: WandererState,
+  next: WandererState,
+): DashLifecycleEventKind[] {
+  const wasDodging = prev.dodgeRemainingSeconds > 0;
+  const isDodging = next.dodgeRemainingSeconds > 0;
+  if (!wasDodging && isDodging) return ["on-dash-start"];
+  if (wasDodging && !isDodging) return ["on-dash-end"];
+  return [];
+}
+
+/**
+ * Runs `stepWanderer` without altering locomotion defaults while returning
+ * swept movement geometry, distance moved, and exact dash start/end transitions.
+ * @param state - Previous simulation state
+ * @param dtSeconds - Elapsed time since last frame in seconds
+ * @param config - Movement, dodge, and resource parameters
+ * @param rng - Random source returning a number in `[0, 1)`
+ * @param moveInput - Optional WASD/Arrow movement vector
+ * @param resolvePosition - Optional collision resolver for world props/water
+ * @returns Next state paired with swept segment and dash lifecycle telemetry
+ */
+export function stepWandererWithTelemetry(
+  state: WandererState,
+  dtSeconds: number,
+  config: WandererConfig = DEFAULT_WANDERER_CONFIG,
+  rng: () => number = Math.random,
+  moveInput: GridPoint = { x: 0, y: 0 },
+  resolvePosition?: (point: GridPoint, from: GridPoint) => GridPoint,
+): WandererStepTelemetry {
+  const from = { ...state.position };
+  const nextState = stepWanderer(
+    state,
+    dtSeconds,
+    config,
+    rng,
+    moveInput,
+    resolvePosition,
+  );
+  const to = { ...nextState.position };
+  const events = detectDashLifecycleTransition(state, nextState);
+  return {
+    dashEnded: events.includes("on-dash-end"),
+    dashStarted: events.includes("on-dash-start"),
+    distanceMoved: Math.hypot(to.x - from.x, to.y - from.y),
+    events,
+    from,
+    nextState,
+    sweptSegment: { from, to },
+    to,
+  };
+}
+
 /**
  * Returns effective screen pixels per world unit (`pixelsPerUnit * zoom`).
  * @param camera - Active camera
@@ -766,6 +993,7 @@ export function stepCamera(
   height: number,
   bounds: GridBounds,
   dtSeconds: number,
+  lookaheadOffset: GridPoint = { x: 0, y: 0 },
 ): WorldCamera {
   const dt = clamp(dtSeconds, 0, MAX_STEP_DT_SECONDS);
   const scale = effectiveScale(camera);
@@ -773,6 +1001,10 @@ export function stepCamera(
   const halfViewH = height / (2 * scale);
   const worldW = bounds.maxX - bounds.minX;
   const worldH = bounds.maxY - bounds.minY;
+  const targetFocus = {
+    x: focus.x + lookaheadOffset.x,
+    y: focus.y + lookaheadOffset.y,
+  };
 
   // Deadzone: camera holds still until target steps outside the centered box.
   const halfDeadW = camera.deadzoneWidth / (2 * scale);
@@ -780,16 +1012,16 @@ export function stepCamera(
   let desiredX = camera.x;
   let desiredY = camera.y;
 
-  if (focus.x < camera.x - halfDeadW) {
-    desiredX = focus.x + halfDeadW;
-  } else if (focus.x > camera.x + halfDeadW) {
-    desiredX = focus.x - halfDeadW;
+  if (targetFocus.x < camera.x - halfDeadW) {
+    desiredX = targetFocus.x + halfDeadW;
+  } else if (targetFocus.x > camera.x + halfDeadW) {
+    desiredX = targetFocus.x - halfDeadW;
   }
 
-  if (focus.y < camera.y - halfDeadH) {
-    desiredY = focus.y + halfDeadH;
-  } else if (focus.y > camera.y + halfDeadH) {
-    desiredY = focus.y - halfDeadH;
+  if (targetFocus.y < camera.y - halfDeadH) {
+    desiredY = targetFocus.y + halfDeadH;
+  } else if (targetFocus.y > camera.y + halfDeadH) {
+    desiredY = targetFocus.y - halfDeadH;
   }
 
   // Clamp desired camera center to world bounds.

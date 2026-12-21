@@ -48,6 +48,7 @@ export function makeFileUploadRequest(
 
         return fetch(resolvedSlug, {
           body: formData,
+          credentials: "include",
           headers,
           method: "POST",
         });

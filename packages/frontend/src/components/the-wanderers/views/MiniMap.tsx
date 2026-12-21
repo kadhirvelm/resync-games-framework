@@ -224,7 +224,7 @@ export function MiniMap({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = MINIMAP_WIDTH * dpr;
     canvas.height = MINIMAP_HEIGHT * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -235,15 +235,29 @@ export function MiniMap({
     fogLayer.height = MINIMAP_HEIGHT;
     const fogCtx = fogLayer.getContext("2d");
     let lastExploredCount = -1;
+    let lastDrawTime = 0;
+    let lastMiniSig = "";
     let frameId = 0;
 
     const scaleX = MINIMAP_WIDTH / (world.bounds.maxX - world.bounds.minX);
 
-    const draw = () => {
+    const draw = (now: number) => {
+      if (document.hidden || now - lastDrawTime < 66) {
+        frameId = window.requestAnimationFrame(draw);
+        return;
+      }
       const state = stateRef.current;
       const camera = cameraRef.current;
       const view = viewportSizeRef.current;
       const fog = fogRef.current;
+
+      const sig = `${state.position.x.toFixed(1)}|${state.position.y.toFixed(1)}|${camera.x.toFixed(1)}|${camera.y.toFixed(1)}|${fog.exploredCount}|${view.width}|${view.height}`;
+      if (sig === lastMiniSig) {
+        frameId = window.requestAnimationFrame(draw);
+        return;
+      }
+      lastDrawTime = now;
+      lastMiniSig = sig;
 
       // Re-paint the offscreen fog mask only when new terrain is revealed
       if (fogCtx && fog.exploredCount !== lastExploredCount) {

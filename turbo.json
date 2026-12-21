@@ -33,6 +33,22 @@
         "GEMINI_CREDENTIALS",
         "ANTHROPIC_API_KEY",
         "OPENAI_API_KEY"
+      ],
+      "passThroughEnv": [
+        "ASSET_GENERATION_GLOBAL_CONCURRENCY",
+        "ASSET_GENERATION_QUEUE_NAME",
+        "ASSET_GENERATION_WORKER_CONCURRENCY",
+        "ASSET_GENERATION_WORKER_ENABLED",
+        "ELEVENLABS_API_KEY",
+        "MCP_OAUTH_ENCRYPTION_KEY",
+        "MESHY_API_KEY",
+        "PRODUCTNOW_GAMES_FOLDER_ID",
+        "PRODUCTNOW_LORE_DOCUMENT_ID",
+        "PRODUCTNOW_MCP_URL",
+        "PUBLIC_ASSETS_ROOT",
+        "REDIS_HOST",
+        "REDIS_PORT",
+        "THREE_D_MAX_TRIANGLES"
       ]
     },
     "lint": {

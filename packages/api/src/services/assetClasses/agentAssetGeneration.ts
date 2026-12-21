@@ -1,6 +1,7 @@
 import type { AssetGenerationPayload } from "./assetClassService";
 import type { AudioGenerationPayload } from "./audio";
 import type { FrameInbetweenGeneratePayload } from "./frameInbetween";
+import type { ImageVariationGeneratePayload } from "./imageVariation";
 import type { ThreeDGenerationPayload } from "./threeD";
 
 /** Asset classes that coding agents can submit to the durable queue. */
@@ -10,6 +11,7 @@ export const AGENT_ASSET_CLASSES = [
   "card-character",
   "enemy",
   "frame-inbetween",
+  "image-variation",
   "playable-card",
   "sprite-sheet",
   "static-image",
@@ -24,7 +26,7 @@ export type AgentAssetClass = (typeof AGENT_ASSET_CLASSES)[number];
 /** Classes whose generation input is just an id and natural-language prompt. */
 export type PromptAgentAssetClass = Exclude<
   AgentAssetClass,
-  "audio" | "frame-inbetween" | `three-d-${string}`
+  "audio" | "frame-inbetween" | "image-variation" | `three-d-${string}`
 >;
 
 /** A prompt-only generation submitted by a coding agent. */
@@ -48,6 +50,13 @@ export interface FrameInbetweenAgentAssetGenerationRequest
   assetClass: "frame-inbetween";
 }
 
+/** An image variation batch generated from 1–6 example image data URLs. */
+export interface ImageVariationAgentAssetGenerationRequest
+  extends Partial<Pick<ImageVariationGeneratePayload, "generationId">>,
+    Omit<ImageVariationGeneratePayload, "generationId"> {
+  assetClass: "image-variation";
+}
+
 /** A 3D generation with its storage category encoded in the asset class. */
 export interface ThreeDAgentAssetGenerationRequest
   extends Partial<Pick<ThreeDGenerationPayload, "generationId">>,
@@ -59,6 +68,7 @@ export interface ThreeDAgentAssetGenerationRequest
 export type AgentAssetGenerationRequest =
   | AudioAgentAssetGenerationRequest
   | FrameInbetweenAgentAssetGenerationRequest
+  | ImageVariationAgentAssetGenerationRequest
   | PromptAgentAssetGenerationRequest
   | ThreeDAgentAssetGenerationRequest;
 
@@ -144,6 +154,24 @@ export const AGENT_ASSET_CLASS_CATALOG: readonly AgentAssetClassDescriptor[] = [
     requiresProductNow: false,
     summary:
       "Generates intermediate frames between two keyframes and normalizes all frames onto one transparent horizontal PNG strip.",
+  },
+  {
+    assetClass: "image-variation",
+    medium: "2d",
+    notes:
+      "exampleImageDataUrls accepts 1–6 base64 data:image/... URLs. variationCount: 1–12 (default 4). aspectRatio: 1:1 | 3:4 | 4:3 | 9:16 | 16:9 (default 1:1). backgroundMode: transparent | opaque (default transparent). provider: gemini | open-ai (default gemini).",
+    optionalFields: [
+      "generationId",
+      "prompt",
+      "variationCount",
+      "aspectRatio",
+      "backgroundMode",
+      "provider",
+    ],
+    requiredFields: ["exampleImageDataUrls"],
+    requiresProductNow: false,
+    summary:
+      "Analyzes 1–6 example images and generates a batch of distinct, style-matched variations of the same subject.",
   },
   {
     assetClass: "playable-card",
