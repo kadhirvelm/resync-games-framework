@@ -79,10 +79,16 @@ async function checkFrontend(url: string) {
  * is what gets opened and re-printed for sharing. `resync open` on its own reads
  * `FRONTEND_URL` from `.env`, which `resync dev --network` points at the tunnel.
  *
+ * @param ngrokUrls - Tunnels from the current process, when any.
+ * @param localUrl - Local address polled until the frontend is ready.
+ *
  * These are exec instead of execSync because we don't want to block the main thread.
  */
-export async function open(ngrokUrls?: NgrokUrls) {
-  while (!(await checkFrontend(LOCAL_FRONTEND_URL))) {
+export async function open(
+  ngrokUrls?: NgrokUrls,
+  localUrl = LOCAL_FRONTEND_URL,
+) {
+  while (!(await checkFrontend(localUrl))) {
     sleep(500);
   }
 

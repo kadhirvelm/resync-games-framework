@@ -1,4 +1,5 @@
 import { ENEMY_ARCHETYPES } from "../../data/regionContent";
+import { evaluateBossIncomingHit } from "../bossLab";
 import {
   DEFAULT_ACTIVATION_BUDGET_PER_TICK,
   MAX_TRIGGER_DEPTH,
@@ -6,6 +7,7 @@ import {
 import {
   type ActiveAttackEffect,
   BOSS_DEATH_DURATION_SECONDS,
+  type DerivedCharacterStats,
   type DyingEnemy,
   ENEMY_DEATH_DURATION_SECONDS,
   ENEMY_HIT_FLASH_SECONDS,
@@ -13,17 +15,23 @@ import {
   type FloatingText,
   type GameplayEvent,
   getXpForNextLevel,
+  isBossDormant,
+  isRegionVictoryBoss,
+  MAX_CHARACTER_LEVEL,
 } from "../gameplayLoop";
 import type { ExtendedMeleeBehavior } from "../meleeBehaviors";
 import { MAX_PAYLOAD_ACTIVATIONS_PER_STEP } from "../projectileBehaviors";
 import {
   type ActiveExtendedStatus,
   applyExtendedStatus,
+  CONDUCT_JUMP_RADIUS,
+  CONDUCT_SECONDARY_DAMAGE_RATIO,
   computeStatusModifiers,
   type ExtendedStatusId,
   STATUS_CATALOG,
 } from "../statusReactions";
 import type { GridPoint } from "../wandererSimulation";
+import { enemyKillXp, relicDamageMultiplier } from "../wildsRun";
 import {
   applyArenaDamageResistance,
   applyVulnerabilityConsumption,
@@ -47,12 +55,10 @@ import type {
   WanderersDomainEventKind,
 } from "./types";
 
-/** Maximum world distance in units that Conduct lightning arcs to wet peers. */
-export const CONDUCT_JUMP_RADIUS = 3.8;
-
-/** Secondary damage ratio dealt to wet peers struck by Conduct chain lightning. */
-export const CONDUCT_SECONDARY_DAMAGE_RATIO = 0.75;
-
+export {
+  CONDUCT_JUMP_RADIUS,
+  CONDUCT_SECONDARY_DAMAGE_RATIO,
+} from "../statusReactions";
 /**
  * Creates a fresh per-simulation-tick activation budget shared across all
  * projectiles, reactions, and conditional rules on that tick.
@@ -198,6 +204,7 @@ export interface AuthoritativeHitRequest {
 
 /** Mutable working combat context mutated deterministically within one step. */
 export interface WorkingCombatArena {
+  wildsTraits?: DerivedCharacterStats["wildsTraits"];
   activeEffects: ActiveAttackEffect[];
   alphaBonusPoints: number;
   arenaRules?: ArenaRulesState;
@@ -237,7 +244,36 @@ export function resolveAuthoritativeEnemyHit(
   const idx = arena.enemies.findIndex((e) => e.id === req.targetEnemyId);
   if (idx === -1) return;
   const target = arena.enemies[idx];
-  if (!target || target.health <= 0) return;
+  if (!target || target.health <= 0 || isBossDormant(target)) return;
+  const guard =
+    target.bossConstruct && target.bossRuntime
+      ? evaluateBossIncomingHit(
+          target.bossConstruct,
+          target.bossRuntime,
+          Math.atan2(-req.knockbackDir.y, -req.knockbackDir.x),
+        )
+      : undefined;
+  if (guard?.feedbackText && (guard.absorbed || guard.postureBroken))
+    arena.floatingTexts.push({
+      color: guard.feedbackColor,
+      durationSeconds: 0.65,
+      emphasis: "heavy",
+      id: `guard-${arena.nextEffectIdRef.value++}`,
+      point: { ...target.position },
+      remainingSeconds: 0.65,
+      text: guard.feedbackText,
+    });
+  if (guard?.absorbed) return;
+  let bossRuntime = target.bossRuntime;
+  if (guard && bossRuntime) {
+    bossRuntime = {
+      ...bossRuntime,
+      postureMeter: guard.nextPostureMeter ?? bossRuntime.postureMeter,
+      vulnerableRemainingSeconds: guard.postureBroken
+        ? Math.max(2.4, bossRuntime.vulnerableRemainingSeconds)
+        : bossRuntime.vulnerableRemainingSeconds,
+    };
+  }
 
   const targetRt = getOrCreateEnemyRuntime(arena.enemyRuntime, target.id);
   const seededStatuses = seedLegacyStatusesIntoRuntime(
@@ -266,6 +302,8 @@ export function resolveAuthoritativeEnemyHit(
     1,
     Math.round(
       req.rawDamage *
+        (guard?.damageMultiplier ?? 1) *
+        relicDamageMultiplier(arena.wildsTraits, target) *
         preMods.incomingDamageMultiplier *
         vulnRes.damageMultiplier *
         critMult,
@@ -276,7 +314,10 @@ export function resolveAuthoritativeEnemyHit(
     arena.arenaRules,
   );
   const preHitHp = target.health;
-  const postHitHp = Math.max(0, preHitHp - finalDamage);
+  const rebirthPending =
+    !bossRuntime?.rebirthTriggered &&
+    target.bossConstruct?.phases.some((p) => p.transition === "rebirth-bar");
+  const postHitHp = Math.max(rebirthPending ? 1 : 0, preHitHp - finalDamage);
 
   // Emit damage event
   const dmgEvent = emitDomainEvent(arena.eventBuffer, {
@@ -485,7 +526,7 @@ export function resolveAuthoritativeEnemyHit(
 
   const launchCfg = req.meleeBehaviors?.find((b) => b.kind === "launch");
   const bounceCfg = req.meleeBehaviors?.find((b) => b.kind === "ground-bounce");
-  if (launchCfg && postHitHp > 0) {
+  if (launchCfg && !target.isBoss && postHitHp > 0) {
     nextAirborne = {
       airDurationSeconds: launchCfg.airDurationSeconds,
       elapsedSeconds: 0,
@@ -520,7 +561,7 @@ export function resolveAuthoritativeEnemyHit(
   // 4. Survival update vs once-only death & reward resolution
   if (postHitHp > 0) {
     let resistance = 1;
-    if (target.isBoss) resistance = 0.25;
+    if (target.isBoss) resistance = guard?.knockbackMultiplier ?? 0.25;
     else if (target.isAlpha) resistance = 0.6;
     const pushed = req.resolveCollision({
       x:
@@ -531,6 +572,7 @@ export function resolveAuthoritativeEnemyHit(
     const updatedEnemy = syncLegacyStatusesOnEnemy(
       {
         ...target,
+        bossRuntime,
         health: postHitHp,
         hitFlashSeconds: ENEMY_HIT_FLASH_SECONDS,
         hitRecoilDir: { ...req.knockbackDir },
@@ -582,12 +624,12 @@ export function resolveAuthoritativeEnemyHit(
 
     if (!arena.defeatedEnemyIds[target.id]) {
       arena.defeatedEnemyIds[target.id] = true;
-      const xpAwarded = target.isAlpha ? arch.xpReward * 2 : arch.xpReward;
+      const xpAwarded = enemyKillXp(target);
       arena.totalXpAwarded += xpAwarded;
       if (target.isAlpha) arena.alphaBonusPoints += 1;
       arena.kills += 1;
       if (target.isBoss) {
-        arena.bossDefeated = true;
+        arena.bossDefeated ||= isRegionVictoryBoss(target);
         arena.legacyEvents.push("boss-defeated");
       }
       arena.legacyEvents.push("enemy-killed");
@@ -602,6 +644,7 @@ export function resolveAuthoritativeEnemyHit(
         isBoss: target.isBoss,
         kind: target.kind,
         knockbackDir: { ...req.knockbackDir },
+        pendingDrop: { enemyId: target.id, isAlpha: Boolean(target.isAlpha) },
         position: { ...target.position },
         remainingSeconds: deathDuration,
         seed: arena.nextEffectIdRef.value,
@@ -917,11 +960,16 @@ export function resolveStepXpProgression(
   let curXp = xp + Math.max(0, gainedXp);
   let curThreshold = xpToNext;
   let gainedLevels = 0;
-  while (curXp >= curThreshold) {
+  while (curLevel < MAX_CHARACTER_LEVEL && curXp >= curThreshold) {
     curXp -= curThreshold;
     curLevel += 1;
     gainedLevels += 1;
     curThreshold = getXpForNextLevel(curLevel);
+  }
+  if (curLevel >= MAX_CHARACTER_LEVEL) {
+    curLevel = MAX_CHARACTER_LEVEL;
+    curXp = 0;
+    curThreshold = getXpForNextLevel(MAX_CHARACTER_LEVEL);
   }
   return {
     gainedLevels,

@@ -67,6 +67,7 @@ import {
   stepMeleeChannel,
 } from "../melee/runtime";
 import { executeMovementMechanic } from "../movement/executor";
+import { resolveMovementRay } from "../movement/raycast";
 import {
   recordKillForResources,
   stepResourceMechanics,
@@ -2618,18 +2619,25 @@ export function executeMovementNodes(
             (n) => n.kind === "transformation",
           )?.node.params.transformKind === "spirit") ||
         nextForm.phaseRemainingSeconds > 0;
-      implicitDashEnd = phaseActive
-        ? {
-            x: Math.min(
-              world.bounds.maxX,
-              Math.max(world.bounds.minX, candidate.x),
-            ),
-            y: Math.min(
-              world.bounds.maxY,
-              Math.max(world.bounds.minY, candidate.y),
-            ),
-          }
-        : world.resolveCollision(candidate);
+      if (phaseActive) {
+        const clampedCandidate: GridPoint = {
+          x: Math.min(
+            world.bounds.maxX,
+            Math.max(world.bounds.minX, candidate.x),
+          ),
+          y: Math.min(
+            world.bounds.maxY,
+            Math.max(world.bounds.minY, candidate.y),
+          ),
+        };
+        implicitDashEnd = world.resolveHardBoundary
+          ? world.resolveHardBoundary(startPos, clampedCandidate)
+          : clampedCandidate;
+      } else {
+        implicitDashEnd = resolveMovementRay(startPos, candidate, {
+          collision: world,
+        }).position;
+      }
     }
   }
 
@@ -3127,6 +3135,37 @@ function pointToSegmentDistance(
 }
 
 /**
+ * Sweeps `[from, to]` in `<= 0.18u` increments against `resolveCollision` to
+ * enforce unobstructed line-of-sight and stop at walls or sealed gates.
+ * @param from - Starting world coordinate
+ * @param to - Desired destination world coordinate
+ * @param resolveCollision - Single-point collision resolver
+ * @returns Whether the segment was blocked and the furthest valid coordinate
+ */
+function sweepPointWithCollision(
+  from: GridPoint,
+  to: GridPoint,
+  resolveCollision: (point: GridPoint) => GridPoint,
+): { blocked: boolean; position: GridPoint } {
+  const dist = Math.hypot(to.x - from.x, to.y - from.y);
+  const steps = Math.max(1, Math.ceil(dist / 0.18));
+  let lastValid: GridPoint = { x: from.x, y: from.y };
+  for (let i = 1; i <= steps; i += 1) {
+    const t = i / steps;
+    const sample: GridPoint = {
+      x: from.x + (to.x - from.x) * t,
+      y: from.y + (to.y - from.y) * t,
+    };
+    const resolved = resolveCollision(sample);
+    if (Math.hypot(resolved.x - sample.x, resolved.y - sample.y) > 0.002) {
+      return { blocked: true, position: lastValid };
+    }
+    lastValid = sample;
+  }
+  return { blocked: false, position: lastValid };
+}
+
+/**
  * Steps active B5 movement runtime entities (`activeLeap`, `movementTrailSegments`,
  * `dashClones`, and `pendingPerfectDodgeWindowSeconds`) inside `stepPowerLabTick`.
  */
@@ -3568,24 +3607,20 @@ export function stepMovementRuntimeForTick(
         survivingEffects.push({ ...fx, tickAccumulator: nextAcc });
         continue;
       }
+      const inRange = (e: (typeof arena.enemies)[number]): boolean =>
+        Math.hypot(e.position.x - fx.lastPos.x, e.position.y - fx.lastPos.y) <=
+        fx.maxHopRange;
+      const hasSweptLos = (e: (typeof arena.enemies)[number]): boolean =>
+        !sweepPointWithCollision(fx.lastPos, e.position, resolveCollision)
+          .blocked;
       const unvisited = arena.enemies.filter(
         (e) =>
-          !fx.visitedEnemyIds.includes(e.id) &&
-          Math.hypot(
-            e.position.x - fx.lastPos.x,
-            e.position.y - fx.lastPos.y,
-          ) <= fx.maxHopRange,
+          !fx.visitedEnemyIds.includes(e.id) && inRange(e) && hasSweptLos(e),
       );
       const pool =
         unvisited.length > 0
           ? unvisited
-          : arena.enemies.filter(
-              (e) =>
-                Math.hypot(
-                  e.position.x - fx.lastPos.x,
-                  e.position.y - fx.lastPos.y,
-                ) <= fx.maxHopRange,
-            );
+          : arena.enemies.filter((e) => inRange(e) && hasSweptLos(e));
       pool.sort(
         (a, b) =>
           Math.hypot(a.position.x - fx.lastPos.x, a.position.y - fx.lastPos.y) -
@@ -3593,10 +3628,19 @@ export function stepMovementRuntimeForTick(
       );
       const target = pool[0];
       if (!target) continue;
-      const hopPos = resolveCollision({
+      const flankCandidate: GridPoint = {
         x: target.position.x - 0.55,
         y: target.position.y,
-      });
+      };
+      const flankSweep = sweepPointWithCollision(
+        fx.lastPos,
+        flankCandidate,
+        resolveCollision,
+      );
+      const hopPos = flankSweep.blocked
+        ? sweepPointWithCollision(fx.lastPos, target.position, resolveCollision)
+            .position
+        : flankSweep.position;
       playerPositionOverride = hopPos;
       pushVisualCue(
         arena.visualCues,
@@ -3714,7 +3758,7 @@ export function stepMovementRuntimeForTick(
         x: fx.position.x + fx.dir.x * speedNow * dtSeconds,
         y: fx.position.y + fx.dir.y * speedNow * dtSeconds,
       };
-      const clampedNext = worldBounds
+      const boundedNext: GridPoint = worldBounds
         ? {
             x: Math.min(
               worldBounds.maxX,
@@ -3725,9 +3769,16 @@ export function stepMovementRuntimeForTick(
               Math.max(worldBounds.minY, rawNext.y),
             ),
           }
-        : resolveCollision(rawNext);
+        : rawNext;
+      const swept = sweepPointWithCollision(
+        fx.position,
+        boundedNext,
+        resolveCollision,
+      );
+      const clampedNext = swept.position;
       playerPositionOverride = clampedNext;
       const hitWall =
+        swept.blocked ||
         Math.hypot(clampedNext.x - rawNext.x, clampedNext.y - rawNext.y) > 0.05;
       const hitEnemy = arena.enemies.find((e) => {
         const arch = ENEMY_ARCHETYPES[e.kind];
@@ -3805,12 +3856,19 @@ export function stepMovementRuntimeForTick(
         survivingEffects.push({ ...fx, elapsedSeconds: nextElapsed });
         continue;
       }
+      // Re-validate warp path at detonation time so changed walls/gates cannot be bypassed.
+      const arrivalSweep = sweepPointWithCollision(
+        playerPos,
+        fx.arrivalPos,
+        resolveCollision,
+      );
+      const safeArrival = arrivalSweep.position;
       // Warp player & detonate lightning at BOTH departure and arrival!
-      playerPositionOverride = fx.arrivalPos;
+      playerPositionOverride = safeArrival;
       const dmg = Math.max(1, Math.round(baseAttackDamage * fx.damageRatio));
       for (const [label, center] of [
         ["Depart", fx.originPos],
-        ["Warp!", fx.arrivalPos],
+        ["Warp!", safeArrival],
       ] as const) {
         pushVisualCue(
           arena.visualCues,

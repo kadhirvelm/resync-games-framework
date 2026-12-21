@@ -206,12 +206,18 @@ describe("meleeSkills", () => {
     expect(scythe.knockbackMultiplier).toBeLessThan(0);
 
     // Verify scythe actually pulls an enemy closer toward the player
-    const state = addMeleeModifiers(createInitialGameplayState(), [
+    const baseState = addMeleeModifiers(createInitialGameplayState(), [
       { kind: "weapon", weaponKind: "scythe" },
     ]);
-    const boss = state.enemies.find((e) => e.isBoss);
+    const boss = baseState.enemies.find((e) => e.isBoss);
     expect(boss).toBeDefined();
     if (!boss) return;
+    const state = {
+      ...baseState,
+      enemies: baseState.enemies.map((e) =>
+        e.id === boss.id ? { ...e, bossActivated: true } : e,
+      ),
+    };
     const playerPos = { x: boss.position.x - 2.2, y: boss.position.y };
     const atk = triggerBasicAttack(state, playerPos, { x: 1, y: 0 }, (p) => p);
     const pulledBoss = atk.gameplay.enemies.find((e) => e.id === boss.id);

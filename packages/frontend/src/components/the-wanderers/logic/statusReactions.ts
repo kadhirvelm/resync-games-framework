@@ -1,6 +1,12 @@
 import { CONFUSION_BUILDUP_THRESHOLD, MAX_POISON_STACKS } from "./meleeSkills";
 import type { GridPoint } from "./wandererSimulation";
 
+/** Maximum world distance in units that Conduct lightning arcs to wet peers. */
+export const CONDUCT_JUMP_RADIUS = 3.8;
+
+/** Secondary damage ratio dealt to wet peers struck by Conduct chain lightning. */
+export const CONDUCT_SECONDARY_DAMAGE_RATIO = 0.75;
+
 /** Functional category for status effects. */
 export type ExtendedStatusCategory = "control" | "damage" | "vulnerability";
 

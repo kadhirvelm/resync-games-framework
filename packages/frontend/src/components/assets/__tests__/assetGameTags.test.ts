@@ -9,6 +9,7 @@ import {
   audioGameTags,
   CROSSWORD_CRYPT_TAG,
   DESCENT_TAG,
+  isInspirationStaticImage,
   staticImageGameTags,
   THE_WANDERERS_TAG,
   THREE_D_SANDBOX_TAG,
@@ -95,7 +96,7 @@ describe("staticImageGameTags", () => {
     ).toEqual([CROSSWORD_CRYPT_TAG]);
   });
 
-  it("tags Towers of Coreborn images and leaves unrelated images empty", () => {
+  it("tags Towers of Coreborn and The Wanderers images and leaves unrelated images empty", () => {
     expect(
       staticImageGameTags({
         ...baseStaticImage,
@@ -103,7 +104,34 @@ describe("staticImageGameTags", () => {
       }),
     ).toEqual([TOWERS_OF_COREBORN_TAG]);
 
+    expect(
+      staticImageGameTags({
+        ...baseStaticImage,
+        prompt: "[inspiration] The Wanderers egg base sketch",
+      }),
+    ).toEqual([THE_WANDERERS_TAG]);
+
     expect(staticImageGameTags(baseStaticImage)).toEqual([]);
+  });
+});
+
+describe("isInspirationStaticImage", () => {
+  it("matches inspiration id prefix or prompt prefix only", () => {
+    expect(
+      isInspirationStaticImage({
+        ...baseStaticImage,
+        id: "inspiration-egg-1",
+      }),
+    ).toBe(true);
+
+    expect(
+      isInspirationStaticImage({
+        ...baseStaticImage,
+        prompt: "  [Inspiration] rough pencil egg sketch",
+      }),
+    ).toBe(true);
+
+    expect(isInspirationStaticImage(baseStaticImage)).toBe(false);
   });
 });
 

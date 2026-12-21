@@ -1,3 +1,4 @@
+import { getHeroVisualSetForAffinity } from "../../data/heroVisualSet";
 import { ENEMY_ARCHETYPES } from "../../data/regionContent";
 import {
   type BossColossalShape,
@@ -15,9 +16,11 @@ import {
   resolveEnemyBodyShape,
 } from "../../logic/enemyLab";
 import {
+  BOSS_REVEAL_DURATION_SECONDS,
   type DyingEnemy,
   ENEMY_HIT_FLASH_SECONDS,
   type EnemyInstance,
+  isBossDormant,
 } from "../../logic/gameplayLoop";
 import {
   collectEnemyStatusBadges,
@@ -618,11 +621,69 @@ export function drawEnemy(
     enemy.bossConstruct && isBossColossalShape(enemy.bossConstruct.bodyShape)
       ? enemy.bossConstruct.bodyShape
       : undefined;
+
+  // Dormant bosses stay visibly looming inside their sanctum circle, calmly breathing
+  // with NO red aggro ring, NO attack telegraphs, and NO HP bar until entered.
+  if (isBossDormant(enemy)) {
+    const dormantR =
+      arch.radius * ppu * (construct ? construct.scale : 1) * 0.96;
+    const slumberBreath =
+      Math.sin(timeSeconds * 1.45 + enemy.homePoint.x) * 2.5;
+    const dormantFill = construct ? construct.accentColor : arch.bodyColor;
+    const dormantShape = construct
+      ? resolveEnemyBodyShape(construct)
+      : undefined;
+    ctx.save();
+    // Dark contact shadow seating the boss cleanly onto the sanctum pedestal
+    ctx.fillStyle = "rgba(15, 23, 42, 0.34)";
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.55)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(
+      sp.x,
+      sp.y + 6,
+      dormantR * 0.96,
+      dormantR * 0.38,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.globalAlpha = 0.92;
+    drawEnemyBody(
+      ctx,
+      enemy.kind,
+      enemy.facing,
+      sp,
+      dormantR,
+      slumberBreath,
+      timeSeconds,
+      dormantFill,
+      true,
+      false,
+      dormantShape,
+      false,
+      bossColossal,
+    );
+    ctx.restore();
+    return;
+  }
+  const revealLeft = enemy.bossRevealSeconds ?? 0;
+  const revealProgress =
+    revealLeft > 0
+      ? Math.max(
+          0.15,
+          1 - Math.min(1, revealLeft / BOSS_REVEAL_DURATION_SECONDS),
+        )
+      : 1;
   const r =
     arch.radius *
     ppu *
     (enemy.isAlpha ? 1.28 : 1) *
-    (construct ? construct.scale : 1);
+    (construct ? construct.scale : 1) *
+    (0.55 + 0.45 * revealProgress);
   const bounce = Math.abs(Math.sin(timeSeconds * 5 + enemy.position.x)) * 4;
   const baseBodyColor = construct ? construct.accentColor : arch.bodyColor;
 
@@ -1468,10 +1529,16 @@ export function drawDyingEnemy(
   ctx.restore();
 }
 
+const teammateMotionCache = new Map<
+  string,
+  { movingUntil: number; x: number; y: number }
+>();
+
 /**
- * Draws a remote co-op teammate in the sketchbook world, including their seat
- * color, name plaque, compact HP bar, and — when downed — a pulsing golden
- * resurrection circle with live radial revive progress.
+ * Draws a remote co-op teammate in the sketchbook world using their hand-drawn
+ * animated Egg Hero visual set (with automatic walk/idle/downed pose switching
+ * and procedural fallback), seat-color ground ring, name plaque, compact HP bar,
+ * and — when downed — a pulsing golden resurrection circle with radial progress.
  * @param ctx - Canvas 2D rendering context
  * @param teammate - Remote party member snapshot
  * @param camera - Active follow camera
@@ -1490,6 +1557,28 @@ export function drawTeammate(
   const sp = worldToScreen(teammate.position, camera, width, height);
   const ppu = camera.pixelsPerUnit * camera.zoom;
   const isDowned = teammate.status === "downed";
+
+  const prevMotion = teammateMotionCache.get(teammate.id);
+  let movingUntil = prevMotion?.movingUntil ?? 0;
+  if (
+    prevMotion &&
+    Math.hypot(
+      teammate.position.x - prevMotion.x,
+      teammate.position.y - prevMotion.y,
+    ) > 0.008
+  ) {
+    movingUntil = timeSeconds + 0.14;
+  }
+  teammateMotionCache.set(teammate.id, {
+    movingUntil,
+    x: teammate.position.x,
+    y: teammate.position.y,
+  });
+  if (teammateMotionCache.size > 16) {
+    const oldestKey = teammateMotionCache.keys().next().value;
+    if (oldestKey) teammateMotionCache.delete(oldestKey);
+  }
+  const isWalking = !isDowned && timeSeconds < movingUntil;
 
   ctx.save();
   // Resurrection circle when downed
@@ -1525,53 +1614,81 @@ export function drawTeammate(
   // Contact shadow & seat color ring
   ctx.fillStyle = "rgba(38, 51, 73, 0.2)";
   ctx.beginPath();
-  ctx.ellipse(sp.x, sp.y + 4, ppu * 0.38, ppu * 0.16, 0, 0, Math.PI * 2);
+  ctx.ellipse(sp.x, sp.y + 2, ppu * 0.38, ppu * 0.16, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.strokeStyle = isDowned ? "#dc2626" : teammate.color;
   ctx.lineWidth = 2.6;
   ctx.beginPath();
-  ctx.ellipse(sp.x, sp.y + 4, ppu * 0.44, ppu * 0.2, 0, 0, Math.PI * 2);
+  ctx.ellipse(sp.x, sp.y + 2, ppu * 0.44, ppu * 0.2, 0, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Character body silhouette (tilted & translucent when downed)
+  // Hand-drawn animated hero visual set (falls back to procedural circle while loading)
+  const heroSet = getHeroVisualSetForAffinity(teammate.affinityPath);
+  const spriteSize = Math.max(66, Math.min(118, ppu * 1.44));
+  let slotName = "idle";
+  if (isDowned) {
+    slotName = "hit";
+  } else if (teammate.activity === "dodging") {
+    slotName = "dodge";
+  } else if (isWalking || teammate.activity === "walking") {
+    slotName = "walk";
+  }
   ctx.save();
-  if (isDowned) ctx.globalAlpha = 0.6;
-  ctx.translate(sp.x, sp.y - (isDowned ? 4 : 18));
-  if (isDowned) ctx.rotate(Math.PI * 0.35);
-  ctx.fillStyle = teammate.color;
-  ctx.strokeStyle = "#263349";
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  ctx.arc(0, 0, ppu * 0.28, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = "#fffaf0";
-  ctx.beginPath();
-  ctx.arc(teammate.facing * 5 - 3, -3, 3, 0, Math.PI * 2);
-  ctx.arc(teammate.facing * 5 + 5, -3, 3, 0, Math.PI * 2);
-  ctx.fill();
+  if (isDowned) ctx.globalAlpha = 0.62;
+  const drewHero = drawVisualSetSlot(ctx, heroSet, slotName, {
+    defaultSlot: "idle",
+    elapsedMs: timeSeconds * 1000,
+    facingDirX: teammate.facing,
+    ppu,
+    rotationRad: isDowned ? Math.PI * 0.32 : 0,
+    scaleWorldUnits: spriteSize / Math.max(1, ppu),
+    screenX: sp.x,
+    screenY: sp.y,
+    timeSeconds,
+  });
   ctx.restore();
 
+  if (!drewHero) {
+    ctx.save();
+    if (isDowned) ctx.globalAlpha = 0.6;
+    ctx.translate(sp.x, sp.y - (isDowned ? 4 : 18));
+    if (isDowned) ctx.rotate(Math.PI * 0.35);
+    ctx.fillStyle = teammate.color;
+    ctx.strokeStyle = "#263349";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, ppu * 0.28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#fffaf0";
+    ctx.beginPath();
+    ctx.arc(teammate.facing * 5 - 3, -3, 3, 0, Math.PI * 2);
+    ctx.arc(teammate.facing * 5 + 5, -3, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   // Nameplate + HP bar or REVIVE prompt
+  const spriteTopY = sp.y - spriteSize * (245 / 272);
   if (isDowned) {
     const pct = Math.round(teammate.reviveProgress * 100);
     const label = pct > 0 ? `REVIVING ${pct}%` : `DOWNED · STAND TO REVIVE`;
-    drawWorldLabel(ctx, sp.x, sp.y - ppu * 0.9, label, "#fef08a", "#dc2626");
+    drawWorldLabel(ctx, sp.x, spriteTopY - 14, label, "#fef08a", "#dc2626");
   } else {
+    const barW = 44;
+    const barH = 5;
+    const bx = sp.x - barW / 2;
+    const by = spriteTopY - 10;
     drawWorldLabel(
       ctx,
       sp.x,
-      sp.y - ppu * 0.95,
+      by - 16,
       `${teammate.name} · Lv.${teammate.level}`,
       "#fffaf0",
       teammate.color,
     );
-    const barW = 44;
-    const barH = 5;
-    const bx = sp.x - barW / 2;
-    const by = sp.y - ppu * 0.68;
     ctx.fillStyle = "#fffaf0";
     ctx.strokeStyle = "#263349";
     ctx.lineWidth = 1.4;

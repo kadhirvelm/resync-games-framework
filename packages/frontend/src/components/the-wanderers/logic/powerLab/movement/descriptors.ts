@@ -92,7 +92,7 @@ export const MOVEMENT_NODE_DESCRIPTORS: readonly PowerNodeDescriptor[] = [
       appendMovementMechanic(
         {
           ...stats,
-          effectiveRange: numericParam(node, "distance", 4.0, 0.5, 12),
+          effectiveRange: numericParam(node, "distance", 3.8, 0.5, 12),
         },
         "blink",
         ["displacement", "mobility"],
@@ -104,7 +104,7 @@ export const MOVEMENT_NODE_DESCRIPTORS: readonly PowerNodeDescriptor[] = [
     label: MOVEMENT_MECHANIC_CATALOG.blink.label,
     parameters: [
       {
-        defaultValue: 4.0,
+        defaultValue: 3.8,
         explanation: "Maximum teleport distance in world units.",
         key: "distance",
         kind: "number",
@@ -138,7 +138,7 @@ export const MOVEMENT_NODE_DESCRIPTORS: readonly PowerNodeDescriptor[] = [
       appendMovementMechanic(
         {
           ...stats,
-          effectiveRange: numericParam(node, "distance", 4.8, 1, 10),
+          effectiveRange: numericParam(node, "distance", 4.2, 1, 10),
           radius: numericParam(node, "eruptRadius", 2.4, 0.6, 6),
         },
         "burrow",
@@ -151,7 +151,7 @@ export const MOVEMENT_NODE_DESCRIPTORS: readonly PowerNodeDescriptor[] = [
     label: MOVEMENT_MECHANIC_CATALOG.burrow.label,
     parameters: [
       {
-        defaultValue: 4.8,
+        defaultValue: 4.2,
         explanation: "Underground tunnel reach in world units.",
         key: "distance",
         kind: "number",
@@ -263,7 +263,7 @@ export const MOVEMENT_NODE_DESCRIPTORS: readonly PowerNodeDescriptor[] = [
       appendMovementMechanic(
         {
           ...stats,
-          effectiveRange: numericParam(node, "distance", 4.2, 0.5, 10),
+          effectiveRange: numericParam(node, "distance", 4.0, 0.5, 10),
           radius: numericParam(node, "slamRadius", 2.2, 0.4, 6),
         },
         "leap",
@@ -276,7 +276,7 @@ export const MOVEMENT_NODE_DESCRIPTORS: readonly PowerNodeDescriptor[] = [
     label: MOVEMENT_MECHANIC_CATALOG.leap.label,
     parameters: [
       {
-        defaultValue: 4.2,
+        defaultValue: 4.0,
         explanation: "Horizontal leap reach in world units.",
         key: "distance",
         kind: "number",
@@ -1216,7 +1216,7 @@ export const MOVEMENT_NODE_DESCRIPTORS: readonly PowerNodeDescriptor[] = [
       appendMovementMechanic(
         {
           ...stats,
-          effectiveRange: numericParam(node, "distance", 4.2, 1, 9),
+          effectiveRange: numericParam(node, "distance", 3.8, 1, 9),
           radius: numericParam(node, "radius", 0.95, 0.3, 3),
         },
         "dash-slash",
@@ -1229,7 +1229,7 @@ export const MOVEMENT_NODE_DESCRIPTORS: readonly PowerNodeDescriptor[] = [
     label: MOVEMENT_MECHANIC_CATALOG["dash-slash"].label,
     parameters: [
       {
-        defaultValue: 4.2,
+        defaultValue: 3.8,
         explanation: "Slash dash reach in world units.",
         key: "distance",
         kind: "number",

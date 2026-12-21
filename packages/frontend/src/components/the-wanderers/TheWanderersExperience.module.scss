@@ -17,8 +17,9 @@
   width: 100%;
 }
 
-/* Bottom-left stack holding collected items strip + vitals sticker. */
+/* Bottom-left stack holding Pack shortcut + right-justified status tray above vitals sticker. */
 .bottomLeftStack {
+  align-items: stretch;
   bottom: max(20px, env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
@@ -26,6 +27,101 @@
   left: max(24px, env(safe-area-inset-left));
   pointer-events: none;
   position: absolute;
+}
+
+.bottomLeftTopRow {
+  align-items: flex-end;
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.packQuickShortcut {
+  align-items: center;
+  background: #fffaf0;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  box-shadow:
+    0 3px var(--ink),
+    0 6px 10px #5037191c;
+  color: var(--ink);
+  cursor: pointer;
+  display: inline-flex;
+  flex-shrink: 0;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  gap: 7px;
+  padding: 4px 6px 4px 5px;
+  pointer-events: auto;
+  transition:
+    background-color 120ms ease,
+    transform 80ms ease,
+    box-shadow 80ms ease;
+
+  &[data-has-haul="true"] {
+    background: linear-gradient(180deg, #fffdf4, #fef0c7);
+  }
+
+  &:hover {
+    background: #fff1af;
+    transform: translateY(-1px);
+  }
+
+  &:active {
+    box-shadow: 0 1px var(--ink);
+    transform: translateY(1px);
+  }
+
+  &:focus-visible {
+    outline: 3px solid #f5c542;
+    outline-offset: 2px;
+  }
+}
+
+.packShortcutIcon {
+  align-items: center;
+  background: #f5e6c8;
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+  color: var(--ink);
+  display: inline-flex;
+  height: 24px;
+  justify-content: center;
+  width: 24px;
+}
+
+.packShortcutLabel {
+  font-size: 11.5px;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+
+  strong {
+    font-weight: 900;
+  }
+}
+
+.packShortcutValue {
+  background: #fde68a;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  color: #422006;
+  font-size: 10.5px;
+  font-weight: 900;
+  line-height: 1.2;
+  padding: 1px 6px;
+}
+
+.packShortcutKey {
+  background: var(--ink);
+  border-radius: 999px;
+  color: #ffe494;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9.5px;
+  font-weight: 900;
+  line-height: 1;
+  padding: 3px 6px;
 }
 
 .itemsStrip {
@@ -324,8 +420,7 @@
 
 .dodgeControl {
   align-items: center;
-  backdrop-filter: blur(12px);
-  background: rgb(255 253 248 / 92%);
+  background: rgb(255 253 248 / 96%);
   border: 2px solid rgb(74 120 194 / 45%);
   border-radius: 999px;
   box-shadow: 0 8px 20px rgb(31 41 55 / 12%);
@@ -425,8 +520,7 @@
 /* Slim bottom-center ability box reserved strictly for numbered abilities */
 .abilityBar {
   align-items: center;
-  backdrop-filter: blur(12px);
-  background: rgb(255 253 248 / 82%);
+  background: rgb(255 253 248 / 94%);
   border: 1px solid rgb(104 92 70 / 22%);
   border-radius: 15px;
   box-shadow: 0 8px 22px rgb(31 41 55 / 10%);
@@ -546,6 +640,64 @@
   width: 48px;
 }
 
+.lockedSlotTooltip {
+  background: #263349;
+  border: 1.5px solid #e89c3d;
+  border-radius: 9px;
+  bottom: calc(100% + 10px);
+  box-shadow: 0 8px 20px rgb(38 51 73 / 30%);
+  color: #fffdf5;
+  display: flex;
+  flex-direction: column;
+  font-size: 11px;
+  gap: 2px;
+  left: 50%;
+  line-height: 1.3;
+  opacity: 0;
+  padding: 6px 10px;
+  pointer-events: none;
+  position: absolute;
+  text-align: center;
+  transform: translate(-50%, 4px);
+  transition:
+    opacity 140ms ease,
+    transform 140ms ease;
+  white-space: nowrap;
+  z-index: 25;
+
+  strong {
+    color: #ffe494;
+    font-size: 11.5px;
+    font-weight: 800;
+  }
+
+  span {
+    color: rgb(255 253 245 / 88%);
+    font-weight: 600;
+  }
+}
+
+.lockedClassSlot {
+  align-items: center;
+  background: rgb(225 218 202 / 78%);
+  border: 1.5px dashed rgb(104 92 70 / 38%);
+  border-radius: 11px;
+  color: rgb(87 83 78 / 78%);
+  cursor: not-allowed;
+  display: inline-flex;
+  height: 48px;
+  justify-content: center;
+  padding: 0;
+  position: relative;
+  width: 48px;
+
+  &:hover .lockedSlotTooltip,
+  &:focus-visible .lockedSlotTooltip {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
 .slotKeyMuted {
   bottom: 3px;
   color: rgb(104 92 70 / 42%);
@@ -570,8 +722,7 @@
 
 /* Bottom-right Minimap */
 .minimapCard {
-  backdrop-filter: blur(12px);
-  background: rgb(255 253 248 / 92%);
+  background: rgb(255 253 248 / 96%);
   border: 1.5px solid rgb(104 92 70 / 28%);
   border-radius: 16px;
   bottom: 20px;
@@ -620,19 +771,20 @@
 }
 
 .minimapCanvas {
+  background: #000;
   border: 1px solid rgb(104 92 70 / 22%);
   border-radius: 10px;
   cursor: pointer;
   display: block;
-  height: 132px;
-  width: 176px;
+  height: auto;
+  max-width: 100%;
 }
 
-/* Escape menu overlay */
+/* Death / Victory & shared modal overlays */
 .menuBackdrop {
   align-items: center;
-  backdrop-filter: blur(6px);
-  background: rgb(31 41 55 / 28%);
+  backdrop-filter: blur(5px);
+  background: rgb(24 33 50 / 44%);
   display: flex;
   inset: 0;
   justify-content: center;
@@ -650,28 +802,35 @@
 }
 
 .menuCard {
-  background: #fffdf8;
-  border: 1.5px solid rgb(104 92 70 / 28%);
-  border-radius: 20px;
-  box-shadow: 0 24px 48px rgb(31 41 55 / 22%);
-  max-width: 300px;
-  padding: 22px;
+  background: #fffaf0;
+  border: 3px solid #263349;
+  border-radius: 24px;
+  box-shadow:
+    0 6px 0 #263349,
+    0 24px 60px rgb(24 33 50 / 34%);
+  color: #263349;
+  max-width: 360px;
+  padding: 22px 24px;
   position: relative;
   width: 100%;
   z-index: 1;
 }
 
 .menuTitle {
-  font-size: 20px;
-  font-weight: 750;
-  letter-spacing: -0.02em;
+  color: #263349;
+  font-size: 23px;
+  font-weight: 900;
+  letter-spacing: -0.04em;
+  line-height: 1.1;
   margin: 0;
 }
 
 .menuSubtitle {
-  color: #6b655c;
-  font-size: 12px;
-  margin: 4px 0 18px;
+  color: #47566a;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  margin: 5px 0 16px;
 }
 
 .menuActions {
@@ -684,12 +843,12 @@
 .menuItem,
 .menuExit {
   align-items: center;
-  border-radius: 12px;
+  border-radius: 13px;
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 13px;
-  font-weight: 650;
+  font-size: 13.5px;
+  font-weight: 850;
   gap: 8px;
   justify-content: center;
   padding: 10px 14px;
@@ -700,51 +859,58 @@
 }
 
 .menuPrimary {
-  background: #2563eb;
-  border: 1px solid #1d4ed8;
-  color: #fff;
+  background: #ffda71;
+  border: 2.5px solid #263349;
+  box-shadow: 0 3px 0 #263349;
+  color: #263349;
 }
 
 .menuItem {
-  background: #f6f2e7;
-  border: 1px solid rgb(104 92 70 / 20%);
-  color: #292524;
+  background: #fffdf8;
+  border: 2px solid #263349;
+  box-shadow: 0 2px 0 #263349;
+  color: #263349;
 }
 
 .menuExit {
-  background: transparent;
-  border: 1px solid rgb(220 38 38 / 28%);
-  color: #b91c1c;
+  background: #fff5f5;
+  border: 2px solid #b42318;
+  box-shadow: 0 2px 0 #b42318;
+  color: #b42318;
 }
 
 .menuPrimary:hover {
-  background: #1d4ed8;
+  background: #ffe699;
+  transform: translateY(-1px);
 }
 
 .menuItem:hover {
-  background: #ece6d7;
+  background: #fff1af;
+  transform: translateY(-1px);
 }
 
 .menuExit:hover {
-  background: rgb(254 242 242 / 90%);
+  background: #fee4e2;
+  transform: translateY(-1px);
 }
 
 .menuPrimary:active,
 .menuItem:active,
 .menuExit:active {
-  transform: scale(0.98);
+  box-shadow: 0 0 0 #263349;
+  transform: translateY(1px);
 }
 
 .menuPrimary:focus-visible,
 .menuItem:focus-visible,
 .menuExit:focus-visible {
-  outline: 3px solid rgb(245 197 66 / 95%);
+  outline: 3px solid #f5c542;
   outline-offset: 2px;
 }
 
 .menuDivider {
-  background: rgb(104 92 70 / 16%);
-  height: 1px;
+  border-top: 2px dashed rgb(38 51 73 / 20%);
+  height: 0;
   margin: 4px 0;
 }
 
@@ -760,7 +926,30 @@
   padding: 1px 7px;
   position: absolute;
   transform: translateX(-50%);
+  transition:
+    background-color 180ms ease,
+    color 180ms ease;
   white-space: nowrap;
+}
+
+.levelBadge[data-level-up="true"] {
+  animation: level-badge-pop 620ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  background: #facc15;
+  color: #263349;
+}
+
+@keyframes level-badge-pop {
+  0% {
+    transform: translateX(-50%) scale(0.85);
+  }
+
+  40% {
+    transform: translateX(-50%) scale(1.34);
+  }
+
+  100% {
+    transform: translateX(-50%) scale(1);
+  }
 }
 
 .statsHeader {
@@ -825,7 +1014,23 @@
 .xpFill {
   background: linear-gradient(90deg, #facc15, #f59e0b);
   height: 100%;
-  transition: width 160ms ease-out;
+  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.xpFill[data-level-up="true"] {
+  animation: xp-bar-sheen 1.1s ease-out infinite;
+  background: linear-gradient(90deg, #fef08a, #facc15, #f59e0b, #fef08a);
+  background-size: 200% 100%;
+}
+
+@keyframes xp-bar-sheen {
+  0% {
+    background-position: 100% 50%;
+  }
+
+  100% {
+    background-position: -100% 50%;
+  }
 }
 
 .topStack {
@@ -894,9 +1099,11 @@
 
 .playerStatusTray {
   display: flex;
+  flex: 1 1 auto;
   flex-wrap: wrap;
   gap: 6px;
-  max-width: 350px;
+  justify-content: flex-end;
+  max-width: 280px;
 }
 
 .statusChip {
@@ -915,7 +1122,10 @@
   transition: opacity 120ms ease;
 
   &[data-category="debuff"] {
-    border-color: #7f1d1d;
+    background: #fef2f2f8;
+    border-color: #dc2626;
+    box-shadow: 0 2px #7f1d1d;
+    color: #7f1d1d;
   }
 
   &[data-category="mark"] {
@@ -990,51 +1200,103 @@
 
 .overlayBadge {
   align-items: center;
-  border: 2px solid #263349;
+  border: 2.5px solid #263349;
   border-radius: 999px;
+  box-shadow: 0 3px 0 #263349;
   display: inline-flex;
-  height: 46px;
+  height: 48px;
   justify-content: center;
-  margin-bottom: 8px;
-  width: 46px;
+  margin-bottom: 10px;
+  width: 48px;
 }
 
 .overlayBadge[data-tone="death"] {
-  background: #fee2e2;
-  color: #b91c1c;
+  background: #fee4e2;
+  color: #b42318;
 }
 
 .overlayBadge[data-tone="victory"] {
-  background: #fef9c3;
-  color: #a16207;
+  background: #ffda71;
+  color: #78350f;
 }
 
 .runSummaryGrid {
   display: grid;
   gap: 8px;
   grid-template-columns: repeat(2, 1fr);
-  margin: 12px 0 14px;
+  margin: 12px 0 16px;
 
   div {
     background: #f5efe1;
-    border: 1.5px solid #d6cbb5;
-    border-radius: 10px;
+    border: 2px solid rgb(38 51 73 / 24%);
+    border-radius: 12px;
     display: flex;
     flex-direction: column;
-    padding: 6px 10px;
+    padding: 7px 11px;
   }
 
   span {
-    color: #6b6254;
-    font-size: 11px;
-    font-weight: 600;
+    color: #5b667a;
+    font-size: 10.5px;
+    font-weight: 850;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
   }
 
   strong {
     color: #263349;
-    font-size: 15px;
-    font-weight: 800;
+    font-size: 15.5px;
+    font-weight: 900;
     text-transform: capitalize;
+  }
+}
+
+.levelUpCelebrationBanner {
+  align-items: center;
+  animation: level-up-banner-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  background: linear-gradient(180deg, #fffbeb, #fde047);
+  border: 2px solid #263349;
+  border-radius: 999px;
+  box-shadow:
+    0 3px #263349,
+    0 0 22px #facc1588;
+  color: #263349;
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 13px;
+  font-weight: 700;
+  gap: 7px;
+  padding: 7px 18px;
+  pointer-events: auto;
+  transition: transform 120ms ease;
+}
+
+.levelUpCelebrationBanner:hover {
+  transform: translateY(-1px) scale(1.02);
+}
+
+@keyframes level-up-banner-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.92);
+  }
+
+  60% {
+    opacity: 1;
+    transform: translateY(1px) scale(1.04);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .levelBadge[data-level-up="true"],
+  .xpFill[data-level-up="true"],
+  .levelUpCelebrationBanner {
+    animation: none;
   }
 }
 
@@ -1097,7 +1359,6 @@
   letter-spacing: 0.08em;
   padding: 4px 13px;
   text-transform: uppercase;
-  transform: rotate(-3deg);
 }
 
 .inspectName {
@@ -1880,8 +2141,8 @@
   }
 
   .minimapCanvas {
-    height: 90px;
-    width: 120px;
+    height: auto;
+    max-width: 180px;
   }
 }
 
@@ -1936,25 +2197,42 @@
   z-index: 6;
 }
 
-.coopPillButton {
+.menuTriggerButton {
   align-items: center;
-  background: rgb(255 250 240 / 92%);
+  background: #fffaf0;
   border: 2px solid #263349;
-  border-radius: 999px;
-  box-shadow: 0 3px 0 #263349;
+  border-radius: 14px;
+  box-shadow:
+    0 3px 0 #263349,
+    0 6px 12px #5037191c;
   color: #263349;
   cursor: pointer;
   display: inline-flex;
-  font-size: 12px;
-  font-weight: 800;
-  gap: 6px;
-  padding: 6px 12px;
+  height: 40px;
+  justify-content: center;
+  left: max(24px, env(safe-area-inset-left));
   pointer-events: auto;
-  transition: transform 90ms ease;
+  position: absolute;
+  top: 16px;
+  transition:
+    background 120ms ease,
+    transform 80ms ease;
+  width: 40px;
+  z-index: 6;
 
   &:hover {
-    background: #fef9c3;
+    background: #fff1af;
     transform: translateY(-1px);
+  }
+
+  &:active {
+    box-shadow: 0 1px 0 #263349;
+    transform: translateY(1px);
+  }
+
+  &:focus-visible {
+    outline: 3px solid #f5c542;
+    outline-offset: 2px;
   }
 }
 
@@ -2170,11 +2448,6 @@
   font-size: 10px;
   font-weight: 800;
   padding: 2px 7px;
-}
-
-.topRightBtnRow {
-  display: flex;
-  gap: 8px;
 }
 
 .slotShortCode {
@@ -2872,6 +3145,25 @@
   width: 12px;
 }
 
+.debugSummaryIcon {
+  align-items: center;
+  background: #fffdf8;
+  border: 2px solid #263349;
+  border-radius: 10px;
+  box-shadow: 0 2px #263349;
+  display: inline-flex;
+  flex-shrink: 0;
+  height: 36px;
+  justify-content: center;
+  width: 36px;
+
+  img {
+    height: 28px;
+    object-fit: contain;
+    width: 28px;
+  }
+}
+
 .debugSummaryText {
   display: flex;
   flex-direction: column;
@@ -3342,32 +3634,6 @@
 
   button:hover {
     border-color: #286691;
-  }
-}
-
-.zoneTravelButton {
-  align-items: center;
-  background: #ede9fe;
-  border: 2px solid #263349;
-  border-radius: 999px;
-  box-shadow: 0 3px 0 #263349;
-  color: #3b0764;
-  cursor: pointer;
-  display: inline-flex;
-  font-size: 12px;
-  font-weight: 800;
-  gap: 6px;
-  padding: 6px 13px;
-  pointer-events: auto;
-  transition: transform 90ms ease;
-
-  &[data-zone="wilds"] {
-    background: #fef3c7;
-    color: #78350f;
-  }
-
-  &:hover {
-    transform: translateY(-1px);
   }
 }
 

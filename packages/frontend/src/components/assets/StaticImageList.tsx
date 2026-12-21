@@ -10,6 +10,7 @@ import styles from "./Assets.module.scss";
 import {
   type AssetGameId,
   type AssetGameTag,
+  isInspirationStaticImage,
   staticImageGameTags,
 } from "./assetGameTags";
 import { CopyableError } from "./CopyableError";
@@ -134,10 +135,12 @@ export function StaticImageList({
   pendingJobs,
   result,
 }: StaticImageListProps) {
-  const images = useMemo(
-    () => [...(result?.staticImages ?? []), ...BUNDLED_DESCENT_RESOURCE_IMAGES],
-    [result?.staticImages],
-  );
+  const images = useMemo(() => {
+    const stored = (result?.staticImages ?? []).filter(
+      (image) => !isInspirationStaticImage(image),
+    );
+    return [...stored, ...BUNDLED_DESCENT_RESOURCE_IMAGES];
+  }, [result?.staticImages]);
   const [selected, setSelected] = useState<StaticImageAsset | null>(null);
   const [gameFilter, setGameFilter] = useState<AssetGameId | "all">("all");
 

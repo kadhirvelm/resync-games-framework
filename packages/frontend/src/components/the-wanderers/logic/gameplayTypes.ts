@@ -29,7 +29,11 @@ import type {
   EnemyBodyShape,
   EnemyConstructBlueprint,
 } from "./enemyLab";
-import type { BackpackState } from "./inventory/types";
+import type {
+  BackpackInstanceData,
+  BackpackItemDefinition,
+  BackpackState,
+} from "./inventory/types";
 import type { EnemyMark } from "./marks";
 import type {
   MeleeModifier,
@@ -53,6 +57,11 @@ import type {
   ProjectileModifier,
 } from "./rangedProjectiles";
 import type { GridBounds, GridPoint } from "./wandererSimulation";
+import type {
+  WeaponArsenalState,
+  WorldGemPickup,
+  WorldWeaponPickup,
+} from "./weaponGems/types";
 import type { GroundSurface } from "./worldMap";
 
 /** Hotbar slot indices for the 4 active ability slots (LMB, RMB, Q, E). */
@@ -68,6 +77,37 @@ export const HOTBAR_SLOT_LABELS: Record<HotbarSlotIndex, string> = {
   2: "Q",
   3: "E",
 };
+
+/** Hotbar slot index reserved for the current evolution class's main ability (RMB). */
+export const CLASS_ABILITY_SLOT_INDEX: HotbarSlotIndex = 1;
+
+/** Hotbar slot indices where looted/forged weapons can be equipped (LMB, Q, E). */
+export const WEAPON_HOTBAR_SLOT_INDICES: readonly HotbarSlotIndex[] = [0, 2, 3];
+
+/**
+ * Returns `true` when `slot` is an equippable weapon slot (`LMB`, `Q`, or `E`)
+ * rather than the class-reserved `RMB` ability slot.
+ * @param slot - Hotbar slot index to test
+ * @returns `true` if weapons may be equipped into `slot`
+ */
+export function isWeaponHotbarSlot(slot: HotbarSlotIndex): boolean {
+  return slot !== CLASS_ABILITY_SLOT_INDEX;
+}
+
+/** Maximum reachable character level in a Wilds run. */
+export const MAX_CHARACTER_LEVEL = 30;
+
+/** Character levels that unlock Tier 1, Tier 2, and Tier 3 egg evolutions. */
+export const EVOLUTION_MILESTONE_LEVELS = [10, 20, 30] as const;
+
+/** Keyboard code used to open the Evolution picker when an evolution is ready. */
+export const EVOLUTION_MODAL_KEY_CODE = "KeyT";
+
+/** Display keycap label for opening the Evolution picker. */
+export const EVOLUTION_MODAL_KEY_LABEL = "T";
+
+/** Current evolution tier (`0` = base egg critter, `1` = Lv.5, `2` = Lv.10, `3` = Lv.15). */
+export type EvolutionTier = 0 | 1 | 2 | 3;
 
 /** Direct stat keys players allocate points into on level-up. */
 export type StatAllocationKey =
@@ -106,6 +146,7 @@ export interface BaseStats {
 
 /** Final character stats combining Level + Direct Allocations -> Items & Boosts. */
 export interface DerivedCharacterStats {
+  wildsTraits?: ItemDefinition["wildsTrait"][];
   attackColor: string;
   attackCooldownMultiplier: number;
   attackDamage: number;
@@ -134,10 +175,16 @@ export interface EnemyInstance {
   bleedDamagePerSecond: number;
   bleedRemainingSeconds: number;
   bleedTickAccumulator: number;
+  /** Whether a zone-sealed boss has been awakened by entering its arena. */
+  bossActivated?: boolean;
   bossConstruct?: BossConstructBlueprint;
   /** Optional authored boss phase definitions tracked once per threshold. */
   bossPhases?: CustomBossPhaseRuntime[];
+  /** Brief materialization countdown after entering a boss arena zone. */
+  bossRevealSeconds?: number;
   bossRuntime?: BossEncounterRuntime;
+  /** Radius of the sacred arena zone centered on `homePoint` that awakens the boss. */
+  bossZoneRadius?: number;
   burnDamagePerSecond: number;
   burnRemainingSeconds: number;
   burnTickAccumulator: number;
@@ -415,8 +462,18 @@ export interface CustomWorldPropRuntime {
   visualSet: VisualSetDefinition;
 }
 
+/** Uncollected backpack treasure, supply, or consumable pickup dropped in the world. */
+export interface WorldLootPickup {
+  definition: BackpackItemDefinition;
+  id: string;
+  instanceData?: BackpackInstanceData;
+  point: GridPoint;
+  quantity: number;
+}
+
 /** Uncollected world item pickup. */
 export interface WorldItemPickup {
+  guardianId?: string;
   /** Optional authored content definition identifier bound to this pickup. */
   contentDefId?: string;
   /** Optional custom passive/aura granted when collecting this pickup. */
@@ -451,6 +508,8 @@ export interface WorldBoostPickup {
 
 /** Short-lived visual record of a defeated enemy playing its death animation. */
 export interface DyingEnemy {
+  /** Cleared on the first simulation tick after a credited kill. */
+  pendingDrop?: { enemyId: string; isAlpha: boolean };
   /** Preserved Enemy Lab accent color for consistent death visuals. */
   accentColor?: string;
   /** Preserved Enemy Lab body shape so dying animation matches the living silhouette. */
@@ -568,6 +627,7 @@ export interface RunStats {
 export type GameplayEvent =
   | "ability-cast"
   | "attack"
+  | "boss-awakened"
   | "boss-defeated"
   | "boss-slam"
   | "combo-finisher"
@@ -593,6 +653,7 @@ export type GameplayEvent =
 
 /** Complete pure gameplay loop state for a single run. */
 export interface GameplayState {
+  wildsSeed?: number;
   /** Recorded actor position on isolated study frames only. */
   studyPosition?: GridPoint;
   abilityCharges: Record<string, AbilityChargeState>;
@@ -652,6 +713,14 @@ export interface GameplayState {
   >;
   /** Custom movement ability replacing the default Space dodge dash. */
   equippedMovementAbility?: ActiveAbilityDefinition;
+  /** Active branching evolution form ID (`ember-titan`, `frost-monarch`, etc.) or `null`. */
+  evolutionFormId?: string | null;
+  /** Current egg evolution tier (`0` base, `1` Lv.5, `2` Lv.10, `3` Lv.15). */
+  evolutionTier: EvolutionTier;
+  /** Selected Tier-2 (Lv. 10) specialization form ID, compounded into Tier-3. */
+  evolutionTier2FormId?: string | null;
+  /** Selected Tier-3 (Lv. 15) apex ascension form ID. */
+  evolutionTier3FormId?: string | null;
   floatingTexts: FloatingText[];
   foragePickups: ForageSpot[];
   groundHazards: GroundHazard[];
@@ -702,6 +771,14 @@ export interface GameplayState {
   triggerCooldowns: Record<string, number>;
   unlockedAbilities: BoostAbilityId[];
   unspentStatPoints: number;
+  /** Owned base weapons (3 gem sockets each) and loose gem pouch. */
+  weaponArsenal?: WeaponArsenalState;
+  /** Uncollected base weapon pickups in the world. */
+  weaponPickups?: WorldWeaponPickup[];
+  /** Uncollected gem pickups in the world. */
+  gemPickups?: WorldGemPickup[];
+  /** Uncollected backpack treasures, supplies, and consumables dropped in the world. */
+  lootPickups?: WorldLootPickup[];
   xp: number;
   xpToNextLevel: number;
 }

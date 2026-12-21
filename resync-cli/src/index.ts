@@ -43,6 +43,13 @@ program
   );
 
 program
+  .command("play")
+  .description(
+    "Shares an optimized build with friends via ngrok; editing code does not reload their game",
+  )
+  .action(() => dev(true, false, false, true));
+
+program
   .command("open")
   .description(
     "Opens the frontend in the browser (FRONTEND_URL from .env when set)",

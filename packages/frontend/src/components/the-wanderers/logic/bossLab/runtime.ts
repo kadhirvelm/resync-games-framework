@@ -1315,12 +1315,13 @@ function triggerPhaseTransitionBeat(
 
   // Default & accompaniment: Phase Roar Shockwave
   out.invulnerableSeconds = Math.max(out.invulnerableSeconds, 1.0);
-  out.aoeBursts.push({
-    center: { ...bossPos },
-    color: boss.accentColor,
-    damage: Math.max(6, Math.round(boss.stats.attackDamage * 0.6)),
-    radius: BOSS_ATTACK_GEOMETRY.roarShockwaveRadius,
-  });
+  if (!boss.warnBeforeRoar)
+    out.aoeBursts.push({
+      center: { ...bossPos },
+      color: boss.accentColor,
+      damage: Math.max(6, Math.round(boss.stats.attackDamage * 0.6)),
+      radius: BOSS_ATTACK_GEOMETRY.roarShockwaveRadius,
+    });
   out.effects.push({
     affinity: null,
     angle: 0,
@@ -1523,6 +1524,28 @@ export function stepBossEncounter(params: {
     }
   }
 
+  // A threshold crossed by a melee hit must not immediately damage its attacker.
+  if (
+    boss.warnBeforeRoar &&
+    phaseTransitionBanner &&
+    runtime.invulnerableTransitionSeconds > 0 &&
+    !spawnPylonCount
+  ) {
+    runtime.chargingRoar = true;
+    runtime.vulnerableRemainingSeconds = 0;
+    attackCooldown = 0.65;
+  }
+  if (runtime.chargingRoar && runtime.invulnerableTransitionSeconds < 1e-6) {
+    runtime.chargingRoar = false;
+    aoeBursts.push({
+      center: { ...pos },
+      color: boss.accentColor,
+      damage: Math.max(6, Math.round(boss.stats.attackDamage * 0.8)),
+      radius: BOSS_ATTACK_GEOMETRY.roarShockwaveRadius,
+    });
+    attackCooldown = 0.65;
+  }
+
   // 4. Passive Boss Trait: Shrinking Perimeter hazards
   if (
     boss.bossTraits.includes("arena-ring-hazards") &&
@@ -1576,7 +1599,11 @@ export function stepBossEncounter(params: {
   };
 
   // 5. If stunned or in Exhausted Vulnerable Punish Window, hold still so the player can punish!
-  if (stunRemaining > 0 || runtime.vulnerableRemainingSeconds > 0) {
+  if (
+    runtime.chargingRoar ||
+    stunRemaining > 0 ||
+    runtime.vulnerableRemainingSeconds > 0
+  ) {
     runtime.activeMechanic = null;
     telegraphRemaining = 0;
     telegraphTarget = null;

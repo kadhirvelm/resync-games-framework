@@ -7,8 +7,12 @@ import type {
   WanderersCombatCommand,
   WanderersCompactSnapshot,
   WanderersContentReleasePin,
+  WanderersCoopEvent,
+  WanderersCoopPlayerState,
+  WanderersCoopWorldCheckpoint,
   WanderersDeltaFrame,
   WanderersPoint,
+  WanderersRunMode,
   WanderersServerRoomState,
 } from "../wanderers/types";
 import type { GameRoomCommandError, GameRoomState } from "./game";
@@ -18,8 +22,29 @@ export interface WanderersStartRunPayload {
   allowLabMutations?: boolean;
   /** Optional published content release pin to lock onto the room state. */
   contentReleasePin?: WanderersContentReleasePin;
+  /** Run simulation mode (`"arena"` default for legacy arena tests, `"coop-wilds"` for full Wilds co-op). */
+  mode?: WanderersRunMode;
   roomId: string;
   seed?: number;
+}
+
+/** Payload sent by a co-op peer to synchronize local player state, events, and (when host) world state. */
+export interface WanderersCoopSyncPayload {
+  events?: WanderersCoopEvent[];
+  player: WanderersCoopPlayerState;
+  roomId: string;
+  runId: string;
+  world?: WanderersCoopWorldCheckpoint;
+}
+
+/** Broadcast frame delivered to co-op room peers after validation. */
+export interface WanderersCoopFrameBroadcast {
+  events: WanderersCoopEvent[];
+  phase: "lobby" | "playing" | "victory" | "wiped";
+  player: WanderersCoopPlayerState;
+  roomId: string;
+  runId: string;
+  world?: WanderersCoopWorldCheckpoint;
 }
 
 /** Payload for submitting one sequenced player combat/movement intent. */
@@ -86,6 +111,10 @@ export interface WanderersWebsocketEvents extends WebsocketEvents {
       payload: WanderersSubmitCommandPayload;
       response: WanderersCommandAck;
     };
+    wanderersSyncCoopFrame: {
+      payload: WanderersCoopSyncPayload;
+      response: WanderersCommandAck;
+    };
   };
   serverToClient: {
     wanderersCombatDelta: {
@@ -93,6 +122,9 @@ export interface WanderersWebsocketEvents extends WebsocketEvents {
     };
     wanderersCombatSnapshot: {
       response: WanderersCompactSnapshot;
+    };
+    wanderersCoopFrame: {
+      response: WanderersCoopFrameBroadcast;
     };
   };
 }
@@ -105,9 +137,11 @@ export const WanderersCombatEventsDefinition: WebsocketEventsDefinition<Wanderer
       wanderersRequestSync: "wanderersRequestSync",
       wanderersStartRun: "wanderersStartRun",
       wanderersSubmitCommand: "wanderersSubmitCommand",
+      wanderersSyncCoopFrame: "wanderersSyncCoopFrame",
     },
     serverToClient: {
       wanderersCombatDelta: "wanderersCombatDelta",
       wanderersCombatSnapshot: "wanderersCombatSnapshot",
+      wanderersCoopFrame: "wanderersCoopFrame",
     },
   };

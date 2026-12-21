@@ -57,12 +57,16 @@ export interface CreateGameRoomPayload {
   player: GameRoomPlayerInput;
   initialState: GameRoomValue;
   maxPlayers?: number;
+  /** Private per-client secret that lets the same client replace its own dead socket. */
+  resumeToken?: string;
 }
 
 /** Payload for joining an existing room by code. */
 export interface JoinGameRoomPayload {
   gameId: string;
   player: GameRoomPlayerInput;
+  /** Private per-client secret that lets the same client replace its own dead socket. */
+  resumeToken?: string;
   roomId: string;
 }
 
@@ -154,3 +158,31 @@ export const RoomEventsDefinition: WebsocketEventsDefinition<RoomWebsocketEvents
       roomStateChanged: "roomStateChanged",
     },
   };
+
+const MEMORABLE_ROOM_ID_PATTERN = /^[A-Z]{2,12}-[A-Z]{2,12}(?:-\d{2})?$/;
+const LEGACY_ROOM_ID_PATTERN = /^[A-Z2-9]{6}$/;
+
+/**
+ * Normalizes a human-entered multiplayer room code.
+ * Trims whitespace, uppercases, collapses spaces/underscores to hyphens, and
+ * accepts either memorable codes (`WORD-WORD` / `WORD-WORD-NN`) or legacy
+ * 6-character codes.
+ * @param value - Untrusted room code input
+ * @returns Normalized room code, or `null` when invalid
+ */
+export function normalizeGameRoomId(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const normalized = value
+    .trim()
+    .toUpperCase()
+    .replace(/[\s_]+/g, "-");
+  if (
+    MEMORABLE_ROOM_ID_PATTERN.test(normalized) ||
+    LEGACY_ROOM_ID_PATTERN.test(normalized)
+  ) {
+    return normalized;
+  }
+  return null;
+}

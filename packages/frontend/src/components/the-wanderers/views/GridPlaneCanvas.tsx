@@ -13,8 +13,14 @@ import type {
   BoostAbilityId,
   ItemDefinition,
 } from "../data/regionContent";
+import { resolveAbilityWeaponIconUrl } from "../data/weaponVisualSet";
 import { getTempBuffBonuses } from "../logic/abilities";
+import { createAdaptiveResolution } from "../logic/adaptiveResolution";
 import { computeAuraPlayerBonuses } from "../logic/auras";
+import {
+  type BackgroundTicker,
+  startBackgroundTicker,
+} from "../logic/backgroundTicker";
 import {
   applyChargeToBeamSpec,
   type BeamSkillSpec,
@@ -22,6 +28,14 @@ import {
 } from "../logic/beamSkills";
 import type { CompanionInstance } from "../logic/companions";
 import type { CoopPartyMember } from "../logic/coopMultiplayer";
+import {
+  buildDueHostWorldUpdate,
+  buildLocalCoopPlayerState,
+  type CoopWildsSession,
+  drainQueuedCoopEvents,
+  observeAndStepCoopTick,
+  requeueCoopEvents,
+} from "../logic/coopWildsRuntime";
 import {
   DEFAULT_FOG_REVEAL_RADIUS,
   type FogOfWarState,
@@ -35,6 +49,7 @@ import {
   type DiscoveryToast,
   type DyingEnemy,
   type EnemyInstance,
+  type EvolutionTier,
   firePassiveTriggers,
   type GameplayEvent,
   type GameplayState,
@@ -80,6 +95,7 @@ import {
   type NpcInstance,
   resolveNpcCollision,
 } from "../logic/npc";
+import { ONLINE_HOTBAR_SLOTS } from "../logic/onlineProjection";
 import {
   advanceRangedCharge,
   beginRangedCharge,
@@ -96,6 +112,7 @@ import {
   applyAttackLunge,
   cancelDodgeIntoStrike,
   canTriggerDodge,
+  DEFAULT_WANDERER_CONFIG,
   type GridPoint,
   requestDodge,
   screenToWorld,
@@ -107,13 +124,24 @@ import {
   type WorldCamera,
   worldToScreen,
 } from "../logic/wandererSimulation";
+import { nearbyGear } from "../logic/weaponGems/loot";
+import { summarizeBackpackHaul } from "../logic/wildsLoot";
 import {
+  BIOME_BOSS_CENTERS,
+  FINALE_BOSS_CENTER,
   getRegionName,
   getSurfaceAt,
+  getZoneForPoint,
+  getZoneTerrainTheme,
+  isDividerGateUnlocked,
   resolveWorldPosition,
+  resolveWorldSegment,
   resolveWorldStep,
+  WILDS_DIVIDER_GATES,
+  WILDS_WALL_THICKNESS,
   type WorldMapData,
   type WorldProp,
+  type WorldZoneCell,
 } from "../logic/worldMap";
 import styles from "../TheWanderersExperience.module.scss";
 import {
@@ -121,6 +149,7 @@ import {
   drawAttackEffects,
   drawBeamChargeTelegraph,
   drawBoostPickup,
+  drawBossArenaZones,
   drawCharacterEvolutionFlair,
   drawChargeIndicator,
   drawCombatShards,
@@ -132,8 +161,10 @@ import {
   drawEngravedOriginControls,
   drawFloatingTexts,
   drawForageSpot,
+  drawGemPickup,
   drawGroundHazards,
   drawItemPickup,
+  drawLootPickup,
   drawLoreSpots,
   drawNpc,
   drawPerfectDodgeEmpowerRing,
@@ -142,6 +173,8 @@ import {
   drawPowerLabVisualCues,
   drawTeammate,
   drawVisualSetSlot,
+  drawWeaponPickup,
+  resolveVisualSlot,
 } from "./gameplayCanvasRenderer";
 
 /** Optional custom drawn terrain layer rendered over the sketchbook ground. */
@@ -178,6 +211,7 @@ export interface AbilitySlotHudSnapshot {
   cooldownRemaining: number;
   cooldownTotal: number;
   description: string;
+  iconUrl?: string;
   id: string;
   manaCost: number;
   maxCharges?: number;
@@ -190,6 +224,10 @@ export interface WandererHudSnapshot {
   affinityPath: AffinityPath | null;
   allocatedStats: AllocatedStats;
   attackDamage: number;
+  backpackCapacity?: number;
+  backpackHaulCount?: number;
+  backpackHaulStacks?: number;
+  backpackHaulValue?: number;
   boss: BossHudSnapshot | null;
   burnDamagePerSecond: number;
   canDodge: boolean;
@@ -202,6 +240,10 @@ export interface WandererHudSnapshot {
   dodgeReadyFlash: boolean;
   equippedAbilitySlots: Array<AbilitySlotHudSnapshot | null>;
   equippedMovementSlot?: AbilitySlotHudSnapshot | null;
+  evolutionFormId?: string | null;
+  evolutionTier?: EvolutionTier;
+  evolutionTier2FormId?: string | null;
+  evolutionTier3FormId?: string | null;
   exploredPercent: number;
   facing: -1 | 1;
   frostBonusDamage: number;
@@ -248,6 +290,7 @@ interface GridPlaneCanvasProps {
   cameraRef: MutableRefObject<WorldCamera>;
   characterImageSrc: string;
   config: WandererConfig;
+  coopSessionRef?: MutableRefObject<CoopWildsSession | null>;
   /** Optional custom world props depth-sorted with static props and actors. */
   customProps?: readonly CustomWorldProp[];
   /** Optional custom background/foreground terrain layers drawn over the base map. */
@@ -258,6 +301,7 @@ interface GridPlaneCanvasProps {
   menuOpen: boolean;
   onHudUpdate: (snapshot: WandererHudSnapshot) => void;
   /** Invoked when the player triggers an NPC interaction from the world canvas. */
+  onInspectFind?: (id: string) => void;
   onNpcInteract?: () => void;
   onPlayFootstep?: (context: FootstepContext) => void;
   onPlaySound?: (
@@ -288,6 +332,8 @@ const MOVEMENT_KEYS = new Set([
 
 const WALK_MODIFIER_KEYS = new Set(["ShiftLeft", "ShiftRight"]);
 const SHIFT_WALK_SPEED_MULTIPLIER = 0.45;
+/** Hidden co-op simulation interval; two ticks span one 55 ms world update. */
+const BACKGROUND_TICK_MS = 30;
 
 /**
  * Returns true when either Shift key is held to slow movement into a walk.
@@ -368,9 +414,15 @@ function computeDesiredLookahead(
 
 interface StaticTerrainCache {
   canvas: HTMLCanvasElement;
-  minX: number;
+  centerX: number;
+  centerY: number;
+  dprCap: number;
   maxY: number;
+  minX: number;
   ppu: number;
+  refreshMarginX: number;
+  refreshMarginY: number;
+  targetPpu: number;
 }
 
 type DynamicDrawable =
@@ -382,159 +434,817 @@ type DynamicDrawable =
   | { kind: "player"; y: number }
   | { entity: CoopPartyMember; kind: "teammate"; y: number };
 
+const MAX_TERRAIN_CACHE_PX = 2560;
+
+/** Traces a closed polygon path onto `ctx` using `toPx`. */
+function traceZonePolygon(
+  ctx: CanvasRenderingContext2D,
+  polygon: readonly GridPoint[],
+  toPx: (pt: GridPoint) => GridPoint,
+): void {
+  ctx.beginPath();
+  polygon.forEach((pt, idx) => {
+    const sp = toPx(pt);
+    if (idx === 0) ctx.moveTo(sp.x, sp.y);
+    else ctx.lineTo(sp.x, sp.y);
+  });
+  ctx.closePath();
+}
+
 /**
- * Pre-renders the entire static sketchbook terrain (biome washes, trails,
- * Origin Clearing plaza, pond base, 14-plank bridge, and grass tufts) once into
- * an offscreen canvas so each frame only blits the visible camera slice.
+ * Deterministic pseudo-random helper for baking stable per-zone terrain motifs
+ * without mutating the shared map RNG.
+ */
+function seededUnit(seed: number): number {
+  const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+/**
+ * Paints a region's signature underlying ground texture (cracked magma veins,
+ * faceted glacial ice, mossy root ribbons, or sunlit parchment cobbles) inside
+ * its already-clipped cell polygon.
+ */
+function paintZoneTexture(
+  ctx: CanvasRenderingContext2D,
+  cell: WorldZoneCell,
+  toPx: (pt: GridPoint) => GridPoint,
+  ppu: number,
+): void {
+  const theme = getZoneTerrainTheme(cell.landmark.zoneStyle);
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const pt of cell.polygon) {
+    if (pt.x < minX) minX = pt.x;
+    if (pt.x > maxX) maxX = pt.x;
+    if (pt.y < minY) minY = pt.y;
+    if (pt.y > maxY) maxY = pt.y;
+  }
+  if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) return;
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  const padX = Math.min(2.2, spanX * 0.14);
+  const padY = Math.min(2.2, spanY * 0.14);
+  const samplePoint = (seedX: number, seedY: number): GridPoint => ({
+    x: minX + padX + seededUnit(seedX) * Math.max(0.5, spanX - padX * 2),
+    y: minY + padY + seededUnit(seedY) * Math.max(0.5, spanY - padY * 2),
+  });
+
+  if (theme.textureKind === "parchment") {
+    const center = toPx(cell.landmark.point);
+    const radiusUnits = Math.min(spanX, spanY) * 0.36;
+    ctx.save();
+    ctx.fillStyle = theme.highlightColor;
+    ctx.beginPath();
+    ctx.arc(center.x, center.y, radiusUnits * ppu, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = theme.detailColor;
+    ctx.lineWidth = Math.max(1.5, ppu * 0.03);
+    ctx.setLineDash([8, 10]);
+    ctx.beginPath();
+    ctx.arc(center.x, center.y, radiusUnits * 0.78 * ppu, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "rgba(176, 127, 56, 0.16)";
+    for (let i = 0; i < 24; i += 1) {
+      const a = seededUnit(i + 10) * Math.PI * 2;
+      const pt = toPx(samplePoint(i + 50, i + 70));
+      ctx.beginPath();
+      ctx.ellipse(
+        pt.x,
+        pt.y,
+        (0.18 + seededUnit(i + 90) * 0.22) * ppu,
+        (0.12 + seededUnit(i + 130) * 0.14) * ppu,
+        a,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (theme.textureKind === "volcanic") {
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (let i = 0; i < 20; i += 1) {
+      const { x, y } = samplePoint(i + 201, i + 241);
+      const len = 1.6 + seededUnit(i + 281) * 2.2;
+      const dir = seededUnit(i + 321) * Math.PI * 2;
+      const p0 = toPx({ x, y });
+      const p1 = toPx({
+        x: x + Math.cos(dir) * len * 0.52,
+        y: y + Math.sin(dir) * len * 0.52,
+      });
+      const p2 = toPx({
+        x: x + Math.cos(dir + 0.55) * len,
+        y: y + Math.sin(dir + 0.55) * len,
+      });
+
+      ctx.strokeStyle = theme.detailColor;
+      ctx.lineWidth = Math.max(4, ppu * 0.13);
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+
+      if (i % 2 === 0) {
+        ctx.strokeStyle = theme.highlightColor;
+        ctx.lineWidth = Math.max(1.8, ppu * 0.05);
+        ctx.stroke();
+      }
+    }
+
+    const lavaPools = [
+      { rot: 0.35, rx: 2.3, ry: 1.25, x: 46, y: 11.2 },
+      { rot: -0.4, rx: 1.9, ry: 1.0, x: 56, y: -11.4 },
+      { rot: 0.15, rx: 2.5, ry: 1.35, x: 65, y: 11.4 },
+      { rot: -0.25, rx: 1.5, ry: 0.85, x: 44, y: -11.2 },
+    ];
+    for (const pool of lavaPools) {
+      const lp = toPx(pool);
+      ctx.save();
+      ctx.translate(lp.x, lp.y);
+      ctx.rotate(-pool.rot);
+      ctx.fillStyle = "rgba(74, 34, 24, 0.52)";
+      ctx.beginPath();
+      ctx.ellipse(
+        0,
+        0,
+        (pool.rx + 0.42) * ppu,
+        (pool.ry + 0.36) * ppu,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+      ctx.fillStyle = "rgba(234, 88, 12, 0.72)";
+      ctx.beginPath();
+      ctx.ellipse(0, 0, pool.rx * ppu, pool.ry * ppu, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(253, 186, 116, 0.82)";
+      ctx.beginPath();
+      ctx.ellipse(
+        -0.2 * ppu,
+        -0.1 * ppu,
+        pool.rx * 0.55 * ppu,
+        pool.ry * 0.46 * ppu,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (theme.textureKind === "glacial") {
+    ctx.save();
+    for (let i = 0; i < 12; i += 1) {
+      const dp = toPx(samplePoint(i + 401, i + 441));
+      ctx.save();
+      ctx.translate(dp.x, dp.y);
+      ctx.rotate(-0.45 + seededUnit(i + 481) * 0.9);
+      ctx.fillStyle = "rgba(244, 251, 255, 0.48)";
+      ctx.beginPath();
+      ctx.ellipse(
+        0,
+        0,
+        (2.4 + seededUnit(i + 501) * 2.0) * ppu,
+        (0.75 + seededUnit(i + 521) * 0.65) * ppu,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.strokeStyle = theme.detailColor;
+    ctx.lineWidth = Math.max(1.8, ppu * 0.042);
+    ctx.lineCap = "round";
+    for (let i = 0; i < 16; i += 1) {
+      const { x, y } = samplePoint(i + 561, i + 601);
+      const len = 1.4 + seededUnit(i + 641) * 2.0;
+      const dir = -0.35 + seededUnit(i + 681) * 0.7;
+      const p0 = toPx({ x, y });
+      const p1 = toPx({
+        x: x + Math.cos(dir) * len * 0.5,
+        y: y + Math.sin(dir) * len * 0.5,
+      });
+      const p2 = toPx({
+        x: x + Math.cos(dir - 0.48) * len,
+        y: y + Math.sin(dir - 0.48) * len,
+      });
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+    }
+
+    const snowflakes = [
+      { r: 1.05, x: -7, y: 6.5 },
+      { r: 0.9, x: 1, y: -11 },
+      { r: 1.1, x: 12, y: -6.5 },
+      { r: 0.85, x: 20, y: 10 },
+      { r: 0.95, x: 24, y: -10.5 },
+    ];
+    ctx.strokeStyle = "rgba(29, 111, 158, 0.34)";
+    ctx.lineWidth = Math.max(2, ppu * 0.048);
+    for (const flake of snowflakes) {
+      const fp = toPx(flake);
+      const fr = flake.r * ppu;
+      for (let k = 0; k < 3; k += 1) {
+        const a = (k * Math.PI) / 3;
+        ctx.beginPath();
+        ctx.moveTo(fp.x - Math.cos(a) * fr, fp.y - Math.sin(a) * fr);
+        ctx.lineTo(fp.x + Math.cos(a) * fr, fp.y + Math.sin(a) * fr);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Mossy Earth biome: ancient root ribbons & mossy flagstones
+  ctx.save();
+  ctx.strokeStyle = theme.detailColor;
+  ctx.lineWidth = Math.max(2.6, ppu * 0.075);
+  ctx.lineCap = "round";
+  for (let i = 0; i < 14; i += 1) {
+    const { x, y } = samplePoint(i + 721, i + 761);
+    const p0 = toPx({ x: x - 1.5, y: y + 0.4 });
+    const cp = toPx({
+      x,
+      y: y + (i % 2 === 0 ? -0.9 : 0.9),
+    });
+    const p1 = toPx({ x: x + 1.5, y: y - 0.3 });
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    ctx.quadraticCurveTo(cp.x, cp.y, p1.x, p1.y);
+    ctx.stroke();
+  }
+
+  const earthRings = [
+    { r: 1.8, x: -56, y: -10.5 },
+    { r: 1.5, x: -45, y: 11.2 },
+    { r: 1.65, x: -38, y: -11.4 },
+    { r: 1.4, x: -29, y: 11.0 },
+    { r: 1.4, x: -59, y: 10.6 },
+  ];
+  ctx.fillStyle = "rgba(196, 206, 174, 0.45)";
+  ctx.strokeStyle = "rgba(63, 98, 42, 0.34)";
+  ctx.lineWidth = Math.max(2, ppu * 0.045);
+  for (const ring of earthRings) {
+    const ep = toPx(ring);
+    ctx.beginPath();
+    ctx.ellipse(
+      ep.x,
+      ep.y,
+      ring.r * ppu,
+      ring.r * 0.72 * ppu,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * Paints biome-appropriate micro-scatter (ash/ember flecks in Fire, icy crystal
+ * glints in Frost, emerald grass tufts in Earth) instead of green grass everywhere.
+ */
+function paintBiomeScatter(
+  ctx: CanvasRenderingContext2D,
+  world: WorldMapData,
+  toPx: (pt: GridPoint) => GridPoint,
+  ppu: number,
+  bounds?: { maxX: number; maxY: number; minX: number; minY: number },
+): void {
+  const hasZoneCells = Boolean(world.zoneCells && world.zoneCells.length > 0);
+  ctx.save();
+  ctx.lineCap = "round";
+  for (const tuft of world.tufts) {
+    if (
+      bounds &&
+      (tuft.x < bounds.minX ||
+        tuft.x > bounds.maxX ||
+        tuft.y < bounds.minY ||
+        tuft.y > bounds.maxY)
+    ) {
+      continue;
+    }
+    const zone = hasZoneCells ? getZoneForPoint(tuft, world) : undefined;
+    const theme = hasZoneCells
+      ? getZoneTerrainTheme(zone?.zoneStyle)
+      : getZoneTerrainTheme("earth");
+    if (theme.scatterKind === "none") continue;
+
+    const sp = toPx(tuft);
+    const sz = Math.max(2.2, tuft.scale * ppu * 0.085);
+
+    if (theme.scatterKind === "ember-flecks") {
+      // Charred ash pebble + occasional warm glowing ember spark
+      ctx.fillStyle =
+        Math.abs(Math.sin(tuft.x * 9 + tuft.y * 5)) > 0.72
+          ? "rgba(249, 115, 22, 0.72)"
+          : "rgba(82, 42, 32, 0.46)";
+      ctx.beginPath();
+      ctx.ellipse(sp.x, sp.y, sz * 1.15, sz * 0.7, tuft.x, 0, Math.PI * 2);
+      ctx.fill();
+      continue;
+    }
+
+    if (theme.scatterKind === "snow-crystals") {
+      // Sparkling diamond ice glint
+      ctx.fillStyle = "rgba(255, 255, 255, 0.78)";
+      ctx.strokeStyle = "rgba(40, 122, 163, 0.34)";
+      ctx.lineWidth = Math.max(1, ppu * 0.02);
+      ctx.beginPath();
+      ctx.moveTo(sp.x, sp.y - sz * 1.1);
+      ctx.lineTo(sp.x + sz * 0.85, sp.y);
+      ctx.lineTo(sp.x, sp.y + sz * 1.1);
+      ctx.lineTo(sp.x - sz * 0.85, sp.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      continue;
+    }
+
+    // Earth biome hand-inked emerald grass tuft
+    const h = Math.max(5, 6.5 * tuft.scale * (ppu / 52));
+    ctx.strokeStyle = "rgba(54, 105, 49, 0.56)";
+    ctx.lineWidth = Math.max(1.4, ppu * 0.032);
+    ctx.beginPath();
+    ctx.moveTo(sp.x - sz * 0.7, sp.y);
+    ctx.lineTo(sp.x - sz * 1.25, sp.y - h);
+    ctx.moveTo(sp.x, sp.y);
+    ctx.lineTo(sp.x, sp.y - h * 1.18);
+    ctx.moveTo(sp.x + sz * 0.7, sp.y);
+    ctx.lineTo(sp.x + sz * 1.25, sp.y - h * 0.92);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * Pre-renders a camera-windowed slice of the static sketchbook terrain at
+ * native screen resolution (`1:1` crispness, capped to `MAX_TERRAIN_CACHE_PX`)
+ * so even huge `160 × 144` worlds render razor-sharp without pixelation or
+ * upscaling blur.
  */
 function buildStaticTerrainCache(
   world: WorldMapData,
   ppu: number,
+  centerX = 0,
+  centerY = 0,
+  viewWidth = 1440,
+  viewHeight = 900,
+  reusableCanvas?: HTMLCanvasElement,
+  dprCap = 1.5,
 ): StaticTerrainCache | null {
   if (typeof document === "undefined") return null;
   const padUnits = 2;
-  const minX = world.bounds.minX - padUnits;
-  const maxX = world.bounds.maxX + padUnits;
-  const minY = world.bounds.minY - padUnits;
-  const maxY = world.bounds.maxY + padUnits;
-  const canvasW = Math.ceil((maxX - minX) * ppu);
-  const canvasH = Math.ceil((maxY - minY) * ppu);
-  if (canvasW > 4096 || canvasH > 4096) return null;
+  const worldMinX = world.bounds.minX - padUnits;
+  const worldMaxX = world.bounds.maxX + padUnits;
+  const worldMinY = world.bounds.minY - padUnits;
+  const worldMaxY = world.bounds.maxY + padUnits;
 
-  const offscreen = document.createElement("canvas");
-  offscreen.width = canvasW;
-  offscreen.height = canvasH;
+  const worldSpanX = worldMaxX - worldMinX;
+  const worldSpanY = worldMaxY - worldMinY;
+  const marginUnits = 14;
+  const desiredSpanX = Math.min(
+    worldSpanX,
+    viewWidth / Math.max(1, ppu) + marginUnits * 2,
+  );
+  const desiredSpanY = Math.min(
+    worldSpanY,
+    viewHeight / Math.max(1, ppu) + marginUnits * 2,
+  );
+
+  let minX = centerX - desiredSpanX * 0.5;
+  let maxX = centerX + desiredSpanX * 0.5;
+  let minY = centerY - desiredSpanY * 0.5;
+  let maxY = centerY + desiredSpanY * 0.5;
+
+  if (minX < worldMinX) {
+    maxX = Math.min(worldMaxX, maxX + (worldMinX - minX));
+    minX = worldMinX;
+  }
+  if (maxX > worldMaxX) {
+    minX = Math.max(worldMinX, minX - (maxX - worldMaxX));
+    maxX = worldMaxX;
+  }
+  if (minY < worldMinY) {
+    maxY = Math.min(worldMaxY, maxY + (worldMinY - minY));
+    minY = worldMinY;
+  }
+  if (maxY > worldMaxY) {
+    minY = Math.max(worldMinY, minY - (maxY - worldMaxY));
+    maxY = worldMaxY;
+  }
+
+  const windowSpanX = Math.max(1, maxX - minX);
+  const windowSpanY = Math.max(1, maxY - minY);
+  const dprBoost = Math.min(window.devicePixelRatio || 1, dprCap, 1.5);
+  const maxDimUnits = Math.max(windowSpanX, windowSpanY);
+  const cachePpu = Math.min(ppu * dprBoost, MAX_TERRAIN_CACHE_PX / maxDimUnits);
+  const canvasW = Math.max(1, Math.ceil(windowSpanX * cachePpu));
+  const canvasH = Math.max(1, Math.ceil(windowSpanY * cachePpu));
+
+  const offscreen = reusableCanvas ?? document.createElement("canvas");
+  if (offscreen.width !== canvasW) offscreen.width = canvasW;
+  if (offscreen.height !== canvasH) offscreen.height = canvasH;
   const ctx = offscreen.getContext("2d", { alpha: false });
   if (!ctx) return null;
 
   const toPx = (pt: GridPoint): GridPoint => ({
-    x: (pt.x - minX) * ppu,
-    y: (maxY - pt.y) * ppu,
+    x: (pt.x - minX) * cachePpu,
+    y: (maxY - pt.y) * cachePpu,
   });
 
   // Warm parchment meadow base
   ctx.fillStyle = "#efe9d6";
   ctx.fillRect(0, 0, canvasW, canvasH);
 
-  // Soft watercolor biome patches
-  for (const patch of world.meadowPatches) {
-    const p = toPx(patch);
-    ctx.save();
-    ctx.translate(p.x, p.y);
-    ctx.rotate(-patch.rotation);
-    ctx.fillStyle = patch.color;
-    ctx.beginPath();
-    ctx.ellipse(
-      0,
-      0,
-      patch.radiusX * ppu,
-      patch.radiusY * ppu,
-      0,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // Outer sketchbook dashed border
-  const topLeft = toPx({
-    x: world.bounds.minX + 0.6,
-    y: world.bounds.maxY - 0.6,
-  });
-  const bottomRight = toPx({
-    x: world.bounds.maxX - 0.6,
-    y: world.bounds.minY + 0.6,
-  });
-  ctx.save();
-  ctx.strokeStyle = "rgba(120, 102, 74, 0.28)";
-  ctx.lineWidth = 3;
-  ctx.setLineDash([10, 8]);
-  ctx.beginPath();
-  ctx.roundRect(
-    topLeft.x,
-    topLeft.y,
-    bottomRight.x - topLeft.x,
-    bottomRight.y - topLeft.y,
-    28,
-  );
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.restore();
-
-  // Hand-drawn dirt trails
-  for (const path of world.paths) {
-    if (path.points.length < 2) continue;
-    ctx.save();
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.strokeStyle = "rgba(150, 126, 92, 0.22)";
-    ctx.lineWidth = path.width * ppu * 1.16;
-    ctx.beginPath();
-    path.points.forEach((pt, idx) => {
-      const sp = toPx(pt);
-      if (idx === 0) ctx.moveTo(sp.x, sp.y);
-      else ctx.lineTo(sp.x, sp.y);
+  const hasZoneCells = Boolean(world.zoneCells && world.zoneCells.length > 0);
+  if (hasZoneCells && world.zoneCells) {
+    const visibleCells = world.zoneCells.filter((cell) => {
+      const cellMinX = cell.landmark.minX ?? worldMinX;
+      const cellMaxX = cell.landmark.maxX ?? worldMaxX;
+      return cellMaxX >= minX - 2 && cellMinX <= maxX + 2;
     });
+    // 1. Paint exact, non-overlapping zone fills, inner edge shading, and signature textures
+    for (const cell of visibleCells) {
+      if (cell.polygon.length < 3) continue;
+      const theme = getZoneTerrainTheme(cell.landmark.zoneStyle);
+      ctx.save();
+      traceZonePolygon(ctx, cell.polygon, toPx);
+      ctx.fillStyle = cell.landmark.fillColor ?? theme.baseFill;
+      ctx.fill();
+
+      // Clip all washes, patches, and ground textures strictly to this region
+      ctx.clip();
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      for (const patch of world.meadowPatches) {
+        const patchR = Math.max(patch.radiusX, patch.radiusY);
+        if (
+          patch.x + patchR < minX ||
+          patch.x - patchR > maxX ||
+          patch.y + patchR < minY ||
+          patch.y - patchR > maxY
+        ) {
+          continue;
+        }
+        const p = toPx(patch);
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(-patch.rotation);
+        ctx.fillStyle = patch.color;
+        ctx.beginPath();
+        ctx.ellipse(
+          0,
+          0,
+          patch.radiusX * cachePpu,
+          patch.radiusY * cachePpu,
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+
+      paintZoneTexture(ctx, cell, toPx, cachePpu);
+
+      // Rich themed inner-edge shading framing the transition into the biome
+      traceZonePolygon(ctx, cell.polygon, toPx);
+      ctx.strokeStyle = theme.borderGlowColor;
+      ctx.globalAlpha = 0.24;
+      ctx.lineWidth = Math.max(26, cachePpu * 0.72);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. Trails re-tinted inside each region so the road surface itself transforms
+    for (const cell of visibleCells) {
+      if (cell.polygon.length < 3) continue;
+      const theme = getZoneTerrainTheme(cell.landmark.zoneStyle);
+      ctx.save();
+      traceZonePolygon(ctx, cell.polygon, toPx);
+      ctx.clip();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (const path of world.paths) {
+        if (path.points.length < 2) continue;
+        ctx.beginPath();
+        path.points.forEach((pt, idx) => {
+          const sp = toPx(pt);
+          if (idx === 0) ctx.moveTo(sp.x, sp.y);
+          else ctx.lineTo(sp.x, sp.y);
+        });
+        ctx.strokeStyle = theme.trailEdgeColor;
+        ctx.lineWidth = path.width * cachePpu * 1.24;
+        ctx.stroke();
+        ctx.strokeStyle = theme.trailColor;
+        ctx.lineWidth = path.width * cachePpu;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 3. Unmistakable cartographic borders separating every region
+    for (const cell of visibleCells) {
+      if (cell.polygon.length < 3) continue;
+      const theme = getZoneTerrainTheme(cell.landmark.zoneStyle);
+      ctx.save();
+      traceZonePolygon(ctx, cell.polygon, toPx);
+
+      // Broad biome-colored seam band
+      ctx.strokeStyle = cell.landmark.borderColor ?? theme.borderColor;
+      ctx.globalAlpha = 0.62;
+      ctx.lineWidth = Math.max(8, cachePpu * 0.19);
+      ctx.stroke();
+
+      // Crisp cream highlight centerline for high-contrast atlas separation
+      ctx.globalAlpha = 0.72;
+      ctx.strokeStyle = "#fffaf0";
+      ctx.lineWidth = Math.max(2.6, cachePpu * 0.065);
+      ctx.setLineDash([14, 10]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Sharp dark ink line hugging the seam
+      ctx.globalAlpha = 0.78;
+      ctx.strokeStyle = "#263349";
+      ctx.lineWidth = Math.max(2.2, cachePpu * 0.05);
+      ctx.stroke();
+      ctx.restore();
+    }
+  } else {
+    // Soft watercolor biome patches (used for Haven Town)
+    for (const patch of world.meadowPatches) {
+      const p = toPx(patch);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(-patch.rotation);
+      ctx.fillStyle = patch.color;
+      ctx.beginPath();
+      ctx.ellipse(
+        0,
+        0,
+        patch.radiusX * cachePpu,
+        patch.radiusY * cachePpu,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Hand-drawn dirt trails for non-zoned maps (Haven Town)
+    for (const path of world.paths) {
+      if (path.points.length < 2) continue;
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = "rgba(150, 126, 92, 0.22)";
+      ctx.lineWidth = path.width * cachePpu * 1.16;
+      ctx.beginPath();
+      path.points.forEach((pt, idx) => {
+        const sp = toPx(pt);
+        if (idx === 0) ctx.moveTo(sp.x, sp.y);
+        else ctx.lineTo(sp.x, sp.y);
+      });
+      ctx.stroke();
+      ctx.strokeStyle = "#e3d6b8";
+      ctx.lineWidth = path.width * cachePpu;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // Varied room exterior shading & carved biome boss sanctums
+  if (world.corridorBounds) {
+    const corr = world.corridorBounds;
+    ctx.save();
+    ctx.fillStyle = "rgba(42, 36, 28, 0.2)";
+    ctx.beginPath();
+    ctx.rect(0, 0, canvasW, canvasH);
+    if (world.rooms && world.rooms.length > 0) {
+      for (const room of world.rooms) {
+        const rtl = toPx({ x: room.minX, y: room.maxY });
+        const rbr = toPx({ x: room.maxX, y: room.minY });
+        ctx.rect(rtl.x, rtl.y, rbr.x - rtl.x, rbr.y - rtl.y);
+      }
+    } else {
+      const tl = toPx({ x: corr.minX, y: corr.maxY });
+      const br = toPx({ x: corr.maxX, y: corr.minY });
+      ctx.rect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    }
+    ctx.fill("evenodd");
+    ctx.restore();
+
+    const sanctums: Array<{
+      center: GridPoint;
+      fill: string;
+      ring: string;
+    }> = [
+      {
+        center: BIOME_BOSS_CENTERS.earth,
+        fill: "#c5cfa9",
+        ring: "#366931",
+      },
+      {
+        center: BIOME_BOSS_CENTERS.frost,
+        fill: "#d9effa",
+        ring: "#1d6f9e",
+      },
+      {
+        center: BIOME_BOSS_CENTERS.fire,
+        fill: "#cfa088",
+        ring: "#a83618",
+      },
+      {
+        center: FINALE_BOSS_CENTER,
+        fill: "#ddd0f8",
+        ring: "#7c3aed",
+      },
+    ];
+    for (const sanctum of sanctums) {
+      const sp = toPx(sanctum.center);
+      const sr = 9.5 * cachePpu;
+      ctx.save();
+      ctx.fillStyle = sanctum.fill;
+      ctx.strokeStyle = sanctum.ring;
+      ctx.lineWidth = Math.max(3, cachePpu * 0.08);
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, sr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.globalAlpha = 0.4;
+      ctx.lineWidth = Math.max(1.5, cachePpu * 0.04);
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, sr * 0.72, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Distinct carved stone floor pads for Treasure, Healing Fountain & Exit rooms
+    for (const room of world.rooms ?? []) {
+      if (
+        room.kind !== "treasure" &&
+        room.kind !== "fountain" &&
+        room.kind !== "exit"
+      ) {
+        continue;
+      }
+      const cx = (room.minX + room.maxX) * 0.5;
+      const cy = room.kind === "exit" ? 0 : (room.minY + room.maxY) * 0.5;
+      const sp = toPx({ x: cx, y: cy });
+      const radiusUnits = room.kind === "exit" ? 4.8 : 5.8;
+      let fill = "rgba(209, 250, 229, 0.6)";
+      let ring = "rgba(16, 185, 129, 0.55)";
+      if (room.kind === "fountain") {
+        fill = "rgba(224, 242, 254, 0.58)";
+        ring = "rgba(2, 132, 199, 0.52)";
+      } else if (room.kind === "treasure") {
+        fill = "rgba(254, 243, 199, 0.55)";
+        ring = "rgba(180, 83, 9, 0.48)";
+      }
+      ctx.save();
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = ring;
+      ctx.lineWidth = Math.max(2, cachePpu * 0.06);
+      ctx.beginPath();
+      ctx.ellipse(
+        sp.x,
+        sp.y,
+        radiusUnits * cachePpu,
+        radiusUnits * 0.82 * cachePpu,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([6, 6]);
+      ctx.lineWidth = Math.max(1.2, cachePpu * 0.03);
+      ctx.beginPath();
+      ctx.ellipse(
+        sp.x,
+        sp.y,
+        radiusUnits * 0.72 * cachePpu,
+        radiusUnits * 0.58 * cachePpu,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+  } else {
+    const topLeft = toPx({
+      x: world.bounds.minX + 0.6,
+      y: world.bounds.maxY - 0.6,
+    });
+    const bottomRight = toPx({
+      x: world.bounds.maxX - 0.6,
+      y: world.bounds.minY + 0.6,
+    });
+    ctx.save();
+    ctx.strokeStyle = "rgba(120, 102, 74, 0.28)";
+    ctx.lineWidth = 3;
+    ctx.setLineDash([10, 8]);
+    ctx.beginPath();
+    ctx.roundRect(
+      topLeft.x,
+      topLeft.y,
+      bottomRight.x - topLeft.x,
+      bottomRight.y - topLeft.y,
+      28,
+    );
     ctx.stroke();
-    ctx.strokeStyle = "#e3d6b8";
-    ctx.lineWidth = path.width * ppu;
-    ctx.stroke();
+    ctx.setLineDash([]);
     ctx.restore();
   }
 
-  // Origin Clearing stone compass plaza
-  const origin = toPx({ x: 0, y: 0 });
+  // Sanctum / Origin Clearing stone compass plaza
+  const plazaCenter = world.corridorBounds ? { x: -170, y: 0 } : { x: 0, y: 0 };
+  const origin = toPx(plazaCenter);
   ctx.save();
-  ctx.fillStyle = "#e5dfd0";
-  ctx.strokeStyle = "rgba(104, 96, 82, 0.34)";
+  ctx.fillStyle = "#e8e0cc";
+  ctx.strokeStyle = "rgba(104, 86, 56, 0.42)";
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.ellipse(origin.x, origin.y, 2.8 * ppu, 2.2 * ppu, 0, 0, Math.PI * 2);
+  ctx.ellipse(
+    origin.x,
+    origin.y,
+    2.9 * cachePpu,
+    2.3 * cachePpu,
+    0,
+    0,
+    Math.PI * 2,
+  );
   ctx.fill();
   ctx.stroke();
 
-  ctx.strokeStyle = "rgba(104, 96, 82, 0.26)";
+  ctx.strokeStyle = "rgba(104, 86, 56, 0.28)";
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.ellipse(origin.x, origin.y, 1.9 * ppu, 1.5 * ppu, 0, 0, Math.PI * 2);
+  ctx.ellipse(
+    origin.x,
+    origin.y,
+    1.95 * cachePpu,
+    1.55 * cachePpu,
+    0,
+    0,
+    Math.PI * 2,
+  );
   ctx.stroke();
-
-  ctx.fillStyle = "rgba(104, 96, 82, 0.5)";
-  ctx.font = `700 ${Math.max(10, Math.round(ppu * 0.24))}px var(--font-inter), system-ui, sans-serif`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText("N", origin.x, origin.y - 1.85 * ppu);
-  ctx.fillText("S", origin.x, origin.y + 1.85 * ppu);
-  ctx.fillText("E", origin.x + 2.35 * ppu, origin.y);
-  ctx.fillText("W", origin.x - 2.35 * ppu, origin.y);
   ctx.restore();
 
-  // Ripple Pond static shoreline & water layers
+  // Glacial Mirror Lake (or Haven Town pond) shoreline & crystalline water
   const pondPx = toPx(world.pond.center);
+  const isFrostLake = Boolean(world.corridorBounds);
   ctx.save();
-  ctx.fillStyle = "#c9d4be";
+  ctx.fillStyle = isFrostLake ? "#eef7fc" : "#c9d4be";
   ctx.beginPath();
   ctx.ellipse(
     pondPx.x,
     pondPx.y,
-    (world.pond.radiusX + 0.35) * ppu,
-    (world.pond.radiusY + 0.35) * ppu,
+    (world.pond.radiusX + 0.42) * cachePpu,
+    (world.pond.radiusY + 0.42) * cachePpu,
     0,
     0,
     Math.PI * 2,
   );
   ctx.fill();
 
-  ctx.fillStyle = "#8bc4df";
-  ctx.strokeStyle = "#5a8fae";
+  ctx.fillStyle = isFrostLake ? "#86c8e8" : "#8bc4df";
+  ctx.strokeStyle = isFrostLake ? "#2c79a6" : "#5a8fae";
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.ellipse(
     pondPx.x,
     pondPx.y,
-    world.pond.radiusX * ppu,
-    world.pond.radiusY * ppu,
+    world.pond.radiusX * cachePpu,
+    world.pond.radiusY * cachePpu,
     0,
     0,
     Math.PI * 2,
@@ -542,13 +1252,13 @@ function buildStaticTerrainCache(
   ctx.fill();
   ctx.stroke();
 
-  ctx.fillStyle = "#70b0d1";
+  ctx.fillStyle = isFrostLake ? "#67b2d9" : "#70b0d1";
   ctx.beginPath();
   ctx.ellipse(
-    pondPx.x + 0.4 * ppu,
-    pondPx.y + 0.2 * ppu,
-    world.pond.radiusX * 0.72 * ppu,
-    world.pond.radiusY * 0.68 * ppu,
+    pondPx.x + 0.35 * cachePpu,
+    pondPx.y + 0.18 * cachePpu,
+    world.pond.radiusX * 0.7 * cachePpu,
+    world.pond.radiusY * 0.66 * cachePpu,
     0,
     0,
     Math.PI * 2,
@@ -556,10 +1266,10 @@ function buildStaticTerrainCache(
   ctx.fill();
   ctx.restore();
 
-  // Wooden footbridge crossing Ripple Pond
+  // Wooden footbridge crossing Glacial Mirror Lake
   const bridgeCenter = toPx(world.bridge);
-  const bw = world.bridge.width * ppu;
-  const bh = world.bridge.height * ppu;
+  const bw = world.bridge.width * cachePpu;
+  const bh = world.bridge.height * cachePpu;
   ctx.save();
   ctx.fillStyle = "rgba(31, 41, 55, 0.16)";
   ctx.fillRect(bridgeCenter.x - bw / 2, bridgeCenter.y - bh / 2 + 6, bw, bh);
@@ -582,26 +1292,427 @@ function buildStaticTerrainCache(
   }
   ctx.restore();
 
-  // Hand-inked grass tufts baked once
-  ctx.save();
-  ctx.strokeStyle = "rgba(88, 122, 74, 0.42)";
-  ctx.lineWidth = 1.6;
-  ctx.lineCap = "round";
-  for (const tuft of world.tufts) {
-    const sp = toPx(tuft);
-    const h = 6 * tuft.scale;
+  // Biome-matched micro-scatter (ash/ember flecks, ice diamonds, or grass tufts)
+  paintBiomeScatter(ctx, world, toPx, cachePpu, {
+    maxX: maxX + 1,
+    maxY: maxY + 1,
+    minX: minX - 1,
+    minY: minY - 1,
+  });
+
+  return {
+    canvas: offscreen,
+    centerX: (minX + maxX) * 0.5,
+    centerY: (minY + maxY) * 0.5,
+    dprCap,
+    maxY,
+    minX,
+    ppu: cachePpu,
+    refreshMarginX: Math.max(6, marginUnits * 0.7),
+    refreshMarginY: Math.max(6, marginUnits * 0.7),
+    targetPpu: ppu,
+  };
+}
+
+/**
+ * Helper to draw a straight dressed-stone wall segment between two world coordinates
+ * with dark-ink border, bevelled cap highlight, and masonry joints.
+ */
+function drawStoneWallSegment(
+  ctx: CanvasRenderingContext2D,
+  from: GridPoint,
+  to: GridPoint,
+  wallThickPx: number,
+  camera: WorldCamera,
+  width: number,
+  height: number,
+): void {
+  const len = Math.hypot(to.x - from.x, to.y - from.y);
+  if (len < 0.1) return;
+  const startPt = worldToScreen(from, camera, width, height);
+  const endPt = worldToScreen(to, camera, width, height);
+  const margin = wallThickPx + 80;
+  if (
+    Math.max(startPt.x, endPt.x) < -margin ||
+    Math.min(startPt.x, endPt.x) > width + margin ||
+    Math.max(startPt.y, endPt.y) < -margin ||
+    Math.min(startPt.y, endPt.y) > height + margin
+  ) {
+    return;
+  }
+
+  ctx.strokeStyle = "rgba(15, 23, 42, 0.24)";
+  ctx.lineWidth = wallThickPx + 8;
+  ctx.beginPath();
+  ctx.moveTo(startPt.x + 4, startPt.y + 7);
+  ctx.lineTo(endPt.x + 4, endPt.y + 7);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#1e293b";
+  ctx.lineWidth = wallThickPx + 5;
+  ctx.beginPath();
+  ctx.moveTo(startPt.x, startPt.y);
+  ctx.lineTo(endPt.x, endPt.y);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#aba294";
+  ctx.lineWidth = wallThickPx;
+  ctx.beginPath();
+  ctx.moveTo(startPt.x, startPt.y);
+  ctx.lineTo(endPt.x, endPt.y);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#d9d2c4";
+  ctx.lineWidth = Math.max(2, wallThickPx * 0.42);
+  ctx.beginPath();
+  ctx.moveTo(startPt.x, startPt.y - 2);
+  ctx.lineTo(endPt.x, endPt.y - 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(30, 41, 59, 0.42)";
+  ctx.lineWidth = 2;
+  const nx = -(to.y - from.y) / len;
+  const ny = (to.x - from.x) / len;
+  const halfW = wallThickPx * 0.5;
+  for (let dist = 2.4; dist < len - 1; dist += 2.8) {
+    const t = dist / len;
+    const joint = worldToScreen(
+      { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t },
+      camera,
+      width,
+      height,
+    );
+    if (
+      joint.x < -80 ||
+      joint.x > width + 80 ||
+      joint.y < -80 ||
+      joint.y > height + 80
+    ) {
+      continue;
+    }
     ctx.beginPath();
-    ctx.moveTo(sp.x - 4, sp.y);
-    ctx.lineTo(sp.x - 7, sp.y - h);
-    ctx.moveTo(sp.x, sp.y);
-    ctx.lineTo(sp.x, sp.y - h * 1.15);
-    ctx.moveTo(sp.x + 4, sp.y);
-    ctx.lineTo(sp.x + 7, sp.y - h * 0.9);
+    ctx.moveTo(joint.x + nx * halfW, joint.y - ny * halfW);
+    ctx.lineTo(joint.x - nx * halfW, joint.y + ny * halfW);
     ctx.stroke();
   }
-  ctx.restore();
+}
 
-  return { canvas: offscreen, maxY, minX, ppu };
+/**
+ * Helper to draw a rounded stone archway gate pillar with a glowing crest gem.
+ */
+function drawGatePillar(
+  ctx: CanvasRenderingContext2D,
+  screenPt: { x: number; y: number },
+  pillarR: number,
+  wallColor: string,
+  accentColor: string,
+  width: number,
+  height: number,
+): void {
+  if (
+    screenPt.x < -120 ||
+    screenPt.x > width + 120 ||
+    screenPt.y < -120 ||
+    screenPt.y > height + 120
+  ) {
+    return;
+  }
+
+  ctx.fillStyle = "rgba(15, 23, 42, 0.3)";
+  ctx.beginPath();
+  ctx.ellipse(
+    screenPt.x,
+    screenPt.y + 6,
+    pillarR * 1.05,
+    pillarR * 0.72,
+    0,
+    0,
+    Math.PI * 2,
+  );
+  ctx.fill();
+
+  ctx.fillStyle = wallColor;
+  ctx.strokeStyle = "#1e293b";
+  ctx.lineWidth = 2.8;
+  ctx.beginPath();
+  ctx.arc(screenPt.x, screenPt.y - 4, pillarR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = "#efe9d8";
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.arc(screenPt.x, screenPt.y - 10, pillarR * 0.82, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = accentColor;
+  ctx.strokeStyle = "#1e293b";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(screenPt.x, screenPt.y - 10 - pillarR * 0.44);
+  ctx.lineTo(screenPt.x + pillarR * 0.34, screenPt.y - 10);
+  ctx.lineTo(screenPt.x, screenPt.y - 10 + pillarR * 0.44);
+  ctx.lineTo(screenPt.x - pillarR * 0.34, screenPt.y - 10);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+}
+
+/**
+ * Renders the streamlined rectangular gauntlet perimeter walls, the four vertical
+ * stage divider walls (`-68`, `-16`, `36`, `84`), and the boss-sealed rune barriers
+ * guarding Stage 2, Stage 3, and the far-right Exit Home Gate.
+ */
+function drawBiomeWallsAndArches(
+  ctx: CanvasRenderingContext2D,
+  world: WorldMapData,
+  camera: WorldCamera,
+  width: number,
+  height: number,
+  defeatedEncounterIds?: readonly string[],
+  timeSeconds = 0,
+): void {
+  const corr = world.corridorBounds;
+  if (!world.hasLinearWalls || !corr) return;
+
+  const ppu = camera.pixelsPerUnit * camera.zoom;
+  const wallThickPx = WILDS_WALL_THICKNESS * ppu;
+  const pillarR = (WILDS_WALL_THICKNESS * 0.5 + 0.35) * ppu;
+
+  ctx.save();
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+
+  if (world.rooms && world.rooms.length > 0) {
+    const firstRoom = world.rooms[0];
+    const lastRoom = world.rooms[world.rooms.length - 1];
+    for (const room of world.rooms) {
+      drawStoneWallSegment(
+        ctx,
+        { x: room.minX, y: room.maxY },
+        { x: room.maxX, y: room.maxY },
+        wallThickPx,
+        camera,
+        width,
+        height,
+      );
+      drawStoneWallSegment(
+        ctx,
+        { x: room.minX, y: room.minY },
+        { x: room.maxX, y: room.minY },
+        wallThickPx,
+        camera,
+        width,
+        height,
+      );
+    }
+    if (firstRoom) {
+      drawStoneWallSegment(
+        ctx,
+        { x: firstRoom.minX, y: firstRoom.minY },
+        { x: firstRoom.minX, y: firstRoom.maxY },
+        wallThickPx,
+        camera,
+        width,
+        height,
+      );
+    }
+    if (lastRoom) {
+      drawStoneWallSegment(
+        ctx,
+        { x: lastRoom.maxX, y: lastRoom.minY },
+        { x: lastRoom.maxX, y: lastRoom.maxY },
+        wallThickPx,
+        camera,
+        width,
+        height,
+      );
+    }
+  } else {
+    drawStoneWallSegment(
+      ctx,
+      { x: corr.minX, y: corr.maxY },
+      { x: corr.maxX, y: corr.maxY },
+      wallThickPx,
+      camera,
+      width,
+      height,
+    );
+    drawStoneWallSegment(
+      ctx,
+      { x: corr.minX, y: corr.minY },
+      { x: corr.maxX, y: corr.minY },
+      wallThickPx,
+      camera,
+      width,
+      height,
+    );
+    drawStoneWallSegment(
+      ctx,
+      { x: corr.minX, y: corr.minY },
+      { x: corr.minX, y: corr.maxY },
+      wallThickPx,
+      camera,
+      width,
+      height,
+    );
+    drawStoneWallSegment(
+      ctx,
+      { x: corr.maxX, y: corr.minY },
+      { x: corr.maxX, y: corr.maxY },
+      wallThickPx,
+      camera,
+      width,
+      height,
+    );
+  }
+
+  for (const wall of world.interiorWalls ?? []) {
+    drawStoneWallSegment(
+      ctx,
+      wall.from,
+      wall.to,
+      wallThickPx,
+      camera,
+      width,
+      height,
+    );
+  }
+
+  for (const gate of WILDS_DIVIDER_GATES) {
+    const gateScreenX = (gate.wallX - camera.x) * ppu + width * 0.5;
+    if (gateScreenX < -180 || gateScreenX > width + 180) {
+      continue;
+    }
+    const doorSouthY = gate.centerY - gate.halfWidth;
+    const doorNorthY = gate.centerY + gate.halfWidth;
+    drawStoneWallSegment(
+      ctx,
+      { x: gate.wallX, y: gate.minY },
+      { x: gate.wallX, y: doorSouthY },
+      wallThickPx,
+      camera,
+      width,
+      height,
+    );
+    drawStoneWallSegment(
+      ctx,
+      { x: gate.wallX, y: doorNorthY },
+      { x: gate.wallX, y: gate.maxY },
+      wallThickPx,
+      camera,
+      width,
+      height,
+    );
+
+    const pSouth = worldToScreen(
+      { x: gate.wallX, y: doorSouthY },
+      camera,
+      width,
+      height,
+    );
+    const pNorth = worldToScreen(
+      { x: gate.wallX, y: doorNorthY },
+      camera,
+      width,
+      height,
+    );
+    const unlocked = isDividerGateUnlocked(gate, defeatedEncounterIds);
+
+    ctx.strokeStyle = `${gate.accentColor}44`;
+    ctx.lineWidth = wallThickPx * 0.85;
+    ctx.beginPath();
+    ctx.moveTo(pSouth.x, pSouth.y);
+    ctx.lineTo(pNorth.x, pNorth.y);
+    ctx.stroke();
+
+    ctx.strokeStyle = `${gate.accentColor}aa`;
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.moveTo(pSouth.x, pSouth.y);
+    ctx.lineTo(pNorth.x, pNorth.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (!unlocked) {
+      const pulse = 0.78 + 0.22 * Math.sin(timeSeconds * 3.4);
+      ctx.save();
+      ctx.globalAlpha = 0.34 * pulse;
+      ctx.strokeStyle = gate.accentColor;
+      ctx.lineWidth = wallThickPx * 1.15;
+      ctx.beginPath();
+      ctx.moveTo(pSouth.x, pSouth.y - 6);
+      ctx.lineTo(pNorth.x, pNorth.y - 6);
+      ctx.stroke();
+
+      ctx.globalAlpha = 0.92;
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = Math.max(5, wallThickPx * 0.38);
+      ctx.beginPath();
+      ctx.moveTo(pSouth.x, pSouth.y - 6);
+      ctx.lineTo(pNorth.x, pNorth.y - 6);
+      ctx.stroke();
+
+      ctx.strokeStyle = gate.accentColor;
+      ctx.lineWidth = Math.max(2.6, wallThickPx * 0.2);
+      ctx.beginPath();
+      ctx.moveTo(pSouth.x, pSouth.y - 6);
+      ctx.lineTo(pNorth.x, pNorth.y - 6);
+      ctx.stroke();
+      ctx.restore();
+
+      const midX = (pSouth.x + pNorth.x) * 0.5;
+      const midY = (pSouth.y + pNorth.y) * 0.5 - 24;
+      if (
+        midX > -160 &&
+        midX < width + 160 &&
+        midY > -80 &&
+        midY < height + 80
+      ) {
+        ctx.save();
+        ctx.font = "700 11px system-ui, -apple-system, sans-serif";
+        const labelText = `SEALED · ${gate.lockLabel}`;
+        const textW = ctx.measureText(labelText).width;
+        const pillW = textW + 20;
+        const pillH = 22;
+        ctx.fillStyle = "rgba(30, 41, 59, 0.92)";
+        ctx.strokeStyle = gate.accentColor;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(midX - pillW * 0.5, midY - pillH * 0.5, pillW, pillH, 11);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#fffaf0";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(labelText, midX, midY + 0.5);
+        ctx.restore();
+      }
+    }
+
+    drawGatePillar(
+      ctx,
+      pSouth,
+      pillarR,
+      gate.wallColor,
+      gate.accentColor,
+      width,
+      height,
+    );
+    drawGatePillar(
+      ctx,
+      pNorth,
+      pillarR,
+      gate.wallColor,
+      gate.accentColor,
+      width,
+      height,
+    );
+  }
+
+  ctx.restore();
 }
 
 /**
@@ -623,14 +1734,19 @@ function drawTerrain(
 ): void {
   const ppu = camera.pixelsPerUnit * camera.zoom;
 
-  if (terrainCache && terrainCache.ppu === ppu) {
-    ctx.fillStyle = "#efe9d6";
+  if (terrainCache) {
+    ctx.fillStyle = "#e8e0cc";
     ctx.fillRect(0, 0, width, height);
-    const camPxX = (camera.x - terrainCache.minX) * ppu;
-    const camPxY = (terrainCache.maxY - camera.y) * ppu;
-    const dstX = Math.round(width / 2 - camPxX);
-    const dstY = Math.round(height / 2 - camPxY);
-    ctx.drawImage(terrainCache.canvas, dstX, dstY);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    const scale = ppu / terrainCache.ppu;
+    const camPxX = (camera.x - terrainCache.minX) * terrainCache.ppu;
+    const camPxY = (terrainCache.maxY - camera.y) * terrainCache.ppu;
+    const dstX = Math.round(width / 2 - camPxX * scale);
+    const dstY = Math.round(height / 2 - camPxY * scale);
+    const dstW = Math.round(terrainCache.canvas.width * scale);
+    const dstH = Math.round(terrainCache.canvas.height * scale);
+    ctx.drawImage(terrainCache.canvas, dstX, dstY, dstW, dstH);
   } else {
     ctx.fillStyle = "#efe9d6";
     ctx.fillRect(0, 0, width, height);
@@ -823,6 +1939,46 @@ function drawProp(
     return;
   }
 
+  if (prop.kind === "crystal") {
+    ctx.fillStyle = "rgba(14, 116, 144, 0.16)";
+    ctx.beginPath();
+    ctx.ellipse(0, 3 * s, 20 * s, 7 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Faceted frost crystal cluster
+    ctx.lineWidth = 2;
+    ctx.fillStyle = prop.tint;
+    ctx.beginPath();
+    ctx.moveTo(0, -56 * s);
+    ctx.lineTo(-14 * s, -22 * s);
+    ctx.lineTo(-9 * s, 2 * s);
+    ctx.lineTo(9 * s, 2 * s);
+    ctx.lineTo(14 * s, -22 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "rgba(255, 255, 255, 0.48)";
+    ctx.beginPath();
+    ctx.moveTo(0, -54 * s);
+    ctx.lineTo(-6 * s, -20 * s);
+    ctx.lineTo(0, -2 * s);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = prop.tint;
+    ctx.beginPath();
+    ctx.moveTo(-16 * s, -30 * s);
+    ctx.lineTo(-22 * s, -12 * s);
+    ctx.lineTo(-10 * s, 0);
+    ctx.lineTo(-6 * s, -16 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
   if (prop.kind === "signpost") {
     ctx.fillStyle = "rgba(31, 41, 55, 0.14)";
     ctx.beginPath();
@@ -834,7 +1990,7 @@ function drawProp(
     ctx.fillRect(-3.5 * s, -42 * s, 7 * s, 42 * s);
     ctx.strokeRect(-3.5 * s, -42 * s, 7 * s, 42 * s);
 
-    ctx.fillStyle = "#c8a374";
+    ctx.fillStyle = prop.biome ? prop.tint : "#c8a374";
     ctx.beginPath();
     ctx.roundRect(-22 * s, -36 * s, 44 * s, 15 * s, 4 * s);
     ctx.fill();
@@ -870,6 +2026,16 @@ function drawProp(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+
+    if (prop.biome === "frost") {
+      ctx.fillStyle = "rgba(240, 249, 255, 0.85)";
+      ctx.beginPath();
+      ctx.moveTo(0, -81 * s);
+      ctx.lineTo(-10 * s, -64 * s);
+      ctx.lineTo(10 * s, -64 * s);
+      ctx.closePath();
+      ctx.fill();
+    }
     ctx.restore();
     return;
   }
@@ -1098,6 +2264,8 @@ function drawCharacter(
   hurtDir: GridPoint = { x: 0, y: 0 },
   playerVisualSet?: VisualSetDefinition,
   timeSeconds = 0,
+  dodgeDurationSeconds = DEFAULT_WANDERER_CONFIG.dodgeDurationSeconds,
+  levelUpCelebrationSeconds = 0,
 ): void {
   const pos = worldToScreen(state.position, camera, width, height);
   const scale = camera.pixelsPerUnit * camera.zoom;
@@ -1113,6 +2281,33 @@ function drawCharacter(
         )
       : 0;
 
+  // Celebratory squash-and-stretch hop during the first 0.65s of a level-up
+  const levelUpElapsed =
+    levelUpCelebrationSeconds > 0
+      ? Math.max(0, 4.5 - levelUpCelebrationSeconds)
+      : -1;
+  const inLevelUpHop =
+    !reducedMotion && levelUpElapsed >= 0 && levelUpElapsed < 0.65;
+  const levelUpHopRatio = inLevelUpHop ? levelUpElapsed / 0.65 : 0;
+  let levelUpLift = 0;
+  let levelUpScaleX = 1;
+  let levelUpScaleY = 1;
+  if (inLevelUpHop) {
+    if (levelUpHopRatio < 0.16) {
+      // Brief anticipation crouch
+      const p = levelUpHopRatio / 0.16;
+      levelUpScaleX = 1 + 0.12 * p;
+      levelUpScaleY = 1 - 0.12 * p;
+    } else {
+      // Joyful airborne stretch & soft settle
+      const p = (levelUpHopRatio - 0.16) / 0.84;
+      const arc = Math.sin(p * Math.PI);
+      levelUpLift = arc * 18;
+      levelUpScaleX = 1 - arc * 0.08;
+      levelUpScaleY = 1 + arc * 0.11;
+    }
+  }
+
   const bobY =
     !reducedMotion && isWalking ? Math.abs(Math.sin(state.walkPhase)) * 8 : 0;
   const dodgeLift = !reducedMotion && isDodging ? 10 : 0;
@@ -1127,9 +2322,11 @@ function drawCharacter(
     !reducedMotion && hurtRatio > 0 ? 1 + 0.24 * hurtRatio : 1;
   const hurtSquashY =
     !reducedMotion && hurtRatio > 0 ? Math.max(0.76, 1 - 0.22 * hurtRatio) : 1;
-  const scaleX = (isDodging ? 1.18 : 1 - breath * 0.6) * hurtSquashX;
-  const scaleY = (isDodging ? 0.84 : 1 + breath) * hurtSquashY;
-  const shadowScale = 1 - Math.min(0.28, (bobY + dodgeLift) * 0.025);
+  const scaleX =
+    (isDodging ? 1.18 : 1 - breath * 0.6) * hurtSquashX * levelUpScaleX;
+  const scaleY = (isDodging ? 0.84 : 1 + breath) * hurtSquashY * levelUpScaleY;
+  const shadowScale =
+    1 - Math.min(0.32, (bobY + dodgeLift + levelUpLift) * 0.022);
   const hurtJoltX =
     !reducedMotion && hurtRatio > 0
       ? hurtDir.x * 7 * hurtRatio +
@@ -1185,34 +2382,94 @@ function drawCharacter(
     ctx.stroke();
   }
 
-  // Soft contact shadow
+  // Grounded two-layer contact shadow seated directly beneath the character's soles
+  const shadowCenterX = pos.x + state.facing * 2;
+  const shadowCenterY = pos.y + (playerVisualSet ? 0 : 4);
   ctx.fillStyle = isDodging
-    ? "rgba(14, 165, 233, 0.25)"
-    : "rgba(31, 41, 55, 0.2)";
+    ? "rgba(14, 165, 233, 0.22)"
+    : "rgba(31, 41, 55, 0.16)";
   ctx.beginPath();
   ctx.ellipse(
-    pos.x,
-    pos.y + 4,
-    spriteSize * 0.28 * shadowScale,
-    spriteSize * 0.095 * shadowScale,
+    shadowCenterX,
+    shadowCenterY,
+    spriteSize * 0.32 * shadowScale,
+    spriteSize * 0.115 * shadowScale,
+    0,
+    0,
+    Math.PI * 2,
+  );
+  ctx.fill();
+  ctx.fillStyle = isDodging
+    ? "rgba(14, 165, 233, 0.28)"
+    : "rgba(31, 41, 55, 0.22)";
+  ctx.beginPath();
+  ctx.ellipse(
+    shadowCenterX,
+    shadowCenterY,
+    spriteSize * 0.22 * shadowScale,
+    spriteSize * 0.072 * shadowScale,
     0,
     0,
     Math.PI * 2,
   );
   ctx.fill();
 
+  // Soft golden aura halo behind the character while celebrating a level-up
+  if (inLevelUpHop) {
+    const haloAlpha = Math.sin(levelUpHopRatio * Math.PI) * 0.36;
+    const haloGrad = ctx.createRadialGradient(
+      pos.x,
+      pos.y - spriteSize * 0.42 - levelUpLift,
+      spriteSize * 0.08,
+      pos.x,
+      pos.y - spriteSize * 0.42 - levelUpLift,
+      spriteSize * 0.68,
+    );
+    haloGrad.addColorStop(0, `rgba(254, 240, 138, ${haloAlpha.toFixed(3)})`);
+    haloGrad.addColorStop(1, "rgba(250, 204, 21, 0)");
+    ctx.fillStyle = haloGrad;
+    ctx.beginPath();
+    ctx.arc(
+      pos.x,
+      pos.y - spriteSize * 0.42 - levelUpLift,
+      spriteSize * 0.68,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+  }
+
   if (playerVisualSet) {
     let playerSlotName = "idle";
     let playerMotionState: "attack" | "hit" | "idle" | "walk" = "idle";
+    let playerSlotElapsedMs = timeSeconds * 1000;
     if (hurtRatio > 0) {
       playerSlotName = "hit";
       playerMotionState = "hit";
+      playerSlotElapsedMs =
+        Math.max(0, PLAYER_HURT_FLASH_SECONDS - hurtFlashSeconds) * 1000;
     } else if (isDodging) {
       playerSlotName = "dodge";
       playerMotionState = "walk";
+      playerSlotElapsedMs =
+        Math.max(0, dodgeDurationSeconds - state.dodgeRemainingSeconds) * 1000;
     } else if (isWalking) {
       playerSlotName = "walk";
       playerMotionState = "walk";
+    }
+    const activeSlot = resolveVisualSlot(
+      playerVisualSet,
+      playerSlotName,
+      "idle",
+    );
+    const hasMultiFrameStrip = (activeSlot?.frames.length ?? 0) > 1;
+    ctx.save();
+    if (inLevelUpHop) {
+      const anchorX = pos.x + hurtJoltX;
+      const anchorY = pos.y - dodgeLift - levelUpLift + hurtJoltY;
+      ctx.translate(anchorX, anchorY);
+      ctx.scale(levelUpScaleX, levelUpScaleY);
+      ctx.translate(-anchorX, -anchorY);
     }
     const drewCustomPlayer = drawVisualSetSlot(
       ctx,
@@ -1220,25 +2477,30 @@ function drawCharacter(
       playerSlotName,
       {
         defaultSlot: "idle",
-        elapsedMs: timeSeconds * 1000,
+        elapsedMs: playerSlotElapsedMs,
         facingDirX: state.facing,
-        motionState: playerMotionState,
+        motionState: hasMultiFrameStrip ? undefined : playerMotionState,
         ppu: scale,
         reducedMotion,
-        rotationRad: tilt,
+        rotationRad:
+          hasMultiFrameStrip && !isDodging && hurtRatio <= 0 ? 0 : tilt,
         scaleWorldUnits: spriteSize / Math.max(1, scale),
         screenX: pos.x + hurtJoltX,
-        screenY: pos.y - dodgeLift + hurtJoltY,
+        screenY: pos.y - dodgeLift - levelUpLift + hurtJoltY,
         timeSeconds,
       },
     );
+    ctx.restore();
     if (drewCustomPlayer) {
       ctx.restore();
       return;
     }
   }
 
-  ctx.translate(pos.x + hurtJoltX, pos.y - bobY - dodgeLift + hurtJoltY);
+  ctx.translate(
+    pos.x + hurtJoltX,
+    pos.y - bobY - dodgeLift - levelUpLift + hurtJoltY,
+  );
   ctx.rotate(tilt);
   ctx.scale(state.facing * scaleX, scaleY);
 
@@ -1280,6 +2542,7 @@ export function GridPlaneCanvas({
   cameraRef,
   characterImageSrc,
   config,
+  coopSessionRef,
   customProps,
   customTerrainLayers,
   fogRef,
@@ -1287,6 +2550,7 @@ export function GridPlaneCanvas({
   hasLivingTeammatesRef,
   menuOpen,
   onHudUpdate,
+  onInspectFind,
   onNpcInteract,
   onPlayFootstep,
   onPlaySound,
@@ -1321,6 +2585,7 @@ export function GridPlaneCanvas({
   }, [online]);
   const intentTime = useRef(0);
   const onHudUpdateRef = useRef(onHudUpdate);
+  const inspectRef = useRef(onInspectFind);
   const onNpcInteractRef = useRef(onNpcInteract);
   const onPlayFootstepRef = useRef(onPlayFootstep);
   const onPlaySoundRef = useRef(onPlaySound);
@@ -1338,8 +2603,9 @@ export function GridPlaneCanvas({
   }, [playerVisualSet]);
 
   useEffect(() => {
+    inspectRef.current = onInspectFind;
     onNpcInteractRef.current = onNpcInteract;
-  }, [onNpcInteract]);
+  }, [onNpcInteract, onInspectFind]);
 
   useEffect(() => {
     customPropsRef.current = customProps;
@@ -1392,7 +2658,7 @@ export function GridPlaneCanvas({
         menuOpenRef.current ||
         !isRunControllable(
           gameplayRef.current.runStatus,
-          Boolean(network.current),
+          Boolean(network.current && !coopSessionRef?.current),
         )
       )
         return;
@@ -1407,13 +2673,16 @@ export function GridPlaneCanvas({
         pressedKeysRef.current.add(event.code);
         return;
       }
+      if (!event.shiftKey) {
+        pressedKeysRef.current.delete("ShiftLeft");
+        pressedKeysRef.current.delete("ShiftRight");
+      }
       if (MOVEMENT_KEYS.has(event.code)) {
         event.preventDefault();
         pressedKeysRef.current.add(event.code);
         return;
       }
-      if (network.current) {
-        if (event.repeat) return;
+      if (network.current && !coopSessionRef?.current && !event.repeat) {
         const aim = resolveKeyboardAimDirection(
           readMoveInput(pressedKeysRef.current),
           hoverPointRef.current,
@@ -1421,21 +2690,18 @@ export function GridPlaneCanvas({
           stateRef.current.facing,
         );
         const slots = {
-          KeyE: 2,
-          KeyF: "basic-melee",
-          KeyJ: "basic-melee",
-          KeyK: "basic-ranged",
-          KeyQ: "ink-nova",
+          KeyE: ONLINE_HOTBAR_SLOTS[3].serverSlot,
+          KeyF: ONLINE_HOTBAR_SLOTS[0].serverSlot,
+          KeyJ: ONLINE_HOTBAR_SLOTS[0].serverSlot,
+          KeyK: ONLINE_HOTBAR_SLOTS[1].serverSlot,
+          KeyQ: ONLINE_HOTBAR_SLOTS[2].serverSlot,
         } as const;
         const slot = slots[event.code as keyof typeof slots];
         if (event.code === "Space") {
-          event.preventDefault();
           void network.current.submitDodge(aim);
         } else if (slot !== undefined) {
-          event.preventDefault();
           void network.current.submitCastSlot(slot, aim);
         }
-        return;
       }
       if (event.code === "Space" && !event.repeat) {
         event.preventDefault();
@@ -1464,7 +2730,13 @@ export function GridPlaneCanvas({
                 "on-dodge",
                 stateRef.current.position,
                 aimDir,
-                (point) => resolveWorldPosition(point, world),
+                (point) =>
+                  resolveWorldPosition(
+                    point,
+                    world,
+                    0.42,
+                    gameplayRef.current.defeatedEncounterIds,
+                  ),
               );
               gameplayRef.current = dodgeProc.gameplay;
             }
@@ -1487,7 +2759,13 @@ export function GridPlaneCanvas({
           gameplayRef.current,
           stateRef.current.position,
           aimDir,
-          (point) => resolveWorldPosition(point, world),
+          (point) =>
+            resolveWorldPosition(
+              point,
+              world,
+              0.42,
+              gameplayRef.current.defeatedEncounterIds,
+            ),
           {
             dodgeRemainingSeconds: stateRef.current.dodgeRemainingSeconds,
             isDodging: stateRef.current.dodgeRemainingSeconds > 0,
@@ -1532,6 +2810,15 @@ export function GridPlaneCanvas({
         return;
       }
       if (event.code === DEFAULT_NPC_INTERACT_KEY_CODE && !event.repeat) {
+        const find = nearbyGear(
+          gameplayRef.current,
+          stateRef.current.position,
+        )[0];
+        if (find && inspectRef.current) {
+          event.preventDefault();
+          inspectRef.current(find.id);
+          return;
+        }
         if (
           !gameplayRef.current.npcs ||
           gameplayRef.current.npcs.length === 0
@@ -1588,7 +2875,13 @@ export function GridPlaneCanvas({
               gameplayRef.current,
               stateRef.current.position,
               aimDir,
-              (pos) => resolveWorldPosition(pos, world),
+              (pos) =>
+                resolveWorldPosition(
+                  pos,
+                  world,
+                  0.42,
+                  gameplayRef.current.defeatedEncounterIds,
+                ),
               {
                 dodgeRemainingSeconds: stateRef.current.dodgeRemainingSeconds,
                 isDodging: stateRef.current.dodgeRemainingSeconds > 0,
@@ -1640,7 +2933,13 @@ export function GridPlaneCanvas({
             stateRef.current.position,
             aimDir,
             stateRef.current.mana,
-            (point) => resolveWorldPosition(point, world),
+            (point) =>
+              resolveWorldPosition(
+                point,
+                world,
+                0.42,
+                gameplayRef.current.defeatedEncounterIds,
+              ),
           );
           gameplayRef.current = castRes.gameplay;
           if (castRes.manaSpent > 0 || castRes.events.length > 0) {
@@ -1668,7 +2967,13 @@ export function GridPlaneCanvas({
           gameplayRef.current,
           stateRef.current.position,
           stateRef.current.mana,
-          (point) => resolveWorldPosition(point, world),
+          (point) =>
+            resolveWorldPosition(
+              point,
+              world,
+              0.42,
+              gameplayRef.current.defeatedEncounterIds,
+            ),
         );
         gameplayRef.current = result.gameplay;
         if (result.manaSpent > 0) {
@@ -1716,7 +3021,7 @@ export function GridPlaneCanvas({
             !menuOpenRef.current &&
             isRunControllable(
               gameplayRef.current.runStatus,
-              Boolean(network.current),
+              Boolean(network.current && !coopSessionRef?.current),
             )
           ) {
             const ratio = Math.min(
@@ -1737,6 +3042,10 @@ export function GridPlaneCanvas({
         }
       }
       pressedKeysRef.current.delete(event.code);
+      if (!event.shiftKey) {
+        pressedKeysRef.current.delete("ShiftLeft");
+        pressedKeysRef.current.delete("ShiftRight");
+      }
       if (event.code === "KeyK" && rangedChargeRef.current) {
         const charge = rangedChargeRef.current;
         rangedChargeRef.current = null;
@@ -1744,7 +3053,7 @@ export function GridPlaneCanvas({
           menuOpenRef.current ||
           !isRunControllable(
             gameplayRef.current.runStatus,
-            Boolean(network.current),
+            Boolean(network.current && !coopSessionRef?.current),
           )
         ) {
           return;
@@ -1774,16 +3083,24 @@ export function GridPlaneCanvas({
       beamChargeRef.current = null;
     };
 
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        clearKeys();
+      }
+    };
+
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
     window.addEventListener("blur", clearKeys);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
       window.removeEventListener("blur", clearKeys);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [config, gameplayRef, stateRef, world]);
+  }, [config, coopSessionRef, gameplayRef, stateRef, world]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -1792,14 +3109,15 @@ export function GridPlaneCanvas({
     const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) return;
 
-    let dprCap = 2;
-    let sampledFrames = 0;
-    let slowFrameScore = 0;
+    const resolution = createAdaptiveResolution(window.devicePixelRatio || 1);
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
-      // Cap DPR at 2x (or 1x if adaptive quality watchdog steps down on slower GPUs)
-      const dpr = Math.min(window.devicePixelRatio || 1, dprCap);
+      // Cap DPR at 2x, or lower once slow GPUs fall behind
+      const dpr = Math.min(
+        window.devicePixelRatio || 1,
+        resolution.getDprCap(),
+      );
       const width = Math.max(1, Math.floor(rect.width));
       const height = Math.max(1, Math.floor(rect.height));
       canvas.width = Math.floor(width * dpr);
@@ -1814,18 +3132,38 @@ export function GridPlaneCanvas({
 
     const resolveCollision = (point: GridPoint) =>
       resolveNpcCollision(
-        resolveWorldPosition(point, world),
+        resolveWorldPosition(
+          point,
+          world,
+          0.42,
+          gameplayRef.current.defeatedEncounterIds,
+        ),
         gameplayRef.current.npcs,
       );
     const resolveStepCollision = (point: GridPoint, from: GridPoint) =>
       resolveNpcCollision(
-        resolveWorldStep(from, point, world),
+        resolveWorldStep(
+          from,
+          point,
+          world,
+          0.42,
+          gameplayRef.current.defeatedEncounterIds,
+        ),
         gameplayRef.current.npcs,
       );
 
-    // Pre-render static world terrain once & pre-sort props once (zero per-frame closures)
+    // Camera-windowed native-resolution terrain cache (rebuilt smoothly when panning)
     const initialPpu = cameraRef.current.pixelsPerUnit * cameraRef.current.zoom;
-    const terrainCache = buildStaticTerrainCache(world, initialPpu);
+    let terrainCache = buildStaticTerrainCache(
+      world,
+      initialPpu,
+      cameraRef.current.x,
+      cameraRef.current.y,
+      viewportSizeRef.current.width || window.innerWidth || 1440,
+      viewportSizeRef.current.height || window.innerHeight || 900,
+      undefined,
+      resolution.getDprCap(),
+    );
     const sortedProps = [...world.props].sort((a, b) => b.y - a.y);
     const dynamicDrawables: DynamicDrawable[] = [];
     const interpolatedTeammates = new Map<string, GridPoint>();
@@ -1836,7 +3174,11 @@ export function GridPlaneCanvas({
     let footParity = 0;
     let dustTimer = 0;
     let lastTime = performance.now();
+    let lastDiscreteHudKey = "";
     let lastHudKey = "";
+    let lastHudEmitAt = 0;
+    let cachedGearIds = "";
+    let lastGearCheckAt = 0;
     let frameId = 0;
 
     const spawnPuff = (
@@ -1857,34 +3199,33 @@ export function GridPlaneCanvas({
       if (dustPuffs.length > 36) dustPuffs.shift();
     };
 
-    const renderFrame = (now: number) => {
-      if (document.hidden) {
-        lastTime = now;
-        frameId = window.requestAnimationFrame(renderFrame);
+    const isInCoopWilds = (): boolean =>
+      Boolean(network.current && coopSessionRef?.current);
+
+    /**
+     * Steps the simulation and draws one frame. In the background only the
+     * simulation and network sync run, so a hidden host keeps the world alive.
+     */
+    const renderFrame = (now: number, isBackground = false) => {
+      if (document.hidden && !isBackground) {
+        if (!isInCoopWilds()) lastTime = now;
         return;
       }
-      const dtMs = now - lastTime;
+      const dtMs = Math.max(0, now - lastTime);
       const dtSeconds = dtMs / 1000;
       const clampedDt = Math.min(0.1, Math.max(0, dtSeconds));
       lastTime = now;
 
-      // Adaptive quality watchdog: step DPR 2x -> 1x on sustained >22ms frames after warmup
-      if (dprCap > 1 && dtMs < 250) {
-        sampledFrames += 1;
-        if (sampledFrames > 60) {
-          slowFrameScore =
-            dtMs > 22 ? slowFrameScore + 1 : Math.max(0, slowFrameScore - 2);
-          if (slowFrameScore >= 45) {
-            dprCap = 1;
-            resize();
-          }
-        }
+      if (!isBackground && resolution.recordFrame(dtMs)) {
+        resize();
       }
       const timeSeconds = now / 1000;
       const { height, width } = viewportSizeRef.current;
 
+      const inCoopWilds = isInCoopWilds();
       const isFrozen =
-        menuOpenRef.current || gameplayRef.current.runStatus === "dead";
+        gameplayRef.current.runStatus === "dead" ||
+        (!inCoopWilds && menuOpenRef.current);
       const currentStats = gameplayRef.current.stats;
       const auraSpeedBonus = computeAuraPlayerBonuses(
         gameplayRef.current.activeAuras,
@@ -1932,12 +3273,11 @@ export function GridPlaneCanvas({
 
       const isDowned = gameplayRef.current.runStatus === "downed";
       const moveInput =
-        isFrozen || isDowned
+        menuOpenRef.current || isFrozen || isDowned
           ? { x: 0, y: 0 }
           : readMoveInput(pressedKeysRef.current);
       const inHitStop = !isFrozen && gameplayRef.current.hitStopSeconds > 0;
       const rawNextState =
-        network.current ||
         isFrozen ||
         isDowned ||
         inHitStop ||
@@ -1952,16 +3292,15 @@ export function GridPlaneCanvas({
               Math.random,
               moveInput,
               isPhasing
-                ? (point) => ({
-                    x: Math.min(
-                      world.bounds.maxX - 1.2,
-                      Math.max(world.bounds.minX + 1.2, point.x),
-                    ),
-                    y: Math.min(
-                      world.bounds.maxY - 1.2,
-                      Math.max(world.bounds.minY + 1.2, point.y),
-                    ),
-                  })
+                ? (point, from) =>
+                    resolveWorldSegment(
+                      from ?? syncedState.position,
+                      point,
+                      world,
+                      0.42,
+                      gameplayRef.current.defeatedEncounterIds,
+                      { ignoreInteriorWalls: true },
+                    )
                 : resolveStepCollision,
             );
       // Stop cleanly after arriving at a clicked destination instead of auto-wandering.
@@ -1970,11 +3309,12 @@ export function GridPlaneCanvas({
           ? { ...rawNextState, mode: "paused" as const }
           : rawNextState;
 
-      // Menus stop local intent, never server time. No second client-side combat simulation.
+      // Smooth 60fps local simulation in both solo & co-op; synchronize co-op peers & world state cleanly.
       const room = network.current;
-      if (room) {
+      const coopSession = coopSessionRef?.current ?? null;
+      if (room && !coopSession) {
         room.stepInterpolation(clampedDt);
-        if (!isFrozen && !isDowned && now - intentTime.current >= 50) {
+        if (!isFrozen && !isDowned && now - intentTime.current >= 65) {
           intentTime.current = now;
           if (moveInput.x || moveInput.y)
             void room.submitMove(moveInput, isSlowWalking);
@@ -1983,10 +3323,17 @@ export function GridPlaneCanvas({
               (member) => member.status === "downed",
             )
           )
-            void room.submitReviveStep(0.05);
+            void room.submitReviveStep(0.065);
         }
-        nextState = stateRef.current;
-      } else if (!isFrozen) {
+      }
+      const capturedEnemyAoes: Array<{
+        beamEnd?: GridPoint;
+        center: GridPoint;
+        damage: number;
+        radius: number;
+        shape: "beam" | "circle";
+      }> = [];
+      if (!isFrozen) {
         const stepResult = stepGameplayLoop(
           gameplayRef.current,
           nextState.position,
@@ -1995,13 +3342,30 @@ export function GridPlaneCanvas({
           resolveCollision,
           Math.random,
           nextState,
-          gameplayRef.current.powerLab ? liveCollision(world) : undefined,
+          gameplayRef.current.powerLab
+            ? liveCollision(world, gameplayRef.current.defeatedEncounterIds)
+            : undefined,
+          room && coopSession
+            ? {
+                allies: teammatesRef?.current,
+                capturedEnemyAoes,
+                role: room.isHost ? "host" : "client",
+              }
+            : undefined,
         );
         gameplayRef.current = stepResult.gameplay;
         if (stepResult.playerPositionOverride) {
+          const safeOverride = resolveWorldSegment(
+            nextState.position,
+            stepResult.playerPositionOverride,
+            world,
+            0.42,
+            gameplayRef.current.defeatedEncounterIds,
+            { ignoreInteriorWalls: isPhasing },
+          );
           nextState = {
             ...nextState,
-            position: { ...stepResult.playerPositionOverride },
+            position: { ...safeOverride },
           };
         }
         if (stepResult.lungeDistance && stepResult.lungeDirection) {
@@ -2078,14 +3442,14 @@ export function GridPlaneCanvas({
           });
         }
         if (stepResult.events.includes("pickup")) {
-          onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.waypoint, {
+          onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.itemPickup, {
             pitchJitter: 0.06,
-            volumeScale: 0.85,
+            volumeScale: 0.9,
           });
         }
         if (stepResult.events.includes("level-up")) {
-          onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodgeReady, {
-            pitchJitter: 0.03,
+          onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.levelUp, {
+            pitchJitter: 0.02,
             volumeScale: 1,
           });
         }
@@ -2143,6 +3507,76 @@ export function GridPlaneCanvas({
         }
       }
       prevStepIndex = stepIndex;
+
+      if (room && coopSession) {
+        const rosterPlayers = room.serverRoom?.players ?? [];
+        const peerStep = observeAndStepCoopTick(
+          coopSession,
+          gameplayRef.current,
+          nextState,
+          {
+            capturedEnemyAoes,
+            dtSeconds: clampedDt,
+            isHost: room.isHost,
+            nowMs: now,
+            rosterPlayers,
+          },
+        );
+        gameplayRef.current = peerStep.gameplay;
+        if (teammatesRef) {
+          teammatesRef.current = peerStep.teammates;
+        }
+        if (hasLivingTeammatesRef) {
+          hasLivingTeammatesRef.current = peerStep.hasLivingTeammates;
+        }
+        for (const ally of peerStep.teammates) {
+          revealFogAt(fogRef.current, ally.position, DEFAULT_FOG_REVEAL_RADIUS);
+        }
+        const hasUrgentEvents = coopSession.queuedEvents.length > 0;
+        const syncIntervalMs = hasUrgentEvents ? 28 : 55;
+        // While the link is down events stay queued and the newest state wins.
+        if (
+          now - intentTime.current >= syncIntervalMs &&
+          room.canSendCoopFrame()
+        ) {
+          intentTime.current = now;
+          const events = drainQueuedCoopEvents(coopSession);
+          const playerPacket = buildLocalCoopPlayerState(
+            coopSession,
+            gameplayRef.current,
+            nextState,
+            now,
+          );
+          const worldPacket = room.isHost
+            ? buildDueHostWorldUpdate(
+                coopSession,
+                gameplayRef.current,
+                nextState,
+                now,
+              )
+            : undefined;
+          void room
+            .syncCoopFrame({
+              events: events.length > 0 ? events : undefined,
+              player: playerPacket,
+              world: worldPacket,
+            })
+            .then((ack) => {
+              if (ack.ok || coopSessionRef?.current !== coopSession) return;
+              const errorCode: string = ack.error.code;
+              if (errorCode === "TIMEOUT" || errorCode === "NOT_A_MEMBER") {
+                requeueCoopEvents(coopSession, events);
+                if (worldPacket && !worldPacket.partial) {
+                  coopSession.lastFullWorldAtMs = 0;
+                }
+              }
+            });
+        }
+      }
+      if (isBackground) {
+        prevActivity = nextState.activity;
+        return;
+      }
 
       // Spawn light footstep puffs and crisp dodge launch bursts for fluid feel
       if (!motionQuery.matches) {
@@ -2245,6 +3679,28 @@ export function GridPlaneCanvas({
       const inView = (x: number, y: number): boolean =>
         x >= minVisX && x <= maxVisX && y >= minVisY && y <= maxVisY;
 
+      const currentDprCap = resolution.getDprCap();
+      if (
+        !terrainCache ||
+        terrainCache.dprCap !== currentDprCap ||
+        Math.abs(terrainCache.targetPpu - ppu) > 0.5 ||
+        Math.abs(nextCamera.x - terrainCache.centerX) >
+          terrainCache.refreshMarginX ||
+        Math.abs(nextCamera.y - terrainCache.centerY) >
+          terrainCache.refreshMarginY
+      ) {
+        terrainCache = buildStaticTerrainCache(
+          world,
+          ppu,
+          nextCamera.x,
+          nextCamera.y,
+          width,
+          height,
+          terrainCache?.canvas,
+          currentDprCap,
+        );
+      }
+
       drawTerrain(
         ctx,
         world,
@@ -2258,10 +3714,90 @@ export function GridPlaneCanvas({
         customTerrainLayersRef.current,
       );
       if (zoneRef.current !== "home") {
+        drawBiomeWallsAndArches(
+          ctx,
+          world,
+          nextCamera,
+          width,
+          height,
+          gameplayRef.current.defeatedEncounterIds,
+          timeSeconds,
+        );
         if (inView(0, 0)) {
           drawEngravedOriginControls(ctx, nextCamera, width, height);
         }
         drawDifficultyRings(ctx, nextCamera, width, height);
+        drawBossArenaZones(
+          ctx,
+          gameplayRef.current,
+          nextState.position,
+          nextCamera,
+          width,
+          height,
+          timeSeconds,
+        );
+        // Subtle ambient biome atmosphere particles (embers / snowflakes / spores)
+        const currentZoneName = getRegionName(nextState.position, world);
+        if (currentZoneName === "Ember Caldera") {
+          ctx.save();
+          for (let i = 0; i < 14; i += 1) {
+            const px =
+              (((i * 197 + Math.sin(timeSeconds * 1.1 + i) * 40) % width) +
+                width) %
+              width;
+            const py =
+              height -
+              ((((i * 131 + timeSeconds * (38 + (i % 4) * 10)) % height) +
+                height) %
+                height);
+            ctx.fillStyle =
+              i % 2 === 0
+                ? "rgba(249, 115, 22, 0.55)"
+                : "rgba(251, 191, 36, 0.5)";
+            ctx.beginPath();
+            ctx.arc(px, py, 2 + (i % 2), 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        } else if (currentZoneName === "Frostspire Reach") {
+          ctx.save();
+          for (let i = 0; i < 16; i += 1) {
+            const px =
+              (((i * 173 +
+                timeSeconds * 12 +
+                Math.sin(timeSeconds * 0.9 + i) * 28) %
+                width) +
+                width) %
+              width;
+            const py =
+              (((i * 119 + timeSeconds * (26 + (i % 3) * 9)) % height) +
+                height) %
+              height;
+            ctx.fillStyle = "rgba(255, 255, 255, 0.78)";
+            ctx.beginPath();
+            ctx.arc(px, py, 1.8 + (i % 3) * 0.6, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        } else if (currentZoneName === "Mossroot Hollow") {
+          ctx.save();
+          for (let i = 0; i < 12; i += 1) {
+            const px =
+              (((i * 211 + Math.sin(timeSeconds * 0.7 + i * 1.3) * 34) %
+                width) +
+                width) %
+              width;
+            const py =
+              (((i * 149 + Math.cos(timeSeconds * 0.5 + i) * 24) % height) +
+                height) %
+              height;
+            ctx.fillStyle = "rgba(132, 204, 22, 0.36)";
+            ctx.beginPath();
+            ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
       }
       drawActiveAuras(
         ctx,
@@ -2333,6 +3869,11 @@ export function GridPlaneCanvas({
           width,
           height,
           timeSeconds,
+          itemPickup.guardianId
+            ? gameplayRef.current.enemies.find(
+                (e) => e.id === itemPickup.guardianId,
+              )?.name
+            : undefined,
         );
       }
       for (const boostPickup of gameplayRef.current.boostPickups) {
@@ -2346,6 +3887,42 @@ export function GridPlaneCanvas({
           width,
           height,
           timeSeconds,
+        );
+      }
+      for (const weaponPickup of gameplayRef.current.weaponPickups ?? []) {
+        if (!inView(weaponPickup.point.x, weaponPickup.point.y)) continue;
+        drawWeaponPickup(
+          ctx,
+          weaponPickup,
+          nextState.position,
+          nextCamera,
+          width,
+          height,
+          timeSeconds,
+        );
+      }
+      for (const gemPickup of gameplayRef.current.gemPickups ?? []) {
+        if (!inView(gemPickup.point.x, gemPickup.point.y)) continue;
+        drawGemPickup(
+          ctx,
+          gemPickup,
+          nextState.position,
+          nextCamera,
+          width,
+          height,
+          timeSeconds,
+        );
+      }
+      for (const lootPickup of gameplayRef.current.lootPickups ?? []) {
+        if (!inView(lootPickup.point.x, lootPickup.point.y)) continue;
+        drawLootPickup(
+          ctx,
+          lootPickup,
+          nextCamera,
+          width,
+          height,
+          timeSeconds,
+          nextState.position,
         );
       }
       drawTrailAndTarget(ctx, nextCamera, width, height, nextState);
@@ -2401,7 +3978,8 @@ export function GridPlaneCanvas({
       const interpAlpha = 1 - 0.82 ** (clampedDt * 60);
       for (const teammate of teammatesRef?.current ?? []) {
         let smooth = interpolatedTeammates.get(teammate.id);
-        if (!smooth) {
+        if (!smooth || inCoopWilds) {
+          // Wilds teammates are already smoothed; a second pass only adds lag.
           smooth = { ...teammate.position };
           interpolatedTeammates.set(teammate.id, smooth);
         } else {
@@ -2554,6 +4132,8 @@ export function GridPlaneCanvas({
             gameplayRef.current.playerHurtDir,
             playerVisualSetRef.current,
             timeSeconds,
+            config.dodgeDurationSeconds,
+            gameplayRef.current.levelUpCelebrationSeconds,
           );
         }
       };
@@ -2778,12 +4358,16 @@ export function GridPlaneCanvas({
             cooldownRemaining =
               ch.charges > 0 ? 0 : ch.rechargeRemainingSeconds;
           }
+          const slotWeaponKey = gameplay.weaponArsenal?.weapons.find(
+            (w) => w.equippedSlot === slotIdx,
+          )?.weaponKey;
           return {
             charges: ch?.charges,
             color: ab.color,
             cooldownRemaining,
             cooldownTotal: ab.cooldownSeconds,
             description: ab.description,
+            iconUrl: resolveAbilityWeaponIconUrl(ab, slotWeaponKey),
             id: ab.id,
             manaCost: ab.manaCost,
             maxCharges: ch?.maxCharges,
@@ -2817,29 +4401,39 @@ export function GridPlaneCanvas({
       const slotsKey = equippedAbilitySlots
         .map((s) =>
           s
-            ? `${s.id}:${s.cooldownRemaining.toFixed(1)}:${s.charges ?? ""}`
+            ? `${s.id}:${s.iconUrl ?? ""}:${s.cooldownRemaining.toFixed(1)}:${s.charges ?? ""}`
             : "_",
         )
         .join(",");
-      const hudKey = [
-        nextState.position.x.toFixed(1),
-        nextState.position.y.toFixed(1),
-        nextState.activity,
-        cooldownDisplay,
-        novaDisplay,
-        movementKey,
-        slotsKey,
-        manaDisplay,
-        healthDisplay,
+      if (now - lastGearCheckAt >= 66) {
+        lastGearCheckAt = now;
+        cachedGearIds = nearbyGear(gameplay, nextState.position)
+          .map((f) => f.id)
+          .join(",");
+      }
+      const haulSummary = summarizeBackpackHaul(gameplay.backpack);
+      const haulSig = `${haulSummary.stackCount}/${haulSummary.capacity}:${haulSummary.itemCount}:${haulSummary.totalValue}`;
+      const discreteSlotsKey = equippedAbilitySlots
+        .map((s) =>
+          s
+            ? `${s.id}:${s.iconUrl ?? ""}:${s.charges ?? ""}:${s.cooldownRemaining > 0.01 ? 1 : 0}`
+            : "_",
+        )
+        .join(",");
+      const discreteMoveKey = equippedMovementSlot
+        ? `${equippedMovementSlot.id}:${equippedMovementSlot.charges ?? ""}:${equippedMovementSlot.cooldownRemaining > 0.01 ? 1 : 0}`
+        : "_";
+      const discreteHudKey = [
+        cachedGearIds,
+        discreteMoveKey,
+        discreteSlotsKey,
         nextState.maxHealth,
         ready,
         dodgeBuffered,
         dodgeReadyFlash,
         playerHurtFlash,
         regionName,
-        exploredPercent,
         gameplay.level,
-        gameplay.xp,
         gameplay.unspentStatPoints,
         gameplay.allocatedStats.health,
         gameplay.allocatedStats.mana,
@@ -2848,27 +4442,51 @@ export function GridPlaneCanvas({
         gameplay.allocatedStats.speed,
         levelUpCelebration,
         gameplay.affinityPath ?? "",
+        gameplay.evolutionTier ?? 0,
+        gameplay.evolutionFormId ?? "",
         gameplay.pendingEvolutionChoice,
         gameplay.collectedItems.length,
         gameplay.discoveredLoreIds.length,
         gameplay.unlockedAbilities.length,
         gameplay.runStatus,
         gameplay.toast?.title ?? "",
+        haulSig,
         formatStatusSignature(playerStatuses),
         bossSnapshot
-          ? `${bossSnapshot.health}/${bossSnapshot.maxHealth}:${formatStatusSignature(bossStatuses)}`
+          ? `${bossSnapshot.name}:${bossSnapshot.maxHealth}:${formatStatusSignature(bossStatuses)}`
           : "",
-        nearestNpcMatch
-          ? `${nearestNpcMatch.npc.id}:${nearestNpcMatch.distance.toFixed(1)}`
-          : "",
+        nearestNpcMatch ? nearestNpcMatch.npc.id : "",
       ].join("|");
-      if (hudKey !== lastHudKey) {
+      const hudKey = [
+        discreteHudKey,
+        nextState.activity,
+        cooldownDisplay,
+        novaDisplay,
+        movementKey,
+        slotsKey,
+        manaDisplay,
+        healthDisplay,
+        exploredPercent,
+        gameplay.xp,
+        bossSnapshot ? bossSnapshot.health : "",
+      ].join("|");
+      const discreteChanged = discreteHudKey !== lastDiscreteHudKey;
+      if (
+        hudKey !== lastHudKey &&
+        (discreteChanged || now - lastHudEmitAt >= 80)
+      ) {
+        lastDiscreteHudKey = discreteHudKey;
         lastHudKey = hudKey;
+        lastHudEmitAt = now;
         onHudUpdateRef.current({
           activity: nextState.activity,
           affinityPath: gameplay.affinityPath,
           allocatedStats: gameplay.allocatedStats,
           attackDamage: gameplay.stats.attackDamage,
+          backpackCapacity: haulSummary.capacity,
+          backpackHaulCount: haulSummary.itemCount,
+          backpackHaulStacks: haulSummary.stackCount,
+          backpackHaulValue: haulSummary.totalValue,
           boss: bossSnapshot,
           burnDamagePerSecond: gameplay.stats.burnDamagePerSecond,
           canDodge: ready,
@@ -2881,6 +4499,10 @@ export function GridPlaneCanvas({
           dodgeReadyFlash,
           equippedAbilitySlots,
           equippedMovementSlot,
+          evolutionFormId: gameplay.evolutionFormId ?? null,
+          evolutionTier: gameplay.evolutionTier ?? 0,
+          evolutionTier2FormId: gameplay.evolutionTier2FormId ?? null,
+          evolutionTier3FormId: gameplay.evolutionTier3FormId ?? null,
           exploredPercent,
           facing: nextState.facing,
           frostBonusDamage: gameplay.stats.frostBonusDamage,
@@ -2920,19 +4542,56 @@ export function GridPlaneCanvas({
           xpToNextLevel: gameplay.xpToNextLevel,
         });
       }
-
-      frameId = window.requestAnimationFrame(renderFrame);
     };
 
-    frameId = window.requestAnimationFrame(renderFrame);
+    let reportedFrameErrors = 0;
+    /** Runs one step without letting a failed frame stop the game loop. */
+    const runFrameSafely = (now: number, isBackground: boolean): void => {
+      try {
+        renderFrame(now, isBackground);
+      } catch (error) {
+        // Resizing discards any canvas state left unbalanced by the failure.
+        resize();
+        if (reportedFrameErrors < 5) {
+          reportedFrameErrors += 1;
+          window.reportError(error);
+        }
+      }
+    };
+    const animate = (now: number): void => {
+      frameId = window.requestAnimationFrame(animate);
+      runFrameSafely(now, false);
+    };
+    frameId = window.requestAnimationFrame(animate);
+
+    let backgroundTicker: BackgroundTicker | null = null;
+    const syncBackgroundTicker = (): void => {
+      if (!document.hidden) {
+        backgroundTicker?.dispose();
+        backgroundTicker = null;
+        // Reset frame clock on foreground resume so the first rAF never sees a tab-switch hitch.
+        lastTime = performance.now();
+        return;
+      }
+      backgroundTicker ??= startBackgroundTicker(() => {
+        if (document.hidden && isInCoopWilds()) {
+          runFrameSafely(performance.now(), true);
+        }
+      }, BACKGROUND_TICK_MS);
+    };
+    syncBackgroundTicker();
+    document.addEventListener("visibilitychange", syncBackgroundTicker);
 
     return () => {
       window.cancelAnimationFrame(frameId);
+      document.removeEventListener("visibilitychange", syncBackgroundTicker);
+      backgroundTicker?.dispose();
       observer.disconnect();
     };
   }, [
     cameraRef,
     config,
+    coopSessionRef,
     fogRef,
     gameplayRef,
     hasLivingTeammatesRef,
@@ -2977,7 +4636,7 @@ export function GridPlaneCanvas({
       menuOpenRef.current ||
       !isRunControllable(
         gameplayRef.current.runStatus,
-        Boolean(network.current),
+        Boolean(network.current && !coopSessionRef?.current),
       )
     )
       return;
@@ -2985,7 +4644,7 @@ export function GridPlaneCanvas({
     if (event.button === 2) {
       event.preventDefault();
     }
-    if (zoneRef.current === "home") {
+    if (!network.current && zoneRef.current === "home") {
       if (event.button === 0) {
         const interacted = interactWithNearestNpc(
           gameplayRef.current,
@@ -3001,12 +4660,10 @@ export function GridPlaneCanvas({
     const aimDir = getMouseAimDir(event);
     if (!aimDir) return;
     const slotIndex: HotbarSlotIndex = event.button === 0 ? 0 : 1;
-    if (network.current) {
-      void network.current.submitCastSlot(
-        event.button === 0 ? "basic-melee" : "basic-ranged",
-        aimDir,
-      );
-      return;
+    if (network.current && !coopSessionRef?.current) {
+      const slotSpec =
+        event.button === 0 ? ONLINE_HOTBAR_SLOTS[0] : ONLINE_HOTBAR_SLOTS[1];
+      void network.current.submitCastSlot(slotSpec.serverSlot, aimDir);
     }
     if (Math.abs(aimDir.x) > 0.05) {
       stateRef.current = {
@@ -3018,7 +4675,11 @@ export function GridPlaneCanvas({
     const equipped = getEquippedAbilityInSlot(gameplayRef.current, slotIndex);
     if (!equipped) return;
 
-    if (equipped.id === DEFAULT_PUNCH_ABILITY.id) {
+    const isMeleeSlot =
+      event.button === 0 &&
+      (equipped.id === DEFAULT_PUNCH_ABILITY.id ||
+        equipped.powerRecipe?.delivery === "melee");
+    if (isMeleeSlot) {
       meleeChargeRef.current = beginMeleeCharge(
         getEffectiveMeleeSpec(gameplayRef.current),
         aimDir,
@@ -3059,7 +4720,13 @@ export function GridPlaneCanvas({
       stateRef.current.position,
       aimDir,
       stateRef.current.mana,
-      (point) => resolveWorldPosition(point, world),
+      (point) =>
+        resolveWorldPosition(
+          point,
+          world,
+          0.42,
+          gameplayRef.current.defeatedEncounterIds,
+        ),
     );
     gameplayRef.current = castRes.gameplay;
     if (castRes.manaSpent > 0 || castRes.events.length > 0) {
@@ -3085,7 +4752,6 @@ export function GridPlaneCanvas({
    * @param event - Mouse release on the world canvas
    */
   const handleMouseUp = (event: React.MouseEvent<HTMLCanvasElement>): void => {
-    if (network.current) return;
     if (
       menuOpenRef.current ||
       !isRunControllable(gameplayRef.current.runStatus)
@@ -3132,11 +4798,35 @@ export function GridPlaneCanvas({
     if (event.button === 0 && meleeChargeRef.current) {
       const ratio = getMeleeChargeRatio(meleeChargeRef.current);
       meleeChargeRef.current = null;
+      const equippedSlot0 = getEquippedAbilityInSlot(gameplayRef.current, 0);
+      if (equippedSlot0?.powerRecipe?.delivery === "melee") {
+        const cast = castLivePower(
+          gameplayRef.current,
+          stateRef.current,
+          0,
+          aimDir,
+          world,
+          { chargeRatio: ratio },
+        );
+        gameplayRef.current = cast.gameplay;
+        stateRef.current = cast.wanderer;
+        onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodge, {
+          pitchJitter: ratio >= 0.45 ? -0.14 : 0.06,
+          volumeScale: 0.72 + ratio * 0.45,
+        });
+        return;
+      }
       const result = requestBasicAttack(
         gameplayRef.current,
         stateRef.current.position,
         aimDir,
-        (pos) => resolveWorldPosition(pos, world),
+        (pos) =>
+          resolveWorldPosition(
+            pos,
+            world,
+            0.42,
+            gameplayRef.current.defeatedEncounterIds,
+          ),
         {
           dodgeRemainingSeconds: stateRef.current.dodgeRemainingSeconds,
           isDodging: stateRef.current.dodgeRemainingSeconds > 0,

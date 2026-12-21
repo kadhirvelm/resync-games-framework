@@ -4,8 +4,10 @@ import type {
   AgentAssetGenerationStatus,
   AssetGenerationPayload,
   AudioGenerationPayload,
+  CharacterAnimationGeneratePayload,
   FrameInbetweenGeneratePayload,
   ImageVariationGeneratePayload,
+  WeaponAttackGeneratePayload,
 } from "@resync-game-framework/api";
 import { AgentAssetGenerationService } from "../agentAssetGeneration.service";
 
@@ -33,6 +35,12 @@ function createHarness(status?: AgentAssetGenerationStatus) {
       calls.target = "audio";
     },
   };
+  const characterAnimation = {
+    enqueue: async (payload: CharacterAnimationGeneratePayload) => {
+      calls.payload = payload;
+      calls.target = "character-animation";
+    },
+  };
   const frameInbetween = {
     enqueue: async (payload: FrameInbetweenGeneratePayload) => {
       calls.payload = payload;
@@ -43,6 +51,12 @@ function createHarness(status?: AgentAssetGenerationStatus) {
     enqueue: async (payload: ImageVariationGeneratePayload) => {
       calls.payload = payload;
       calls.target = "image-variation";
+    },
+  };
+  const weaponAttack = {
+    enqueue: async (payload: WeaponAttackGeneratePayload) => {
+      calls.payload = payload;
+      calls.target = "weapon-attack";
     },
   };
   const threeD = {
@@ -59,6 +73,7 @@ function createHarness(status?: AgentAssetGenerationStatus) {
       audio as never,
       promptService("battle-background") as never,
       promptService("card-character") as never,
+      characterAnimation as never,
       promptService("enemy") as never,
       frameInbetween as never,
       imageVariation as never,
@@ -66,6 +81,7 @@ function createHarness(status?: AgentAssetGenerationStatus) {
       promptService("sprite-sheet") as never,
       promptService("static-image") as never,
       threeD as never,
+      weaponAttack as never,
     ),
   };
 }
@@ -79,7 +95,7 @@ describe("AgentAssetGenerationService", () => {
     expect(catalog.statusEndpointTemplate).toBe(
       "/agent/assets/generations/:jobId",
     );
-    expect(catalog.assetClasses.length).toBe(12);
+    expect(catalog.assetClasses.length).toBe(14);
     expect(
       catalog.assetClasses.find(
         (entry) => entry.assetClass === "frame-inbetween",
@@ -199,6 +215,23 @@ describe("AgentAssetGenerationService", () => {
       prompt: "Smooth sword swing from guard to follow-through",
       provider: "gemini",
       startFrameDataUrl,
+    });
+  });
+
+  test("dispatches character-animation payloads with optional notes", async () => {
+    const { calls, service } = createHarness();
+    const accepted = await service.enqueue({
+      assetClass: "character-animation",
+      sourceImageDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      title: "Egg Hero",
+    });
+
+    expect(accepted.assetClass).toBe("character-animation");
+    expect(calls.target).toBe("character-animation");
+    expect(calls.payload).toEqual({
+      generationId: accepted.jobId,
+      sourceImageDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      title: "Egg Hero",
     });
   });
 

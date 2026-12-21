@@ -10,9 +10,12 @@ For the agent-facing HTTP generation API and backend asset-class modules, see `p
 - `assetClasses/assetClassRegistry.ts` — Ordered list (`ASSET_CLASSES`) of sidebar tabs, grouped by `medium` (`"2d" | "3d" | "both"`) via `groupAssetClasses.ts`.
 - `assetClasses/assetClassDefinition.ts` — `AssetClassDefinition` contract for each workshop tab.
 - `assetClasses/createAssetClassGallery.tsx` — Shared gallery builder for standard prompt-based asset classes.
-- `assetGameTags.ts` — Maps generated static images, audio clips, and 3D models to game badges (`Towers of Coreborn`, `Descent`, `Crossword Crypt`, `3D Sandbox`) for filtering via `GameFilterBar.tsx`.
+- `assetGameTags.ts` — Maps generated static images, audio clips, and 3D models to game badges (`Towers of Coreborn`, `Descent`, `Crossword Crypt`, `The Wanderers`, `3D Sandbox`) for filtering via `GameFilterBar.tsx`, and classifies drawing-inspiration sketches via `isInspirationStaticImage`.
+- `InspirationList.tsx` (`InspirationList.module.scss`) & `assetClasses/inspirationAssetClass.tsx` — Dedicated `Inspiration` tab separating rough concept sketches and references from finished `Static images`, with arrow-key/button/filmstrip flip preview.
 - `useAssetGenerationJobs.ts` & `assetGenerationJobs.ts` — Client-side job tracking and polling for in-flight generations.
 - `DungeonList.tsx` & `DungeonSlotCard.tsx` — Dungeon package planner/slot launcher (Towers of Coreborn).
+- `CharacterAnimationPanel.tsx` (`CharacterAnimationPanel.module.scss`), `CharacterEvolutionFlowGraph.tsx`, `characterAnimationTree.ts`, & `assetClasses/characterAnimationAssetClass.tsx` — Upload a single character drawing to generate 7 poses + portrait/idle/walk/dodge/hit strips; displays stored evolutions in an interactive zoomable/pannable React Flow (`@xyflow/react`) graph (`Base Lv.1 -> Fire/Frost/Earth Lv.10 -> Lv.20 -> Lv.30`) with static portraits, hover lineage tracing, `<Controls />` zoom/fit-view, `<MiniMap />`, element filter pills, collapsible generator composer, and click-to-animate dialog.
+- `WeaponAttackPanel.tsx` (`WeaponAttackPanel.module.scss`) & `assetClasses/weaponAttackAssetClass.tsx` — Upload a single weapon icon drawing and choose an attack style (`thrust`, `slash`, `strike`, `ranged`, `beam`) to generate horizontal held/attack/effect sprites plus a 3-frame attack strip with live preview.
 - `FrameInbetweenPanel.tsx` — Keyframe in-between animation generator UI.
 - `ImageVariationPanel.tsx` & `ExampleSketchCanvas.tsx` — Sketchpad/upload UI for generating style-matched image variation batches from 1–6 examples.
 - `threeD/` — 3D Workshop (`ThreeDWorkshop.tsx`, `ThreeDModal.tsx`) for generating/importing GLBs, previewing models, and planning 3D world prototypes.

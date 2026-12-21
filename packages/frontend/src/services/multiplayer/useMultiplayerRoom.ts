@@ -1,6 +1,9 @@
 "use client";
 
-import type { GameRoomPlayerInput } from "@resync-game-framework/api";
+import {
+  type GameRoomPlayerInput,
+  normalizeGameRoomId,
+} from "@resync-game-framework/api";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type MultiplayerCommandResult,
@@ -180,7 +183,12 @@ export function useMultiplayerRoom<State>(
     async (roomId: string) => {
       setError(null);
       const currentRoom = roomRef.current;
-      if (currentRoom && currentRoom.id !== roomId.trim().toUpperCase()) {
+      const normalizedTarget = normalizeGameRoomId(roomId);
+      if (
+        currentRoom &&
+        normalizedTarget &&
+        currentRoom.id !== normalizedTarget
+      ) {
         const leaveResult = await client.leaveRoom({
           roomId: currentRoom.id,
         });
@@ -194,7 +202,7 @@ export function useMultiplayerRoom<State>(
       const result = await client.joinRoom({
         gameId: options.gameId,
         player: options.player,
-        roomId,
+        roomId: normalizedTarget ?? roomId,
       });
       applyResult(result);
       return result;

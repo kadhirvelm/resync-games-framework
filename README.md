@@ -111,11 +111,13 @@ details.
 ### Sharing games with friends
 
 The same ngrok setup lets you run the games on your laptop and share them
-with friends, with no hosting. Start the stack with `bun run resync dev
---network` and send your friends the printed frontend URL. They can play in
-their own browsers. A game built on the framework's multiplayer rooms can
-put you all in the same game.
+with friends, with no hosting. Run `bun run resync play` and send your friends
+the printed frontend URL. They can play in their own browsers. A game built on
+the framework's multiplayer rooms can put you all in the same game.
 
+- `resync play` serves an optimized build. Avoid `resync dev --network` for
+  playing: its files are larger, and every code edit reloads your friends'
+  game. Restart `resync play` to publish new changes.
 - The games run only while your laptop is on and the command is running.
   Stopping it closes the tunnels and the link stops working.
 - Anyone with the link can use everything you can, including the Blueprint

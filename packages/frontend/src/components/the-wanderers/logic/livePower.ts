@@ -15,19 +15,28 @@ import type { GridPoint, WandererState } from "./wandererSimulation";
 import {
   getSurfaceAt,
   resolveWorldPosition,
+  resolveWorldSegment,
   type WorldMapData,
 } from "./worldMap";
 
 /** Use the actual terrain for both hotbar and explicit in-run lab casts. */
-export function liveCollision(world: WorldMapData): WorldCollisionAdapter {
+export function liveCollision(
+  world: WorldMapData,
+  defeatedEncounterIds?: readonly string[],
+): WorldCollisionAdapter {
   return {
     bounds: world.bounds,
     getSurface: (p) => getSurfaceAt(p, world),
     isWalkable: (p) => {
-      const q = resolveWorldPosition(p, world);
+      const q = resolveWorldPosition(p, world, 0.42, defeatedEncounterIds);
       return Math.hypot(q.x - p.x, q.y - p.y) < 0.001;
     },
-    resolveCollision: (p) => resolveWorldPosition(p, world),
+    resolveCollision: (p) =>
+      resolveWorldPosition(p, world, 0.42, defeatedEncounterIds),
+    resolveHardBoundary: (from, to) =>
+      resolveWorldSegment(from, to, world, 0.42, defeatedEncounterIds, {
+        ignoreInteriorWalls: true,
+      }),
   };
 }
 
@@ -83,7 +92,7 @@ export function castLivePower(
         wanderer: actor,
       };
     }
-    const worldAdapter = liveCollision(world);
+    const worldAdapter = liveCollision(world, game.defeatedEncounterIds);
     const exec = executeRecipeCast(
       { ...game, powerLab: runtime },
       runtime,
@@ -177,7 +186,7 @@ export function castLivePower(
       seq: runtime.nextSeq,
       slot,
     },
-    liveCollision(world),
+    liveCollision(world, game.defeatedEncounterIds),
     Math.random,
   );
 }
@@ -217,7 +226,7 @@ export function castEquippedMovementAbility(
   const hasAim = Math.hypot(aim.x, aim.y) > 0.01;
   const resolvedAim: GridPoint = hasAim ? aim : { x: actor.facing, y: 0 };
   const runtime = game.powerLab ?? createInitialPowerLabRuntime();
-  const worldAdapter = liveCollision(world);
+  const worldAdapter = liveCollision(world, game.defeatedEncounterIds);
   const exec = executeRecipeCast(
     { ...game, powerLab: runtime },
     runtime,

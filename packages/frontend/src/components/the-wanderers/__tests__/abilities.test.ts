@@ -15,13 +15,19 @@ import {
 
 describe("abilities & passive triggers", () => {
   test("Body Slam scales with ATK + Max HP, damages & stuns nearby enemies, and sets cooldown", () => {
-    const state = equipAbility(
+    const baseState = equipAbility(
       createInitialGameplayState(),
       ABILITY_CATALOG["body-slam"],
     );
-    const boss = state.enemies.find((e) => e.isBoss);
+    const boss = baseState.enemies.find((e) => e.isBoss);
     expect(boss).toBeDefined();
     if (!boss) return;
+    const state = {
+      ...baseState,
+      enemies: baseState.enemies.map((e) =>
+        e.id === boss.id ? { ...e, bossActivated: true } : e,
+      ),
+    };
 
     const playerPos = { x: boss.position.x - 1.5, y: boss.position.y };
     const cast = castEquippedAbility(state, 0, playerPos, { x: 1, y: 0 }, 100);
@@ -82,13 +88,19 @@ describe("abilities & passive triggers", () => {
   });
 
   test("Spinneret Web deploys a persistent ground hazard that slows and damages enemies inside", () => {
-    const state = equipAbility(
+    const baseState = equipAbility(
       createInitialGameplayState(),
       ABILITY_CATALOG["spider-web"],
     );
-    const boss = state.enemies.find((e) => e.isBoss);
+    const boss = baseState.enemies.find((e) => e.isBoss);
     expect(boss).toBeDefined();
     if (!boss) return;
+    const state = {
+      ...baseState,
+      enemies: baseState.enemies.map((e) =>
+        e.id === boss.id ? { ...e, bossActivated: true } : e,
+      ),
+    };
 
     const cast = castEquippedAbility(
       state,

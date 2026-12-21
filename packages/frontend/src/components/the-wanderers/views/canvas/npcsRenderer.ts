@@ -31,6 +31,173 @@ function resolveNpcFallbackShape(npc: NpcInstance): NpcFallbackShape {
 }
 
 /**
+ * Draws a grand, unmistakable Moonlighter-style carved stone portal archway
+ * with a swirling luminous curtain, glowing runes, and floating motes.
+ */
+function drawPortalArchway(
+  ctx: CanvasRenderingContext2D,
+  s: number,
+  accentColor: string,
+  timeSeconds: number,
+): void {
+  const pulse = 0.85 + Math.sin(timeSeconds * 3.1) * 0.15;
+  const halfW = s * 0.72;
+  const innerW = s * 0.48;
+  const archH = s * 1.38;
+  const pillarW = s * 0.24;
+
+  // 1. Wide luminous threshold pad on the ground leading into the archway
+  const groundGrad = ctx.createRadialGradient(
+    0,
+    s * 0.08,
+    s * 0.08,
+    0,
+    s * 0.08,
+    s * 0.92,
+  );
+  groundGrad.addColorStop(0, `${accentColor}55`);
+  groundGrad.addColorStop(0.55, `${accentColor}22`);
+  groundGrad.addColorStop(1, `${accentColor}00`);
+  ctx.fillStyle = groundGrad;
+  ctx.beginPath();
+  ctx.ellipse(0, s * 0.08, s * 0.92, s * 0.36, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Stone threshold step
+  ctx.fillStyle = "#c8c0b4";
+  ctx.strokeStyle = "#263349";
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.roundRect(
+    -halfW - s * 0.06,
+    -s * 0.08,
+    (halfW + s * 0.06) * 2,
+    s * 0.2,
+    6,
+  );
+  ctx.fill();
+  ctx.stroke();
+
+  // 2. Swirling luminous portal curtain inside the archway
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(-innerW, 0);
+  ctx.lineTo(-innerW, -archH * 0.56);
+  ctx.arc(0, -archH * 0.56, innerW, Math.PI, 0, false);
+  ctx.lineTo(innerW, 0);
+  ctx.closePath();
+  ctx.clip();
+
+  const portalGrad = ctx.createRadialGradient(
+    0,
+    -archH * 0.52,
+    s * 0.05,
+    0,
+    -archH * 0.52,
+    archH * 0.72,
+  );
+  portalGrad.addColorStop(0, "#fffaf0");
+  portalGrad.addColorStop(0.32, `${accentColor}dd`);
+  portalGrad.addColorStop(0.75, "#1e1b4b");
+  portalGrad.addColorStop(1, "#0f172a");
+  ctx.fillStyle = portalGrad;
+  ctx.fillRect(-innerW, -archH, innerW * 2, archH);
+
+  // Animated concentric vortex rings
+  for (let i = 0; i < 3; i += 1) {
+    const phase = (timeSeconds * 0.55 + i / 3) % 1;
+    const ringR = innerW * (0.25 + phase * 0.85);
+    ctx.strokeStyle = `rgba(255, 250, 240, ${(1 - phase) * 0.65})`;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(
+      0,
+      -archH * 0.52,
+      ringR,
+      ringR * 1.12,
+      timeSeconds * (i % 2 === 0 ? 0.6 : -0.6),
+      0,
+      Math.PI * 2,
+    );
+    ctx.stroke();
+  }
+
+  // Rising luminous motes
+  for (let m = 0; m < 6; m += 1) {
+    const progress = (timeSeconds * 0.45 + m * 0.17) % 1;
+    const mx = Math.sin(timeSeconds * 1.9 + m * 2.1) * innerW * 0.62;
+    const my = -progress * archH * 0.92;
+    ctx.fillStyle = `rgba(255, 250, 240, ${(1 - progress) * 0.85})`;
+    ctx.beginPath();
+    ctx.arc(mx, my, Math.max(1.8, s * 0.032), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // 3. Carved stone archway frame (outer vaulted arch + twin columns)
+  ctx.strokeStyle = "#263349";
+  ctx.lineWidth = 2.5;
+  ctx.fillStyle = "#dfd7c7";
+  ctx.beginPath();
+  // Outer arch path
+  ctx.moveTo(-halfW, 0);
+  ctx.lineTo(-halfW, -archH * 0.56);
+  ctx.arc(0, -archH * 0.56, halfW, Math.PI, 0, false);
+  ctx.lineTo(halfW, 0);
+  // Inner arch cutout (reverse winding)
+  ctx.lineTo(innerW, 0);
+  ctx.lineTo(innerW, -archH * 0.56);
+  ctx.arc(0, -archH * 0.56, innerW, 0, Math.PI, true);
+  ctx.lineTo(-innerW, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Column plinth bases
+  ctx.fillStyle = "#c4baa6";
+  ctx.beginPath();
+  ctx.roundRect(-halfW - s * 0.05, -s * 0.16, pillarW + s * 0.1, s * 0.2, 4);
+  ctx.roundRect(innerW - s * 0.05, -s * 0.16, pillarW + s * 0.1, s * 0.2, 4);
+  ctx.fill();
+  ctx.stroke();
+
+  // 4. Glowing keystone gem at the crown of the arch
+  const crownY = -archH * 0.56 - (halfW + innerW) * 0.5;
+  ctx.fillStyle = "#efe7d6";
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.14, crownY - s * 0.14);
+  ctx.lineTo(s * 0.14, crownY - s * 0.14);
+  ctx.lineTo(s * 0.1, crownY + s * 0.14);
+  ctx.lineTo(-s * 0.1, crownY + s * 0.14);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.save();
+  ctx.globalAlpha = pulse;
+  ctx.fillStyle = accentColor;
+  ctx.beginPath();
+  ctx.arc(0, crownY, s * 0.085, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#fffaf0";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Glowing side runes on each pillar
+  const runeYPositions = [-archH * 0.22, -archH * 0.42];
+  for (const ry of runeYPositions) {
+    for (const side of [-1, 1]) {
+      const rx = side * (innerW + pillarW * 0.5);
+      ctx.fillStyle = accentColor;
+      ctx.beginPath();
+      ctx.arc(rx, ry, s * 0.04, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+/**
  * Draws a simple sketchbook silhouette when an NPC has no custom `visualSet`.
  */
 function drawNpcFallbackShape(
@@ -43,10 +210,17 @@ function drawNpcFallbackShape(
   accentColor: string,
   facing: -1 | 1,
   bobOffset: number,
+  timeSeconds: number,
 ): void {
   const s = ppu * scale;
   ctx.save();
   ctx.translate(x, y);
+
+  if (shape === "portal-arch") {
+    drawPortalArchway(ctx, s, accentColor, timeSeconds);
+    ctx.restore();
+    return;
+  }
 
   // Soft ground shadow
   ctx.fillStyle = "rgba(38, 51, 73, 0.2)";
@@ -88,23 +262,49 @@ function drawNpcFallbackShape(
   }
 
   if (shape === "chest") {
-    ctx.fillStyle = "#9c6644";
+    const chestY = bobOffset * 0.2;
+    // Lower wooden chest body
+    ctx.fillStyle = "#8d5b3a";
     ctx.beginPath();
     ctx.roundRect(
-      -s * 0.38,
-      -s * 0.42 + bobOffset * 0.3,
-      s * 0.76,
-      s * 0.42,
-      6,
+      -s * 0.46,
+      -s * 0.36 + chestY,
+      s * 0.92,
+      s * 0.38,
+      [3, 3, 7, 7],
     );
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = accentColor;
+    // Domed chest lid
+    ctx.fillStyle = "#b0764c";
     ctx.beginPath();
-    ctx.roundRect(-s * 0.1, -s * 0.28 + bobOffset * 0.3, s * 0.2, s * 0.16, 3);
+    ctx.roundRect(
+      -s * 0.48,
+      -s * 0.56 + chestY,
+      s * 0.96,
+      s * 0.24,
+      [10, 10, 2, 2],
+    );
     ctx.fill();
     ctx.stroke();
+
+    // Iron side straps
+    ctx.fillStyle = "#475569";
+    ctx.fillRect(-s * 0.34, -s * 0.56 + chestY, s * 0.08, s * 0.56);
+    ctx.fillRect(s * 0.26, -s * 0.56 + chestY, s * 0.08, s * 0.56);
+
+    // Golden clasp / lockplate
+    ctx.fillStyle = accentColor;
+    ctx.beginPath();
+    ctx.roundRect(-s * 0.11, -s * 0.38 + chestY, s * 0.22, s * 0.2, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#263349";
+    ctx.beginPath();
+    ctx.arc(0, -s * 0.28 + chestY, s * 0.032, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
     return;
   }
@@ -212,16 +412,19 @@ export function drawNpc(
 
   if (isHighlighted) {
     const pulse = 1 + Math.sin(timeSeconds * 5) * 0.06;
+    const isPortal = resolveNpcFallbackShape(npc) === "portal-arch";
+    const ringRadiusX = isPortal ? ppu * 0.96 * scale : ppu * 0.62 * scale;
+    const ringRadiusY = isPortal ? ppu * 0.42 * scale : ppu * 0.28 * scale;
     ctx.save();
     ctx.fillStyle = `${accentColor}26`;
     ctx.strokeStyle = accentColor;
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = isPortal ? 2.8 : 2.2;
     ctx.beginPath();
     ctx.ellipse(
       sp.x,
       sp.y + 3,
-      ppu * 0.62 * scale * pulse,
-      ppu * 0.28 * scale * pulse,
+      ringRadiusX * pulse,
+      ringRadiusY * pulse,
       0,
       0,
       Math.PI * 2,
@@ -259,12 +462,19 @@ export function drawNpc(
       accentColor,
       npc.facing,
       bobOffset,
+      timeSeconds,
     );
   }
 
   const shape = resolveNpcFallbackShape(npc);
-  const labelOffset =
-    shape === "stall" ? ppu * scale * 1.48 : ppu * scale * 1.32;
+  let labelOffset = ppu * scale * 1.32;
+  if (shape === "stall") {
+    labelOffset = ppu * scale * 1.48;
+  } else if (shape === "portal-arch") {
+    labelOffset = ppu * scale * 1.72;
+  } else if (shape === "chest") {
+    labelOffset = ppu * scale * 0.92;
+  }
   const labelY = sp.y - labelOffset + bobOffset * 0.5;
 
   if (isHighlighted) {

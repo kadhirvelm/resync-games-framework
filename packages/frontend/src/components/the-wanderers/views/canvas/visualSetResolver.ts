@@ -8,8 +8,12 @@ import {
   WANDERERS_MIN_FRAME_DURATION_MS,
 } from "@resync-game-framework/api";
 
-/** Default decoded RGBA byte budget for the shared Wanderers texture cache (32 MiB). */
-export const DEFAULT_MEDIA_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+/**
+ * Default decoded RGBA byte budget for the shared Wanderers texture cache (96 MiB).
+ * Startup art alone needs ~27 MiB and each evolved hero ~5 MiB more; a budget
+ * below the working set evicts sprites mid-run and downloads them again.
+ */
+export const DEFAULT_MEDIA_CACHE_MAX_BYTES = 96 * 1024 * 1024;
 
 /** Supported animation playback modes for visual slot frames. */
 export type VisualLoopMode = "loop" | "once" | "ping-pong";
@@ -401,8 +405,7 @@ export class VisualSetMediaCache {
     };
     this.entries.set(resolvedUrl, entry);
 
-    image.crossOrigin = "anonymous";
-    image.onload = () => {
+    const markReady = () => {
       if (this.entries.get(resolvedUrl) !== entry) {
         return;
       }
@@ -415,6 +418,19 @@ export class VisualSetMediaCache {
       this.entries.delete(resolvedUrl);
       this.entries.set(resolvedUrl, entry);
       this.evictToBudget();
+    };
+    image.crossOrigin = "anonymous";
+    image.onload = () => {
+      const decodable = image as VisualMediaImageLike & {
+        decode?: () => Promise<void>;
+      };
+      if (typeof decodable.decode === "function") {
+        // Pre-decode RGBA pixels off the main thread so the first `drawImage`
+        // on a 1920x272 sprite strip never stalls a 60fps combat frame.
+        void decodable.decode().then(markReady, markReady);
+        return;
+      }
+      markReady();
     };
     image.onerror = () => {
       if (this.entries.get(resolvedUrl) !== entry) {

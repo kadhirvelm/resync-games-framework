@@ -10,6 +10,12 @@ import {
   upsertCoopMember,
 } from "../logic/coopMultiplayer";
 import { createInitialGameplayState } from "../logic/gameplayLoop";
+import {
+  applyOnlineDomainEvents,
+  ONLINE_HOTBAR_SLOTS,
+  onlineScene,
+  stepOnlineCosmetics,
+} from "../logic/onlineProjection";
 
 describe("coopMultiplayer", () => {
   test("scales enemy HP smoothly for 1–4 player parties", () => {
@@ -86,5 +92,116 @@ describe("coopMultiplayer", () => {
       Math.round(100 * REVIVE_RESTORE_HP_RATIO),
     );
     expect(done.members.p2?.reviveProgress).toBe(0);
+  });
+
+  test("online hotbar maps LMB/RMB/Q/E consistently with Punch icon on LMB", () => {
+    expect(ONLINE_HOTBAR_SLOTS[0].serverSlot).toBe("basic-melee");
+    expect(ONLINE_HOTBAR_SLOTS[0].iconUrl).toBe(
+      "/the-wanderers/weapons/punch/icon.png",
+    );
+    expect(ONLINE_HOTBAR_SLOTS[1].serverSlot).toBe(0);
+    expect(ONLINE_HOTBAR_SLOTS[2].serverSlot).toBe(1);
+    expect(ONLINE_HOTBAR_SLOTS[3].serverSlot).toBe(2);
+  });
+
+  test("applyOnlineDomainEvents and stepOnlineCosmetics render punches, bolts, damage numbers, and reactions cleanly", () => {
+    let scene = onlineScene();
+    scene = applyOnlineDomainEvents(
+      scene,
+      [
+        {
+          actorId: "p1",
+          aim: { x: 1, y: 0 },
+          castId: "cast-1",
+          depth: 0,
+          eventId: "ev-1",
+          kind: "ability-cast",
+          origin: { x: 0, y: 0 },
+          originEntityKind: "player",
+          seq: 1,
+          tags: ["cast", "melee", "basic-melee"],
+          team: "player",
+          tick: 1,
+        },
+        {
+          actorId: "p2",
+          aim: { x: 0, y: 1 },
+          castId: "cast-2",
+          depth: 0,
+          eventId: "ev-2",
+          kind: "ability-cast",
+          origin: { x: 2, y: 1 },
+          originEntityKind: "player",
+          seq: 2,
+          tags: ["cast", "projectile", "slot-2"],
+          team: "player",
+          tick: 1,
+        },
+        {
+          actorId: "p2",
+          aim: { x: 0, y: 1 },
+          castId: "cast-2",
+          depth: 0,
+          eventId: "ev-3",
+          kind: "projectile-spawned",
+          origin: { x: 2, y: 1 },
+          originEntityKind: "projectile",
+          seq: 3,
+          tags: ["projectile"],
+          team: "player",
+          tick: 1,
+        },
+        {
+          actorId: "p1",
+          castId: "cast-1",
+          damage: 24,
+          depth: 0,
+          eventId: "ev-4",
+          isCrit: true,
+          kind: "damage-dealt",
+          origin: { x: 1.5, y: 0 },
+          originEntityKind: "player",
+          seq: 4,
+          tags: ["hit"],
+          targetId: "enemy-1",
+          team: "player",
+          tick: 1,
+        },
+        {
+          actorId: "p2",
+          castId: "cast-2",
+          depth: 1,
+          eventId: "ev-5",
+          kind: "reaction-triggered",
+          origin: { x: 1.5, y: 0 },
+          originEntityKind: "enemy",
+          reactionId: "conduct",
+          seq: 5,
+          tags: ["reaction"],
+          targetId: "enemy-1",
+          team: "player",
+          tick: 1,
+        },
+      ],
+      "p1",
+    );
+
+    expect(
+      scene.activeEffects.some(
+        (e) => e.kind === "slash" && e.weaponKind === "punch",
+      ),
+    ).toBe(true);
+    expect(scene.playerProjectiles).toHaveLength(1);
+    expect(scene.playerProjectiles[0]?.homing).not.toBeNull();
+    expect(scene.floatingTexts.map((t) => t.text)).toEqual(["24!", "CONDUCT!"]);
+
+    // Stepping cosmetics advances projectiles and cleans up expired effects
+    const stepped = stepOnlineCosmetics(scene, 0.5);
+    expect(stepped.activeEffects).toHaveLength(0);
+    expect(stepped.playerProjectiles[0]?.distanceTraveled).toBeGreaterThan(5);
+
+    const expired = stepOnlineCosmetics(stepped, 2.0);
+    expect(expired.playerProjectiles).toHaveLength(0);
+    expect(expired.floatingTexts).toHaveLength(0);
   });
 });

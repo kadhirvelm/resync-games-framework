@@ -51,6 +51,12 @@ describe("combatFoundations", () => {
     const boss = state.enemies.find((e) => e.isBoss);
     expect(boss).toBeDefined();
     if (!boss) return;
+    state = {
+      ...state,
+      enemies: state.enemies.map((e) =>
+        e.id === boss.id ? { ...e, bossActivated: true } : e,
+      ),
+    };
 
     state = equipAbility(state, ABILITY_CATALOG["ink-brand"]);
     state = equipAbility(state, ABILITY_CATALOG["crimson-detonate"]);
@@ -198,6 +204,12 @@ describe("combatFoundations", () => {
     const boss = baseState.enemies.find((e) => e.isBoss);
     expect(boss).toBeDefined();
     if (!boss) return;
+    baseState = {
+      ...baseState,
+      enemies: baseState.enemies.map((e) =>
+        e.id === boss.id ? { ...e, bossActivated: true } : e,
+      ),
+    };
 
     const pos = { x: boss.position.x - 1.2, y: boss.position.y };
     const plainHit = triggerBasicAttack(

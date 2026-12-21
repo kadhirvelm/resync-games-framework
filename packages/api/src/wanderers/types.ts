@@ -423,6 +423,238 @@ export function isRoleCoopSupported(role: ContentRoleKind): boolean {
   return WANDERERS_COOP_ROLE_SUPPORT[role] === "supported";
 }
 
+/** Mode for a Wanderers room run (`"arena"` = compact server arena; `"coop-wilds"` = full synchronized Wilds experience). */
+export type WanderersRunMode = "arena" | "coop-wilds";
+
+/** Live state for one co-op player across the full Wilds open world. */
+export interface WanderersCoopPlayerState {
+  activity: "dodging" | "idle" | "walking";
+  affinityPath: "ember" | "frost" | "verdant" | null;
+  dodgeRemainingSeconds: number;
+  /** Optional branching evolution form ID selected at Lv. 10 or Lv. 15. */
+  evolutionFormId?: string | null;
+  evolutionTier: 0 | 1 | 2 | 3;
+  facing: -1 | 1;
+  health: number;
+  id: string;
+  level: number;
+  mana: number;
+  maxHealth: number;
+  maxMana: number;
+  name: string;
+  position: WanderersPoint;
+  reviveProgress: number;
+  /** Sender's monotonic clock when the frame was built; paces peer playback. */
+  sentAtMs?: number;
+  seq: number;
+  status: "alive" | "downed";
+  velocity: WanderersPoint;
+}
+
+/** Compact live state for one enemy or multi-phase boss in the Wilds. */
+export interface WanderersCoopEnemyState {
+  bossActivated?: boolean;
+  bossPhaseIndex?: number;
+  /** Host-owned defenses and attack rotation needed to predict forged hits. */
+  bossGuard?: {
+    chargingRoar?: boolean;
+    pylons: string[];
+    transition: number;
+    vulnerable: number;
+    posture: number;
+    elapsed: number;
+    slot: number;
+  };
+  bossRebirthTriggered?: boolean;
+  bossRevealSeconds?: number;
+  burnRemainingSeconds: number;
+  chillRemainingSeconds: number;
+  facing: -1 | 1;
+  health: number;
+  id: string;
+  maxHealth: number;
+  poisonStacks: number;
+  position: WanderersPoint;
+  stunRemainingSeconds: number;
+  telegraphRemainingSeconds: number;
+  telegraphTarget: WanderersPoint | null;
+  velocity: WanderersPoint;
+}
+
+/** Compact live state for one enemy projectile in flight. */
+export interface WanderersCoopEnemyProjectile {
+  color: string;
+  damage: number;
+  id: string;
+  position: WanderersPoint;
+  radius: number;
+  remainingSeconds: number;
+  velocity: WanderersPoint;
+}
+
+/** Enemy-owned ground hazard replicated so every party member sees and avoids it. */
+export interface WanderersCoopEnemyHazard {
+  color: string;
+  damagePerTick: number;
+  durationSeconds: number;
+  id: string;
+  kind: string;
+  position: WanderersPoint;
+  radius: number;
+  remainingSeconds: number;
+  slowRatio?: number;
+  tickIntervalSeconds: number;
+}
+
+/** Static identity of an enemy created mid-run (boss adds, pylons, split children). */
+export interface WanderersCoopSpawnedEnemy {
+  /** JSON-safe client-owned enemy blueprint; opaque to the server. */
+  construct?: Record<string, unknown>;
+  homePoint: WanderersPoint;
+  id: string;
+  isAlpha: boolean;
+  isBoss: boolean;
+  kind: string;
+  name: string;
+  ring: 1 | 2 | 3;
+}
+
+/** Shared world pickup spawned mid-run (e.g. weapon/gem drop, enemy loot, or Power Lab spawn). */
+export interface WanderersCoopDroppedPickup {
+  baseId?: string;
+  gemId?: string;
+  itemId?: string;
+  pickupId: string;
+  pickupKind: "gem" | "loot" | "weapon";
+  point: WanderersPoint;
+  preInstalledGemIds?: string[];
+  quantity?: number;
+}
+
+/** Discrete co-op gameplay event shared immediately between party members. */
+export type WanderersCoopEvent =
+  | {
+      attackerId: string;
+      bleedDps?: number;
+      bleedSeconds?: number;
+      burnDps?: number;
+      burnSeconds?: number;
+      chillSeconds?: number;
+      damage: number;
+      enemyId: string;
+      eventId: string;
+      isCrit?: boolean;
+      kind: "damage-enemy";
+      knockbackDir?: WanderersPoint;
+      knockbackDist?: number;
+      poisonDps?: number;
+      poisonSeconds?: number;
+      poisonStacks?: number;
+      seq: number;
+      stunSeconds?: number;
+    }
+  | {
+      actorId: string;
+      enemyId: string;
+      eventId: string;
+      kind: "awaken-boss";
+    }
+  | {
+      /** Encounter identifier owning this enemy, when part of a seeded encounter. */
+      encounterId?: string;
+      enemyId: string;
+      eventId: string;
+      isAlpha: boolean;
+      isBoss: boolean;
+      killerId: string;
+      kind: "enemy-killed";
+      position: WanderersPoint;
+      xpReward: number;
+    }
+  | {
+      collectorId: string;
+      eventId: string;
+      itemId?: string;
+      kind: "pickup-collected";
+      pickupId: string;
+      pickupKind: "boost" | "forage" | "gem" | "item" | "loot" | "weapon";
+      quantity?: number;
+    }
+  | {
+      actorId: string;
+      drop: WanderersCoopDroppedPickup;
+      eventId: string;
+      kind: "pickup-dropped";
+    }
+  | {
+      deltaProgress: number;
+      eventId: string;
+      kind: "revive-progress";
+      reviverId: string;
+      targetPlayerId: string;
+    }
+  | {
+      eventId: string;
+      kind: "player-revived";
+      reviverId: string;
+      targetPlayerId: string;
+    }
+  | {
+      actorId: string;
+      affinity: "ember" | "frost" | "verdant" | null;
+      angle: number;
+      beamTarget?: WanderersPoint;
+      beamWidth?: number;
+      color: string;
+      effectKind: "beam" | "nova" | "projectile" | "slash";
+      eventId: string;
+      homing?: boolean;
+      kind: "vfx-cast";
+      origin: WanderersPoint;
+      radius: number;
+      range?: number;
+      variant?: "combo-1" | "combo-2" | "dash-strike" | "finisher";
+      weaponKind?: string;
+    }
+  | {
+      beamEnd?: WanderersPoint;
+      center: WanderersPoint;
+      damage: number;
+      eventId: string;
+      kind: "enemy-aoe";
+      radius: number;
+      shape: "beam" | "circle";
+    };
+
+/** Host-authoritative Wilds world checkpoint synced at ~15–20 Hz and cached for late join / reconnect. */
+export interface WanderersCoopWorldCheckpoint {
+  ackedDamageSeqByActor: Record<string, number>;
+  bossDefeated: boolean;
+  collectedPickupIds: string[];
+  defeatedEnemyIds: string[];
+  /** Encounter IDs already cleared in this run so peers do not respawn them. */
+  defeatedEncounterIds?: string[];
+  droppedPickups: WanderersCoopDroppedPickup[];
+  enemies: WanderersCoopEnemyState[];
+  /** Enemy-owned ground hazards (all of them, or only new ones when `partial`). */
+  enemyHazards?: WanderersCoopEnemyHazard[];
+  enemyProjectiles: WanderersCoopEnemyProjectile[];
+  hostId: string;
+  /**
+   * When `true`, `enemies` lists only enemies that changed near the party and the
+   * ID/drop lists are omitted (empty). Receivers must keep everything not listed.
+   */
+  partial?: boolean;
+  /** Shared party level across all connected co-op players. */
+  partyLevel?: number;
+  /** Shared party XP progress within `partyLevel`. */
+  partyXp?: number;
+  phase: "playing" | "victory" | "wiped";
+  /** Identity of enemies created mid-run, which peers cannot derive from the seed. */
+  spawnedEnemies?: WanderersCoopSpawnedEnemy[];
+  tick: number;
+}
+
 /** Compact authoritative room state stored inside `GameRoomState.gameState`. */
 export interface WanderersServerRoomState {
   allowLabMutations: boolean;
@@ -431,6 +663,7 @@ export interface WanderersServerRoomState {
   defeatedEnemyIds: string[];
   enemies: WanderersEnemySummary[];
   members: Record<string, WanderersActorSummary>;
+  mode?: WanderersRunMode;
   phase: "lobby" | "playing" | "victory" | "wiped";
   runId: string | null;
   runNonce: number;
@@ -451,6 +684,8 @@ export interface WanderersDeltaFrame {
 
 /** Full periodic recovery snapshot for newly reconnected or desynced clients. */
 export interface WanderersCompactSnapshot {
+  coopPlayers?: Record<string, WanderersCoopPlayerState>;
+  coopWorld?: WanderersCoopWorldCheckpoint;
   roomState: WanderersServerRoomState;
   seq: number;
 }

@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type {
-  CreateGameRoomPayload,
-  GameRoomCommandResult,
-  GameRoomState,
+import {
+  type CreateGameRoomPayload,
+  type GameRoomCommandResult,
+  type GameRoomState,
+  normalizeGameRoomId,
 } from "@resync-game-framework/api";
 import { MockRedisService } from "../../infra/redis/__tests__/mockRedis.module";
 import type { RedisService } from "../../infra/redis/redis.service";
@@ -54,7 +55,8 @@ describe("GameRoomStore", () => {
       await store.createRoom(createPayload(), "socket-host"),
     );
 
-    expect(room.id).toHaveLength(6);
+    expect(/^[A-Z]{2,12}-[A-Z]{2,12}-\d{2}$/.test(room.id)).toBe(true);
+    expect(normalizeGameRoomId(room.id)).toBe(room.id);
     expect(room.gameId).toBe("test-game");
     expect(room.hostPlayerId).toBe(host.id);
     expect(room.players).toEqual([{ ...host, joinedAt: room.createdAt }]);
@@ -587,5 +589,71 @@ describe("GameRoomStore", () => {
     expect(rejoined.hostPlayerId).toBe(host.id);
     expect(rejoined.players.map((player) => player.id)).toEqual([host.id]);
     expect(rejoined.gameState).toEqual(created.gameState);
+  });
+
+  test("normalizes memorable and legacy room codes", () => {
+    expect(normalizeGameRoomId("  amber wolf 42  ")).toBe("AMBER-WOLF-42");
+    expect(normalizeGameRoomId("amber_wolf_42")).toBe("AMBER-WOLF-42");
+    expect(normalizeGameRoomId("amber  wolf")).toBe("AMBER-WOLF");
+    expect(normalizeGameRoomId("  ab23cd ")).toBe("AB23CD");
+    expect(normalizeGameRoomId("A-B")).toBeNull();
+    expect(normalizeGameRoomId("AMBER-WOLF-1")).toBeNull();
+    expect(normalizeGameRoomId("AMBER-WOLF-123")).toBeNull();
+    expect(normalizeGameRoomId("AB01CD")).toBeNull();
+    expect(normalizeGameRoomId("TOO-MANY-PARTS-12")).toBeNull();
+    expect(normalizeGameRoomId("")).toBeNull();
+    expect(normalizeGameRoomId(null)).toBeNull();
+    expect(normalizeGameRoomId(undefined)).toBeNull();
+  });
+
+  test("joins memorable rooms using lowercase, spaces, or underscores and accepts legacy codes", async () => {
+    const created = successfulRoom(
+      await store.createRoom(createPayload(), "socket-host"),
+    );
+
+    const spaceVariant = created.id.toLowerCase().replaceAll("-", " ");
+    const underscoreVariant = created.id.toLowerCase().replaceAll("-", "_");
+    const joinedWithSpaces = successfulRoom(
+      await store.joinRoom(
+        { gameId: "test-game", player: guest, roomId: `  ${spaceVariant}  ` },
+        "socket-guest",
+      ),
+    );
+    expect(joinedWithSpaces.id).toBe(created.id);
+
+    const rejoinedWithUnderscores = successfulRoom(
+      await store.joinRoom(
+        {
+          gameId: "test-game",
+          player: guest,
+          roomId: underscoreVariant,
+        },
+        "socket-guest",
+      ),
+    );
+    expect(rejoinedWithUnderscores.id).toBe(created.id);
+
+    const legacyId = "ABC234";
+    await redis.set(
+      `game-room:${legacyId}`,
+      JSON.stringify({
+        createdAt: created.createdAt,
+        gameId: "test-game",
+        gameState: { turn: 0 },
+        hostPlayerId: host.id,
+        id: legacyId,
+        maxPlayers: 2,
+        players: [{ ...host, joinedAt: created.createdAt, socketId: "old" }],
+        revision: 0,
+        updatedAt: created.updatedAt,
+      }),
+    );
+    const joinedLegacy = successfulRoom(
+      await store.joinRoom(
+        { gameId: "test-game", player: guest, roomId: "  abc234 " },
+        "socket-legacy-guest",
+      ),
+    );
+    expect(joinedLegacy.id).toBe(legacyId);
   });
 });

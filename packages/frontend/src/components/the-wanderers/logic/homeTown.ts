@@ -9,6 +9,8 @@ import {
   type AffinityPath,
   type BoostAbilityId,
   REGION_BOOST_SPAWNS,
+  REGION_CONSTRUCT_BOSS_SPAWNS,
+  REGION_CONSTRUCT_ENEMY_SPAWNS,
   REGION_ENEMY_SPAWNS,
   REGION_ITEM_SPAWNS,
   REGION_ITEMS,
@@ -21,13 +23,21 @@ import {
   revealFogAt,
 } from "./fogOfWar";
 import {
+  applyItemPickupEffects,
+  buildClassAbilityForEvolution,
+  buildClassMovementAbilityForEvolution,
   computeDerivedStats,
   createInitialGameplayState,
   EMPTY_ALLOCATED_STATS,
+  type EvolutionTier,
   type GameplayState,
+  getUnlockedEvolutionTierForLevel,
+  getXpForNextLevel,
+  setEquippedAbilityAtSlot,
+  setEquippedMovementAbility,
   withDefaultLoadout,
 } from "./gameplayLoop";
-import { createEmptyBackpack } from "./inventory";
+import { type BackpackState, createEmptyBackpack } from "./inventory";
 import { createNpcInstance, type NpcDefinition, type NpcInstance } from "./npc";
 import {
   DEFAULT_WANDERER_CONFIG,
@@ -36,19 +46,31 @@ import {
   type WandererConfig,
   type WandererState,
 } from "./wandererSimulation";
+import {
+  compileWeaponToAbility,
+  getWeaponArsenal,
+  type WeaponArsenalState,
+} from "./weaponGems";
+import { summarizeBackpackHaul } from "./wildsLoot";
 import type { WorldMapData } from "./worldMap";
 
 /** Default spawn point for the wanderer inside Haven Town. */
 export const HOME_TOWN_SPAWN: GridPoint = { x: 0, y: -2 };
 
-/** Default spawn point for the wanderer when entering the Wilds. */
-export const WILDS_ORIGIN_SPAWN: GridPoint = { x: 0, y: 0 };
+/** Default spawn point for the wanderer when entering the far-left Sanctum of the Wilds. */
+export const WILDS_ORIGIN_SPAWN: GridPoint = { x: -236, y: 0 };
+
+/** World coordinate for the far-right Victory Return Home Portal behind the Astral Threshold Final Boss. */
+export const WILDS_EXIT_PORTAL_POS: GridPoint = { x: 277.5, y: 0 };
 
 /** Action tag emitted by the Wilds Gate portal in Haven Town. */
 export const ACTION_ENTER_WILDS = "enter-wilds";
 
 /** Action tag emitted by the Home Waystone in the Wilds. */
 export const ACTION_RETURN_HOME = "return-home";
+
+/** Action tag emitted by the Haven Town Storage Chest. */
+export const ACTION_OPEN_STASH = "open-stash";
 
 /** Persistent meta flag recorded once the player greets Mayor Rowan. */
 export const META_FLAG_MET_MAYOR = "met_mayor";
@@ -162,22 +184,22 @@ export function generateHomeTownWorld(): WorldMapData {
       radiusY: 1.9,
     },
     props: [
-      // Stone pillars flanking the Wilds Gate
+      // Stone pillars framing the approach to the Wilds Gate archway
       {
         collisionRadius: 0.55,
         kind: "pillar",
         scale: 1.1,
         tint: "#b8b0c8",
-        x: -1.9,
-        y: 5.2,
+        x: -2.9,
+        y: 4.5,
       },
       {
         collisionRadius: 0.55,
         kind: "pillar",
         scale: 1.1,
         tint: "#b8b0c8",
-        x: 1.9,
-        y: 5.2,
+        x: 2.9,
+        y: 4.5,
       },
       // Village signpost by the square
       {
@@ -395,79 +417,116 @@ export function createMayorNpcDefinition(runsCompleted = 0): NpcDefinition {
 }
 
 /**
- * Builds the Wilds Gate portal interactable at the north end of Haven Town.
+ * Builds the grand Wilds Gate archway portal at the north end of Haven Town.
  * @returns Reusable portal NPC definition
  */
 export function createWildsGateNpcDefinition(): NpcDefinition {
   return {
     category: "shrine",
-    collisionRadius: 0.65,
+    collisionRadius: 0.7,
     facing: 1,
     hasCollision: true,
     id: "npc-wilds-gate",
-    interactionRadius: 2.9,
+    interactionRadius: 3.4,
     interactions: [
       {
         actionTag: ACTION_ENTER_WILDS,
         description:
-          "Step through the gate into the Wilds to battle monsters, collect items, and level up. Returning home resets your run abilities back to zero.",
+          "Step through the archway into the Wilds to battle monsters, gather treasures & supplies, and bring your haul back home.",
         id: "enter-wilds-portal",
         kind: "custom",
-        label: "Jump into the Wilds",
+        label: "Step into the Wilds",
         title: "Wilds Gate",
       },
     ],
     name: "Wilds Gate",
     promptLabel: "Enter the Wilds",
-    title: "Portal to the Action World",
+    title: "Archway to the Action World",
     visual: {
       accentColor: "#7c3aed",
-      bobbing: true,
+      bobbing: false,
       labelColor: "#4c1d95",
-      scale: 1.25,
-      shape: "shrine",
+      scale: 1.65,
+      shape: "portal-arch",
     },
   };
 }
 
 /**
- * Builds the Home Waystone interactable placed near Origin Clearing in the Wilds.
- * @returns Reusable return-home shrine definition
+ * Builds the grand Haven Town Portal archway placed near Origin Clearing in the Wilds.
+ * @returns Reusable return-home portal definition
  */
 export function createHomeWaystoneNpcDefinition(): NpcDefinition {
   return {
     category: "shrine",
-    collisionRadius: 0.55,
+    collisionRadius: 0.7,
     facing: 1,
     hasCollision: true,
     id: "npc-home-waystone",
-    interactionRadius: 2.7,
+    interactionRadius: 3.3,
     interactions: [
       {
         actionTag: ACTION_RETURN_HOME,
         description:
-          "Warp back to Haven Town. All run abilities, levels, items, and buffs from this expedition will reset back to zero.",
+          "Step back through the Haven archway with everything in your Pack. Combat levels, weapons, and run buffs reset on return.",
         id: "return-home-portal",
         kind: "custom",
-        label: "Return Home (Reset Run)",
-        title: "Home Waystone",
+        label: "Return to Haven Town",
+        title: "Haven Town Portal",
       },
     ],
-    name: "Home Waystone",
-    promptLabel: "Return Home",
-    title: "Return to Haven Town",
+    name: "Haven Town Portal",
+    promptLabel: "Return to Haven Town",
+    title: "Archway Back to Haven Town",
     visual: {
-      accentColor: "#f59e0b",
-      bobbing: true,
-      labelColor: "#92400e",
-      scale: 1.15,
-      shape: "shrine",
+      accentColor: "#10b981",
+      bobbing: false,
+      labelColor: "#065f46",
+      scale: 1.55,
+      shape: "portal-arch",
     },
   };
 }
 
 /**
- * Instantiates Haven Town's default NPCs (Mayor Rowan + Wilds Gate).
+ * Builds the Haven Storage Chest interactable in Haven Town Square where
+ * players store treasures and supplies brought back from the Wilds.
+ * @returns Reusable storage chest NPC definition
+ */
+export function createHomeChestNpcDefinition(): NpcDefinition {
+  return {
+    category: "container",
+    collisionRadius: 0.55,
+    facing: 1,
+    hasCollision: true,
+    id: "npc-home-chest",
+    interactionRadius: 2.7,
+    interactions: [
+      {
+        actionTag: ACTION_OPEN_STASH,
+        description:
+          "Store treasures and supplies brought back from the Wilds, or pack consumables for your next expedition.",
+        id: "open-home-stash",
+        kind: "custom",
+        label: "Open Storage Chest",
+        title: "Haven Storage Chest",
+      },
+    ],
+    name: "Storage Chest",
+    promptLabel: "Open Storage Chest",
+    title: "Town Vault & Supplies",
+    visual: {
+      accentColor: "#f59e0b",
+      bobbing: false,
+      labelColor: "#92400e",
+      scale: 1.15,
+      shape: "chest",
+    },
+  };
+}
+
+/**
+ * Instantiates Haven Town's default NPCs (Mayor Rowan, Storage Chest, and Wilds Gate).
  * @param runsCompleted - Lifetime completed runs for Mayor dialogue
  * @returns Live town NPC instances
  */
@@ -477,51 +536,97 @@ export function createHomeTownNpcs(runsCompleted = 0): NpcInstance[] {
       x: 2.4,
       y: 0.8,
     }),
+    createNpcInstance(createHomeChestNpcDefinition(), {
+      x: -2.6,
+      y: -0.6,
+    }),
     createNpcInstance(createWildsGateNpcDefinition(), {
       x: 0,
-      y: 5.2,
+      y: 5.4,
     }),
   ];
 }
 
 /**
- * Instantiates the Wilds return-home waystone near Origin Clearing.
- * @returns Live waystone NPC instance list
+ * Instantiates the Sanctum entrance portal (`x = -85.5`) and the far-right
+ * victory exit portal (`x = 87.2`, behind the Stage 3 final boss gate).
+ * @returns Live portal NPC instance list
  */
 export function createWildsReturnNpcs(): NpcInstance[] {
+  const exitDef: NpcDefinition = {
+    ...createHomeWaystoneNpcDefinition(),
+    id: "npc-exit-waystone",
+    name: "Haven Victory Gate",
+    promptLabel: "Return to Haven Town",
+    title: "Gauntlet Exit Portal",
+  };
   return [
     createNpcInstance(createHomeWaystoneNpcDefinition(), {
-      x: 0,
-      y: 3.6,
+      x: -243.5,
+      y: 0,
     }),
+    createNpcInstance(exitDef, { ...WILDS_EXIT_PORTAL_POS }),
   ];
 }
 
 /**
- * Creates a clean, zeroed-out `GameplayState` for Haven Town (`"home"`).
- * Returning home strips all run abilities, items, passives, levels, and buffs
- * back to zero while preserving persistent meta flags and meta wallet.
+ * Synchronizes all equipped weapons inside `arsenal` onto hotbar slots (`LMB`, `Q`, `E`).
+ */
+function syncPreservedArsenalOntoHotbar(
+  gameplay: GameplayState,
+  arsenal: WeaponArsenalState,
+): GameplayState {
+  let next: GameplayState = {
+    ...gameplay,
+    weaponArsenal: arsenal,
+  };
+  for (const weapon of arsenal.weapons) {
+    if (weapon.equippedSlot === null || weapon.equippedSlot === 1) continue;
+    next = setEquippedAbilityAtSlot(
+      next,
+      weapon.equippedSlot,
+      compileWeaponToAbility(weapon),
+    );
+  }
+  return next;
+}
+
+/**
+ * Creates a clean `GameplayState` for Haven Town (`"home"`).
+ * Returning home resets run levels, evolutions, temporary relics, and stat
+ * allocations while preserving your Pack, meta flags/wallet, and optional
+ * equipped Weapons & socketed Weapon Gems.
  * @param metaFlags - Persistent town/story flags
  * @param metaWallet - Persistent meta wallet
  * @param runsCompleted - Lifetime completed runs
  * @param baseConfig - Base wanderer config
- * @returns Safe Haven Town gameplay state with zero run abilities
+ * @param preservedBackpack - Optional Pack brought home from the Wilds
+ * @param preservedWeaponArsenal - Optional Weapons & socketed Gems brought home
+ * @returns Safe Haven Town gameplay state
  */
 export function createHomeTownGameplayState(
   metaFlags: WanderersMetaFlags = {},
   metaWallet: WanderersMetaWallet = {},
   runsCompleted = 0,
   baseConfig: WandererConfig = DEFAULT_WANDERER_CONFIG,
+  preservedBackpack?: BackpackState,
+  preservedWeaponArsenal?: WeaponArsenalState,
 ): GameplayState {
   const base = createInitialGameplayState(baseConfig, 1);
-  return {
+  const backpack = preservedBackpack ?? createEmptyBackpack();
+  const haul = summarizeBackpackHaul(backpack);
+  const arrivalBody =
+    haul.itemCount > 0
+      ? `Brought home ${haul.itemCount} ${haul.itemCount === 1 ? "item" : "items"} (~${haul.totalValue}g). Open the Storage Chest [G] to stash your haul!`
+      : "Talk to Mayor Rowan [G], check your Storage Chest [G], or walk north through the Wilds Gate.";
+  const townState: GameplayState = {
     ...base,
     activeAuras: [],
     activeCustomPassives: [],
     activeNpcInteraction: null,
     affinityPath: null,
     allocatedStats: { ...EMPTY_ALLOCATED_STATS },
-    backpack: createEmptyBackpack(),
+    backpack,
     boostPickups: [],
     collectedItems: [],
     companions: [],
@@ -530,11 +635,14 @@ export function createHomeTownGameplayState(
     enemies: [],
     equippedAbilities: [],
     equippedMovementAbility: undefined,
+    evolutionTier: 0,
     floatingTexts: [],
     foragePickups: [],
+    gemPickups: [],
     groundHazards: [],
     itemPickups: [],
     level: 1,
+    lootPickups: [],
     npcs: createHomeTownNpcs(runsCompleted),
     passives: [],
     pendingEvolutionChoice: false,
@@ -556,27 +664,35 @@ export function createHomeTownGameplayState(
       null,
     ),
     toast: {
-      accentColor: "#e89c3d",
-      body: "Talk to Mayor Rowan [G] or walk north to the Wilds Gate to begin a run.",
-      remainingSeconds: 5,
-      title: "Haven Town",
+      accentColor: haul.itemCount > 0 ? "#10b981" : "#e89c3d",
+      body: arrivalBody,
+      remainingSeconds: 5.5,
+      title: haul.itemCount > 0 ? "Haul Safely Home" : "Haven Town",
     },
     unlockedAbilities: [],
     unspentStatPoints: 0,
     wallet: { ...metaWallet },
+    weaponPickups: [],
+    wildsSeed: undefined,
     worldFlags: { ...metaFlags },
     xp: 0,
   };
+  return preservedWeaponArsenal
+    ? syncPreservedArsenalOntoHotbar(townState, preservedWeaponArsenal)
+    : townState;
 }
 
 /**
- * Creates a fresh Wilds (`"wilds"`) run state with the default Punch loadout
- * and the Home Waystone placed near Origin Clearing.
+ * Creates a fresh Wilds (`"wilds"`) run state with the Home Waystone placed
+ * near Origin Clearing, carrying in any preserved Pack and Weapon Arsenal.
  * @param partySize - Active party size
  * @param releaseOverlay - Optional published content release overlay
  * @param metaFlags - Persistent meta flags
  * @param metaWallet - Persistent meta wallet
  * @param baseConfig - Base wanderer config
+ * @param preservedBackpack - Optional Pack carried into the Wilds
+ * @param seed - Optional deterministic world/loot seed
+ * @param preservedWeaponArsenal - Optional Weapons & Gems carried into the Wilds
  * @returns Initialized Level 1 Wilds gameplay state
  */
 export function createWildsGameplayState(
@@ -585,22 +701,32 @@ export function createWildsGameplayState(
   metaFlags: WanderersMetaFlags = {},
   metaWallet: WanderersMetaWallet = {},
   baseConfig: WandererConfig = DEFAULT_WANDERER_CONFIG,
+  preservedBackpack?: BackpackState,
+  seed?: number,
+  preservedWeaponArsenal?: WeaponArsenalState,
 ): GameplayState {
   const fresh = withDefaultLoadout(
-    createInitialGameplayState(baseConfig, partySize, releaseOverlay),
+    createInitialGameplayState(baseConfig, partySize, releaseOverlay, seed),
   );
   const existingNpcs = fresh.npcs ?? [];
   const hasWaystone = existingNpcs.some(
     (npc) => npc.id === "npc-home-waystone",
   );
-  return {
+  const wildsState: GameplayState = {
     ...fresh,
+    backpack: preservedBackpack ?? fresh.backpack,
     npcs: hasWaystone
       ? existingNpcs
       : [...existingNpcs, ...createWildsReturnNpcs()],
     wallet: { ...metaWallet, ...(fresh.wallet ?? {}) },
     worldFlags: { ...metaFlags, ...(fresh.worldFlags ?? {}) },
   };
+  return preservedWeaponArsenal
+    ? syncPreservedArsenalOntoHotbar(
+        { ...wildsState, equippedAbilities: [] },
+        preservedWeaponArsenal,
+      )
+    : wildsState;
 }
 
 /**
@@ -676,7 +802,12 @@ export function serializeActiveRunSnapshot(
   fog: FogOfWarState,
 ): WanderersActiveRunSnapshot {
   const remainingEnemyIds = new Set(gameplay.enemies.map((e) => e.id));
-  const defeatedEnemyIds = REGION_ENEMY_SPAWNS.map((s) => s.id).filter(
+  const allStaticEnemyIds = [
+    ...REGION_ENEMY_SPAWNS.map((s) => s.id),
+    ...REGION_CONSTRUCT_ENEMY_SPAWNS.map((s) => s.id),
+    ...REGION_CONSTRUCT_BOSS_SPAWNS.map((s) => s.id),
+  ];
+  const defeatedEnemyIds = allStaticEnemyIds.filter(
     (id) => !remainingEnemyIds.has(id),
   );
   const remainingItemSpawnIds = new Set(gameplay.itemPickups.map((i) => i.id));
@@ -690,12 +821,30 @@ export function serializeActiveRunSnapshot(
     (id) => !remainingBoostSpawnIds.has(id),
   );
 
+  const arsenal = getWeaponArsenal(gameplay);
+  const serializedArsenal: WeaponArsenalState = {
+    gemPouch: arsenal.gemPouch.map((g) => ({ ...g })),
+    nextInstanceId: arsenal.nextInstanceId,
+    weapons: arsenal.weapons.map((w) => ({
+      ...w,
+      sockets: [
+        w.sockets[0] ? { ...w.sockets[0] } : null,
+        w.sockets[1] ? { ...w.sockets[1] } : null,
+        w.sockets[2] ? { ...w.sockets[2] } : null,
+      ],
+    })),
+  };
+
   return {
     affinityPath: gameplay.affinityPath,
     allocatedStats: { ...gameplay.allocatedStats },
     collectedItemIds: gameplay.collectedItems.map((item) => item.id),
     defeatedEnemyIds,
     discoveredLoreIds: [...gameplay.discoveredLoreIds],
+    evolutionFormId: gameplay.evolutionFormId ?? null,
+    evolutionTier: gameplay.evolutionTier ?? (gameplay.affinityPath ? 1 : 0),
+    evolutionTier2FormId: gameplay.evolutionTier2FormId ?? null,
+    evolutionTier3FormId: gameplay.evolutionTier3FormId ?? null,
     exploredMaskHex: encodeFogMaskHex(fog.cells),
     health: Math.max(1, Math.round(wanderer.health)),
     level: gameplay.level,
@@ -707,6 +856,12 @@ export function serializeActiveRunSnapshot(
       x: Math.round(wanderer.position.x * 100) / 100,
       y: Math.round(wanderer.position.y * 100) / 100,
     },
+    remainingWildsPickupIds: [
+      ...(gameplay.weaponPickups ?? []),
+      ...(gameplay.gemPickups ?? []),
+      ...(gameplay.lootPickups ?? []),
+      ...gameplay.foragePickups,
+    ].map((p) => p.id),
     runStats: {
       bossesDefeated: gameplay.runStats.bossDefeated ? 1 : 0,
       enemiesDefeated: gameplay.runStats.enemiesDefeated,
@@ -717,6 +872,8 @@ export function serializeActiveRunSnapshot(
     schemaVersion: WANDERERS_PROGRESSION_SCHEMA_VERSION,
     unlockedAbilities: [...gameplay.unlockedAbilities],
     unspentStatPoints: gameplay.unspentStatPoints,
+    weaponArsenal: serializedArsenal,
+    wildsSeed: gameplay.wildsSeed,
     xp: gameplay.xp,
   };
 }
@@ -746,7 +903,11 @@ export function hydrateActiveRunSnapshot(
   const pickedItemsSet = new Set(snapshot.pickedUpItemSpawnIds);
   const pickedBoostsSet = new Set(snapshot.pickedUpBoostSpawnIds);
   const collectedItems = snapshot.collectedItemIds
-    .map((id) => REGION_ITEMS[id])
+    .map(
+      (id) =>
+        baseGameplay.itemPickups.find((p) => p.item.id === id)?.item ??
+        REGION_ITEMS[id],
+    )
     .filter((item): item is NonNullable<typeof item> => Boolean(item));
   const affinityPath: AffinityPath | null = snapshot.affinityPath ?? null;
   const allocatedStats = {
@@ -757,6 +918,16 @@ export function hydrateActiveRunSnapshot(
     speed: snapshot.allocatedStats?.speed ?? 0,
   };
   const level = Math.max(1, snapshot.level || 1);
+  const rawTier = snapshot.evolutionTier;
+  let evolutionTier: EvolutionTier = affinityPath ? 1 : 0;
+  if (rawTier === 1 || rawTier === 2 || rawTier === 3) {
+    evolutionTier = rawTier;
+  } else if (rawTier === 0) {
+    evolutionTier = 0;
+  }
+  const evolutionFormId = snapshot.evolutionFormId ?? null;
+  const evolutionTier2FormId = snapshot.evolutionTier2FormId ?? null;
+  const evolutionTier3FormId = snapshot.evolutionTier3FormId ?? null;
   const stats = computeDerivedStats(
     level,
     collectedItems,
@@ -765,6 +936,10 @@ export function hydrateActiveRunSnapshot(
     allocatedStats,
     baseGameplay.activeCustomPassives ?? [],
     null,
+    evolutionTier,
+    evolutionFormId,
+    evolutionTier2FormId,
+    evolutionTier3FormId,
   );
   const unlockedAbilities = snapshot.unlockedAbilities.filter(
     (id): id is BoostAbilityId => id === "ink-nova",
@@ -781,7 +956,24 @@ export function hydrateActiveRunSnapshot(
     ),
   };
 
-  const gameplay: GameplayState = {
+  const rawArsenal = snapshot.weaponArsenal;
+  const restoredArsenal: WeaponArsenalState | undefined =
+    rawArsenal &&
+    typeof rawArsenal === "object" &&
+    Array.isArray((rawArsenal as WeaponArsenalState).weapons)
+      ? (rawArsenal as WeaponArsenalState)
+      : undefined;
+
+  const defeatedEncounterIds = baseGameplay.enemies
+    .filter((e) => defeatedSet.has(e.id) && typeof e.encounterId === "string")
+    .map((e) => e.encounterId as string);
+
+  const remaining = snapshot.remainingWildsPickupIds
+    ? new Set(snapshot.remainingWildsPickupIds)
+    : undefined;
+  /** Keep previously unclaimed drops, including all drops in legacy saves. */
+  const available = (p: { id: string }) => !remaining || remaining.has(p.id);
+  let gameplay: GameplayState = {
     ...baseGameplay,
     affinityPath,
     allocatedStats,
@@ -789,13 +981,23 @@ export function hydrateActiveRunSnapshot(
       (b) => !pickedBoostsSet.has(b.id),
     ),
     collectedItems,
+    defeatedEncounterIds,
     discoveredLoreIds: [...snapshot.discoveredLoreIds],
     enemies: baseGameplay.enemies.filter((e) => !defeatedSet.has(e.id)),
+    evolutionFormId,
+    evolutionTier,
+    evolutionTier2FormId,
+    evolutionTier3FormId,
+    foragePickups: baseGameplay.foragePickups.filter(available),
+    gemPickups: baseGameplay.gemPickups?.filter(available),
     itemPickups: baseGameplay.itemPickups.filter(
       (i) => !pickedItemsSet.has(i.id),
     ),
     level,
-    pendingEvolutionChoice: Boolean(snapshot.pendingEvolutionChoice),
+    lootPickups: baseGameplay.lootPickups?.filter(available),
+    pendingEvolutionChoice:
+      Boolean(snapshot.pendingEvolutionChoice) ||
+      getUnlockedEvolutionTierForLevel(level) > evolutionTier,
     runStats: {
       bossDefeated: (snapshot.runStats?.bossesDefeated ?? 0) > 0,
       enemiesDefeated: snapshot.runStats?.enemiesDefeated ?? 0,
@@ -813,8 +1015,53 @@ export function hydrateActiveRunSnapshot(
     },
     unlockedAbilities,
     unspentStatPoints: Math.max(0, snapshot.unspentStatPoints ?? 0),
+    weaponArsenal: restoredArsenal ?? baseGameplay.weaponArsenal,
+    weaponPickups: baseGameplay.weaponPickups?.filter(available),
     xp: Math.max(0, snapshot.xp ?? 0),
+    xpToNextLevel: getXpForNextLevel(level),
   };
+
+  for (const itemId of snapshot.collectedItemIds) {
+    const matchedPickup = baseGameplay.itemPickups.find(
+      (p) => p.item.id === itemId,
+    );
+    if (matchedPickup?.onPickup) {
+      gameplay = applyItemPickupEffects(gameplay, matchedPickup.onPickup);
+    }
+  }
+
+  if (restoredArsenal) {
+    for (const weapon of restoredArsenal.weapons) {
+      if (weapon.equippedSlot === null || weapon.equippedSlot === 1) continue;
+      gameplay = setEquippedAbilityAtSlot(
+        gameplay,
+        weapon.equippedSlot,
+        compileWeaponToAbility(weapon),
+      );
+    }
+  }
+  if (
+    affinityPath &&
+    (evolutionTier === 1 || evolutionTier === 2 || evolutionTier === 3)
+  ) {
+    gameplay = setEquippedAbilityAtSlot(
+      gameplay,
+      1,
+      buildClassAbilityForEvolution(
+        affinityPath,
+        evolutionTier,
+        evolutionFormId,
+      ),
+    );
+    const movementAbility = buildClassMovementAbilityForEvolution(
+      affinityPath,
+      evolutionTier,
+      evolutionFormId,
+    );
+    if (movementAbility) {
+      gameplay = setEquippedMovementAbility(gameplay, movementAbility);
+    }
+  }
 
   const wanderer: WandererState = {
     ...baseWanderer,

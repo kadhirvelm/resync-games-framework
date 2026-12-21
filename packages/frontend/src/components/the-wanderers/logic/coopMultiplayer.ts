@@ -39,6 +39,7 @@ export type CoopMemberLifeStatus = "alive" | "downed";
 
 /** JSON-safe synchronized snapshot for one party member (< 250 bytes). */
 export interface CoopPartyMember {
+  activity?: "dodging" | "idle" | "walking";
   affinityPath: AffinityPath | null;
   color: string;
   facing: -1 | 1;
@@ -1221,7 +1222,10 @@ function syncRemoteActorsFromMembers(
   for (const [actorId, summary] of Object.entries(members)) {
     if (actorId === localPlayerId) continue;
     const prev = existingRemote[actorId];
-    const target = clampNetPoint(summary.position);
+    const target = {
+      x: Math.max(-80, Math.min(80, summary.position.x)),
+      y: Math.max(-72, Math.min(72, summary.position.y)),
+    };
 
     if (!prev) {
       nextRemote[actorId] = {

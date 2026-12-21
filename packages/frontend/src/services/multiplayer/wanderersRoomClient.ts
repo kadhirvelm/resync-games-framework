@@ -1,4 +1,5 @@
 import {
+  normalizeGameRoomId,
   type PowerRecipe,
   WANDERERS_GAME_ID,
   WANDERERS_MAX_PLAYERS,
@@ -7,10 +8,13 @@ import {
   WanderersCombatEventsDefinition,
   type WanderersCommandAck,
   type WanderersCompactSnapshot,
+  type WanderersCoopFrameBroadcast,
+  type WanderersCoopSyncPayload,
   type WanderersDeltaFrame,
   type WanderersDomainEvent,
   type WanderersPoint,
   type WanderersRequestSyncPayload,
+  type WanderersRunMode,
   type WanderersServerRoomState,
   type WanderersStartRunPayload,
   type WanderersSubmitCommandPayload,
@@ -35,6 +39,14 @@ import {
   type MultiplayerRoomState,
 } from "./multiplayerRoomClient";
 import { shouldApplyGameRoomSnapshot } from "./roomRevision";
+
+/** Frames awaiting acknowledgement before new ones are held back and coalesced. */
+const MAX_COOP_FRAMES_IN_FLIGHT = 16;
+/** Minimum spacing between automatic recoveries triggered by rejected frames. */
+const COOP_RECOVERY_COOLDOWN_MS = 1_000;
+const REJOIN_RETRY_DELAYS_MS = [
+  500, 1_000, 2_000, 4_000, 8_000, 15_000,
+] as const;
 
 /** Minimal transport contract implemented by `MultiplayerRoomClient<WanderersServerRoomState>`. */
 export interface WanderersRoomTransport {
@@ -92,14 +104,20 @@ export class WanderersRoomClient {
   private readonly connectionListeners = new Set<
     (connected: boolean) => void
   >();
+  private readonly coopFrameListeners = new Set<
+    (frame: WanderersCoopFrameBroadcast) => void
+  >();
   private readonly errorListeners = new Set<(message: string) => void>();
   private readonly eventListeners = new Set<
     (events: WanderersDomainEvent[]) => void
   >();
   private readonly playerId: string;
-  private readonly playerName: string;
+  private playerName: string;
   private readonly roomListeners = new Set<
     (room: MultiplayerRoomState<WanderersServerRoomState> | null) => void
+  >();
+  private readonly snapshotListeners = new Set<
+    (snapshot: WanderersCompactSnapshot) => void
   >();
   private readonly stateListeners = new Set<
     (
@@ -111,9 +129,11 @@ export class WanderersRoomClient {
   private readonly unsubscribers: Array<() => void> = [];
 
   private clientTick = 0;
+  private coopFramesInFlight = 0;
   private disposed = false;
   private hasConnectedOnce = false;
   private isConnected = false;
+  private lastCoopRecoveryAt = Number.NEGATIVE_INFINITY;
   private nextSeq = 1;
   private reconnectInFlight = false;
   private room: MultiplayerRoomState<WanderersServerRoomState> | null = null;
@@ -145,6 +165,10 @@ export class WanderersRoomClient {
         WanderersCombatEventsDefinition.serverToClient.wanderersCombatSnapshot,
         this.handleCombatSnapshot,
       ),
+      this.transport.onGameEvent<WanderersCoopFrameBroadcast>(
+        WanderersCombatEventsDefinition.serverToClient.wanderersCoopFrame,
+        this.handleCoopFrame,
+      ),
     );
   }
 
@@ -170,9 +194,11 @@ export class WanderersRoomClient {
     this.unsubscribers.length = 0;
     this.transport.disconnect();
     this.connectionListeners.clear();
+    this.coopFrameListeners.clear();
     this.errorListeners.clear();
     this.eventListeners.clear();
     this.roomListeners.clear();
+    this.snapshotListeners.clear();
     this.stateListeners.clear();
   }
 
@@ -190,6 +216,17 @@ export class WanderersRoomClient {
    */
   public getRoom(): MultiplayerRoomState<WanderersServerRoomState> | null {
     return this.room;
+  }
+
+  /**
+   * Updates the display name sent on subsequent room create/join commands.
+   * @param name - New player display name
+   */
+  public setPlayerName(name: string): void {
+    const trimmed = name.trim();
+    if (trimmed.length > 0) {
+      this.playerName = trimmed;
+    }
   }
 
   /**
@@ -264,6 +301,30 @@ export class WanderersRoomClient {
   }
 
   /**
+   * Subscribes to full-Wilds co-op synchronization frames broadcast by peers.
+   * @param listener - Called with each validated peer frame
+   * @returns Unsubscribe callback
+   */
+  public onCoopFrame(
+    listener: (frame: WanderersCoopFrameBroadcast) => void,
+  ): () => void {
+    this.coopFrameListeners.add(listener);
+    return () => this.coopFrameListeners.delete(listener);
+  }
+
+  /**
+   * Subscribes to authoritative recovery snapshots (including `coopWorld` / `coopPlayers`).
+   * @param listener - Called whenever a snapshot is accepted
+   * @returns Unsubscribe callback
+   */
+  public onSnapshot(
+    listener: (snapshot: WanderersCompactSnapshot) => void,
+  ): () => void {
+    this.snapshotListeners.add(listener);
+    return () => this.snapshotListeners.delete(listener);
+  }
+
+  /**
    * Subscribes to transport connection transitions.
    * @param listener - Called with `true` while connected
    * @returns Unsubscribe callback
@@ -334,20 +395,20 @@ export class WanderersRoomClient {
 
   /**
    * Joins an existing Wanderers co-op room by code.
-   * @param roomId - 6-character room code
+   * @param roomId - Memorable or legacy 6-character room code
    * @returns Room command acknowledgement
    */
   public async joinRoom(
     roomId: string,
   ): Promise<MultiplayerCommandResult<WanderersServerRoomState>> {
-    const normalizedTarget = roomId.trim().toUpperCase();
-    if (this.room && this.room.id !== normalizedTarget) {
+    const normalizedTarget = normalizeGameRoomId(roomId);
+    if (this.room && normalizedTarget && this.room.id !== normalizedTarget) {
       const leaveResult = await this.leaveRoom();
       if (!leaveResult.ok) {
         return leaveResult;
       }
     }
-    return this.performJoinRoom(normalizedTarget);
+    return this.performJoinRoom(normalizedTarget ?? roomId);
   }
 
   /**
@@ -362,12 +423,7 @@ export class WanderersRoomClient {
     }
     const roomId = this.room.id;
     const result = await this.transport.leaveRoom({ roomId });
-    this.room = null;
-    this.nextSeq = 1;
-    this.clientTick = 0;
-    this.state = createWanderersClientWorldState(this.playerId);
-    this.notifyRoom();
-    this.notifyState();
+    this.resetToSolo();
     return result;
   }
 
@@ -378,6 +434,7 @@ export class WanderersRoomClient {
    */
   public async startRun(options?: {
     allowLabMutations?: boolean;
+    mode?: WanderersRunMode;
     seed?: number;
   }): Promise<WanderersCommandAck> {
     if (!this.room) {
@@ -385,6 +442,7 @@ export class WanderersRoomClient {
     }
     const payload: WanderersStartRunPayload = {
       allowLabMutations: options?.allowLabMutations,
+      mode: options?.mode,
       roomId: this.room.id,
       seed: options?.seed,
     };
@@ -421,6 +479,78 @@ export class WanderersRoomClient {
     } finally {
       this.syncInFlight = false;
     }
+  }
+
+  /**
+   * Whether a co-op frame can be sent now. While `false`, callers should keep
+   * their events queued: sending offline would only build a stale backlog.
+   * @returns `false` when offline, rejoining, or too many frames are unanswered
+   */
+  public canSendCoopFrame(): boolean {
+    return (
+      this.isConnected &&
+      !this.reconnectInFlight &&
+      this.room !== null &&
+      this.coopFramesInFlight < MAX_COOP_FRAMES_IN_FLIGHT
+    );
+  }
+
+  /**
+   * Sends a full-Wilds co-op synchronization frame (`coop-wilds` mode).
+   * @param input - Local player state, optional events, and optional host world checkpoint
+   * @returns Authoritative command ack
+   */
+  public async syncCoopFrame(input: {
+    events?: WanderersCoopSyncPayload["events"];
+    player: WanderersCoopSyncPayload["player"];
+    world?: WanderersCoopSyncPayload["world"];
+  }): Promise<WanderersCommandAck> {
+    const roomId = this.room?.id;
+    const runId = this.state.roomState?.runId ?? this.room?.gameState?.runId;
+    if (!roomId || !runId) {
+      return failAck("INVALID_REQUEST", "No active co-op run to synchronize.");
+    }
+    const payload: WanderersCoopSyncPayload = {
+      events: input.events,
+      player: input.player,
+      roomId,
+      runId,
+      world: input.world,
+    };
+    this.coopFramesInFlight += 1;
+    let ack: WanderersCommandAck;
+    try {
+      ack = await this.transport.sendGameCommand<WanderersCommandAck>(
+        WanderersCombatEventsDefinition.clientToServer.wanderersSyncCoopFrame,
+        payload,
+      );
+    } finally {
+      this.coopFramesInFlight -= 1;
+    }
+    if (!ack.ok) {
+      this.recoverFromRejectedCoopFrame(ack.error.code);
+    } else if (ack.room) {
+      this.handleRoomState(ack.room);
+    }
+    return ack;
+  }
+
+  /**
+   * Resynchronizes after the server rejects a co-op frame, rate-limited because
+   * several frames are normally in flight when a rejection arrives.
+   * @param code - Rejection code from the acknowledgement
+   */
+  private recoverFromRejectedCoopFrame(code: string): void {
+    if (code !== "REVISION_CONFLICT" && code !== "NOT_A_MEMBER") return;
+    if (!this.room || !this.isConnected) return;
+    const now = Date.now();
+    if (now - this.lastCoopRecoveryAt < COOP_RECOVERY_COOLDOWN_MS) return;
+    this.lastCoopRecoveryAt = now;
+    if (code === "NOT_A_MEMBER") {
+      void this.rejoinAndSync(this.room.id);
+      return;
+    }
+    this.scheduleAutoSync();
   }
 
   /**
@@ -728,6 +858,11 @@ export class WanderersRoomClient {
     if (localAcked >= this.nextSeq) {
       this.nextSeq = localAcked + 1;
     }
+    // Notify snapshot subscribers before state subscribers so `onRunStarted`
+    // sees the full recovery snapshot (`coopPlayers` / `coopWorld`).
+    for (const listener of this.snapshotListeners) {
+      listener(snapshot);
+    }
     this.notifyState(result);
   }
 
@@ -768,12 +903,15 @@ export class WanderersRoomClient {
     }
     this.reconnectInFlight = true;
     try {
-      const joinResult = await this.performJoinRoom(roomId);
-      if (this.disposed || this.room?.id !== roomId) {
+      const joinResult = await this.rejoinWithRetry(roomId);
+      if (!joinResult || this.disposed || this.room?.id !== roomId) {
         return;
       }
       if (!joinResult.ok) {
         this.handleError(joinResult.error.message);
+        if (joinResult.error.code === "ROOM_NOT_FOUND") {
+          this.resetToSolo();
+        }
         return;
       }
       if (!this.isConnected) {
@@ -794,6 +932,43 @@ export class WanderersRoomClient {
     } finally {
       this.reconnectInFlight = false;
     }
+  }
+
+  /**
+   * Rejoins a room, retrying transient failures so a short outage never strands
+   * the player in a room that no longer accepts their frames.
+   * @param roomId - Room to rejoin
+   * @returns Final join result, or `null` when the attempt became irrelevant
+   */
+  private async rejoinWithRetry(
+    roomId: string,
+  ): Promise<MultiplayerCommandResult<WanderersServerRoomState> | null> {
+    for (let attempt = 0; ; attempt += 1) {
+      const result = await this.performJoinRoom(roomId);
+      const delayMs = REJOIN_RETRY_DELAYS_MS[attempt];
+      if (
+        result.ok ||
+        result.error.code === "ROOM_NOT_FOUND" ||
+        delayMs === undefined
+      ) {
+        return result;
+      }
+      if (attempt === 0) this.handleError(result.error.message);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      if (this.disposed || !this.isConnected || this.room?.id !== roomId) {
+        return null;
+      }
+    }
+  }
+
+  /** Clears room and run state after leaving or losing the room. */
+  private resetToSolo(): void {
+    this.room = null;
+    this.nextSeq = 1;
+    this.clientTick = 0;
+    this.state = createWanderersClientWorldState(this.playerId);
+    this.notifyRoom();
+    this.notifyState();
   }
 
   private scheduleAutoSync(): void {
@@ -863,6 +1038,29 @@ export class WanderersRoomClient {
     snapshot: WanderersCompactSnapshot,
   ): void => {
     this.applyIncomingSnapshot(snapshot, false);
+  };
+
+  private readonly handleCoopFrame = (
+    frame: WanderersCoopFrameBroadcast,
+  ): void => {
+    const activeRunId =
+      this.state.roomState?.runId ?? this.room?.gameState?.runId ?? null;
+    if (!activeRunId || frame.runId !== activeRunId) {
+      return;
+    }
+    if (this.state.roomState && this.state.roomState.phase !== frame.phase) {
+      this.state = {
+        ...this.state,
+        roomState: {
+          ...this.state.roomState,
+          phase: frame.phase,
+        },
+      };
+      this.notifyState();
+    }
+    for (const listener of this.coopFrameListeners) {
+      listener(frame);
+    }
   };
 
   private notifyRoom(): void {

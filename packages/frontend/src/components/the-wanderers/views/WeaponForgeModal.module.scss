@@ -1,0 +1,1425 @@
+.forgeModal {
+  max-height: min(88vh, 720px);
+  overflow: hidden;
+  width: min(920px, 96vw);
+}
+
+.forgeLeft {
+  display: flex;
+  flex-direction: column;
+  max-height: min(88vh, 720px);
+  overflow-y: auto;
+}
+
+.forgeRight {
+  max-height: min(88vh, 720px);
+  overflow-y: auto;
+}
+
+.weaponStage {
+  align-items: center;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 186px;
+  padding: 10px 14px 14px;
+  position: relative;
+}
+
+.weaponCenterpiece {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  position: relative;
+  z-index: 2;
+}
+
+.weaponMedallion {
+  background: #fffaf0;
+  border: 3px solid #263349;
+  border-radius: 50%;
+  box-shadow:
+    0 5px 0 #263349,
+    0 0 0 6px rgb(255 250 240 / 62%);
+  display: grid;
+  height: 108px;
+  place-items: center;
+  position: relative;
+  transition: transform 180ms ease;
+  width: 108px;
+
+  &:hover {
+    transform: translateY(-2px) rotate(-2deg);
+  }
+}
+
+.weaponIllustration {
+  height: 74px;
+  width: 74px;
+}
+
+.socketArc {
+  align-items: center;
+  border: 0;
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  position: relative;
+  z-index: 3;
+}
+
+.socketOrb {
+  background: rgb(255 250 240 / 92%);
+  border: 2.5px dashed #6b7280;
+  border-radius: 50%;
+  box-shadow: 0 3px 0 rgb(38 51 73 / 35%);
+  color: #64748b;
+  cursor: pointer;
+  display: grid;
+  height: 52px;
+  place-items: center;
+  position: relative;
+  transition:
+    transform 150ms ease,
+    box-shadow 150ms ease,
+    border-color 150ms ease;
+  width: 52px;
+
+  &:hover {
+    border-color: #263349;
+    transform: translateY(-2px);
+  }
+
+  &[data-filled="true"] {
+    border-style: solid;
+    border-width: 3px;
+    box-shadow:
+      0 4px 0 #263349,
+      0 0 14px var(--gem-glow, rgb(168 85 247 / 35%));
+  }
+
+  &[data-selected="true"] {
+    box-shadow:
+      0 0 0 3px #f59e0b,
+      0 4px 0 #263349;
+    transform: translateY(-2px) scale(1.05);
+  }
+
+  &[data-drop-ready="true"] {
+    background: #ecfdf5;
+    border: 3px dashed #10b981;
+    color: #047857;
+  }
+
+  &[data-drop-synergy="true"] {
+    background: #fef3c7;
+    border: 3px dashed #d97706;
+    color: #b45309;
+  }
+
+  &[data-drop-hover="true"] {
+    background: #8ee0b6;
+    border-style: solid;
+    box-shadow:
+      0 0 0 4px rgb(16 185 129 / 45%),
+      0 4px 0 #263349;
+    transform: translateY(-3px) scale(1.1);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .socketOrb[data-drop-ready="true"],
+  .slotEquipBtn[data-drop-ready="true"] {
+    animation: drop-pulse 1.35s ease-in-out infinite;
+  }
+}
+
+@keyframes drop-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 2px rgb(16 185 129 / 55%),
+      0 3px 0 #263349;
+  }
+
+  50% {
+    box-shadow:
+      0 0 0 6px rgb(16 185 129 / 22%),
+      0 0 18px rgb(52 211 153 / 65%),
+      0 3px 0 #263349;
+  }
+}
+
+.socketIndex {
+  background: #263349;
+  border-radius: 999px;
+  bottom: -6px;
+  color: #fffaf0;
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 1;
+  padding: 2px 5px;
+  position: absolute;
+}
+
+.reactionBanner {
+  align-items: center;
+  background: #fef3c7;
+  border: 2px solid #263349;
+  border-radius: 999px;
+  box-shadow: 0 2px 0 #263349;
+  color: #92400e;
+  display: inline-flex;
+  font-size: 11px;
+  font-weight: 900;
+  gap: 5px;
+  padding: 3px 10px;
+  position: relative;
+  z-index: 3;
+}
+
+.stageSocketHint {
+  background: rgb(38 51 73 / 88%);
+  border-radius: 999px;
+  color: #fffaf0;
+  font-size: 11px;
+  font-weight: 750;
+  margin: 0;
+  padding: 3px 10px;
+  position: relative;
+  z-index: 3;
+
+  strong {
+    color: #ffe494;
+  }
+}
+
+.inlineGemReplace {
+  background: #fef3c7;
+  border: 2px solid #263349;
+  border-radius: 12px;
+  box-shadow: 0 2px 0 #263349;
+  color: #263349;
+  display: grid;
+  gap: 8px;
+  padding: 9px 10px;
+
+  strong {
+    font-size: 12.5px;
+    font-weight: 900;
+  }
+
+  p {
+    color: #4b586d;
+    font-size: 11.5px;
+    font-weight: 650;
+    line-height: 1.35;
+    margin: 2px 0 0;
+  }
+}
+
+.inspectorCard {
+  background: #fffdf8;
+  border-top: 2.5px solid #263349;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 14px;
+}
+
+.inspectorCardHead {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: space-between;
+
+  strong {
+    font-size: 12.5px;
+    font-weight: 900;
+  }
+}
+
+.inspectorDesc {
+  color: #263349;
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.38;
+  margin: 0;
+}
+
+.inspectorSignature {
+  color: #5b667a;
+  font-size: 11.5px;
+  font-style: italic;
+  font-weight: 650;
+  line-height: 1.3;
+  margin: 0;
+}
+
+.inspectorFooterRow {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.inspectorTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.tinyDropBtn {
+  background: transparent;
+  border: 1px solid #d6c8b0;
+  border-radius: 6px;
+  color: #8c6d53;
+  cursor: pointer;
+  flex-shrink: 0;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.2;
+  padding: 2px 6px;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+
+  &:hover {
+    background: #fee2e2;
+    border-color: #c2410c;
+    color: #991b1b;
+  }
+}
+
+.inspectorTag {
+  background: #efe6d0;
+  border-radius: 7px;
+  color: #46546a;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 7px;
+  text-transform: capitalize;
+}
+
+.inspectorGemPill {
+  background: #fff0b8;
+  border: 1.5px solid #263349;
+  border-radius: 7px;
+  color: #263349;
+  font-size: 10.5px;
+  font-weight: 850;
+  padding: 1px 7px;
+}
+
+.weaponStatGrid {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.weaponStatCell {
+  background: rgb(255 250 240 / 10%);
+  border: 1.5px solid rgb(255 250 240 / 22%);
+  border-radius: 10px;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 3px;
+  text-align: center;
+
+  span {
+    color: #cbd5e1;
+    font-size: 8.5px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  strong {
+    color: #fffaf0;
+    font-size: 13.5px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 900;
+  }
+}
+
+.slotEquipRow {
+  display: grid;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.slotEquipLabel {
+  color: #ffe494;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.slotEquipButtons {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.slotEquipBtn {
+  background: rgb(255 250 240 / 12%);
+  border: 2px solid rgb(255 250 240 / 30%);
+  border-radius: 10px;
+  color: #fffaf0;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 900;
+  padding: 6px 4px;
+  transition:
+    transform 120ms ease,
+    background 120ms ease,
+    border-color 120ms ease;
+
+  &:hover {
+    background: rgb(255 250 240 / 24%);
+    transform: translateY(-1px);
+  }
+
+  &[data-active="true"] {
+    background: #ffe494;
+    border-color: #ffe494;
+    box-shadow: 0 2px 0 #111827;
+    color: #263349;
+  }
+
+  &[data-drop-ready="true"] {
+    background: rgb(142 224 182 / 22%);
+    border: 2px dashed #6ee7b7;
+    color: #ecfdf5;
+  }
+
+  &[data-drop-hover="true"] {
+    background: #8ee0b6;
+    border-color: #8ee0b6;
+    border-style: solid;
+    color: #263349;
+    transform: translateY(-2px) scale(1.05);
+  }
+}
+
+.hotbarHint {
+  color: #64748b;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.hotbarRow {
+  display: grid;
+  gap: 9px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.hotbarSlotWrap {
+  display: grid;
+  min-width: 0;
+}
+
+.hotbarCard {
+  align-content: center;
+  background: #f7efe0;
+  border: 2px dashed #b9ab92;
+  border-radius: 14px;
+  color: #263349;
+  cursor: pointer;
+  display: grid;
+  font: inherit;
+  gap: 5px;
+  justify-items: center;
+  min-height: 116px;
+  padding: 10px 6px;
+  position: relative;
+  transition:
+    transform 120ms ease,
+    background 120ms ease,
+    border-color 120ms ease;
+
+  &:hover {
+    background: #fff4ce;
+    transform: translateY(-1px);
+  }
+
+  svg {
+    height: 40px;
+    width: 40px;
+  }
+
+  strong {
+    font-size: 12px;
+    font-weight: 850;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &[data-filled="true"] {
+    background: #fffdf7;
+    border-color: #263349;
+    border-style: solid;
+    box-shadow: 0 3px 0 #263349;
+    cursor: pointer;
+
+    &[draggable="true"] {
+      cursor: grab;
+
+      &:active {
+        cursor: grabbing;
+      }
+    }
+  }
+
+  &[data-selected="true"] {
+    background: #ffda71;
+    border-color: #263349;
+    box-shadow:
+      0 0 0 2px #f59e0b,
+      0 3px 0 #263349;
+  }
+
+  &[data-dragging="true"] {
+    opacity: 0.48;
+  }
+
+  &[data-gem-target="true"],
+  &[data-drop-ready="true"] {
+    background: #ecfdf5;
+    border-color: #229673;
+    border-style: dashed;
+  }
+
+  &[data-drop-ready="true"][data-filled="true"] {
+    background: #f0fdf4;
+    border-style: solid;
+  }
+
+  &[data-reserved="true"] {
+    cursor: default;
+    opacity: 0.62;
+
+    &:hover {
+      background: #f7efe0;
+      transform: none;
+    }
+  }
+
+  &[data-drag-over="true"] {
+    background: #92efc2;
+    border-color: #087958;
+    border-style: solid;
+    box-shadow: 0 0 0 3px rgb(16 185 129 / 40%);
+    transform: translateY(-2px);
+  }
+}
+
+.hotbarActionVerb {
+  color: #086244;
+  font-size: 11px;
+  font-weight: 850;
+}
+
+.hotbarKey {
+  background: #263349;
+  border-radius: 6px;
+  color: #fffaf0;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 900;
+  padding: 2px 7px;
+}
+
+.hotbarEmpty {
+  color: #7c7262;
+  display: grid;
+  font-size: 11.5px;
+  font-weight: 750;
+  gap: 3px;
+  place-items: center;
+
+  svg {
+    height: 18px;
+    width: 18px;
+  }
+}
+
+.arsenalStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.weaponTab {
+  align-items: center;
+  background: #f5edd8;
+  border: 2px solid #263349;
+  border-radius: 12px;
+  box-shadow: 0 2px 0 #263349;
+  color: #263349;
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 13px;
+  font-weight: 800;
+  gap: 7px;
+  padding: 6px 11px;
+  transition:
+    transform 120ms ease,
+    background 120ms ease;
+
+  &:hover {
+    background: #fff4ce;
+    transform: translateY(-1px);
+  }
+
+  &[data-selected="true"] {
+    background: #263349;
+    color: #fffaf0;
+  }
+}
+
+.weaponTabSlot {
+  background: #ffe494;
+  border-radius: 5px;
+  color: #263349;
+  font-size: 10px;
+  font-weight: 900;
+  padding: 1px 5px;
+}
+
+.weaponTabPips {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.weaponTabPip {
+  border: 1.5px solid currentcolor;
+  border-radius: 50%;
+  height: 7px;
+  width: 7px;
+}
+
+.sectionHead {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+
+  h4 {
+    color: #263349;
+    font-size: 13px;
+    font-weight: 900;
+    letter-spacing: 0.06em;
+    margin: 0;
+    text-transform: uppercase;
+  }
+}
+
+.socketCards {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.socketCard {
+  background: #f7efe0;
+  border: 2px dashed #b9ab92;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  justify-content: space-between;
+  min-height: 92px;
+  padding: 10px;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease,
+    transform 120ms ease;
+
+  &[data-filled="true"] {
+    background: #fffdf7;
+    border-color: #263349;
+    border-style: solid;
+    box-shadow: 0 3px 0 #263349;
+
+    &[draggable="true"] {
+      cursor: grab;
+
+      &:active {
+        cursor: grabbing;
+      }
+    }
+  }
+
+  &[data-selected="true"] {
+    border-color: #d97706;
+    box-shadow:
+      0 0 0 2px #fde68a,
+      0 3px 0 #263349;
+  }
+
+  &[data-dragging="true"] {
+    opacity: 0.45;
+  }
+
+  &[data-drag-over="true"] {
+    background: #d1fae5;
+    border-color: #087958;
+    border-style: solid;
+    transform: translateY(-1px);
+  }
+}
+
+.socketCardActions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: flex-end;
+  margin-top: auto;
+}
+
+.moveGemBtn {
+  align-items: center;
+  background: #ecfdf5;
+  border: 1.5px solid #229673;
+  border-radius: 7px;
+  color: #065f46;
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 850;
+  gap: 3px;
+  padding: 2px 6px;
+  transition: background 120ms ease;
+
+  &:hover {
+    background: #d1fae5;
+  }
+}
+
+.socketCardSelectBtn {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  display: grid;
+  font: inherit;
+  gap: 5px;
+  padding: 0;
+  text-align: left;
+  width: 100%;
+
+  &[draggable="true"] {
+    cursor: grab;
+
+    &:active {
+      cursor: grabbing;
+    }
+  }
+}
+
+.socketCardTop {
+  align-items: center;
+  display: flex;
+  gap: 7px;
+}
+
+.socketCardTitle {
+  display: grid;
+  min-width: 0;
+
+  strong {
+    font-size: 13px;
+    font-weight: 850;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  small {
+    color: #64748b;
+    font-size: 11px;
+    line-height: 1.25;
+  }
+}
+
+.socketCardDesc {
+  color: #4b586d;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  margin: 0;
+}
+
+.abilityDetailStack {
+  display: grid;
+  gap: 8px;
+}
+
+.abilityDetailCard {
+  background: #fffdf8;
+  border: 2px solid #263349;
+  border-radius: 14px;
+  box-shadow: 0 3px 0 #263349;
+  color: #263349;
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+
+  p {
+    color: #4b586d;
+    font-size: 12.5px;
+    font-weight: 650;
+    line-height: 1.4;
+    margin: 0;
+  }
+}
+
+.abilityDetailTop {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+
+  strong {
+    font-size: 13.5px;
+    font-weight: 900;
+  }
+}
+
+.abilityDetailMeta {
+  background: #f5eedc;
+  border-radius: 999px;
+  color: #46546a;
+  font-size: 11px;
+  font-weight: 800;
+  margin-left: auto;
+  padding: 2px 8px;
+}
+
+.emptySocketHint {
+  background: transparent;
+  border: 0;
+  color: #7c7262;
+  display: grid;
+  flex: 1;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  margin: 0;
+  padding: 0;
+  place-items: center;
+  text-align: center;
+  width: 100%;
+}
+
+.unslotBtn {
+  align-self: flex-end;
+  background: #fee2e2;
+  border: 1.5px solid #263349;
+  border-radius: 8px;
+  color: #991b1b;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 3px 8px;
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+
+  &:hover:not(:disabled) {
+    background: #fecaca;
+  }
+}
+
+.filterRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.filterPill {
+  background: #f5edd8;
+  border: 1.5px solid #263349;
+  border-radius: 999px;
+  color: #263349;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 3px 10px;
+
+  &[data-active="true"] {
+    background: #263349;
+    color: #ffe494;
+  }
+}
+
+.statusToast {
+  background: #fef3c7;
+  border: 2px solid #263349;
+  border-radius: 12px;
+  color: #78350f;
+  font-size: 12.5px;
+  font-weight: 800;
+  padding: 8px 12px;
+
+  &[data-tone="error"] {
+    background: #fee2e2;
+    color: #991b1b;
+  }
+
+  &[data-tone="success"] {
+    background: #dcfce7;
+    color: #166534;
+  }
+}
+
+.pouchGrid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.gemCard {
+  align-items: center;
+  background: #fffdf7;
+  border: 2px solid #263349;
+  border-radius: 14px;
+  box-shadow: 0 3px 0 #263349;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  padding: 9px 11px;
+  transition: transform 120ms ease;
+
+  &:hover {
+    transform: translateY(-1px);
+  }
+
+  &[data-allowed="false"] {
+    background: #f4efe4;
+    border-color: #9ca3af;
+    box-shadow: none;
+    opacity: 0.78;
+  }
+
+  &[data-synergy="true"] {
+    background: linear-gradient(135deg, #fffdf5, #fef3c7);
+    border-color: #d97706;
+  }
+}
+
+.gemInfo {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+
+  strong {
+    font-size: 13px;
+    font-weight: 850;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  small {
+    color: #5b667a;
+    font-size: 11px;
+    line-height: 1.25;
+  }
+}
+
+.compatNote {
+  font-size: 10.5px;
+  font-weight: 800;
+  margin-top: 2px;
+
+  &[data-kind="synergy"] {
+    color: #b45309;
+  }
+
+  &[data-kind="blocked"] {
+    color: #b91c1c;
+  }
+}
+
+.installBtn {
+  background: #22c55e;
+  border: 2px solid #263349;
+  border-radius: 10px;
+  box-shadow: 0 2px 0 #263349;
+  color: #fffaf0;
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 900;
+  padding: 6px 10px;
+  white-space: nowrap;
+
+  &[data-synergy="true"] {
+    background: #f59e0b;
+    color: #263349;
+  }
+
+  &:disabled {
+    background: #d1d5db;
+    border-color: #9ca3af;
+    box-shadow: none;
+    color: #6b7280;
+    cursor: not-allowed;
+  }
+
+  &:hover:not(:disabled) {
+    background: #16a34a;
+    transform: translateY(-1px);
+  }
+}
+
+.emptyPouch {
+  background: #f5edd8;
+  border: 2px dashed #b9ab92;
+  border-radius: 14px;
+  color: #6b6356;
+  font-size: 13px;
+  font-weight: 700;
+  grid-column: 1 / -1;
+  padding: 18px 14px;
+  text-align: center;
+}
+
+@media (width <= 780px) {
+  .socketCards {
+    grid-template-columns: 1fr;
+  }
+
+  .pouchGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.board {
+  display: grid;
+  gap: 12px;
+
+  h4,
+  p {
+    margin: 0;
+  }
+
+  p {
+    font-size: 13.5px;
+    line-height: 1.4;
+  }
+
+  section h4 {
+    font-size: 13px;
+    margin-bottom: 8px;
+  }
+}
+
+.gemBoardHint {
+  color: #4b586d;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.gemWeaponList {
+  display: grid;
+  gap: 10px;
+}
+
+.gemWeaponCard {
+  background: #fffdf7;
+  border: 2.5px solid #263349;
+  border-radius: 16px;
+  box-shadow: 0 3px 0 #263349;
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  transition:
+    background 140ms ease,
+    box-shadow 140ms ease,
+    transform 140ms ease;
+
+  &[data-selected="true"] {
+    background: #fff5d1;
+    box-shadow:
+      0 0 0 2.5px #f59e0b,
+      0 3px 0 #263349;
+  }
+
+  &[data-compatible="false"] {
+    background: #f5f0e4;
+    border-color: #94a3b8;
+    box-shadow: none;
+  }
+}
+
+.gemWeaponHeader {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  color: #263349;
+  cursor: pointer;
+  display: grid;
+  font: inherit;
+  gap: 10px;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  padding: 2px;
+  text-align: left;
+  width: 100%;
+
+  &:hover {
+    background: rgb(255 218 113 / 28%);
+  }
+}
+
+.gemWeaponArt {
+  background: #fffaf0;
+  border: 2px solid #263349;
+  border-radius: 12px;
+  display: grid;
+  height: 44px;
+  place-items: center;
+  width: 44px;
+
+  svg,
+  img {
+    height: 32px;
+    object-fit: contain;
+    width: 32px;
+  }
+}
+
+.gemWeaponInfo {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+
+  small {
+    color: #5b667a;
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+}
+
+.gemWeaponTitleRow {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+
+  strong {
+    font-size: 14px;
+    font-weight: 900;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.gemWeaponBadge {
+  background: #263349;
+  border-radius: 999px;
+  color: #ffe494;
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  padding: 3px 9px;
+  text-transform: uppercase;
+  white-space: nowrap;
+
+  &[data-tone="blocked"] {
+    background: #efe6d0;
+    color: #8b392b;
+  }
+}
+
+.gemWeaponSockets {
+  display: grid;
+  gap: 7px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.gemSocketPill {
+  align-items: center;
+  background: #f5eedc;
+  border: 2px dashed #b9ab92;
+  border-radius: 11px;
+  color: #263349;
+  cursor: pointer;
+  display: grid;
+  font: inherit;
+  gap: 4px;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  min-height: 38px;
+  padding: 5px 8px;
+  text-align: left;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease,
+    transform 120ms ease;
+
+  &[data-filled="true"] {
+    background: #fffdf8;
+    border-color: #263349;
+    border-style: solid;
+  }
+
+  &[data-drop-ready="true"] {
+    background: #ecfdf5;
+    border: 2px dashed #229673;
+    color: #065f46;
+
+    &:hover {
+      background: #d1fae5;
+      transform: translateY(-1px);
+    }
+  }
+
+  &[data-drop-ready="true"][data-filled="true"] {
+    background: #f0fdf4;
+    border-style: solid;
+    color: #263349;
+  }
+
+  &:disabled,
+  &[aria-disabled="true"] {
+    background: #efeadd;
+    border-color: #c4baa6;
+    color: #7c7262;
+    cursor: not-allowed;
+  }
+}
+
+.gemSocketNum {
+  background: #263349;
+  border-radius: 5px;
+  color: #fffaf0;
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 1;
+  padding: 2px 4px;
+}
+
+.gemSocketLabel {
+  font-size: 11.5px;
+  font-weight: 800;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zones {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 5px;
+
+  &[data-gem="true"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.zone {
+  align-content: center;
+  background: #e9fbef;
+  border: 2px dashed #229673;
+  border-radius: 16px;
+  color: #263349;
+  cursor: pointer;
+  display: grid;
+  font: inherit;
+  gap: 6px;
+  justify-items: center;
+  min-height: 126px;
+  padding: 10px 4px;
+
+  kbd {
+    background: #263349;
+    border-radius: 6px;
+    color: #fffaf0;
+    font-weight: 900;
+    padding: 3px 8px;
+  }
+
+  svg {
+    height: 36px;
+    width: 36px;
+  }
+
+  strong {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+
+  span {
+    color: #086244;
+    font-size: 12px;
+    font-weight: 800;
+  }
+
+  &[aria-disabled="true"] {
+    background: #efeadd;
+    border-color: #aaa08c;
+
+    span {
+      color: #8b392b;
+    }
+  }
+}
+
+.replaceConfirm {
+  align-items: center;
+  background: #fffdf8;
+  border: 2.5px solid #263349;
+  border-radius: 16px;
+  box-shadow: 0 3px #263349;
+  color: #263349;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  justify-content: space-between;
+  margin-top: 10px;
+  padding: 12px 14px;
+
+  &[data-right-only="true"] {
+    display: none;
+  }
+
+  strong {
+    font-size: 13.5px;
+    font-weight: 900;
+  }
+
+  p {
+    color: #4b586d;
+    font-size: 12.5px;
+    font-weight: 650;
+    line-height: 1.35;
+    margin: 2px 0 0;
+  }
+
+  .carryoverKept {
+    color: #065f46;
+  }
+
+  .carryoverLost {
+    color: #9a3412;
+  }
+}
+
+.replaceConfirmActions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.replaceCancelBtn,
+.replaceConfirmBtn {
+  border: 2px solid #263349;
+  border-radius: 10px;
+  box-shadow: 0 2px #263349;
+  color: #263349;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 900;
+  padding: 6px 12px;
+}
+
+.replaceCancelBtn {
+  background: #fffaf0;
+
+  &:hover {
+    background: #efe6d0;
+  }
+}
+
+.replaceConfirmBtn {
+  background: #ffdb57;
+
+  &:hover {
+    background: #ffe680;
+  }
+}
+
+.forgeModal [data-placement][aria-pressed="true"] {
+  outline: 3px solid #e8a52b;
+  outline-offset: 1px;
+}
+
+.forgeModal [data-drop-hover="true"] {
+  animation: none;
+  background: #92efc2;
+  border-style: solid;
+  color: #19374b;
+  outline: 4px solid #087958;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .zone[data-drop-ready="true"] {
+    animation: drop-pulse 1.5s ease-in-out infinite;
+  }
+}
+
+@media (width <= 1100px) {
+  .forgeModal[data-comparing="true"] {
+    grid-template-columns: minmax(0, 1fr);
+
+    > aside {
+      display: none;
+    }
+  }
+
+  .forgeModal[data-comparing="true"] .replaceConfirm[data-right-only="true"] {
+    display: flex;
+  }
+
+  .forgeModal[data-comparing="true"] .forgeRight {
+    max-height: 72dvh;
+    padding: 14px;
+  }
+}
+
+@media (width <= 700px) {
+  .forgeModal[data-comparing="true"] .forgeRight {
+    gap: 6px;
+    max-height: 43dvh;
+  }
+
+  .board {
+    gap: 6px;
+
+    p {
+      font-size: 12px;
+    }
+  }
+
+  .zone {
+    gap: 3px;
+    min-height: 80px;
+    padding: 4px;
+
+    svg {
+      height: 22px;
+      width: 22px;
+    }
+  }
+}

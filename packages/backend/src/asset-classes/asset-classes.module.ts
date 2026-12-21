@@ -4,6 +4,7 @@ import { AgentAssetGenerationService } from "./agent-asset-generation/agentAsset
 import { AudioModule } from "./audio/audio.module";
 import { BattleBackgroundModule } from "./battle-background/battle-background.module";
 import { CardCharacterModule } from "./card-character/card-character.module";
+import { CharacterAnimationModule } from "./character-animation/character-animation.module";
 import { EnemyModule } from "./enemy/enemy.module";
 import { FrameInbetweenModule } from "./frame-inbetween/frame-inbetween.module";
 import { ImageVariationModule } from "./image-variation/image-variation.module";
@@ -11,6 +12,7 @@ import { PlayableCardModule } from "./playable-card/playable-card.module";
 import { SpriteSheetModule } from "./sprite-sheet/sprite-sheet.module";
 import { StaticImageModule } from "./static-image/static-image.module";
 import { ThreeDModule } from "./three-d/three-d.module";
+import { WeaponAttackModule } from "./weapon-attack/weapon-attack.module";
 
 /**
  * Every generatable asset class. Each class is a self-contained module with
@@ -23,12 +25,14 @@ import { ThreeDModule } from "./three-d/three-d.module";
     ThreeDModule,
     BattleBackgroundModule,
     CardCharacterModule,
+    CharacterAnimationModule,
     EnemyModule,
     FrameInbetweenModule,
     ImageVariationModule,
     PlayableCardModule,
     SpriteSheetModule,
     StaticImageModule,
+    WeaponAttackModule,
   ],
   providers: [AgentAssetGenerationService],
 })

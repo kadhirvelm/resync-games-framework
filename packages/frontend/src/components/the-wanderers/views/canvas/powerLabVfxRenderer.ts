@@ -1,3 +1,4 @@
+import { getWeaponVisualImage } from "../../data/weaponVisualSet";
 import type { GameplayState } from "../../logic/gameplayLoop";
 import {
   SPATIAL_ENTITY_CATALOG,
@@ -1169,52 +1170,106 @@ export function drawPowerLabVisualCues(
       const end = worldToScreen(cue.target, camera, width, height);
       const beamPx = Math.max(3, (cue.radius ?? 0.1) * 2 * ppu);
       const boost = Math.max(0, Math.min(1, cue.progress ?? 0));
-      ctx.lineCap = "round";
+      const beamDx = end.x - originSp.x;
+      const beamDy = end.y - originSp.y;
+      const beamLen = Math.hypot(beamDx, beamDy);
+      const beamAngle = Math.atan2(beamDy, beamDx);
+      const customBeamRay = getWeaponVisualImage("prism-staff", "effect");
+      const customStaff =
+        getWeaponVisualImage("prism-staff", "attack") ??
+        getWeaponVisualImage("prism-staff", "held");
 
-      // Outer energy envelope matching exact hit corridor width
-      ctx.globalAlpha = alpha * (0.42 + boost * 0.16);
-      ctx.strokeStyle = cue.color;
-      ctx.lineWidth = beamPx;
-      ctx.beginPath();
-      ctx.moveTo(originSp.x, originSp.y);
-      ctx.lineTo(end.x, end.y);
-      ctx.stroke();
+      if (customBeamRay && beamLen > 8) {
+        const staffW = Math.max(76, ppu * 1.45);
+        const staffH = staffW * 0.5;
+        const muzzleOffset = staffW * 0.34;
+        const rayStart = Math.min(muzzleOffset, beamLen * 0.25);
+        const rayLen = Math.max(12, beamLen - rayStart);
+        const rayH = Math.max(beamPx * 2.1, 44);
 
-      // Mid colored body
-      ctx.globalAlpha = alpha * (0.85 + boost * 0.1);
-      ctx.strokeStyle = cue.color;
-      ctx.lineWidth = Math.max(2, beamPx * 0.62);
-      ctx.beginPath();
-      ctx.moveTo(originSp.x, originSp.y);
-      ctx.lineTo(end.x, end.y);
-      ctx.stroke();
+        ctx.save();
+        ctx.translate(originSp.x, originSp.y);
+        ctx.rotate(beamAngle);
 
-      // Bright inner core
-      ctx.globalAlpha = alpha;
-      ctx.strokeStyle = "#f8fafc";
-      ctx.lineWidth = Math.max(1.5, beamPx * (0.28 + boost * 0.1));
-      ctx.beginPath();
-      ctx.moveTo(originSp.x, originSp.y);
-      ctx.lineTo(end.x, end.y);
-      ctx.stroke();
-
-      // Origin muzzle & tip impact flares
-      const muzzleR = Math.max(3, beamPx * (0.42 + boost * 0.22));
-      const tipR = Math.max(2.5, beamPx * (0.34 + boost * 0.18));
-      if (boost > 0.15) {
-        ctx.fillStyle = cue.color;
-        ctx.globalAlpha = alpha * (0.28 + boost * 0.2);
+        // Subtle outer hit-corridor glow so collision width stays readable
+        ctx.globalAlpha = alpha * (0.22 + boost * 0.14);
+        ctx.strokeStyle = cue.color;
+        ctx.lineCap = "round";
+        ctx.lineWidth = beamPx;
         ctx.beginPath();
-        ctx.arc(originSp.x, originSp.y, muzzleR * 1.65, 0, Math.PI * 2);
-        ctx.arc(end.x, end.y, tipR * 1.55, 0, Math.PI * 2);
+        ctx.moveTo(rayStart, 0);
+        ctx.lineTo(beamLen, 0);
+        ctx.stroke();
+
+        // Hand-drawn sketchbook beam ray stretched cleanly along the corridor
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(
+          customBeamRay as CanvasImageSource,
+          rayStart - rayLen * 0.08,
+          -rayH * 0.5,
+          rayLen * 1.12,
+          rayH,
+        );
+
+        // Hand-drawn Prism Staff held at the origin pointing into the beam
+        if (customStaff) {
+          ctx.drawImage(
+            customStaff as CanvasImageSource,
+            -staffW * 0.26,
+            -staffH * 0.5,
+            staffW,
+            staffH,
+          );
+        }
+        ctx.restore();
+      } else {
+        ctx.lineCap = "round";
+
+        // Outer energy envelope matching exact hit corridor width
+        ctx.globalAlpha = alpha * (0.42 + boost * 0.16);
+        ctx.strokeStyle = cue.color;
+        ctx.lineWidth = beamPx;
+        ctx.beginPath();
+        ctx.moveTo(originSp.x, originSp.y);
+        ctx.lineTo(end.x, end.y);
+        ctx.stroke();
+
+        // Mid colored body
+        ctx.globalAlpha = alpha * (0.85 + boost * 0.1);
+        ctx.strokeStyle = cue.color;
+        ctx.lineWidth = Math.max(2, beamPx * 0.62);
+        ctx.beginPath();
+        ctx.moveTo(originSp.x, originSp.y);
+        ctx.lineTo(end.x, end.y);
+        ctx.stroke();
+
+        // Bright inner core
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = "#f8fafc";
+        ctx.lineWidth = Math.max(1.5, beamPx * (0.28 + boost * 0.1));
+        ctx.beginPath();
+        ctx.moveTo(originSp.x, originSp.y);
+        ctx.lineTo(end.x, end.y);
+        ctx.stroke();
+
+        // Origin muzzle & tip impact flares
+        const muzzleR = Math.max(3, beamPx * (0.42 + boost * 0.22));
+        const tipR = Math.max(2.5, beamPx * (0.34 + boost * 0.18));
+        if (boost > 0.15) {
+          ctx.fillStyle = cue.color;
+          ctx.globalAlpha = alpha * (0.28 + boost * 0.2);
+          ctx.beginPath();
+          ctx.arc(originSp.x, originSp.y, muzzleR * 1.65, 0, Math.PI * 2);
+          ctx.arc(end.x, end.y, tipR * 1.55, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = "#f8fafc";
+        ctx.globalAlpha = alpha * 0.92;
+        ctx.beginPath();
+        ctx.arc(originSp.x, originSp.y, muzzleR, 0, Math.PI * 2);
+        ctx.arc(end.x, end.y, tipR, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.fillStyle = "#f8fafc";
-      ctx.globalAlpha = alpha * 0.92;
-      ctx.beginPath();
-      ctx.arc(originSp.x, originSp.y, muzzleR, 0, Math.PI * 2);
-      ctx.arc(end.x, end.y, tipR, 0, Math.PI * 2);
-      ctx.fill();
     } else if (cue.kind === "conduct-arc" && cue.target) {
       const targetSp = worldToScreen(cue.target, camera, width, height);
       const midX = (originSp.x + targetSp.x) * 0.5;

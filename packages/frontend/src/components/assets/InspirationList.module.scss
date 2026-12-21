@@ -1,0 +1,128 @@
+.viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.stage {
+  align-items: center;
+  background: #f5f5f4;
+  border: 1px solid #e7e5e4;
+  border-radius: 14px;
+  display: flex;
+  justify-content: center;
+  min-height: 280px;
+  overflow: hidden;
+  position: relative;
+}
+
+.stageImage {
+  display: block;
+  height: auto;
+  max-height: 66vh;
+  object-fit: contain;
+  width: 100%;
+}
+
+.navButton {
+  align-items: center;
+  background: rgb(255 255 255 / 92%);
+  border: 1px solid #d6d3d1;
+  border-radius: 999px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 12%);
+  color: #18181b;
+  cursor: pointer;
+  display: inline-flex;
+  height: 38px;
+  justify-content: center;
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    transform 140ms ease;
+  width: 38px;
+
+  &:hover {
+    background: #fff;
+    border-color: #18181b;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #18181b;
+    outline-offset: 2px;
+  }
+}
+
+.navPrev {
+  left: 12px;
+}
+
+.navNext {
+  right: 12px;
+}
+
+.toolbar {
+  align-items: center;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+.counter {
+  color: #71717a;
+  font-family: monospace;
+  font-size: 12px;
+}
+
+.hint {
+  color: #71717a;
+  font-size: 12px;
+}
+
+.filmstrip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 2px 4px;
+}
+
+.thumbButton {
+  background: #f5f5f4;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  cursor: pointer;
+  flex-shrink: 0;
+  height: 60px;
+  overflow: hidden;
+  padding: 0;
+  transition:
+    border-color 140ms ease,
+    opacity 140ms ease;
+  width: 60px;
+
+  &:hover {
+    border-color: #a8a29e;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #18181b;
+    outline-offset: 2px;
+  }
+}
+
+.thumbButtonActive {
+  border-color: #18181b;
+}
+
+.thumbButtonInactive {
+  opacity: 0.72;
+}
+
+.thumbImage {
+  display: block;
+  height: 100%;
+  object-fit: cover;
+  width: 100%;
+}

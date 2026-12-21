@@ -1,29 +1,55 @@
 "use client";
 
 import type { MutableRefObject } from "react";
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
+import type { CoopPartyMember } from "../logic/coopMultiplayer";
 import {
   DEFAULT_FOG_REVEAL_RADIUS,
   type FogOfWarState,
   isPointExplored,
 } from "../logic/fogOfWar";
+import { type GameplayState, isBossDormant } from "../logic/gameplayLoop";
 import type { WandererState, WorldCamera } from "../logic/wandererSimulation";
-import type { WorldMapData } from "../logic/worldMap";
+import {
+  getDividerGateCenter,
+  getZoneForPoint,
+  getZoneTerrainTheme,
+  isDividerGateUnlocked,
+  WILDS_DIVIDER_GATES,
+  type WorldMapData,
+} from "../logic/worldMap";
 import styles from "../TheWanderersExperience.module.scss";
 
 interface MiniMapProps {
   cameraRef: MutableRefObject<WorldCamera>;
   exploredPercent: number;
   fogRef: MutableRefObject<FogOfWarState>;
+  gameplayRef?: MutableRefObject<GameplayState>;
   onNavigate: (worldPoint: { x: number; y: number }) => void;
   regionName: string;
   stateRef: MutableRefObject<WandererState>;
+  teammatesRef?: MutableRefObject<CoopPartyMember[]>;
   viewportSizeRef: MutableRefObject<{ height: number; width: number }>;
   world: WorldMapData;
 }
 
-const MINIMAP_WIDTH = 176;
-const MINIMAP_HEIGHT = 132;
+const DEFAULT_MINIMAP_WIDTH = 176;
+const DEFAULT_MINIMAP_HEIGHT = 132;
+const LINEAR_MINIMAP_WIDTH = 264;
+const LINEAR_MINIMAP_HEIGHT = 64;
+
+/**
+ * Returns minimap pixel dimensions matched to the active world shape.
+ */
+function getMinimapSize(world: WorldMapData): {
+  height: number;
+  width: number;
+} {
+  if (world.corridorBounds) {
+    return { height: LINEAR_MINIMAP_HEIGHT, width: LINEAR_MINIMAP_WIDTH };
+  }
+  return { height: DEFAULT_MINIMAP_HEIGHT, width: DEFAULT_MINIMAP_WIDTH };
+}
 
 /**
  * Projects a world coordinate into minimap canvas CSS pixels.
@@ -36,11 +62,12 @@ function toMapPx(
   world: WorldMapData,
 ): { x: number; y: number } {
   const { bounds } = world;
+  const { height, width } = getMinimapSize(world);
   const xRatio = (point.x - bounds.minX) / (bounds.maxX - bounds.minX);
   const yRatio = (bounds.maxY - point.y) / (bounds.maxY - bounds.minY);
   return {
-    x: xRatio * MINIMAP_WIDTH,
-    y: yRatio * MINIMAP_HEIGHT,
+    x: xRatio * width,
+    y: yRatio * height,
   };
 }
 
@@ -49,54 +76,176 @@ function toMapPx(
  * per-frame minimap loop only composites fog, markers, and the camera box.
  */
 function renderStaticWorldLayer(world: WorldMapData): HTMLCanvasElement {
+  const { height: mapH, width: mapW } = getMinimapSize(world);
   const offscreen = document.createElement("canvas");
-  offscreen.width = MINIMAP_WIDTH;
-  offscreen.height = MINIMAP_HEIGHT;
-  const ctx = offscreen.getContext("2d");
+  offscreen.width = mapW;
+  offscreen.height = mapH;
+  const ctx = offscreen.getContext("2d", { alpha: false });
   if (!ctx) return offscreen;
 
-  const scaleX = MINIMAP_WIDTH / (world.bounds.maxX - world.bounds.minX);
-  const scaleY = MINIMAP_HEIGHT / (world.bounds.maxY - world.bounds.minY);
+  const scaleX = mapW / (world.bounds.maxX - world.bounds.minX);
+  const scaleY = mapH / (world.bounds.maxY - world.bounds.minY);
 
   // Parchment base
   ctx.fillStyle = "#efe8d4";
-  ctx.fillRect(0, 0, MINIMAP_WIDTH, MINIMAP_HEIGHT);
+  ctx.fillRect(0, 0, mapW, mapH);
 
-  // Biome washes
-  for (const patch of world.meadowPatches) {
-    const p = toMapPx(patch, world);
-    ctx.save();
-    ctx.translate(p.x, p.y);
-    ctx.rotate(-patch.rotation);
-    ctx.fillStyle = patch.color;
-    ctx.beginPath();
-    ctx.ellipse(
-      0,
-      0,
-      patch.radiusX * scaleX,
-      patch.radiusY * scaleY,
-      0,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
-    ctx.restore();
-  }
+  if (world.zoneCells && world.zoneCells.length > 0) {
+    // Distinct zone fills + clipped biome-tinted trails matching the main map
+    for (const cell of world.zoneCells) {
+      if (cell.polygon.length < 3) continue;
+      const theme = getZoneTerrainTheme(cell.landmark.zoneStyle);
+      ctx.save();
+      ctx.beginPath();
+      cell.polygon.forEach((pt, idx) => {
+        const mp = toMapPx(pt, world);
+        if (idx === 0) ctx.moveTo(mp.x, mp.y);
+        else ctx.lineTo(mp.x, mp.y);
+      });
+      ctx.closePath();
+      ctx.fillStyle = cell.landmark.fillColor ?? theme.baseFill;
+      ctx.fill();
 
-  // Trails
-  ctx.strokeStyle = "rgba(148, 118, 78, 0.55)";
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  for (const path of world.paths) {
-    if (path.points.length < 2) continue;
-    ctx.lineWidth = Math.max(2, path.width * scaleX * 1.15);
-    ctx.beginPath();
-    path.points.forEach((pt, idx) => {
-      const mp = toMapPx(pt, world);
-      if (idx === 0) ctx.moveTo(mp.x, mp.y);
-      else ctx.lineTo(mp.x, mp.y);
-    });
-    ctx.stroke();
+      ctx.clip();
+      ctx.strokeStyle = theme.trailColor;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (const path of world.paths) {
+        if (path.points.length < 2) continue;
+        ctx.lineWidth = Math.max(1.8, path.width * scaleX * 1.15);
+        ctx.beginPath();
+        path.points.forEach((pt, idx) => {
+          const mp = toMapPx(pt, world);
+          if (idx === 0) ctx.moveTo(mp.x, mp.y);
+          else ctx.lineTo(mp.x, mp.y);
+        });
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    for (const cell of world.zoneCells) {
+      if (cell.polygon.length < 3) continue;
+      const theme = getZoneTerrainTheme(cell.landmark.zoneStyle);
+      ctx.beginPath();
+      cell.polygon.forEach((pt, idx) => {
+        const mp = toMapPx(pt, world);
+        if (idx === 0) ctx.moveTo(mp.x, mp.y);
+        else ctx.lineTo(mp.x, mp.y);
+      });
+      ctx.closePath();
+      ctx.strokeStyle = cell.landmark.borderColor ?? theme.borderColor;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+
+    if (world.corridorBounds) {
+      const corr = world.corridorBounds;
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 1.6;
+      if (world.rooms && world.rooms.length > 0) {
+        const firstRoom = world.rooms[0];
+        const lastRoom = world.rooms[world.rooms.length - 1];
+        for (const room of world.rooms) {
+          const tl = toMapPx({ x: room.minX, y: room.maxY }, world);
+          const tr = toMapPx({ x: room.maxX, y: room.maxY }, world);
+          const bl = toMapPx({ x: room.minX, y: room.minY }, world);
+          const br = toMapPx({ x: room.maxX, y: room.minY }, world);
+          ctx.beginPath();
+          ctx.moveTo(tl.x, tl.y);
+          ctx.lineTo(tr.x, tr.y);
+          ctx.moveTo(bl.x, bl.y);
+          ctx.lineTo(br.x, br.y);
+          ctx.stroke();
+        }
+        if (firstRoom) {
+          const ft = toMapPx({ x: firstRoom.minX, y: firstRoom.maxY }, world);
+          const fb = toMapPx({ x: firstRoom.minX, y: firstRoom.minY }, world);
+          ctx.beginPath();
+          ctx.moveTo(ft.x, ft.y);
+          ctx.lineTo(fb.x, fb.y);
+          ctx.stroke();
+        }
+        if (lastRoom) {
+          const lt = toMapPx({ x: lastRoom.maxX, y: lastRoom.maxY }, world);
+          const lb = toMapPx({ x: lastRoom.maxX, y: lastRoom.minY }, world);
+          ctx.beginPath();
+          ctx.moveTo(lt.x, lt.y);
+          ctx.lineTo(lb.x, lb.y);
+          ctx.stroke();
+        }
+      } else {
+        const tl = toMapPx({ x: corr.minX, y: corr.maxY }, world);
+        const br = toMapPx({ x: corr.maxX, y: corr.minY }, world);
+        ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+      }
+
+      if (world.hasLinearWalls) {
+        for (const gate of WILDS_DIVIDER_GATES) {
+          const pSouth = toMapPx({ x: gate.wallX, y: gate.minY }, world);
+          const pDoorS = toMapPx(
+            { x: gate.wallX, y: gate.centerY - gate.halfWidth },
+            world,
+          );
+          const pDoorN = toMapPx(
+            { x: gate.wallX, y: gate.centerY + gate.halfWidth },
+            world,
+          );
+          const pNorth = toMapPx({ x: gate.wallX, y: gate.maxY }, world);
+          ctx.beginPath();
+          ctx.moveTo(pSouth.x, pSouth.y);
+          ctx.lineTo(pDoorS.x, pDoorS.y);
+          ctx.moveTo(pDoorN.x, pDoorN.y);
+          ctx.lineTo(pNorth.x, pNorth.y);
+          ctx.stroke();
+        }
+        for (const wall of world.interiorWalls ?? []) {
+          const a = toMapPx(wall.from, world);
+          const b = toMapPx(wall.to, world);
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
+      }
+    }
+  } else {
+    // Biome washes
+    for (const patch of world.meadowPatches) {
+      const p = toMapPx(patch, world);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(-patch.rotation);
+      ctx.fillStyle = patch.color;
+      ctx.beginPath();
+      ctx.ellipse(
+        0,
+        0,
+        patch.radiusX * scaleX,
+        patch.radiusY * scaleY,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Trails
+    ctx.strokeStyle = "rgba(148, 118, 78, 0.55)";
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (const path of world.paths) {
+      if (path.points.length < 2) continue;
+      ctx.lineWidth = Math.max(2, path.width * scaleX * 1.15);
+      ctx.beginPath();
+      path.points.forEach((pt, idx) => {
+        const mp = toMapPx(pt, world);
+        if (idx === 0) ctx.moveTo(mp.x, mp.y);
+        else ctx.lineTo(mp.x, mp.y);
+      });
+      ctx.stroke();
+    }
   }
 
   // Pond & wooden bridge
@@ -123,13 +272,25 @@ function renderStaticWorldLayer(world: WorldMapData): HTMLCanvasElement {
     world.bridge.height * scaleY,
   );
 
-  // Trees as soft canopy dots
-  ctx.fillStyle = "rgba(63, 112, 74, 0.58)";
+  // Biome-matched prop dots (trees, basalt spires, frost crystals)
   for (const prop of world.props) {
-    if (prop.kind !== "tree" && prop.kind !== "pine") continue;
+    if (
+      prop.kind !== "tree" &&
+      prop.kind !== "pine" &&
+      prop.kind !== "crystal" &&
+      prop.kind !== "pillar"
+    ) {
+      continue;
+    }
+    const zone = world.zoneCells ? getZoneForPoint(prop, world) : undefined;
+    let dotColor = "rgba(54, 105, 49, 0.62)";
+    if (zone?.biomeElement === "fire") dotColor = "rgba(168, 54, 24, 0.62)";
+    else if (zone?.biomeElement === "frost")
+      dotColor = "rgba(29, 111, 158, 0.6)";
+    ctx.fillStyle = dotColor;
     const pp = toMapPx(prop, world);
     ctx.beginPath();
-    ctx.arc(pp.x, pp.y, 1.9, 0, Math.PI * 2);
+    ctx.arc(pp.x, pp.y, 1.8, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -137,67 +298,77 @@ function renderStaticWorldLayer(world: WorldMapData): HTMLCanvasElement {
 }
 
 /**
- * Stamps soft feathered cutouts into the offscreen parchment fog layer so
- * only previously explored terrain is visible on the minimap.
+ * Pre-renders a single feathered radial cutout brush canvas for fast incremental
+ * fog-of-war reveals on the minimap without allocating a gradient per cell.
  */
-function paintFogMask(
+function createFogCutoutBrush(brushR: number): HTMLCanvasElement {
+  const size = Math.max(2, Math.ceil(brushR * 2));
+  const brush = document.createElement("canvas");
+  brush.width = size;
+  brush.height = size;
+  const bCtx = brush.getContext("2d");
+  if (!bCtx) return brush;
+  const half = size * 0.5;
+  const gradient = bCtx.createRadialGradient(
+    half,
+    half,
+    brushR * 0.35,
+    half,
+    half,
+    brushR,
+  );
+  gradient.addColorStop(0, "rgba(0, 0, 0, 1)");
+  gradient.addColorStop(1, "rgba(0, 0, 0, 0)");
+  bCtx.fillStyle = gradient;
+  bCtx.beginPath();
+  bCtx.arc(half, half, brushR, 0, Math.PI * 2);
+  bCtx.fill();
+  return brush;
+}
+
+/**
+ * Fills the offscreen fog canvas with a 100% opaque black shroud so zero
+ * unexplored map outlines, walls, or biomes bleed through before discovery.
+ */
+function resetFogShroud(
   fogCtx: CanvasRenderingContext2D,
-  fog: FogOfWarState,
   world: WorldMapData,
 ): void {
-  const scaleX = MINIMAP_WIDTH / (world.bounds.maxX - world.bounds.minX);
-  const scaleY = MINIMAP_HEIGHT / (world.bounds.maxY - world.bounds.minY);
-  const cellW = MINIMAP_WIDTH / fog.cols;
-  const cellH = MINIMAP_HEIGHT / fog.rows;
-
+  const { height: mapH, width: mapW } = getMinimapSize(world);
   fogCtx.globalCompositeOperation = "source-over";
-  fogCtx.clearRect(0, 0, MINIMAP_WIDTH, MINIMAP_HEIGHT);
+  fogCtx.clearRect(0, 0, mapW, mapH);
+  fogCtx.fillStyle = "#000000";
+  fogCtx.fillRect(0, 0, mapW, mapH);
+}
 
-  // Light parchment fog shroud across unexplored regions
-  fogCtx.fillStyle = "rgba(230, 222, 202, 0.92)";
-  fogCtx.fillRect(0, 0, MINIMAP_WIDTH, MINIMAP_HEIGHT);
+/**
+ * Incrementally stamps feathered cutouts only for newly explored cells instead
+ * of repainting the entire fog mask on every step.
+ */
+function stampExploredFogCells(
+  fogCtx: CanvasRenderingContext2D,
+  fog: FogOfWarState,
+  paintedMask: Uint8Array,
+  brushCanvas: HTMLCanvasElement,
+  mapW: number,
+  mapH: number,
+): void {
+  const cellW = mapW / fog.cols;
+  const cellH = mapH / fog.rows;
+  const halfBrush = brushCanvas.width * 0.5;
 
-  // Softly punch out every explored cell
   fogCtx.globalCompositeOperation = "destination-out";
-  const brushR = Math.max(cellW, cellH) * 1.45;
-
   for (let row = 0; row < fog.rows; row += 1) {
+    const rowOffset = row * fog.cols;
+    const cy = (row + 0.5) * cellH - halfBrush;
     for (let col = 0; col < fog.cols; col += 1) {
-      if (fog.cells[row * fog.cols + col] !== 1) continue;
-      const cx = (col + 0.5) * cellW;
-      const cy = (row + 0.5) * cellH;
-      const gradient = fogCtx.createRadialGradient(
-        cx,
-        cy,
-        brushR * 0.35,
-        cx,
-        cy,
-        brushR,
-      );
-      gradient.addColorStop(0, "rgba(0, 0, 0, 1)");
-      gradient.addColorStop(1, "rgba(0, 0, 0, 0)");
-      fogCtx.fillStyle = gradient;
-      fogCtx.beginPath();
-      fogCtx.arc(cx, cy, brushR, 0, Math.PI * 2);
-      fogCtx.fill();
+      const idx = rowOffset + col;
+      if (fog.cells[idx] !== 1 || paintedMask[idx] === 1) continue;
+      paintedMask[idx] = 1;
+      fogCtx.drawImage(brushCanvas, (col + 0.5) * cellW - halfBrush, cy);
     }
   }
-
   fogCtx.globalCompositeOperation = "source-over";
-  // Keep subtle paper grain dots on unexplored regions for sketchbook charm
-  fogCtx.fillStyle = "rgba(120, 108, 86, 0.08)";
-  for (let x = 2; x < world.bounds.maxX - world.bounds.minX; x += 6) {
-    for (let y = 2; y < world.bounds.maxY - world.bounds.minY; y += 6) {
-      const worldPt = {
-        x: world.bounds.minX + x,
-        y: world.bounds.minY + y,
-      };
-      if (isPointExplored(fog, worldPt)) continue;
-      fogCtx.beginPath();
-      fogCtx.arc(x * scaleX, MINIMAP_HEIGHT - y * scaleY, 0.9, 0, Math.PI * 2);
-      fogCtx.fill();
-    }
-  }
 }
 
 /**
@@ -206,40 +377,47 @@ function paintFogMask(
  * @param props - World layout, fog mask ref, camera ref, region name, and click handler
  * @returns Framed interactive minimap widget
  */
-export function MiniMap({
+export const MiniMap = memo(function MiniMap({
   cameraRef,
   exploredPercent,
   fogRef,
+  gameplayRef,
   onNavigate,
   regionName,
   stateRef,
+  teammatesRef,
   viewportSizeRef,
   world,
 }: MiniMapProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  const { height: mapH, width: mapW } = getMinimapSize(world);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) return;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = MINIMAP_WIDTH * dpr;
-    canvas.height = MINIMAP_HEIGHT * dpr;
+    canvas.width = mapW * dpr;
+    canvas.height = mapH * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const worldLayer = renderStaticWorldLayer(world);
     const fogLayer = document.createElement("canvas");
-    fogLayer.width = MINIMAP_WIDTH;
-    fogLayer.height = MINIMAP_HEIGHT;
+    fogLayer.width = mapW;
+    fogLayer.height = mapH;
     const fogCtx = fogLayer.getContext("2d");
     let lastExploredCount = -1;
+    let lastFogCellsRef: Uint8Array | null = null;
+    let paintedMask: Uint8Array | null = null;
+    let fogBrush: HTMLCanvasElement | null = null;
     let lastDrawTime = 0;
     let lastMiniSig = "";
     let frameId = 0;
 
-    const scaleX = MINIMAP_WIDTH / (world.bounds.maxX - world.bounds.minX);
+    const scaleX = mapW / (world.bounds.maxX - world.bounds.minX);
 
     const draw = (now: number) => {
       if (document.hidden || now - lastDrawTime < 66) {
@@ -250,8 +428,19 @@ export function MiniMap({
       const camera = cameraRef.current;
       const view = viewportSizeRef.current;
       const fog = fogRef.current;
+      const bossSig = (gameplayRef?.current.enemies ?? [])
+        .filter((e) => e.isBoss && e.bossZoneRadius)
+        .map((e) => `${e.id}:${isBossDormant(e) ? "d" : "a"}`)
+        .join(",");
 
-      const sig = `${state.position.x.toFixed(1)}|${state.position.y.toFixed(1)}|${camera.x.toFixed(1)}|${camera.y.toFixed(1)}|${fog.exploredCount}|${view.width}|${view.height}`;
+      const partySig = (teammatesRef?.current ?? [])
+        .map(
+          (ally) =>
+            `${ally.position.x.toFixed(1)},${ally.position.y.toFixed(1)},${ally.status}`,
+        )
+        .join(";");
+
+      const sig = `${state.position.x.toFixed(1)}|${state.position.y.toFixed(1)}|${camera.x.toFixed(1)}|${camera.y.toFixed(1)}|${fog.exploredCount}|${view.width}|${view.height}|${bossSig}|${partySig}`;
       if (sig === lastMiniSig) {
         frameId = window.requestAnimationFrame(draw);
         return;
@@ -259,10 +448,29 @@ export function MiniMap({
       lastDrawTime = now;
       lastMiniSig = sig;
 
-      // Re-paint the offscreen fog mask only when new terrain is revealed
-      if (fogCtx && fog.exploredCount !== lastExploredCount) {
-        lastExploredCount = fog.exploredCount;
-        paintFogMask(fogCtx, fog, world);
+      // Incrementally stamp newly explored fog cells (resetting only on new fog mask or wipe)
+      if (fogCtx) {
+        const needsReset =
+          lastFogCellsRef !== fog.cells ||
+          !paintedMask ||
+          paintedMask.length !== fog.cells.length ||
+          fog.exploredCount < lastExploredCount;
+        if (needsReset) {
+          lastFogCellsRef = fog.cells;
+          paintedMask = new Uint8Array(fog.cells.length);
+          const brushR = Math.max(mapW / fog.cols, mapH / fog.rows) * 1.15;
+          fogBrush = createFogCutoutBrush(brushR);
+          resetFogShroud(fogCtx, world);
+          lastExploredCount = -1;
+        }
+        if (
+          fog.exploredCount !== lastExploredCount &&
+          paintedMask &&
+          fogBrush
+        ) {
+          lastExploredCount = fog.exploredCount;
+          stampExploredFogCells(fogCtx, fog, paintedMask, fogBrush, mapW, mapH);
+        }
       }
 
       // Draw full static map, then soft fog over unexplored regions
@@ -280,6 +488,55 @@ export function MiniMap({
         ctx.arc(lp.x, lp.y, 3.2, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+      }
+
+      // Show discovered boss-sealed progression gates (bright seal when locked, subtle dot when open)
+      if (world.hasLinearWalls) {
+        const defeatedIds = gameplayRef?.current.defeatedEncounterIds;
+        for (const gate of WILDS_DIVIDER_GATES) {
+          if (!gate.requiredEncounterId) continue;
+          const center = getDividerGateCenter(gate);
+          if (!isPointExplored(fog, center)) continue;
+          const unlocked = isDividerGateUnlocked(gate, defeatedIds);
+          const gp = toMapPx(center, world);
+          ctx.save();
+          ctx.fillStyle = unlocked ? "#22c55e" : gate.accentColor;
+          ctx.strokeStyle = "#1e293b";
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.arc(gp.x, gp.y, unlocked ? 2.2 : 3.0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Show discovered boss sanctum arena rings on the minimap
+      if (gameplayRef) {
+        for (const enemy of gameplayRef.current.enemies) {
+          if (!enemy.isBoss || !enemy.bossZoneRadius) continue;
+          if (!isPointExplored(fog, enemy.homePoint)) continue;
+          const bp = toMapPx(enemy.homePoint, world);
+          const br = Math.max(4, enemy.bossZoneRadius * scaleX);
+          const dormant = isBossDormant(enemy);
+          ctx.save();
+          ctx.strokeStyle = dormant ? "rgba(180, 35, 24, 0.72)" : "#dc2626";
+          ctx.lineWidth = dormant ? 1.1 : 1.5;
+          if (dormant) ctx.setLineDash([2.5, 2]);
+          ctx.beginPath();
+          ctx.arc(bp.x, bp.y, br, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.translate(bp.x, bp.y);
+          ctx.rotate(Math.PI / 4);
+          ctx.fillStyle = dormant ? "#f59e0b" : "#dc2626";
+          ctx.strokeStyle = "#263349";
+          ctx.lineWidth = 1;
+          ctx.fillRect(-2.4, -2.4, 4.8, 4.8);
+          ctx.strokeRect(-2.4, -2.4, 4.8, 4.8);
+          ctx.restore();
+        }
       }
 
       // Recent walked breadcrumb trail
@@ -300,7 +557,11 @@ export function MiniMap({
         state.target.x - state.position.x,
         state.target.y - state.position.y,
       );
-      if (distToTarget > 0.35 && state.activity !== "dodging") {
+      if (
+        distToTarget > 0.35 &&
+        state.activity !== "dodging" &&
+        isPointExplored(fog, state.target)
+      ) {
         const tp = toMapPx(state.target, world);
         ctx.strokeStyle = "rgba(232, 106, 66, 0.9)";
         ctx.lineWidth = 1.25;
@@ -344,6 +605,24 @@ export function MiniMap({
         bottomRight.y - topLeft.y,
       );
 
+      // Co-op teammate markers
+      for (const ally of teammatesRef?.current ?? []) {
+        const allyPx = toMapPx(ally.position, world);
+        ctx.fillStyle = ally.status === "downed" ? "#dc2626" : ally.color;
+        ctx.strokeStyle = ally.status === "downed" ? "#fef08a" : "#fffdf8";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(
+          allyPx.x,
+          allyPx.y,
+          ally.status === "downed" ? 4.6 : 3.8,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+        ctx.stroke();
+      }
+
       // Player marker
       ctx.fillStyle = "#2563eb";
       ctx.strokeStyle = "#fffdf8";
@@ -360,7 +639,17 @@ export function MiniMap({
     return () => {
       window.cancelAnimationFrame(frameId);
     };
-  }, [cameraRef, fogRef, stateRef, viewportSizeRef, world]);
+  }, [
+    cameraRef,
+    fogRef,
+    gameplayRef,
+    mapH,
+    mapW,
+    stateRef,
+    teammatesRef,
+    viewportSizeRef,
+    world,
+  ]);
 
   /**
    * Clicking anywhere on the minimap sends the character to that world point.
@@ -393,11 +682,11 @@ export function MiniMap({
       <canvas
         aria-label="Fog-of-war minimap of the sketchbook world. Click to travel."
         className={styles.minimapCanvas}
-        height={MINIMAP_HEIGHT}
+        height={mapH}
         onClick={handleClick}
         ref={canvasRef}
-        width={MINIMAP_WIDTH}
+        width={mapW}
       />
     </aside>
   );
-}
+});

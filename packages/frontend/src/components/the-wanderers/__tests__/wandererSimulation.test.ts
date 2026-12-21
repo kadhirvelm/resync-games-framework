@@ -269,44 +269,56 @@ describe("wandererSimulation", () => {
 
   test("reveals fog of war smoothly around explored positions", () => {
     const world = generateSketchWorld();
-    const fog = createFogOfWar(world.bounds, { x: 0, y: 0 }, 6);
+    const fog = createFogOfWar(world.bounds, { x: 0, y: 0 });
     expect(isPointExplored(fog, { x: 0, y: 0 })).toBe(true);
-    expect(isPointExplored(fog, { x: 11, y: 7 })).toBe(false);
+    expect(isPointExplored(fog, { x: 24, y: 14 })).toBe(false);
     const initialPercent = getExploredPercent(fog);
     expect(initialPercent).toBeGreaterThan(0);
 
     // Re-revealing the same spot adds no new cells.
-    expect(revealFogAt(fog, { x: 0, y: 0 }, 6)).toBe(false);
+    expect(revealFogAt(fog, { x: 0, y: 0 })).toBe(false);
 
-    // Walking to Ripple Pond uncovers it and increases explored percentage.
-    expect(revealFogAt(fog, { x: 11, y: 7 }, 6)).toBe(true);
-    expect(isPointExplored(fog, { x: 11, y: 7 })).toBe(true);
-    expect(getExploredPercent(fog)).toBeGreaterThan(initialPercent);
+    // Walking out into a biome uncovers it and increases explored percentage.
+    expect(revealFogAt(fog, { x: 24, y: 14 })).toBe(true);
+    expect(isPointExplored(fog, { x: 24, y: 14 })).toBe(true);
+    expect(getExploredPercent(fog)).toBeGreaterThanOrEqual(initialPercent);
   });
 
-  test("generates the sketchbook world with walkable bridge, blocked pond, and regions", () => {
+  test("generates the expanded winding gauntlet with walkable bridge, blocked pond, and safe Sanctum", () => {
     const world = generateSketchWorld();
-    expect(world.landmarks.length).toBeGreaterThanOrEqual(5);
+    expect(world.landmarks.length).toBe(6);
     expect(world.props.length).toBeGreaterThan(20);
-    expect(getRegionName({ x: 0, y: 0 }, world)).toBe("Origin Clearing");
-    expect(getRegionName({ x: 11, y: 7 }, world)).toBe("Ripple Pond");
-    expect(isPointOnBridge({ x: 11, y: 7 }, world.bridge)).toBe(true);
-    expect(isPointInPond({ x: 11, y: 7 }, world.pond, world.bridge)).toBe(
+    expect(getRegionName({ x: -236, y: 0 }, world)).toBe("Origin Clearing");
+    expect(getRegionName({ x: -150, y: 0 }, world)).toBe("Mossroot Hollow");
+    expect(getRegionName({ x: -2, y: 0 }, world)).toBe("Frostspire Reach");
+    expect(getRegionName({ x: 150, y: 0 }, world)).toBe("Ember Caldera");
+    expect(getRegionName({ x: 252, y: 0 }, world)).toBe("Astral Threshold");
+    expect(getRegionName({ x: 277.5, y: 0 }, world)).toBe("Haven Return Gate");
+    expect(isPointOnBridge(world.bridge, world.bridge)).toBe(true);
+    expect(isPointInPond(world.pond.center, world.pond, world.bridge)).toBe(
       false,
     );
-    expect(isPointInPond({ x: 11, y: 9.5 }, world.pond, world.bridge)).toBe(
-      true,
-    );
+    const inWaterPoint = {
+      x: world.pond.center.x,
+      y: world.pond.center.y + world.pond.radiusY * 0.72,
+    };
+    expect(isPointInPond(inWaterPoint, world.pond, world.bridge)).toBe(true);
 
-    const pushedOut = resolveWorldPosition({ x: 11, y: 9.5 }, world);
+    const pushedOut = resolveWorldPosition(inWaterPoint, world);
     expect(isPointInPond(pushedOut, world.pond, world.bridge)).toBe(false);
 
-    // Surface detection distinguishes bridge wood, plaza/ruins stone, trails dirt, and grass.
-    expect(getSurfaceAt({ x: 11, y: 7 }, world)).toBe("wood");
-    expect(getSurfaceAt({ x: 0, y: 0 }, world)).toBe("stone");
-    expect(getSurfaceAt({ x: -12, y: -9 }, world)).toBe("stone");
-    expect(getSurfaceAt({ x: -8, y: 5 }, world)).toBe("dirt");
-    expect(getSurfaceAt({ x: 18, y: -12 }, world)).toBe("grass");
+    // Rectangular corridor clamps coordinates trying to escape beyond walls
+    const clampedOuter = resolveWorldPosition({ x: 320, y: 0 }, world);
+    expect(clampedOuter.x).toBeLessThanOrEqual(
+      world.corridorBounds?.maxX ?? 288,
+    );
+
+    // Surface detection distinguishes bridge wood, Sanctum/boss stone, road dirt, and grass.
+    expect(getSurfaceAt(world.bridge, world)).toBe("wood");
+    expect(getSurfaceAt({ x: -236, y: 0 }, world)).toBe("stone");
+    expect(getSurfaceAt({ x: -84, y: 0 }, world)).toBe("stone");
+    expect(getSurfaceAt({ x: -211, y: 11.5 }, world)).toBe("dirt");
+    expect(getSurfaceAt({ x: -205, y: -12 }, world)).toBe("grass");
   });
 
   test("applies turn-around boost, seamless dash exit, combat lunge, and corner correction", () => {

@@ -1566,4 +1566,173 @@ describe("Wanderers authoritative server room & combat", () => {
     );
     expect(target.statuses.length).toBe(WANDERERS_MAX_STATUSES_PER_ENEMY);
   });
+
+  test("coop-wilds mode spawns zero Sanctum enemies, syncs full Wilds coordinates, enforces host-only world checkpoints, and recovers late joiners", async () => {
+    const receivedCoopFrames: Array<{ roomId: string; runId: string }> = [];
+    service.setBroadcaster({
+      emitCoopFrame: (roomId, frame) => {
+        receivedCoopFrames.push({ roomId, runId: frame.runId });
+      },
+      emitDelta: () => {},
+      emitSnapshot: () => {},
+    });
+
+    const created = await store.createRoom(
+      {
+        gameId: WANDERERS_GAME_ID,
+        initialState: {},
+        maxPlayers: 4,
+        player: HOST_PLAYER,
+      },
+      "sock-host",
+    );
+    expect(created.ok).toBe(true);
+    const roomId = created.room?.id ?? "";
+
+    await store.joinRoom(
+      {
+        gameId: WANDERERS_GAME_ID,
+        player: GUEST_PLAYER,
+        roomId,
+      },
+      "sock-ally",
+    );
+
+    service.setAutoTickEnabled(true);
+    const started = await gateway.wanderersStartRun(
+      { mode: "coop-wilds", roomId, seed: 777 },
+      createMockClient("sock-host"),
+    );
+    expect(started.ok).toBe(true);
+    const snap = getOkSnapshot(started);
+    const runId = snap.roomState.runId ?? "";
+    expect(snap.roomState.mode).toBe("coop-wilds");
+    // ZERO phantom Sanctum enemies spawned!
+    expect(snap.roomState.enemies).toHaveLength(0);
+
+    // Non-host world spoofing is ignored while non-host far Wilds position is accepted
+    const allySync = await gateway.wanderersSyncCoopFrame(
+      {
+        player: {
+          activity: "walking",
+          affinityPath: "frost",
+          dodgeRemainingSeconds: 0,
+          evolutionTier: 1,
+          facing: 1,
+          health: 100,
+          id: GUEST_PLAYER.id,
+          level: 5,
+          mana: 90,
+          maxHealth: 100,
+          maxMana: 100,
+          name: GUEST_PLAYER.name,
+          position: { x: -38.5, y: 24.2 },
+          reviveProgress: 0,
+          seq: 1,
+          status: "alive",
+          velocity: { x: -3, y: 2 },
+        },
+        roomId,
+        runId,
+        world: {
+          ackedDamageSeqByActor: {},
+          bossDefeated: true,
+          collectedPickupIds: ["spoofed"],
+          defeatedEnemyIds: ["spoofed"],
+          droppedPickups: [],
+          enemies: [],
+          enemyProjectiles: [],
+          hostId: GUEST_PLAYER.id,
+          phase: "victory",
+          tick: 99,
+        },
+      },
+      createMockClient("sock-ally"),
+    );
+    expect(allySync.ok).toBe(true);
+
+    // Spoofing another player's ID is rejected
+    const spoofed = await gateway.wanderersSyncCoopFrame(
+      {
+        player: {
+          activity: "idle",
+          affinityPath: null,
+          dodgeRemainingSeconds: 0,
+          evolutionTier: 0,
+          facing: 1,
+          health: 0,
+          id: HOST_PLAYER.id,
+          level: 1,
+          mana: 100,
+          maxHealth: 100,
+          maxMana: 100,
+          name: HOST_PLAYER.name,
+          position: { x: 0, y: 0 },
+          reviveProgress: 0,
+          seq: 2,
+          status: "downed",
+          velocity: { x: 0, y: 0 },
+        },
+        roomId,
+        runId,
+      },
+      createMockClient("sock-ally"),
+    );
+    expect(spoofed.ok).toBe(false);
+
+    // Host checkpoint IS accepted and stored for recovery sync
+    const hostSync = await gateway.wanderersSyncCoopFrame(
+      {
+        player: {
+          activity: "dodging",
+          affinityPath: "ember",
+          dodgeRemainingSeconds: 0.2,
+          evolutionTier: 1,
+          facing: -1,
+          health: 95,
+          id: HOST_PLAYER.id,
+          level: 6,
+          mana: 80,
+          maxHealth: 120,
+          maxMana: 100,
+          name: HOST_PLAYER.name,
+          position: { x: 42.0, y: -48.5 },
+          reviveProgress: 0,
+          seq: 1,
+          status: "alive",
+          velocity: { x: 0, y: -6 },
+        },
+        roomId,
+        runId,
+        world: {
+          ackedDamageSeqByActor: { [GUEST_PLAYER.id]: 1 },
+          bossDefeated: false,
+          collectedPickupIds: ["forage-fire-1"],
+          defeatedEnemyIds: ["slime-1"],
+          droppedPickups: [],
+          enemies: [],
+          enemyProjectiles: [],
+          hostId: HOST_PLAYER.id,
+          phase: "playing",
+          tick: 12,
+        },
+      },
+      createMockClient("sock-host"),
+    );
+    expect(hostSync.ok).toBe(true);
+    expect(receivedCoopFrames.length).toBe(2);
+
+    // Recovery sync returns cached coopWorld + coopPlayers with full Wilds coordinates intact
+    const recovered = await gateway.wanderersRequestSync(
+      { roomId },
+      createMockClient("sock-ally"),
+    );
+    const recSnap = getOkSnapshot(recovered);
+    expect(recSnap.coopWorld?.defeatedEnemyIds).toEqual(["slime-1"]);
+    expect(recSnap.coopWorld?.collectedPickupIds).toEqual(["forage-fire-1"]);
+    expect(recSnap.coopPlayers?.[GUEST_PLAYER.id]?.position.x).toBe(-38.5);
+    expect(recSnap.coopPlayers?.[HOST_PLAYER.id]?.position.y).toBe(-48.5);
+
+    service.setAutoTickEnabled(false);
+  });
 });

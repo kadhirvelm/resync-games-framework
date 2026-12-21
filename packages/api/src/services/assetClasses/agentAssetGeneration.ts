@@ -1,15 +1,18 @@
 import type { AssetGenerationPayload } from "./assetClassService";
 import type { AudioGenerationPayload } from "./audio";
+import type { CharacterAnimationGeneratePayload } from "./characterAnimation";
 import type { FrameInbetweenGeneratePayload } from "./frameInbetween";
 import type { ImageVariationGeneratePayload } from "./imageVariation";
 import type { StaticImageGeneratePayload } from "./staticImage";
 import type { ThreeDGenerationPayload } from "./threeD";
+import type { WeaponAttackGeneratePayload } from "./weaponAttack";
 
 /** Asset classes that coding agents can submit to the durable queue. */
 export const AGENT_ASSET_CLASSES = [
   "audio",
   "battle-background",
   "card-character",
+  "character-animation",
   "enemy",
   "frame-inbetween",
   "image-variation",
@@ -19,6 +22,7 @@ export const AGENT_ASSET_CLASSES = [
   "three-d-character",
   "three-d-environment",
   "three-d-prop",
+  "weapon-attack",
 ] as const;
 
 /** One asset class accepted by the agent-facing generation API. */
@@ -28,9 +32,11 @@ export type AgentAssetClass = (typeof AGENT_ASSET_CLASSES)[number];
 export type PromptAgentAssetClass = Exclude<
   AgentAssetClass,
   | "audio"
+  | "character-animation"
   | "frame-inbetween"
   | "image-variation"
   | "static-image"
+  | "weapon-attack"
   | `three-d-${string}`
 >;
 
@@ -55,6 +61,13 @@ export interface AudioAgentAssetGenerationRequest
   assetClass: "audio";
 }
 
+/** A full animated character set built from one character drawing data URL. */
+export interface CharacterAnimationAgentAssetGenerationRequest
+  extends Partial<Pick<CharacterAnimationGeneratePayload, "generationId">>,
+    Omit<CharacterAnimationGeneratePayload, "generationId"> {
+  assetClass: "character-animation";
+}
+
 /** A keyframe in-between generation interpolating between two PNG data URLs. */
 export interface FrameInbetweenAgentAssetGenerationRequest
   extends Partial<Pick<FrameInbetweenGeneratePayload, "generationId">>,
@@ -76,14 +89,23 @@ export interface ThreeDAgentAssetGenerationRequest
   assetClass: `three-d-${"character" | "environment" | "prop"}`;
 }
 
+/** An active weapon attack art kit built from one static weapon icon drawing. */
+export interface WeaponAttackAgentAssetGenerationRequest
+  extends Partial<Pick<WeaponAttackGeneratePayload, "generationId">>,
+    Omit<WeaponAttackGeneratePayload, "generationId"> {
+  assetClass: "weapon-attack";
+}
+
 /** Body accepted by `POST /agent/assets/generations`. */
 export type AgentAssetGenerationRequest =
   | AudioAgentAssetGenerationRequest
+  | CharacterAnimationAgentAssetGenerationRequest
   | FrameInbetweenAgentAssetGenerationRequest
   | ImageVariationAgentAssetGenerationRequest
   | PromptAgentAssetGenerationRequest
   | StaticImageAgentAssetGenerationRequest
-  | ThreeDAgentAssetGenerationRequest;
+  | ThreeDAgentAssetGenerationRequest
+  | WeaponAttackAgentAssetGenerationRequest;
 
 /** Queue lifecycle states exposed without leaking BullMQ terminology. */
 export type AgentAssetGenerationState =
@@ -142,6 +164,17 @@ export const AGENT_ASSET_CLASS_CATALOG: readonly AgentAssetClassDescriptor[] = [
     requiredFields: ["prompt"],
     requiresProductNow: false,
     summary: "Four-level character portrait set.",
+  },
+  {
+    assetClass: "character-animation",
+    medium: "2d",
+    notes:
+      "sourceImageDataUrl must be a base64 data:image/... URL of a character drawing. provider: gemini | open-ai (default gemini). Keeps the exact drawing as frame 0 and outputs portrait plus idle, walk, dodge, and hit transparent PNG strips.",
+    optionalFields: ["generationId", "title", "prompt", "provider"],
+    requiredFields: ["sourceImageDataUrl"],
+    requiresProductNow: false,
+    summary:
+      "Generates 7 style-matched poses from one drawing and assembles normalized portrait + idle/walk/dodge/hit animation strips.",
   },
   {
     assetClass: "enemy",
@@ -243,6 +276,23 @@ export const AGENT_ASSET_CLASS_CATALOG: readonly AgentAssetClassDescriptor[] = [
     requiredFields: ["prompt"],
     requiresProductNow: false,
     summary: "3D prop or structure GLB.",
+  },
+  {
+    assetClass: "weapon-attack",
+    medium: "2d",
+    notes:
+      "sourceImageDataUrl must be a base64 data:image/... URL of a weapon icon drawing. weaponStyle: thrust | slash | strike | ranged | beam (default thrust). provider: gemini | open-ai (default gemini). Keeps the exact drawing untouched as icon and outputs horizontal held, active attack, isolated VFX/projectile, and 3-frame attack strip.",
+    optionalFields: [
+      "generationId",
+      "title",
+      "prompt",
+      "weaponStyle",
+      "provider",
+    ],
+    requiredFields: ["sourceImageDataUrl"],
+    requiresProductNow: false,
+    summary:
+      "Converts one static weapon drawing into active in-game attack art (icon, held sprite, attack pose, isolated VFX, and 3-frame attack strip).",
   },
 ] as const;
 

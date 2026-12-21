@@ -556,17 +556,21 @@ export class GeminiService {
       abortSignal: params.abortSignal,
       maxOutputTokens: params.maxTokens,
       systemInstruction: params.instructions,
-      temperature: params.temperature ?? 0,
       tools: this.getSearchToolIfAllowed(params.model, params.schema),
     };
 
     if (params.schema === "image") {
+      if (params.temperature !== undefined) {
+        config.temperature = params.temperature;
+      }
       config.responseModalities = [Modality.IMAGE];
       config.imageConfig = {
         ...(params.imageConfig ?? DEFAULT_IMAGE_GENERATION_CONFIG),
       };
       return config;
     }
+
+    config.temperature = params.temperature ?? 0;
 
     if (params.schema === "audio") {
       config.responseModalities = [Modality.AUDIO];

@@ -21,6 +21,7 @@ Mastra agents live in `packages/backend/src/mastra/agents/<name>/` and shared to
 | `frame-inbetween`     | Generates in-between animation frames between keyframes                                                                                      |
 | `image-variation`     | Studies 1–6 example images and generates a batch of distinct, style-matched variations                                                       |
 | `static-image`        | Paints one reusable icon, cutout, texture, illustration, or backdrop (optional reference drawings to flesh out)                              |
+| `weapon-attack`       | Converts one static weapon drawing into horizontal held/attack/effect sprites and a 3-frame attack strip                                     |
 | `audio`               | Renders one SFX, ambience loop, or instrumental bed via ElevenLabs                                                                           |
 | `three-d`             | Designs structured low-poly 3D models or 3D world prototypes                                                                                 |
 | `dungeon-coordinator` | Turns one broad setup prompt into a dungeon package (2 rooms, 3 characters × 4 cards + sprites, 2 enemies + sprites) without painting assets |

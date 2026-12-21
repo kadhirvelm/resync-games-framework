@@ -55,8 +55,7 @@ export interface SweptFieldCrossingDescriptor {
 }
 
 const DEFAULT_ACTOR_RADIUS = 0.35;
-const DEFAULT_RAY_STEP_LENGTH = 0.2;
-const DEFAULT_MAX_RAY_STEPS = 64;
+const DEFAULT_RAY_STEP_LENGTH = 0.18;
 const LANDING_EPSILON = 1e-4;
 
 /**
@@ -175,34 +174,45 @@ export function resolveMovementRay(
     Math.hypot(clampedTarget.x - to.x, clampedTarget.y - to.y) >
     LANDING_EPSILON;
 
-  // Phase lets the actor pass through interior walls and enemies while staying inside world bounds.
+  // Phase lets the actor pass through interior walls and enemies while staying inside world bounds
+  // and respecting hard boundaries (corridor envelope & sealed boss gates).
   if (ctx.phaseActive) {
+    const hardPos = ctx.collision.resolveHardBoundary
+      ? ctx.collision.resolveHardBoundary(from, clampedTarget)
+      : clampedTarget;
+    const hardBlocked =
+      Math.hypot(hardPos.x - clampedTarget.x, hardPos.y - clampedTarget.y) >
+      LANDING_EPSILON;
     const crossedInterior =
-      !ctx.collision.isWalkable(clampedTarget) ||
+      !ctx.collision.isWalkable(hardPos) ||
       isPointOccupied(
-        clampedTarget,
+        hardPos,
         ctx.occupied,
         ctx.actorRadius ?? DEFAULT_ACTOR_RADIUS,
         ctx.ignoreActorIds,
       );
     return {
-      blocked: false,
-      blockedReason: clamped ? "out-of-bounds" : undefined,
+      blocked: hardBlocked,
+      blockedReason: hardBlocked
+        ? "collision"
+        : clamped
+          ? "out-of-bounds"
+          : undefined,
       clamped,
       phaseBypassed: crossedInterior,
-      position: clampedTarget,
-      surface: ctx.collision.getSurface(clampedTarget),
+      position: hardPos,
+      surface: ctx.collision.getSurface(hardPos),
     };
   }
 
   const dist = Math.hypot(clampedTarget.x - from.x, clampedTarget.y - from.y);
-  const maxSteps = Math.max(1, ctx.maxRaySteps ?? DEFAULT_MAX_RAY_STEPS);
-  const steps = Math.min(
-    maxSteps,
-    Math.max(1, Math.ceil(dist / DEFAULT_RAY_STEP_LENGTH)),
-  );
+  const dynamicSteps = Math.max(1, Math.ceil(dist / DEFAULT_RAY_STEP_LENGTH));
+  const steps =
+    ctx.maxRaySteps !== undefined
+      ? Math.min(Math.max(1, ctx.maxRaySteps), dynamicSteps)
+      : dynamicSteps;
 
-  // Fast check: if entire target is valid and no intermediate sample is blocked, accept directly.
+  // Sweep from origin toward target stopping at the first blocked sample.
   let lastValid: GridPoint = isWithinBounds(from, bounds)
     ? { ...from }
     : clampToBounds(from, bounds);
@@ -223,18 +233,36 @@ export function resolveMovementRay(
       blockedReason = check.reason;
       break;
     }
+    if (ctx.collision.resolveHardBoundary) {
+      const hardSample = ctx.collision.resolveHardBoundary(lastValid, sample);
+      if (
+        Math.hypot(hardSample.x - sample.x, hardSample.y - sample.y) >
+        LANDING_EPSILON
+      ) {
+        blocked = true;
+        blockedReason = "collision";
+        lastValid = hardSample;
+        break;
+      }
+    }
     lastValid = sample;
   }
 
   // Final safety pass through collision adapter in case step resolution straddled a lip.
   const finalCheck = checkLandingValidity(lastValid, ctx, false);
-  const finalPos = finalCheck.valid
+  const resolvedPos = finalCheck.valid
     ? lastValid
     : clampToBounds(ctx.collision.resolveCollision(lastValid), bounds);
+  const finalPos = ctx.collision.resolveHardBoundary
+    ? ctx.collision.resolveHardBoundary(from, resolvedPos)
+    : resolvedPos;
+  const finalHardBlocked =
+    Math.hypot(finalPos.x - resolvedPos.x, finalPos.y - resolvedPos.y) >
+    LANDING_EPSILON;
 
   return {
-    blocked,
-    blockedReason,
+    blocked: blocked || finalHardBlocked,
+    blockedReason: finalHardBlocked ? "collision" : blockedReason,
     clamped,
     phaseBypassed: false,
     position: finalPos,
@@ -243,9 +271,9 @@ export function resolveMovementRay(
 }
 
 /**
- * Resolves a discrete teleport destination (e.g. Blink, Shadow Step, Rewind).
- * Checks the target spot first; if blocked/unwalkable/occupied, steps back along
- * `[from, to]` to the furthest valid landing surface.
+ * Resolves a discrete teleport destination (e.g. Blink, Shadow Step, Rewind)
+ * by always sweeping `[from, to]` via `resolveMovementRay` in `<= 0.18u` steps
+ * so teleports never bypass walls or sealed boss gates.
  *
  * @param from - Starting world coordinate
  * @param to - Desired teleport target
@@ -257,62 +285,7 @@ export function resolveTeleportLanding(
   to: GridPoint,
   ctx: MovementValidationContext,
 ): SafeLandingResult {
-  const bounds = ctx.collision.bounds;
-  const clampedTarget = clampToBounds(to, bounds);
-  const clamped =
-    Math.hypot(clampedTarget.x - to.x, clampedTarget.y - to.y) >
-    LANDING_EPSILON;
-
-  const directCheck = checkLandingValidity(clampedTarget, ctx, true);
-  if (directCheck.valid) {
-    const interiorNormallyBlocked =
-      Boolean(ctx.phaseActive) &&
-      !checkLandingValidity(clampedTarget, ctx, false).valid;
-    return {
-      blocked: false,
-      blockedReason: clamped ? "out-of-bounds" : undefined,
-      clamped,
-      phaseBypassed: interiorNormallyBlocked,
-      position: clampedTarget,
-      surface: ctx.collision.getSurface(clampedTarget),
-    };
-  }
-
-  // Target is illegal — step backward from target toward origin along the ray to find a valid surface.
-  const dist = Math.hypot(clampedTarget.x - from.x, clampedTarget.y - from.y);
-  const maxSteps = Math.max(1, ctx.maxRaySteps ?? DEFAULT_MAX_RAY_STEPS);
-  const steps = Math.min(
-    maxSteps,
-    Math.max(1, Math.ceil(dist / DEFAULT_RAY_STEP_LENGTH)),
-  );
-  for (let i = steps - 1; i >= 1; i -= 1) {
-    const t = i / steps;
-    const sample: GridPoint = {
-      x: from.x + (clampedTarget.x - from.x) * t,
-      y: from.y + (clampedTarget.y - from.y) * t,
-    };
-    if (checkLandingValidity(sample, ctx, false).valid) {
-      return {
-        blocked: true,
-        blockedReason: directCheck.reason,
-        clamped,
-        phaseBypassed: false,
-        position: sample,
-        surface: ctx.collision.getSurface(sample),
-      };
-    }
-  }
-
-  // If no interior point along the ray is valid, keep the actor at origin.
-  const safeOrigin = clampToBounds(from, bounds);
-  return {
-    blocked: true,
-    blockedReason: directCheck.reason,
-    clamped,
-    phaseBypassed: false,
-    position: safeOrigin,
-    surface: ctx.collision.getSurface(safeOrigin),
-  };
+  return resolveMovementRay(from, to, ctx);
 }
 
 /**
@@ -357,6 +330,20 @@ export function resolveNearestWalkableLanding(
         ctx.collision.bounds,
       );
       if (checkLandingValidity(candidate, nonPhaseCtx, false).valid) {
+        if (ctx.collision.resolveHardBoundary) {
+          const hardCandidate = ctx.collision.resolveHardBoundary(
+            clamped,
+            candidate,
+          );
+          if (
+            Math.hypot(
+              hardCandidate.x - candidate.x,
+              hardCandidate.y - candidate.y,
+            ) > LANDING_EPSILON
+          ) {
+            continue;
+          }
+        }
         return {
           blocked: true,
           blockedReason: "unwalkable",

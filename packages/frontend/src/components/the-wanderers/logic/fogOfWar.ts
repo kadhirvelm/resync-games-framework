@@ -1,7 +1,7 @@
 import type { GridBounds, GridPoint } from "./wandererSimulation";
 
 /** Sight radius (world units) revealed around the character on the minimap. */
-export const DEFAULT_FOG_REVEAL_RADIUS = 6.5;
+export const DEFAULT_FOG_REVEAL_RADIUS = 9.5;
 
 /** Tracks which cells of the open world the player has previously explored. */
 export interface FogOfWarState {
@@ -104,6 +104,9 @@ export function isPointExplored(fog: FogOfWarState, point: GridPoint): boolean {
  */
 export function getExploredPercent(fog: FogOfWarState): number {
   const total = fog.cells.length;
-  if (total === 0) return 0;
-  return Math.min(100, Math.round((fog.exploredCount / total) * 100));
+  if (total === 0 || fog.exploredCount === 0) return 0;
+  return Math.min(
+    100,
+    Math.max(1, Math.round((fog.exploredCount / total) * 100)),
+  );
 }

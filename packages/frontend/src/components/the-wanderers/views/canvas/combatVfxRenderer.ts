@@ -1,3 +1,4 @@
+import { getWeaponVisualImage } from "../../data/weaponVisualSet";
 import type { GroundHazard } from "../../logic/abilities";
 import type { AuraInstance } from "../../logic/auras";
 import {
@@ -40,6 +41,14 @@ export function drawGroundHazards(
     const fade = Math.min(1, hazard.remainingSeconds / 0.6);
     const pulse = 1 + Math.sin(timeSeconds * 4.5 + hazard.position.x) * 0.04;
     const rx = hazard.radius * ppu * pulse;
+    if (
+      sp.x + rx < -40 ||
+      sp.x - rx > width + 40 ||
+      sp.y + rx < -40 ||
+      sp.y - rx > height + 40
+    ) {
+      continue;
+    }
     const ry = rx * 0.68;
 
     ctx.save();
@@ -348,6 +357,38 @@ function drawNonPunchWeaponSlash(
   ctx.lineJoin = "round";
 
   if (weapon === "spear") {
+    const customSpear =
+      getWeaponVisualImage("spear", "attack") ??
+      getWeaponVisualImage("spear", "held");
+    const customWake = getWeaponVisualImage("spear", "effect");
+    if (customSpear) {
+      const snap = Math.min(1, progress / 0.28);
+      const recoil = progress > 0.34 ? (progress - 0.34) * 0.12 : 0;
+      const thrustShift = reachPx * (0.28 + snap * 0.56 - recoil);
+      const drawW = Math.max(88, reachPx * 1.15);
+      const drawH = drawW * 0.5;
+      if (customWake && progress > 0.12) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, 1 - progress) * 0.8;
+        ctx.drawImage(
+          customWake as CanvasImageSource,
+          thrustShift - drawW * 0.22,
+          -drawH * 0.52,
+          drawW * 0.9,
+          drawH * 1.04,
+        );
+        ctx.restore();
+      }
+      ctx.drawImage(
+        customSpear as CanvasImageSource,
+        thrustShift - drawW * 0.5,
+        -drawH * 0.5,
+        drawW,
+        drawH,
+      );
+      ctx.restore();
+      return;
+    }
     const snap = Math.min(1, progress / 0.3);
     const tipX = reachPx * (0.35 + snap * 0.65);
     const shaftStart = reachPx * 0.08;
@@ -719,6 +760,15 @@ export function drawAttackEffects(
 
   for (const effect of effects) {
     const sp = worldToScreen(effect.origin, camera, width, height);
+    const boundPx = Math.max(120, effect.radius * ppu * 1.45);
+    if (
+      sp.x + boundPx < 0 ||
+      sp.x - boundPx > width ||
+      sp.y + boundPx * 2 < 0 ||
+      sp.y - boundPx > height
+    ) {
+      continue;
+    }
     const progress =
       1 - effect.remainingSeconds / Math.max(0.01, effect.durationSeconds);
     const alpha = Math.max(0, 1 - progress);
@@ -750,6 +800,76 @@ export function drawAttackEffects(
 
       const centerY = sp.y - ppu * 0.32;
       const shoulderShift = isHeavy ? 0 : handSide * 8.5;
+
+      const customFist =
+        getWeaponVisualImage("punch", "attack") ??
+        getWeaponVisualImage("punch", "held");
+      const customImpact = getWeaponVisualImage("punch", "effect");
+      if (customFist) {
+        const fistCenterX =
+          sp.x +
+          perpX * shoulderShift * 0.6 +
+          dx * reachPx * (extendRatio * 0.72);
+        const fistCenterY =
+          centerY +
+          perpY * shoulderShift * 0.6 +
+          dy * reachPx * (extendRatio * 0.72);
+        const drawW = Math.max(
+          isHeavy ? 124 : 70,
+          reachPx * (isHeavy ? 1.52 : 0.88),
+        );
+        const drawH = drawW * 0.5;
+        ctx.save();
+        ctx.translate(fistCenterX, fistCenterY);
+        ctx.rotate(screenAngle);
+        if (isHeavy) {
+          // Subtle golden power-up aura behind the oversized charged fist
+          const aura = ctx.createRadialGradient(
+            drawW * 0.08,
+            0,
+            drawH * 0.1,
+            drawW * 0.08,
+            0,
+            drawW * 0.58,
+          );
+          aura.addColorStop(0, "rgba(253, 224, 71, 0.55)");
+          aura.addColorStop(0.55, "rgba(245, 158, 11, 0.22)");
+          aura.addColorStop(1, "rgba(245, 158, 11, 0)");
+          ctx.fillStyle = aura;
+          ctx.beginPath();
+          ctx.ellipse(
+            drawW * 0.08,
+            0,
+            drawW * 0.58,
+            drawH * 0.92,
+            0,
+            0,
+            Math.PI * 2,
+          );
+          ctx.fill();
+        }
+        ctx.drawImage(
+          customFist as CanvasImageSource,
+          -drawW * 0.45,
+          -drawH * 0.5,
+          drawW,
+          drawH,
+        );
+        if (customImpact && progress > 0.12) {
+          ctx.globalAlpha = Math.max(0, 1 - progress) * (isHeavy ? 1 : 0.9);
+          ctx.drawImage(
+            customImpact as CanvasImageSource,
+            drawW * 0.08,
+            -drawH * (isHeavy ? 0.68 : 0.55),
+            drawW * (isHeavy ? 0.92 : 0.75),
+            drawH * (isHeavy ? 1.36 : 1.1),
+          );
+        }
+        ctx.restore();
+        ctx.restore();
+        continue;
+      }
+
       const startX = sp.x + perpX * shoulderShift + dx * ppu * 0.18;
       const startY = centerY + perpY * shoulderShift + dy * ppu * 0.18;
       const fistX = sp.x + dx * reachPx * extendRatio;
@@ -930,30 +1050,173 @@ export function drawAttackEffects(
         ctx.stroke();
       }
     } else if (effect.kind === "levelup") {
-      // Unmistakable double golden shockwave + vertical light pillar on level up
-      const outerR = effect.radius * ppu * (0.2 + progress * 0.95);
-      const innerR = outerR * 0.65;
-      ctx.fillStyle = "rgba(250, 204, 21, 0.16)";
-      ctx.strokeStyle = "#facc15";
-      ctx.lineWidth = 7 * (1 - progress * 0.45);
+      // 3-beat storybook level-up choreography: gather -> golden pillar + ground shockwaves + rising motes -> settle
+      const burstIn = Math.min(1, progress / 0.14);
+      const settleFade =
+        progress < 0.65 ? 1 : Math.max(0, 1 - (progress - 0.65) / 0.35);
+      const easeOut = 1 - (1 - progress) ** 3;
+
+      // Ground-plane soft sunlit wash (perspective-flattened ellipse)
+      const glowR = effect.radius * ppu * (0.28 + easeOut * 0.58);
+      const groundGrad = ctx.createRadialGradient(
+        sp.x,
+        sp.y,
+        0,
+        sp.x,
+        sp.y,
+        glowR,
+      );
+      groundGrad.addColorStop(
+        0,
+        `rgba(254, 240, 138, ${(0.42 * burstIn * settleFade).toFixed(3)})`,
+      );
+      groundGrad.addColorStop(
+        0.55,
+        `rgba(250, 204, 21, ${(0.2 * burstIn * settleFade).toFixed(3)})`,
+      );
+      groundGrad.addColorStop(1, "rgba(250, 204, 21, 0)");
+      ctx.save();
+      ctx.translate(sp.x, sp.y);
+      ctx.scale(1, 0.44);
+      ctx.fillStyle = groundGrad;
       ctx.beginPath();
-      ctx.arc(sp.x, sp.y, outerR, 0, Math.PI * 2);
+      ctx.arc(0, 0, glowR, 0, Math.PI * 2);
       ctx.fill();
-      ctx.stroke();
+      ctx.restore();
 
-      ctx.strokeStyle = "#fffaf0";
-      ctx.lineWidth = 3.5;
-      ctx.beginPath();
-      ctx.arc(sp.x, sp.y, innerR, 0, Math.PI * 2);
-      ctx.stroke();
+      // Primary & staggered secondary 3/4 perspective ground shockwave rings
+      const rings = [
+        {
+          color: "#facc15",
+          delay: 0,
+          maxR: effect.radius * ppu * 0.95,
+          w: 5.5,
+        },
+        {
+          color: "#fffaf0",
+          delay: 0.11,
+          maxR: effect.radius * ppu * 0.72,
+          w: 3.2,
+        },
+      ];
+      for (const ring of rings) {
+        const localP = Math.max(
+          0,
+          Math.min(1, (progress - ring.delay) / (1 - ring.delay)),
+        );
+        if (localP <= 0) continue;
+        const rEase = 1 - (1 - localP) ** 2.4;
+        const rx = ring.maxR * (0.15 + rEase * 0.85);
+        const ry = rx * 0.44;
+        ctx.save();
+        ctx.globalAlpha *= Math.max(0, 1 - localP * 0.95);
+        ctx.strokeStyle = ring.color;
+        ctx.lineWidth = ring.w * (1 - localP * 0.55);
+        ctx.beginPath();
+        ctx.ellipse(sp.x, sp.y, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
 
-      const pillarW = ppu * 1.1 * (1 - progress * 0.5);
-      const pillarH = ppu * 3.4;
-      const grad = ctx.createLinearGradient(sp.x, sp.y, sp.x, sp.y - pillarH);
-      grad.addColorStop(0, "rgba(250, 204, 21, 0.55)");
-      grad.addColorStop(1, "rgba(250, 204, 21, 0)");
-      ctx.fillStyle = grad;
-      ctx.fillRect(sp.x - pillarW / 2, sp.y - pillarH, pillarW, pillarH);
+      // Tapered sunlit light pillar with bright cream core
+      const pillarFade =
+        progress < 0.12
+          ? progress / 0.12
+          : Math.max(0, 1 - (progress - 0.12) / 0.78);
+      if (pillarFade > 0.01) {
+        const pillarW = ppu * (0.86 + Math.sin(progress * Math.PI) * 0.24);
+        const pillarH = ppu * (2.6 + easeOut * 1.35);
+        const pillarGrad = ctx.createLinearGradient(
+          sp.x,
+          sp.y,
+          sp.x,
+          sp.y - pillarH,
+        );
+        pillarGrad.addColorStop(
+          0,
+          `rgba(250, 204, 21, ${(0.48 * pillarFade).toFixed(3)})`,
+        );
+        pillarGrad.addColorStop(
+          0.5,
+          `rgba(254, 240, 138, ${(0.28 * pillarFade).toFixed(3)})`,
+        );
+        pillarGrad.addColorStop(1, "rgba(254, 240, 138, 0)");
+        ctx.fillStyle = pillarGrad;
+        ctx.beginPath();
+        ctx.moveTo(sp.x - pillarW * 0.5, sp.y);
+        ctx.lineTo(sp.x - pillarW * 0.3, sp.y - pillarH);
+        ctx.lineTo(sp.x + pillarW * 0.3, sp.y - pillarH);
+        ctx.lineTo(sp.x + pillarW * 0.5, sp.y);
+        ctx.closePath();
+        ctx.fill();
+
+        // Warm inner cream ribbon
+        const coreW = pillarW * 0.36;
+        const coreGrad = ctx.createLinearGradient(
+          sp.x,
+          sp.y,
+          sp.x,
+          sp.y - pillarH * 0.85,
+        );
+        coreGrad.addColorStop(
+          0,
+          `rgba(255, 250, 240, ${(0.52 * pillarFade).toFixed(3)})`,
+        );
+        coreGrad.addColorStop(1, "rgba(255, 250, 240, 0)");
+        ctx.fillStyle = coreGrad;
+        ctx.fillRect(
+          sp.x - coreW / 2,
+          sp.y - pillarH * 0.85,
+          coreW,
+          pillarH * 0.85,
+        );
+      }
+
+      // Rising golden halo ring sweeping upward around the hero
+      if (progress < 0.72) {
+        const liftP = progress / 0.72;
+        const liftEase = 1 - (1 - liftP) ** 2;
+        const ringY = sp.y - liftEase * ppu * 1.65;
+        const ringRx = ppu * (0.58 - liftEase * 0.14);
+        ctx.save();
+        ctx.globalAlpha *= (1 - liftP) * 0.9;
+        ctx.strokeStyle = "#fef08a";
+        ctx.lineWidth = 3 * (1 - liftP * 0.4);
+        ctx.beginPath();
+        ctx.ellipse(sp.x, ringY, ringRx, ringRx * 0.34, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 14 buoyant 4-point golden sparkle motes drifting upward
+      const moteCount = 14;
+      for (let i = 0; i < moteCount; i += 1) {
+        const delay = (i % 5) * 0.055;
+        const mP = Math.max(0, Math.min(1, (progress - delay) / (1 - delay)));
+        if (mP <= 0) continue;
+        const angle = (i / moteCount) * Math.PI * 2 + mP * 0.9;
+        const orbitR = ppu * (0.28 + (i % 4) * 0.24) * (0.65 + mP * 0.55);
+        const mx = sp.x + Math.cos(angle) * orbitR;
+        const my =
+          sp.y - mP * ppu * (1.55 + (i % 3) * 0.55) + Math.sin(angle) * 6;
+        const twinkle =
+          Math.sin(mP * Math.PI) * (0.75 + 0.25 * Math.sin(mP * 18 + i));
+        const size = (4.2 + (i % 3) * 1.8) * Math.max(0.2, twinkle);
+        ctx.save();
+        ctx.globalAlpha *= Math.max(0, twinkle);
+        ctx.fillStyle = i % 2 === 0 ? "#fef08a" : "#facc15";
+        ctx.strokeStyle = "#263349";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(mx, my - size);
+        ctx.lineTo(mx + size * 0.55, my);
+        ctx.lineTo(mx, my + size);
+        ctx.lineTo(mx - size * 0.55, my);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
     } else {
       const currentR = effect.radius * ppu * (0.25 + progress * 0.8);
       ctx.fillStyle = `${effect.color}28`;
@@ -982,6 +1245,9 @@ export function drawEnemyProjectiles(
 
   for (const proj of projectiles) {
     const sp = worldToScreen(proj.position, camera, width, height);
+    if (sp.x < -48 || sp.x > width + 48 || sp.y < -48 || sp.y > height + 48) {
+      continue;
+    }
     ctx.save();
     ctx.fillStyle = proj.color;
     ctx.strokeStyle = "#263349";
@@ -1022,6 +1288,14 @@ export function drawPlayerProjectiles(
 
   for (const proj of projectiles) {
     const sp = worldToScreen(proj.position, camera, width, height);
+    if (
+      sp.x < -160 ||
+      sp.x > width + 160 ||
+      sp.y < -160 ||
+      sp.y > height + 160
+    ) {
+      continue;
+    }
     const radiusPx = Math.max(6, proj.radius * ppu * 0.78);
     const centerY = sp.y - ppu * 0.25;
 
@@ -1513,6 +1787,9 @@ export function drawFloatingTexts(
 
   for (const entry of texts) {
     const sp = worldToScreen(entry.point, camera, width, height);
+    if (sp.x < -140 || sp.x > width + 140 || sp.y < -80 || sp.y > height + 80) {
+      continue;
+    }
     const duration = Math.max(0.01, entry.durationSeconds);
     const elapsed = Math.max(0, duration - entry.remainingSeconds);
     const progress = Math.min(1, elapsed / duration);
@@ -1641,6 +1918,9 @@ export function drawCombatShards(
 
   for (const shard of shards) {
     const sp = worldToScreen(shard.position, camera, width, height);
+    if (sp.x < -40 || sp.x > width + 40 || sp.y < -40 || sp.y > height + 40) {
+      continue;
+    }
     const fade = Math.min(1, shard.remainingSeconds / 1.4);
     const bob = Math.sin(timeSeconds * 6.5 + shard.position.x * 2.1) * 3.2;
     const size = Math.max(4.5, ppu * 0.11);
