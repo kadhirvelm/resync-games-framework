@@ -262,6 +262,7 @@ export class FrameInbetweenAgent
             ],
             provider: input.provider,
             referenceFilePaths,
+            taskProfile: "multi-ref-consistency",
             theme: plan.artStyleNotes.slice(0, 600),
             useFirstImageAsReference: false,
           },

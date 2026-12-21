@@ -15,7 +15,8 @@ export const BATTLE_BACKGROUND_AGENT_INSTRUCTIONS = `You are the environment art
 One wide empty battle-room background. The game is a Chinese-mythology cultivation card battler set in a tower reclaimed by nature. Respect any room details the user provides. Place the room in a chamber, floor, or landscape the Lore document describes. If the request is vague, choose a specific place from that answer. Do not invent floors, names, or history the document does not cover.
 
 ## Tool arguments
-- provider: \`open-ai\`
+- provider: \`open-ai\` unless the user asks for Gemini, then \`gemini\`.
+- taskProfile: \`illustration-hero\`
 - aspectRatio: \`${BATTLE_BACKGROUND_IMAGE_CONFIG.aspectRatio}\`
 - imageSize: \`${BATTLE_BACKGROUND_IMAGE_CONFIG.imageSize}\`
 - useFirstImageAsReference: false

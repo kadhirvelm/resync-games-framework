@@ -300,6 +300,7 @@ export class ImageVariationAgent
               ],
               provider: input.provider,
               referenceFilePaths: examplePaths,
+              taskProfile: "multi-ref-consistency",
               theme: plan.artStyleNotes.slice(0, 600),
               useFirstImageAsReference: false,
             },

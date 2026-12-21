@@ -1,4 +1,16 @@
 export {
+  getTypewriterStepDelayMs,
+  isSafePortraitUrl,
+  type NpcStageTheme,
+  resolveInteractionSectionTitle,
+  resolveNpcPortraitShape,
+  resolveNpcRoleBadge,
+  resolveNpcStageTheme,
+  TYPEWRITER_BASE_DELAY_MS,
+  TYPEWRITER_CLAUSE_PAUSE_MS,
+  TYPEWRITER_SENTENCE_PAUSE_MS,
+} from "./presentation";
+export {
   addCurrency,
   closeNpcInteraction,
   computeItemSellValue,

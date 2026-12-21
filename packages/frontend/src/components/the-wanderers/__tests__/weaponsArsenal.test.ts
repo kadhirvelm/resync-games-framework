@@ -257,9 +257,9 @@ describe("Weapons Arsenal · Melee Feel", () => {
   });
 });
 
-describe("Weapons Arsenal · Bow, Crossbow & Roguelike Ranged Weapons", () => {
-  test("defines all 8 ranged weapons and composes distinct specs (bow, crossbow, repeater, chakram, cards, skull, torches)", () => {
-    expect(RANGED_WEAPON_ORDER).toHaveLength(8);
+describe("Weapons Arsenal · Bow, Crossbow, Firearms & Roguelike Ranged Weapons", () => {
+  test("defines all 14 ranged weapons and composes distinct specs (classic + 6 firearms)", () => {
+    expect(RANGED_WEAPON_ORDER).toHaveLength(14);
     for (const kind of RANGED_WEAPON_ORDER) {
       expect(RANGED_WEAPON_CATALOG[kind].id).toBe(kind);
     }
@@ -396,6 +396,162 @@ describe("Weapons Arsenal · Bow, Crossbow & Roguelike Ranged Weapons", () => {
     ).toBe(true);
     expect(
       skullEvents.some(
+        (e) =>
+          e.kind === "damage-dealt" &&
+          e.tags.includes("proj-behavior:delayed-explosion"),
+      ),
+    ).toBe(true);
+  });
+
+  test("composes distinct firearm specs (pistol, machine-gun, shotgun, hand-cannon, sniper-rifle, grenade-launcher) and executes them in Arena", () => {
+    const pistol = composeRangedSpec(BASE_RANGED_ATTACK_SPEC, [
+      { kind: "weapon", weaponKind: "pistol" },
+    ]);
+    expect(pistol.weaponKind).toBe("pistol");
+    expect(pistol.cooldownSeconds).toBeLessThan(
+      BASE_RANGED_ATTACK_SPEC.cooldownSeconds,
+    );
+    expect(pistol.speed).toBeGreaterThan(BASE_RANGED_ATTACK_SPEC.speed);
+    expect(pistol.critChanceBonus).toBeGreaterThanOrEqual(0.2);
+
+    const machineGun = composeRangedSpec(BASE_RANGED_ATTACK_SPEC, [
+      { kind: "weapon", weaponKind: "machine-gun" },
+    ]);
+    expect(machineGun.multiShot.pattern).toBe("burst");
+    expect(machineGun.multiShot.count).toBe(5);
+    expect(machineGun.cooldownSeconds).toBeLessThan(
+      BASE_RANGED_ATTACK_SPEC.cooldownSeconds,
+    );
+
+    const shotgun = composeRangedSpec(BASE_RANGED_ATTACK_SPEC, [
+      { kind: "weapon", weaponKind: "shotgun" },
+    ]);
+    expect(shotgun.multiShot.pattern).toBe("cone");
+    expect(shotgun.multiShot.count).toBe(5);
+    expect(shotgun.maxRange).toBeLessThan(BASE_RANGED_ATTACK_SPEC.maxRange);
+    expect(shotgun.knockbackMultiplier).toBeGreaterThan(1.5);
+
+    const handCannon = composeRangedSpec(BASE_RANGED_ATTACK_SPEC, [
+      { kind: "weapon", weaponKind: "hand-cannon" },
+    ]);
+    expect(handCannon.damage).toBeGreaterThan(BASE_RANGED_ATTACK_SPEC.damage);
+    expect(handCannon.knockbackMultiplier).toBeGreaterThan(2.0);
+    expect(handCannon.pierceCount).toBeGreaterThanOrEqual(1);
+    expect(handCannon.statusEffects?.some((s) => s.kind === "burn")).toBe(true);
+
+    const sniper = composeRangedSpec(BASE_RANGED_ATTACK_SPEC, [
+      { kind: "weapon", weaponKind: "sniper-rifle" },
+    ]);
+    expect(sniper.damage).toBeGreaterThan(BASE_RANGED_ATTACK_SPEC.damage * 1.8);
+    expect(sniper.speed).toBeGreaterThan(BASE_RANGED_ATTACK_SPEC.speed * 2);
+    expect(sniper.maxRange).toBeGreaterThan(
+      BASE_RANGED_ATTACK_SPEC.maxRange * 1.5,
+    );
+    expect(sniper.cooldownSeconds).toBeGreaterThan(
+      BASE_RANGED_ATTACK_SPEC.cooldownSeconds,
+    );
+    expect(sniper.pierceCount).toBeGreaterThanOrEqual(3);
+    expect(sniper.charge?.damageMultiplierMax).toBeGreaterThanOrEqual(2.5);
+    expect(sniper.statusEffects?.some((s) => s.kind === "stun")).toBe(true);
+
+    const grenadeLauncher = composeRangedSpec(BASE_RANGED_ATTACK_SPEC, [
+      { kind: "weapon", weaponKind: "grenade-launcher" },
+    ]);
+    expect(
+      grenadeLauncher.extendedBehaviors?.some(
+        (b) => b.kind === "delayed-explosion",
+      ),
+    ).toBe(true);
+    expect(grenadeLauncher.statusEffects?.some((s) => s.kind === "chill")).toBe(
+      true,
+    );
+
+    // Search index surfaces all 6 firearms via "gun" query
+    const index = buildSandboxSearchIndex();
+    const gunMatches = searchSandboxEntries(index, "gun");
+    for (const gunId of [
+      "pistol",
+      "machine-gun",
+      "shotgun",
+      "hand-cannon",
+      "sniper-rifle",
+      "grenade-launcher",
+    ] as const) {
+      expect(RANGED_WEAPON_CATALOG[gunId].weaponClass).toBe("firearm");
+      expect(gunMatches.some((e) => e.patch?.rangedWeapon === gunId)).toBe(
+        true,
+      );
+    }
+
+    // PowerRecipe round-trip & Arena execution for Sniper Rifle (pierces 3 targets + stuns)
+    const base = createDefaultSandboxDraft();
+    const sniperDraft = {
+      ...base,
+      abilityFamily: "ranged" as const,
+      rangedWeapon: "sniper-rifle" as const,
+    };
+    const sniperRecipe = draftToPowerRecipe(sniperDraft, "sniper-rt");
+    expect(
+      sniperRecipe.nodes.some(
+        (n) => n.featureId === "ranged-weapon:sniper-rifle",
+      ),
+    ).toBe(true);
+    expect(powerRecipeToDraft(sniperRecipe, base).rangedWeapon).toBe(
+      "sniper-rifle",
+    );
+
+    const sniperDriver = new ArenaScenarioDriver(
+      createDefaultArenaOptions("line", {
+        distanceUnits: 2.2,
+        repeatCastRecipe: sniperRecipe,
+        seed: 7,
+        targetCount: 3,
+        targetSpacingUnits: 1.5,
+      }),
+    );
+    sniperDriver.repeatCast(sniperRecipe);
+    sniperDriver.stepMany(25);
+    const sniperEvents = sniperDriver.getAllRecordedEvents();
+    const sniperHitIds = new Set(
+      sniperEvents
+        .filter((e) => e.kind === "damage-dealt" && e.targetId)
+        .map((e) => e.targetId),
+    );
+    expect(sniperHitIds.size).toBe(3);
+    expect(
+      sniperEvents.some(
+        (e) => e.kind === "status-applied" && e.statusId === "stun",
+      ),
+    ).toBe(true);
+
+    // Arena execution for Grenade Launcher (delayed explosion + chill)
+    const grenadeRecipe = draftToPowerRecipe(
+      {
+        ...base,
+        abilityFamily: "ranged" as const,
+        rangedWeapon: "grenade-launcher" as const,
+      },
+      "grenade-test",
+    );
+    const grenadeDriver = new ArenaScenarioDriver(
+      createDefaultArenaOptions("cluster", {
+        distanceUnits: 2.4,
+        repeatCastRecipe: grenadeRecipe,
+        seed: 11,
+        targetCount: 3,
+        targetSpacingUnits: 1.0,
+      }),
+    );
+    grenadeDriver.repeatCast(grenadeRecipe);
+    grenadeDriver.stepMany(30);
+    const grenadeEvents = grenadeDriver.getAllRecordedEvents();
+    expect(
+      grenadeEvents.some(
+        (e) => e.kind === "status-applied" && e.statusId === "chill",
+      ),
+    ).toBe(true);
+    expect(
+      grenadeEvents.some(
         (e) =>
           e.kind === "damage-dealt" &&
           e.tags.includes("proj-behavior:delayed-explosion"),

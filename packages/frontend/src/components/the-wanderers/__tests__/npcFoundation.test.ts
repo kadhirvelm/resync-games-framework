@@ -5,18 +5,25 @@ import {
   addCurrency,
   closeNpcInteraction,
   computeItemSellValue,
+  createNpcInstance,
   DEFAULT_CURRENCY_ID,
   evaluateShopOfferAvailability,
   executeNpcService,
   findNearestInteractableNpc,
   getCurrencyBalance,
+  getTypewriterStepDelayMs,
   interactWithNearestNpc,
   isNpcAvailable,
+  isSafePortraitUrl,
   type NpcDefinition,
   openNpcInteraction,
   purchaseNpcShopOffer,
   removeNpc,
+  resolveInteractionSectionTitle,
   resolveNpcCollision,
+  resolveNpcPortraitShape,
+  resolveNpcRoleBadge,
+  resolveNpcStageTheme,
   selectNpcDialogueChoice,
   sellItemToNpc,
   setNpcEnabled,
@@ -24,6 +31,9 @@ import {
   spawnNpc,
   spendCurrency,
   stepNpcs,
+  TYPEWRITER_BASE_DELAY_MS,
+  TYPEWRITER_CLAUSE_PAUSE_MS,
+  TYPEWRITER_SENTENCE_PAUSE_MS,
 } from "../logic/npc";
 import { DEFAULT_WANDERER_CONFIG } from "../logic/wandererSimulation";
 
@@ -478,5 +488,74 @@ describe("NPC Foundation — dialogue & services", () => {
     const custom = executeNpcService(used.gameplay, "heal-shrine", "bless");
     expect(custom.ok).toBe(true);
     expect(custom.customPayload?.actionTag).toBe("custom-blessing");
+  });
+});
+
+describe("NPC Foundation — dialogue & modal presentation helpers", () => {
+  it("resolves friendly role badges, portrait shapes, and scenic themes", () => {
+    const talkInteraction: NpcDefinition["interactions"][number] = {
+      id: "talk",
+      kind: "dialogue",
+      nodes: [{ id: "n1", text: "Hello!" }],
+      startNodeId: "n1",
+    };
+    const waresInteraction: NpcDefinition["interactions"][number] = {
+      id: "wares",
+      kind: "shop",
+      offers: [],
+    };
+    const mayor = createNpcInstance(
+      {
+        category: "character",
+        id: "mayor",
+        interactions: [talkInteraction, waresInteraction],
+        name: "Mayor Rowan",
+      },
+      { x: 0, y: 0 },
+    );
+    expect(resolveNpcRoleBadge(mayor, talkInteraction)).toBe("Townsfolk");
+    expect(resolveNpcRoleBadge(mayor, waresInteraction)).toBe("Merchant");
+    expect(resolveNpcPortraitShape(mayor)).toBe("figure");
+    expect(resolveNpcStageTheme(mayor)).toBe("meadow");
+    expect(resolveInteractionSectionTitle(talkInteraction)).toBe(
+      "Conversation",
+    );
+    expect(resolveInteractionSectionTitle(waresInteraction)).toBe("Shop Wares");
+
+    const portalInteraction: NpcDefinition["interactions"][number] = {
+      actionTag: "enter-wilds",
+      id: "portal",
+      kind: "custom",
+      title: "Wilds Gate",
+    };
+    const gate = createNpcInstance(
+      {
+        category: "shrine",
+        id: "gate",
+        interactions: [portalInteraction],
+        name: "Wilds Gate",
+      },
+      { x: 0, y: 5 },
+    );
+    expect(resolveNpcRoleBadge(gate, portalInteraction)).toBe("Shrine");
+    expect(resolveNpcPortraitShape(gate)).toBe("shrine");
+    expect(resolveNpcStageTheme(gate)).toBe("twilight");
+    expect(resolveInteractionSectionTitle(portalInteraction)).toBe(
+      "Wilds Gate",
+    );
+  });
+
+  it("paces typewriter reveals around punctuation and validates portrait URLs", () => {
+    expect(getTypewriterStepDelayMs("a")).toBe(TYPEWRITER_BASE_DELAY_MS);
+    expect(getTypewriterStepDelayMs(",")).toBe(TYPEWRITER_CLAUSE_PAUSE_MS);
+    expect(getTypewriterStepDelayMs("—")).toBe(TYPEWRITER_CLAUSE_PAUSE_MS);
+    expect(getTypewriterStepDelayMs("!")).toBe(TYPEWRITER_SENTENCE_PAUSE_MS);
+    expect(getTypewriterStepDelayMs(".")).toBe(TYPEWRITER_SENTENCE_PAUSE_MS);
+
+    expect(isSafePortraitUrl("https://example.com/npc.png")).toBe(true);
+    expect(isSafePortraitUrl("/the-wanderers/mayor.svg")).toBe(true);
+    expect(isSafePortraitUrl("data:image/svg+xml;base64,abc")).toBe(false);
+    expect(isSafePortraitUrl("   ")).toBe(false);
+    expect(isSafePortraitUrl(undefined)).toBe(false);
   });
 });

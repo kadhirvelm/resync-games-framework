@@ -1,6 +1,11 @@
 "use client";
 
-import type { ContentReleaseManifest } from "@resync-game-framework/api";
+import {
+  type ContentReleaseManifest,
+  isServiceError,
+  type WanderersProgressionRecord,
+  type WanderersZone,
+} from "@resync-game-framework/api";
 import {
   Backpack,
   Crown,
@@ -8,6 +13,7 @@ import {
   Flame,
   Grid3x3,
   Heart,
+  Home,
   Leaf,
   LogOut,
   Play,
@@ -27,6 +33,7 @@ import Image from "next/image";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { GameExperienceEntryProps } from "@/components/game-experiences/gameExperienceTypes";
+import { useClientServiceCallers } from "@/services/clientServiceCallers";
 import { useWanderersRoom } from "@/services/multiplayer/useWanderersRoom";
 import { useTheWanderersAudio } from "./audio/useTheWanderersAudio";
 import { THE_WANDERERS_AUDIO_IDS } from "./data/audio";
@@ -42,7 +49,6 @@ import {
   allocateStatPoint,
   castEquippedAbility,
   computeDerivedStats,
-  createInitialGameplayState,
   DEFAULT_PUNCH_ABILITY,
   EMPTY_ALLOCATED_STATS,
   getEquippedAbilityInSlot,
@@ -58,19 +64,31 @@ import {
   type StatAllocationKey,
   selectEvolutionChoice,
   triggerEnemyConstructAttack,
-  withDefaultLoadout,
 } from "./logic/gameplayLoop";
+import {
+  ACTION_ENTER_WILDS,
+  ACTION_RETURN_HOME,
+  createHomeTownGameplayState,
+  createWildsGameplayState,
+  generateHomeTownWorld,
+  HOME_TOWN_SPAWN,
+  hydrateActiveRunSnapshot,
+  serializeActiveRunSnapshot,
+  WILDS_ORIGIN_SPAWN,
+} from "./logic/homeTown";
 import {
   consumeBackpackSlot,
   dropBackpackSlot,
   getBackpackState,
   getBackpackUsedSlots,
+  ITEM_RARITY_COLORS,
   sortBackpack,
 } from "./logic/inventory";
 import { castEquippedMovementAbility, castLivePower } from "./logic/livePower";
 import {
   closeNpcInteraction,
   executeNpcService,
+  interactWithNearestNpc,
   purchaseNpcShopOffer,
   selectNpcDialogueChoice,
   sellBackpackItemToNpc,
@@ -134,10 +152,11 @@ type CooldownSlotStyle = CSSProperties & {
 };
 
 /**
- * Builds the default Phaser-style follow camera centered at `(0, 0)`.
+ * Builds the default Phaser-style follow camera centered at `center`.
+ * @param center - Initial camera world focus
  * @returns Initialized camera configuration
  */
-function createInitialCamera(): WorldCamera {
+function createInitialCamera(center: GridPoint = { x: 0, y: 0 }): WorldCamera {
   return {
     deadzoneHeight: 38,
     deadzoneWidth: 52,
@@ -145,26 +164,33 @@ function createInitialCamera(): WorldCamera {
     lerpY: 0.14,
     pixelsPerUnit: BASE_PIXELS_PER_UNIT,
     roundPixels: true,
-    x: 0,
-    y: 0,
+    x: center.x,
+    y: center.y,
     zoom: CAMERA_ZOOM,
   };
 }
 
 /**
- * Creates a fresh manual-control wanderer state at Origin Clearing.
+ * Creates a fresh manual-control wanderer state at `spawn`.
  * @param bounds - Walkable world bounds
+ * @param spawn - Starting world coordinate
  * @returns Starting simulation state with auto-wandering disabled
  */
-function createManualStartState(bounds: {
-  maxX: number;
-  maxY: number;
-  minX: number;
-  minY: number;
-}): WandererState {
+function createManualStartState(
+  bounds: {
+    maxX: number;
+    maxY: number;
+    minX: number;
+    minY: number;
+  },
+  spawn: GridPoint = { x: 0, y: 0 },
+): WandererState {
+  const base = createInitialWandererState(bounds, DEFAULT_WANDERER_CONFIG);
   return {
-    ...createInitialWandererState(bounds, DEFAULT_WANDERER_CONFIG),
+    ...base,
     mode: "paused",
+    position: { ...spawn },
+    target: { ...spawn },
   };
 }
 
@@ -182,10 +208,16 @@ function toPercent(value: number, max: number): number {
 /**
  * Builds the default initial HUD snapshot matching a fresh simulation state.
  * @param exploredPercent - Starting explored percentage around spawn
+ * @param regionName - Initial region banner label
+ * @param position - Initial world position
  * @returns Starting HUD snapshot
  */
-function createInitialHud(exploredPercent = 8): WandererHudSnapshot {
-  const initialGameplay = createInitialGameplayState(DEFAULT_WANDERER_CONFIG);
+function createInitialHud(
+  exploredPercent = 8,
+  regionName = "Haven Town Square",
+  position: GridPoint = HOME_TOWN_SPAWN,
+): WandererHudSnapshot {
+  const initialGameplay = createHomeTownGameplayState();
   return {
     activity: "idle",
     affinityPath: null,
@@ -219,11 +251,11 @@ function createInitialHud(exploredPercent = 8): WandererHudSnapshot {
     pendingEvolutionChoice: false,
     playerHurtFlash: false,
     playerStatuses: [],
-    position: { x: 0, y: 0 },
-    regionName: "Origin Clearing",
+    position: { ...position },
+    regionName,
     runStats: initialGameplay.runStats,
     runStatus: "playing",
-    target: { x: 0, y: 0 },
+    target: { ...position },
     toast: initialGameplay.toast,
     unlockedAbilities: [],
     unspentStatPoints: 0,
@@ -407,15 +439,28 @@ function AbilitySlotIcon({
  * @returns The interactive sketchbook playground
  */
 export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
-  const world = useMemo(() => generateSketchWorld(), []);
-  const stateRef = useRef(createManualStartState(world.bounds));
-  const gameplayRef = useRef(
-    withDefaultLoadout(createInitialGameplayState(DEFAULT_WANDERER_CONFIG)),
+  const { clientServiceCallers } = useClientServiceCallers();
+  const homeWorld = useMemo(() => generateHomeTownWorld(), []);
+  const wildsWorld = useMemo(() => generateSketchWorld(), []);
+  const [zone, setZone] = useState<WanderersZone>("home");
+  const zoneRef = useRef<WanderersZone>("home");
+  zoneRef.current = zone;
+  const world = zone === "home" ? homeWorld : wildsWorld;
+  const stateRef = useRef(
+    createManualStartState(homeWorld.bounds, HOME_TOWN_SPAWN),
   );
-  const cameraRef = useRef<WorldCamera>(createInitialCamera());
+  const gameplayRef = useRef<GameplayState>(createHomeTownGameplayState());
+  const cameraRef = useRef<WorldCamera>(createInitialCamera(HOME_TOWN_SPAWN));
   const fogRef = useRef(
-    createFogOfWar(world.bounds, { x: 0, y: 0 }, DEFAULT_FOG_REVEAL_RADIUS),
+    createFogOfWar(
+      homeWorld.bounds,
+      HOME_TOWN_SPAWN,
+      DEFAULT_FOG_REVEAL_RADIUS,
+    ),
   );
+  const progressionRef = useRef<WanderersProgressionRecord | null>(null);
+  const progressionHydratedRef = useRef(false);
+  const lastSavedSigRef = useRef("");
   const viewportSizeRef = useRef({ height: 720, width: 1280 });
   const [characterSrc] = useState(DUMMY_CHARACTER_SRC);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -484,30 +529,96 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       ? multiplayer
       : undefined;
   const [hud, setHud] = useState<WandererHudSnapshot>(() =>
-    createInitialHud(getExploredPercent(fogRef.current)),
+    createInitialHud(
+      getExploredPercent(fogRef.current),
+      "Haven Town Square",
+      HOME_TOWN_SPAWN,
+    ),
   );
 
-  const handleReset = useCallback(() => {
-    if (online) {
-      setMenuOpen(false);
-      setCoopOpen(true);
-      return;
-    }
+  const buildCheckpointSignature = useCallback((): string => {
+    const g = gameplayRef.current;
+    const s = stateRef.current;
+    return [
+      zoneRef.current,
+      Math.round(s.position.x * 2),
+      Math.round(s.position.y * 2),
+      Math.round(s.health),
+      Math.round(s.mana),
+      g.level,
+      g.xp,
+      g.unspentStatPoints,
+      g.enemies.length,
+      g.collectedItems.length,
+      g.discoveredLoreIds.length,
+      g.affinityPath ?? "",
+      g.runStatus,
+      JSON.stringify(g.worldFlags ?? {}),
+    ].join("|");
+  }, []);
+
+  const persistCheckpoint = useCallback(
+    async (force = false) => {
+      if (online || !progressionHydratedRef.current) return;
+      const sig = buildCheckpointSignature();
+      if (!force && sig === lastSavedSigRef.current) return;
+      lastSavedSigRef.current = sig;
+
+      const currentZone = zoneRef.current;
+      const g = gameplayRef.current;
+      const s = stateRef.current;
+      const activeRunSnapshot =
+        currentZone === "wilds" && g.runStatus !== "dead"
+          ? serializeActiveRunSnapshot(g, s, fogRef.current)
+          : null;
+
+      const result = await clientServiceCallers.wanderersProgression.save({
+        activeRunSnapshot,
+        currentZone,
+        metaFlags: g.worldFlags ?? {},
+        metaWallet: g.wallet ?? {},
+        playerX: Math.round(s.position.x * 100) / 100,
+        playerY: Math.round(s.position.y * 100) / 100,
+      });
+      if (!isServiceError(result)) {
+        progressionRef.current = result;
+      }
+    },
+    [buildCheckpointSignature, clientServiceCallers, online],
+  );
+
+  const handleEnterWilds = useCallback(() => {
+    if (online) return;
     const partySize = multiplayer.room ? multiplayer.room.players.length : 1;
-    stateRef.current = createManualStartState(world.bounds);
-    gameplayRef.current = withDefaultLoadout(
-      createInitialGameplayState(
-        DEFAULT_WANDERER_CONFIG,
-        partySize,
-        releaseOverlayRef.current,
-      ),
+    const metaFlags = {
+      ...(progressionRef.current?.metaFlags ?? {}),
+      ...(gameplayRef.current.worldFlags ?? {}),
+    };
+    const metaWallet = {
+      ...(progressionRef.current?.metaWallet ?? {}),
+      ...(gameplayRef.current.wallet ?? {}),
+    };
+    const nextGameplay = createWildsGameplayState(
+      partySize,
+      releaseOverlayRef.current,
+      metaFlags,
+      metaWallet,
     );
-    cameraRef.current = createInitialCamera();
-    fogRef.current = createFogOfWar(
-      world.bounds,
-      { x: 0, y: 0 },
+    const nextWanderer = createManualStartState(
+      wildsWorld.bounds,
+      WILDS_ORIGIN_SPAWN,
+    );
+    const nextFog = createFogOfWar(
+      wildsWorld.bounds,
+      WILDS_ORIGIN_SPAWN,
       DEFAULT_FOG_REVEAL_RADIUS,
     );
+    gameplayRef.current = nextGameplay;
+    stateRef.current = nextWanderer;
+    cameraRef.current = createInitialCamera(WILDS_ORIGIN_SPAWN);
+    fogRef.current = nextFog;
+    zoneRef.current = "wilds";
+    setZone("wilds");
     setVictoryDismissed(false);
     setSheetOpen(false);
     setEvolutionOpen(false);
@@ -515,9 +626,273 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     setBackpackStatusMessage(null);
     setNpcModalOpen(false);
     setNpcStatusMessage(null);
-    setHud(createInitialHud(getExploredPercent(fogRef.current)));
     setMenuOpen(false);
-  }, [multiplayer.room, online, world.bounds]);
+    setHud(
+      createInitialHud(
+        getExploredPercent(nextFog),
+        "Origin Clearing",
+        WILDS_ORIGIN_SPAWN,
+      ),
+    );
+    audio.playEffect(THE_WANDERERS_AUDIO_IDS.dodgeReady, {
+      pitchJitter: 0.05,
+      volumeScale: 0.9,
+    });
+
+    const initialSnapshot = serializeActiveRunSnapshot(
+      nextGameplay,
+      nextWanderer,
+      nextFog,
+    );
+    lastSavedSigRef.current = "";
+    void clientServiceCallers.wanderersProgression
+      .enterWilds({
+        activeRunSnapshot: initialSnapshot,
+        metaFlags,
+        spawnX: WILDS_ORIGIN_SPAWN.x,
+        spawnY: WILDS_ORIGIN_SPAWN.y,
+      })
+      .then((res) => {
+        if (!isServiceError(res)) {
+          progressionRef.current = res;
+        }
+      });
+  }, [
+    audio,
+    clientServiceCallers,
+    multiplayer.room,
+    online,
+    wildsWorld.bounds,
+  ]);
+
+  const handleReturnHome = useCallback(
+    (options?: { completed?: boolean }) => {
+      if (online) return;
+      const prevGameplay = gameplayRef.current;
+      const wasInWilds = zoneRef.current === "wilds";
+      const completed = Boolean(
+        options?.completed ?? prevGameplay.runStatus === "victory",
+      );
+      const enemiesDefeated = wasInWilds
+        ? prevGameplay.runStats.enemiesDefeated
+        : 0;
+      const bossesDefeated =
+        wasInWilds && prevGameplay.runStats.bossDefeated ? 1 : 0;
+      const levelReached = wasInWilds ? prevGameplay.level : 1;
+      const metaFlags = {
+        ...(progressionRef.current?.metaFlags ?? {}),
+        ...(prevGameplay.worldFlags ?? {}),
+      };
+      const metaWallet = {
+        ...(progressionRef.current?.metaWallet ?? {}),
+        ...(prevGameplay.wallet ?? {}),
+      };
+      const nextRunsCompleted =
+        (progressionRef.current?.runsCompleted ?? 0) + (completed ? 1 : 0);
+
+      // Returning home always resets all run abilities, items, levels, and stats back to zero
+      const townGameplay = createHomeTownGameplayState(
+        metaFlags,
+        metaWallet,
+        nextRunsCompleted,
+      );
+      const townWanderer = createManualStartState(
+        homeWorld.bounds,
+        HOME_TOWN_SPAWN,
+      );
+      const townFog = createFogOfWar(
+        homeWorld.bounds,
+        HOME_TOWN_SPAWN,
+        DEFAULT_FOG_REVEAL_RADIUS,
+      );
+
+      gameplayRef.current = townGameplay;
+      stateRef.current = townWanderer;
+      cameraRef.current = createInitialCamera(HOME_TOWN_SPAWN);
+      fogRef.current = townFog;
+      zoneRef.current = "home";
+      setZone("home");
+      setVictoryDismissed(false);
+      setSheetOpen(false);
+      setEvolutionOpen(false);
+      setBackpackOpen(false);
+      setBackpackStatusMessage(null);
+      setNpcModalOpen(false);
+      setNpcStatusMessage(null);
+      setMenuOpen(false);
+      setHud(
+        createInitialHud(
+          getExploredPercent(townFog),
+          "Haven Town Square",
+          HOME_TOWN_SPAWN,
+        ),
+      );
+      audio.playEffect(THE_WANDERERS_AUDIO_IDS.waypoint, {
+        pitchJitter: 0.04,
+        volumeScale: 0.9,
+      });
+
+      lastSavedSigRef.current = "";
+      void clientServiceCallers.wanderersProgression
+        .returnHome({
+          bossesDefeated,
+          completed,
+          enemiesDefeated,
+          homeSpawnX: HOME_TOWN_SPAWN.x,
+          homeSpawnY: HOME_TOWN_SPAWN.y,
+          levelReached,
+          metaFlags,
+          metaWallet,
+        })
+        .then((res) => {
+          if (!isServiceError(res)) {
+            progressionRef.current = res;
+          }
+        });
+    },
+    [audio, clientServiceCallers, homeWorld.bounds, online],
+  );
+
+  // Hydrate persistent progression from backend on initial mount
+  useEffect(() => {
+    let cancelled = false;
+    void clientServiceCallers.wanderersProgression
+      .get()
+      .then((record) => {
+        if (cancelled) return;
+        if (isServiceError(record)) {
+          progressionHydratedRef.current = true;
+          return;
+        }
+        progressionRef.current = record;
+
+        if (record.currentZone === "wilds") {
+          const baseWilds = createWildsGameplayState(
+            1,
+            releaseOverlayRef.current,
+            record.metaFlags,
+            record.metaWallet,
+          );
+          const baseWanderer = createManualStartState(
+            wildsWorld.bounds,
+            WILDS_ORIGIN_SPAWN,
+          );
+          if (record.activeRunSnapshot) {
+            const restored = hydrateActiveRunSnapshot(
+              record.activeRunSnapshot,
+              baseWilds,
+              baseWanderer,
+              wildsWorld.bounds,
+            );
+            gameplayRef.current = restored.gameplay;
+            stateRef.current = restored.wanderer;
+            fogRef.current = restored.fog;
+            cameraRef.current = createInitialCamera(restored.wanderer.position);
+          } else {
+            const safePos = resolveWorldPosition(
+              { x: record.playerX, y: record.playerY },
+              wildsWorld,
+            );
+            gameplayRef.current = baseWilds;
+            stateRef.current = createManualStartState(
+              wildsWorld.bounds,
+              safePos,
+            );
+            fogRef.current = createFogOfWar(
+              wildsWorld.bounds,
+              safePos,
+              DEFAULT_FOG_REVEAL_RADIUS,
+            );
+            cameraRef.current = createInitialCamera(safePos);
+          }
+          zoneRef.current = "wilds";
+          setZone("wilds");
+          setHud(
+            createInitialHud(
+              getExploredPercent(fogRef.current),
+              "Origin Clearing",
+              stateRef.current.position,
+            ),
+          );
+        } else {
+          const safeHomePos = resolveWorldPosition(
+            { x: record.playerX, y: record.playerY },
+            homeWorld,
+          );
+          gameplayRef.current = createHomeTownGameplayState(
+            record.metaFlags,
+            record.metaWallet,
+            record.runsCompleted,
+          );
+          stateRef.current = createManualStartState(
+            homeWorld.bounds,
+            safeHomePos,
+          );
+          fogRef.current = createFogOfWar(
+            homeWorld.bounds,
+            safeHomePos,
+            DEFAULT_FOG_REVEAL_RADIUS,
+          );
+          cameraRef.current = createInitialCamera(safeHomePos);
+          zoneRef.current = "home";
+          setZone("home");
+          setHud(
+            createInitialHud(
+              getExploredPercent(fogRef.current),
+              "Haven Town Square",
+              safeHomePos,
+            ),
+          );
+        }
+
+        progressionHydratedRef.current = true;
+        lastSavedSigRef.current = buildCheckpointSignature();
+      })
+      .catch(() => {
+        if (!cancelled) {
+          progressionHydratedRef.current = true;
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [buildCheckpointSignature, clientServiceCallers, homeWorld, wildsWorld]);
+
+  // Periodic & page-hide autosave so refreshing the browser restores exact position & state
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      void persistCheckpoint(false);
+    }, 2500);
+    const handleVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        void persistCheckpoint(true);
+      }
+    };
+    const handlePageHide = () => {
+      void persistCheckpoint(true);
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("pagehide", handlePageHide);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("pagehide", handlePageHide);
+    };
+  }, [persistCheckpoint]);
+
+  const handleReset = useCallback(() => {
+    if (online) {
+      setMenuOpen(false);
+      setCoopOpen(true);
+      return;
+    }
+    if (zoneRef.current === "home") {
+      handleReturnHome({ completed: false });
+      return;
+    }
+    handleEnterWilds();
+  }, [handleEnterWilds, handleReturnHome, online]);
 
   const handleStartCoopRun = useCallback(async () => {
     if (multiplayer.serverState?.phase !== "playing")
@@ -1027,24 +1402,43 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         teammatesRef={teammatesRef}
         viewportSizeRef={viewportSizeRef}
         world={world}
+        zone={zone}
       />
 
-      {/* Top-right Co-op Lobby & Character/Enemy Lab buttons */}
+      {/* Top-right Zone Travel, Co-op Lobby & Character/Enemy Lab buttons */}
       <div className={styles.coopHudCluster}>
         <div className={styles.topRightBtnRow}>
-          <button
-            className={styles.coopPillButton}
-            onClick={() => {
-              setBackpackStatusMessage(null);
-              setBackpackOpen((open) => !open);
-            }}
-            title="Toggle Backpack (B or I)"
-            type="button"
-          >
-            <Backpack aria-hidden="true" size={14} />
-            Pack ({getBackpackUsedSlots(getBackpackState(gameplayRef.current))}/
-            {getBackpackState(gameplayRef.current).capacity})
-          </button>
+          {!online ? (
+            <button
+              className={styles.zoneTravelButton}
+              data-zone={zone}
+              onClick={() => {
+                if (zone === "home") {
+                  handleEnterWilds();
+                } else {
+                  handleReturnHome();
+                }
+              }}
+              title={
+                zone === "home"
+                  ? "Jump into the Wilds to fight monsters and start a run"
+                  : "Return to Haven Town (resets all run abilities and items back to zero)"
+              }
+              type="button"
+            >
+              {zone === "home" ? (
+                <>
+                  <Swords aria-hidden="true" size={14} />
+                  Enter Wilds
+                </>
+              ) : (
+                <>
+                  <Home aria-hidden="true" size={14} />
+                  Return Home
+                </>
+              )}
+            </button>
+          ) : null}
           <button
             className={styles.coopPillButton}
             onClick={() => {
@@ -1215,7 +1609,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         ) : null}
       </div>
 
-      {/* Bottom-left vitals frame + active status tray + level/XP/items strip */}
+      {/* Bottom-left vitals frame + compact Pack bar + active status tray + items strip */}
       <div className={styles.bottomLeftStack}>
         <StatusBadgeTray
           ariaLabel="Active player buffs"
@@ -1239,6 +1633,56 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
             ))}
           </section>
         ) : null}
+
+        {(() => {
+          const bag = getBackpackState(gameplayRef.current);
+          const used = getBackpackUsedSlots(bag);
+          const previewSlotIds = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].filter(
+            (slotId) => slotId < bag.slots.length,
+          );
+          return (
+            <button
+              aria-expanded={backpackOpen}
+              aria-label={`Open Wanderer's Pack (${used} of ${bag.capacity} slots used)`}
+              className={styles.packHudTrigger}
+              data-open={backpackOpen}
+              onClick={() => {
+                setBackpackStatusMessage(null);
+                setBackpackOpen((open) => !open);
+              }}
+              title="Toggle Wanderer's Pack (B or I)"
+              type="button"
+            >
+              <span className={styles.packHudLeft}>
+                <Backpack aria-hidden="true" size={14} />
+                <span>Pack</span>
+                <kbd>B</kbd>
+              </span>
+              <span aria-hidden="true" className={styles.packHudPips}>
+                {previewSlotIds.map((slotId) => {
+                  const stack = bag.slots[slotId] ?? null;
+                  const fillColor = stack
+                    ? (stack.definition.color ??
+                      ITEM_RARITY_COLORS[stack.definition.rarity ?? "common"])
+                    : undefined;
+                  return (
+                    <span
+                      className={styles.packHudPip}
+                      data-filled={Boolean(stack)}
+                      key={`pip-slot-${slotId}`}
+                      style={
+                        fillColor ? { backgroundColor: fillColor } : undefined
+                      }
+                    />
+                  );
+                })}
+              </span>
+              <span className={styles.packHudCount}>
+                {used}/{bag.capacity}
+              </span>
+            </button>
+          );
+        })()}
 
         <section
           aria-label="Character vitals"
@@ -1320,6 +1764,29 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         </section>
       </div>
 
+      {/* Bottom-center nearby NPC / Portal interact prompt */}
+      {hud.nearbyNpc && !anyModalOpen ? (
+        <button
+          className={styles.npcInteractPrompt}
+          onClick={() => {
+            const interacted = interactWithNearestNpc(
+              gameplayRef.current,
+              stateRef.current.position,
+            );
+            if (interacted.opened) {
+              gameplayRef.current = interacted.gameplay;
+              setNpcStatusMessage(null);
+              setNpcModalOpen(true);
+              setNpcVersion((v) => v + 1);
+            }
+          }}
+          type="button"
+        >
+          <kbd>G</kbd>
+          <span>{hud.nearbyNpc.promptLabel}</span>
+        </button>
+      ) : null}
+
       {/* Bottom-center action dock: standalone circular Dodge (movement) left of the ability bar */}
       <div className={styles.actionDock}>
         <div className={styles.dodgeWrap}>
@@ -1343,135 +1810,145 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           </span>
         </div>
 
-        <section aria-label="Character abilities" className={styles.abilityBar}>
-          {HOTBAR_SLOT_INDICES.map((slotIdx) => {
-            const keyLabel = HOTBAR_SLOT_LABELS[slotIdx];
-            if (online) {
-              const name = ["Wet", "Shock", "Triad", "—"][slotIdx];
-              return (
-                <button
-                  className={styles.abilitySlot}
-                  disabled={hud.runStatus !== "playing" || slotIdx === 3}
-                  key={keyLabel}
-                  onClick={() => handleTriggerAbilitySlot(slotIdx)}
-                  type="button"
-                >
-                  <span className={styles.slotShortCode}>{name}</span>
-                  <span className={styles.slotKey}>{keyLabel}</span>
-                </button>
-              );
-            }
-            const equipped = hud.equippedAbilitySlots[slotIdx];
-            if (equipped) {
-              const cdRatio =
-                equipped.cooldownTotal > 0
-                  ? Math.min(
-                      1,
-                      Math.max(
-                        0,
-                        equipped.cooldownRemaining / equipped.cooldownTotal,
-                      ),
-                    )
-                  : 0;
-              const isSlotCd = equipped.cooldownRemaining > 0.01;
-              const isSlotLowMp = hud.mana < equipped.manaCost;
-              const slotVisualState = resolveDodgeSlotState(
-                isSlotCd,
-                isSlotLowMp,
-                false,
-              );
-              const abSlotStyle: CooldownSlotStyle = {
-                "--cooldown-angle": `${Math.round(cdRatio * 360)}deg`,
-                borderColor: equipped.color,
-              };
-              return (
-                <button
-                  aria-label={`${equipped.name} (${keyLabel}), costs ${equipped.manaCost} mana`}
-                  className={styles.abilitySlot}
-                  data-state={slotVisualState}
-                  key={keyLabel}
-                  onClick={() => handleTriggerAbilitySlot(slotIdx)}
-                  style={abSlotStyle}
-                  title={`${equipped.name} (${keyLabel}) · ${equipped.manaCost} MP — ${equipped.description}`}
-                  type="button"
-                >
-                  {isSlotCd ? (
-                    <span
-                      aria-hidden="true"
-                      className={styles.cooldownRadial}
-                    />
-                  ) : null}
-                  {isSlotCd ? (
-                    <span className={styles.slotTimer}>
-                      {equipped.cooldownRemaining.toFixed(1)}
+        {zone === "home" && !online ? (
+          <div className={styles.townSafePill}>
+            <Home aria-hidden="true" size={14} />
+            Haven Town · Safe Zone
+          </div>
+        ) : (
+          <section
+            aria-label="Character abilities"
+            className={styles.abilityBar}
+          >
+            {HOTBAR_SLOT_INDICES.map((slotIdx) => {
+              const keyLabel = HOTBAR_SLOT_LABELS[slotIdx];
+              if (online) {
+                const name = ["Wet", "Shock", "Triad", "—"][slotIdx];
+                return (
+                  <button
+                    className={styles.abilitySlot}
+                    disabled={hud.runStatus !== "playing" || slotIdx === 3}
+                    key={keyLabel}
+                    onClick={() => handleTriggerAbilitySlot(slotIdx)}
+                    type="button"
+                  >
+                    <span className={styles.slotShortCode}>{name}</span>
+                    <span className={styles.slotKey}>{keyLabel}</span>
+                  </button>
+                );
+              }
+              const equipped = hud.equippedAbilitySlots[slotIdx];
+              if (equipped) {
+                const cdRatio =
+                  equipped.cooldownTotal > 0
+                    ? Math.min(
+                        1,
+                        Math.max(
+                          0,
+                          equipped.cooldownRemaining / equipped.cooldownTotal,
+                        ),
+                      )
+                    : 0;
+                const isSlotCd = equipped.cooldownRemaining > 0.01;
+                const isSlotLowMp = hud.mana < equipped.manaCost;
+                const slotVisualState = resolveDodgeSlotState(
+                  isSlotCd,
+                  isSlotLowMp,
+                  false,
+                );
+                const abSlotStyle: CooldownSlotStyle = {
+                  "--cooldown-angle": `${Math.round(cdRatio * 360)}deg`,
+                  borderColor: equipped.color,
+                };
+                return (
+                  <button
+                    aria-label={`${equipped.name} (${keyLabel}), costs ${equipped.manaCost} mana`}
+                    className={styles.abilitySlot}
+                    data-state={slotVisualState}
+                    key={keyLabel}
+                    onClick={() => handleTriggerAbilitySlot(slotIdx)}
+                    style={abSlotStyle}
+                    title={`${equipped.name} (${keyLabel}) · ${equipped.manaCost} MP — ${equipped.description}`}
+                    type="button"
+                  >
+                    {isSlotCd ? (
+                      <span
+                        aria-hidden="true"
+                        className={styles.cooldownRadial}
+                      />
+                    ) : null}
+                    {isSlotCd ? (
+                      <span className={styles.slotTimer}>
+                        {equipped.cooldownRemaining.toFixed(1)}
+                      </span>
+                    ) : (
+                      <AbilitySlotIcon
+                        color={equipped.color}
+                        iconUrl={
+                          getEquippedAbilityInSlot(gameplayRef.current, slotIdx)
+                            ?.iconUrl
+                        }
+                        shortCode={equipped.name.slice(0, 3).toUpperCase()}
+                      />
+                    )}
+                    {equipped.maxCharges && equipped.maxCharges > 1 ? (
+                      <span className={styles.slotChargeBadge}>
+                        {equipped.charges ?? 0}
+                      </span>
+                    ) : null}
+                    <span aria-hidden="true" className={styles.slotKey}>
+                      {keyLabel}
                     </span>
-                  ) : (
-                    <AbilitySlotIcon
-                      color={equipped.color}
-                      iconUrl={
-                        getEquippedAbilityInSlot(gameplayRef.current, slotIdx)
-                          ?.iconUrl
-                      }
-                      shortCode={equipped.name.slice(0, 3).toUpperCase()}
-                    />
-                  )}
-                  {equipped.maxCharges && equipped.maxCharges > 1 ? (
-                    <span className={styles.slotChargeBadge}>
-                      {equipped.charges ?? 0}
+                  </button>
+                );
+              }
+              if (slotIdx === 2 && hasInkNova) {
+                return (
+                  <button
+                    aria-label={`Ink Nova, costs ${INK_NOVA_MANA_COST} mana`}
+                    className={styles.abilitySlot}
+                    data-state={novaState}
+                    key={keyLabel}
+                    onClick={handleTriggerInkNova}
+                    style={novaSlotStyle}
+                    title={`Ink Nova (Q) · ${INK_NOVA_MANA_COST} MP`}
+                    type="button"
+                  >
+                    {isNovaOnCooldown ? (
+                      <span
+                        aria-hidden="true"
+                        className={styles.cooldownRadial}
+                      />
+                    ) : null}
+                    {isNovaOnCooldown ? (
+                      <span className={styles.slotTimer}>
+                        {hud.novaCooldownRemaining.toFixed(1)}
+                      </span>
+                    ) : (
+                      <Sparkles
+                        aria-hidden="true"
+                        className={styles.slotGlyph}
+                        size={22}
+                      />
+                    )}
+                    <span aria-hidden="true" className={styles.slotKey}>
+                      {keyLabel}
                     </span>
-                  ) : null}
-                  <span aria-hidden="true" className={styles.slotKey}>
-                    {keyLabel}
-                  </span>
-                </button>
-              );
-            }
-            if (slotIdx === 2 && hasInkNova) {
+                  </button>
+                );
+              }
               return (
-                <button
-                  aria-label={`Ink Nova, costs ${INK_NOVA_MANA_COST} mana`}
-                  className={styles.abilitySlot}
-                  data-state={novaState}
+                <div
+                  aria-hidden="true"
+                  className={styles.emptySlot}
                   key={keyLabel}
-                  onClick={handleTriggerInkNova}
-                  style={novaSlotStyle}
-                  title={`Ink Nova (Q) · ${INK_NOVA_MANA_COST} MP`}
-                  type="button"
                 >
-                  {isNovaOnCooldown ? (
-                    <span
-                      aria-hidden="true"
-                      className={styles.cooldownRadial}
-                    />
-                  ) : null}
-                  {isNovaOnCooldown ? (
-                    <span className={styles.slotTimer}>
-                      {hud.novaCooldownRemaining.toFixed(1)}
-                    </span>
-                  ) : (
-                    <Sparkles
-                      aria-hidden="true"
-                      className={styles.slotGlyph}
-                      size={22}
-                    />
-                  )}
-                  <span aria-hidden="true" className={styles.slotKey}>
-                    {keyLabel}
-                  </span>
-                </button>
+                  <span className={styles.slotKeyMuted}>{keyLabel}</span>
+                </div>
               );
-            }
-            return (
-              <div
-                aria-hidden="true"
-                className={styles.emptySlot}
-                key={keyLabel}
-              >
-                <span className={styles.slotKeyMuted}>{keyLabel}</span>
-              </div>
-            );
-          })}
-        </section>
+            })}
+          </section>
+        )}
       </div>
 
       {/* Bottom-right fog-of-war minimap */}
@@ -1541,13 +2018,40 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
                 <Grid3x3 aria-hidden="true" size={15} />
                 {showGuides ? "Hide guide dots" : "Show guide dots"}
               </button>
+              {!online ? (
+                <button
+                  className={styles.menuItem}
+                  onClick={() => {
+                    if (zone === "home") {
+                      handleEnterWilds();
+                    } else {
+                      handleReturnHome();
+                    }
+                  }}
+                  type="button"
+                >
+                  {zone === "home" ? (
+                    <>
+                      <Swords aria-hidden="true" size={15} />
+                      Enter the Wilds
+                    </>
+                  ) : (
+                    <>
+                      <Home aria-hidden="true" size={15} />
+                      Return to Haven Town (Reset Run)
+                    </>
+                  )}
+                </button>
+              ) : null}
               <button
                 className={styles.menuItem}
                 onClick={handleReset}
                 type="button"
               >
                 <RotateCcw aria-hidden="true" size={15} />
-                Reset to Origin Clearing
+                {zone === "home"
+                  ? "Reset to Haven Town Square"
+                  : "Restart Run at Origin Clearing"}
               </button>
               <div className={styles.menuDivider} />
               <button
@@ -1588,7 +2092,10 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       {evolutionOpen &&
       hud.pendingEvolutionChoice &&
       hud.runStatus !== "dead" ? (
-        <EvolutionChoiceModal onSelect={handleSelectEvolution} />
+        <EvolutionChoiceModal
+          characterSrc={characterSrc}
+          onSelect={handleSelectEvolution}
+        />
       ) : null}
 
       {/* Character Inspection Sheet (click portrait or press C) */}
@@ -1641,11 +2148,19 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
             <div className={styles.menuActions}>
               <button
                 className={styles.menuPrimary}
+                onClick={() => handleReturnHome({ completed: false })}
+                type="button"
+              >
+                <Home aria-hidden="true" size={15} />
+                Return to Haven Town
+              </button>
+              <button
+                className={styles.menuItem}
                 onClick={handleReset}
                 type="button"
               >
                 <RotateCcw aria-hidden="true" size={15} />
-                Restart at Origin Clearing (R)
+                Jump Back into Wilds (R)
               </button>
             </div>
           </div>
@@ -1697,6 +2212,14 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
             <div className={styles.menuActions}>
               <button
                 className={styles.menuPrimary}
+                onClick={() => handleReturnHome({ completed: true })}
+                type="button"
+              >
+                <Home aria-hidden="true" size={15} />
+                Return to Haven Town
+              </button>
+              <button
+                className={styles.menuItem}
                 onClick={() => setVictoryDismissed(true)}
                 type="button"
               >
@@ -1892,6 +2415,18 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
             setNpcModalOpen(false);
             setNpcStatusMessage(null);
           }}
+          onCustomAction={(actionTag) => {
+            gameplayRef.current = closeNpcInteraction(gameplayRef.current);
+            setNpcModalOpen(false);
+            setNpcStatusMessage(null);
+            if (actionTag === ACTION_ENTER_WILDS) {
+              handleEnterWilds();
+              return;
+            }
+            if (actionTag === ACTION_RETURN_HOME) {
+              handleReturnHome();
+            }
+          }}
           onExecuteService={(npcId, serviceId, interactionId) => {
             const res = executeNpcService(
               gameplayRef.current,
@@ -1935,6 +2470,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           onSelectDialogueChoice={(choiceId) => {
             const res = selectNpcDialogueChoice(gameplayRef.current, choiceId);
             gameplayRef.current = res.gameplay;
+            void persistCheckpoint(true);
             if (res.closed) {
               setNpcModalOpen(false);
               setNpcStatusMessage(null);

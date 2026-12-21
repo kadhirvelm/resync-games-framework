@@ -48,6 +48,10 @@ import {
   WanderersContentServiceApi,
   WanderersContentServiceDefinition,
 } from "./services/wanderersContent";
+import {
+  WanderersProgressionServiceApi,
+  WanderersProgressionServiceDefinition,
+} from "./services/wanderersProgression";
 
 export type AvailableServices = {
   threeDProp: ThreeDAssetServiceApi;
@@ -69,6 +73,7 @@ export type AvailableServices = {
   spriteSheet: SpriteSheetServiceApi;
   staticImage: StaticImageServiceApi;
   wanderersContent: WanderersContentServiceApi;
+  wanderersProgression: WanderersProgressionServiceApi;
 };
 
 export type AvailableServicesDefinition = {
@@ -95,4 +100,5 @@ export const AVAILABLE_SERVICES: AvailableServicesDefinition = {
   threeDProp: ThreeDPropServiceDefinition,
   threeDWorkshop: ThreeDWorkshopServiceDefinition,
   wanderersContent: WanderersContentServiceDefinition,
+  wanderersProgression: WanderersProgressionServiceDefinition,
 };

@@ -1,0 +1,188 @@
+import { describe, expect, test } from "bun:test";
+import { REGION_ITEMS } from "../data/regionContent";
+import { createFogOfWar, revealFogAt } from "../logic/fogOfWar";
+import {
+  ACTION_ENTER_WILDS,
+  ACTION_RETURN_HOME,
+  createHomeTownGameplayState,
+  createWildsGameplayState,
+  decodeFogMaskHex,
+  encodeFogMaskHex,
+  generateHomeTownWorld,
+  HOME_TOWN_SPAWN,
+  hydrateActiveRunSnapshot,
+  META_FLAG_MET_MAYOR,
+  serializeActiveRunSnapshot,
+} from "../logic/homeTown";
+import { interactWithNearestNpc, selectNpcDialogueChoice } from "../logic/npc";
+import {
+  createInitialWandererState,
+  DEFAULT_WANDERER_CONFIG,
+} from "../logic/wandererSimulation";
+import { generateSketchWorld, isPointInPond } from "../logic/worldMap";
+
+describe("Home Town & Moonlighter Loop", () => {
+  test("generates Haven Town with safe spawn point and landmarks", () => {
+    const town = generateHomeTownWorld();
+    expect(town.bounds.minX).toBeLessThan(HOME_TOWN_SPAWN.x);
+    expect(town.bounds.maxX).toBeGreaterThan(HOME_TOWN_SPAWN.x);
+    expect(town.bounds.minY).toBeLessThan(HOME_TOWN_SPAWN.y);
+    expect(town.bounds.maxY).toBeGreaterThan(HOME_TOWN_SPAWN.y);
+    expect(isPointInPond(HOME_TOWN_SPAWN, town.pond, town.bridge)).toBe(false);
+    expect(town.landmarks.some((l) => l.id === "haven-square")).toBe(true);
+    expect(town.landmarks.some((l) => l.id === "wilds-gate")).toBe(true);
+  });
+
+  test("Mayor Rowan greets the player with hello and sets met_mayor flag", () => {
+    const townState = createHomeTownGameplayState();
+    const mayor = townState.npcs?.find((n) => n.id === "npc-mayor-rowan");
+    expect(mayor).toBeDefined();
+
+    const opened = interactWithNearestNpc(townState, { x: 2.2, y: 0.6 });
+    expect(opened.opened).toBe(true);
+    expect(opened.npc?.id).toBe("npc-mayor-rowan");
+    expect(opened.interaction?.kind).toBe("dialogue");
+    if (opened.interaction?.kind === "dialogue") {
+      expect(opened.interaction.nodes[0]?.text.toLowerCase()).toContain(
+        "hello",
+      );
+    }
+
+    const replied = selectNpcDialogueChoice(opened.gameplay, "say-hello");
+    expect(replied.closed).toBe(false);
+    expect(replied.gameplay.worldFlags?.[META_FLAG_MET_MAYOR]).toBe(true);
+  });
+
+  test("Wilds Gate and Home Waystone expose enter-wilds and return-home actions", () => {
+    const townState = createHomeTownGameplayState();
+    const gateInteract = interactWithNearestNpc(townState, { x: 0, y: 4.5 });
+    expect(gateInteract.opened).toBe(true);
+    expect(gateInteract.npc?.id).toBe("npc-wilds-gate");
+    expect(gateInteract.interaction?.kind).toBe("custom");
+    if (gateInteract.interaction?.kind === "custom") {
+      expect(gateInteract.interaction.actionTag).toBe(ACTION_ENTER_WILDS);
+    }
+
+    const wildsState = createWildsGameplayState();
+    const waystoneInteract = interactWithNearestNpc(wildsState, {
+      x: 0,
+      y: 3.1,
+    });
+    expect(waystoneInteract.opened).toBe(true);
+    expect(waystoneInteract.npc?.id).toBe("npc-home-waystone");
+    expect(waystoneInteract.interaction?.kind).toBe("custom");
+    if (waystoneInteract.interaction?.kind === "custom") {
+      expect(waystoneInteract.interaction.actionTag).toBe(ACTION_RETURN_HOME);
+    }
+  });
+
+  test("returning home resets all abilities, items, level, and stats to zero while preserving meta flags", () => {
+    const townState = createHomeTownGameplayState(
+      { [META_FLAG_MET_MAYOR]: true },
+      { coins: 120 },
+      2,
+    );
+
+    expect(townState.level).toBe(1);
+    expect(townState.xp).toBe(0);
+    expect(townState.unspentStatPoints).toBe(0);
+    expect(townState.allocatedStats).toEqual({
+      attack: 0,
+      defense: 0,
+      health: 0,
+      mana: 0,
+      speed: 0,
+    });
+    expect(townState.equippedAbilities).toEqual([]);
+    expect(townState.equippedMovementAbility).toBeUndefined();
+    expect(townState.unlockedAbilities).toEqual([]);
+    expect(townState.collectedItems).toEqual([]);
+    expect(townState.passives).toEqual([]);
+    expect(townState.activeAuras).toEqual([]);
+    expect(townState.companions).toEqual([]);
+    expect(townState.enemies).toEqual([]);
+    expect(townState.worldFlags?.[META_FLAG_MET_MAYOR]).toBe(true);
+    expect(townState.wallet?.coins).toBe(120);
+  });
+
+  test("serializes and hydrates an active Wilds run including fog-of-war across page refresh", () => {
+    const wildsWorld = generateSketchWorld();
+    const baseGameplay = createWildsGameplayState();
+    const firstItem = Object.values(REGION_ITEMS)[0];
+    const defeatedEnemy = baseGameplay.enemies[0];
+    const removedPickup = baseGameplay.itemPickups[0];
+
+    const mutatedGameplay = {
+      ...baseGameplay,
+      affinityPath: "ember" as const,
+      allocatedStats: { attack: 2, defense: 1, health: 1, mana: 0, speed: 0 },
+      collectedItems: firstItem ? [firstItem] : [],
+      discoveredLoreIds: ["lore-origin"],
+      enemies: baseGameplay.enemies.slice(1),
+      itemPickups: baseGameplay.itemPickups.slice(1),
+      level: 3,
+      runStats: {
+        bossDefeated: false,
+        enemiesDefeated: 4,
+        itemsFound: 1,
+        loreFound: 1,
+      },
+      unlockedAbilities: ["ink-nova" as const],
+      unspentStatPoints: 1,
+      xp: 35,
+    };
+
+    const wanderer = {
+      ...createInitialWandererState(wildsWorld.bounds, DEFAULT_WANDERER_CONFIG),
+      health: 77,
+      mana: 42,
+      position: { x: 8.25, y: -4.5 },
+    };
+
+    const fog = createFogOfWar(wildsWorld.bounds, { x: 0, y: 0 });
+    revealFogAt(fog, wanderer.position, 6.5);
+    const hex = encodeFogMaskHex(fog.cells);
+    const decodedFog = decodeFogMaskHex(
+      hex,
+      wildsWorld.bounds,
+      wanderer.position,
+    );
+    expect(decodedFog.exploredCount).toBe(fog.exploredCount);
+
+    const snapshot = serializeActiveRunSnapshot(mutatedGameplay, wanderer, fog);
+    const freshGameplay = createWildsGameplayState();
+    const freshWanderer = createInitialWandererState(
+      wildsWorld.bounds,
+      DEFAULT_WANDERER_CONFIG,
+    );
+
+    const restored = hydrateActiveRunSnapshot(
+      snapshot,
+      freshGameplay,
+      freshWanderer,
+      wildsWorld.bounds,
+    );
+
+    expect(restored.gameplay.level).toBe(3);
+    expect(restored.gameplay.xp).toBe(35);
+    expect(restored.gameplay.unspentStatPoints).toBe(1);
+    expect(restored.gameplay.affinityPath).toBe("ember");
+    expect(restored.gameplay.allocatedStats.attack).toBe(2);
+    expect(restored.gameplay.unlockedAbilities).toEqual(["ink-nova"]);
+    expect(restored.gameplay.discoveredLoreIds).toEqual(["lore-origin"]);
+    expect(restored.wanderer.position).toEqual({ x: 8.25, y: -4.5 });
+    expect(restored.wanderer.health).toBe(77);
+    expect(restored.wanderer.mana).toBe(42);
+    if (defeatedEnemy) {
+      expect(
+        restored.gameplay.enemies.some((e) => e.id === defeatedEnemy.id),
+      ).toBe(false);
+    }
+    if (removedPickup) {
+      expect(
+        restored.gameplay.itemPickups.some((p) => p.id === removedPickup.id),
+      ).toBe(false);
+    }
+    expect(restored.fog.exploredCount).toBe(fog.exploredCount);
+  });
+});

@@ -1222,6 +1222,147 @@ export function drawPlayerProjectiles(
       ctx.beginPath();
       ctx.arc(radiusPx * 0.15, 0, radiusPx * 0.42, 0, Math.PI * 2);
       ctx.fill();
+    } else if (rangedWeapon === "pistol" || rangedWeapon === "machine-gun") {
+      const screenAngle = -proj.angle;
+      ctx.rotate(screenAngle);
+      const isAuto = rangedWeapon === "machine-gun";
+      // Bright tracer streak behind the bullet
+      ctx.strokeStyle = isAuto
+        ? "rgba(251, 191, 36, 0.75)"
+        : "rgba(254, 240, 138, 0.72)";
+      ctx.lineWidth = isAuto ? 2.4 : 3;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(-radiusPx * (isAuto ? 2.3 : 1.9), 0);
+      ctx.lineTo(-radiusPx * 0.4, 0);
+      ctx.stroke();
+      // Sleek brass bullet casing + pointed nose
+      ctx.fillStyle = proj.color;
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(radiusPx * 1.45, 0);
+      ctx.quadraticCurveTo(
+        radiusPx * 0.6,
+        -radiusPx * 0.65,
+        -radiusPx * 0.8,
+        -radiusPx * 0.52,
+      );
+      ctx.lineTo(-radiusPx * 0.8, radiusPx * 0.52);
+      ctx.quadraticCurveTo(radiusPx * 0.6, radiusPx * 0.65, radiusPx * 1.45, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#fef9c3";
+      ctx.beginPath();
+      ctx.arc(radiusPx * 0.35, 0, radiusPx * 0.25, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (rangedWeapon === "sniper-rifle") {
+      const screenAngle = -proj.angle;
+      ctx.rotate(screenAngle);
+      // Long high-velocity vapor trail
+      ctx.strokeStyle = "rgba(186, 230, 253, 0.85)";
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(-radiusPx * 3.4, 0);
+      ctx.lineTo(radiusPx * 0.4, 0);
+      ctx.stroke();
+      // Needle-sharp armor-piercing round
+      ctx.fillStyle = proj.color;
+      ctx.strokeStyle = "#0f172a";
+      ctx.lineWidth = 1.9;
+      ctx.beginPath();
+      ctx.moveTo(radiusPx * 2.25, 0);
+      ctx.lineTo(radiusPx * 0.35, -radiusPx * 0.48);
+      ctx.lineTo(-radiusPx * 1.25, -radiusPx * 0.32);
+      ctx.lineTo(-radiusPx * 1.25, radiusPx * 0.32);
+      ctx.lineTo(radiusPx * 0.35, radiusPx * 0.48);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#f0f9ff";
+      ctx.beginPath();
+      ctx.moveTo(radiusPx * 1.5, 0);
+      ctx.lineTo(radiusPx * 0.2, -radiusPx * 0.2);
+      ctx.lineTo(-radiusPx * 0.6, 0);
+      ctx.lineTo(radiusPx * 0.2, radiusPx * 0.2);
+      ctx.closePath();
+      ctx.fill();
+    } else if (rangedWeapon === "shotgun") {
+      const screenAngle = -proj.angle;
+      ctx.rotate(screenAngle);
+      // Short smoky-orange buckshot flare
+      ctx.strokeStyle = "rgba(251, 146, 60, 0.72)";
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(-radiusPx * 1.5, 0);
+      ctx.lineTo(0, 0);
+      ctx.stroke();
+      // Heavy iron-and-ember pellet
+      ctx.fillStyle = "#334155";
+      ctx.strokeStyle = "#0f172a";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, radiusPx * 0.92, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = proj.color;
+      ctx.beginPath();
+      ctx.arc(radiusPx * 0.22, 0, radiusPx * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (rangedWeapon === "hand-cannon") {
+      const screenAngle = -proj.angle;
+      ctx.rotate(screenAngle);
+      // Blazing ember wake
+      ctx.strokeStyle = "rgba(249, 115, 22, 0.8)";
+      ctx.lineWidth = 4.5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(-radiusPx * 2.1, 0);
+      ctx.lineTo(-radiusPx * 0.3, 0);
+      ctx.stroke();
+      // Heavy-caliber incandescent slug
+      ctx.fillStyle = proj.color;
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 2.3;
+      ctx.beginPath();
+      ctx.moveTo(radiusPx * 1.6, 0);
+      ctx.quadraticCurveTo(
+        radiusPx * 0.7,
+        -radiusPx * 0.85,
+        -radiusPx * 0.95,
+        -radiusPx * 0.72,
+      );
+      ctx.lineTo(-radiusPx * 0.95, radiusPx * 0.72);
+      ctx.quadraticCurveTo(radiusPx * 0.7, radiusPx * 0.85, radiusPx * 1.6, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#fef08a";
+      ctx.beginPath();
+      ctx.arc(radiusPx * 0.3, 0, radiusPx * 0.38, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (rangedWeapon === "grenade-launcher") {
+      ctx.rotate(timeSeconds * 10);
+      const w = radiusPx * 1.7;
+      const h = radiusPx * 1.25;
+      // Ribbed dark-iron explosive canister
+      ctx.fillStyle = "#334155";
+      ctx.strokeStyle = "#0f172a";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.roundRect(-w / 2, -h / 2, w, h, 4);
+      ctx.fill();
+      ctx.stroke();
+      // Glowing fuse band
+      ctx.fillStyle = proj.color;
+      ctx.fillRect(-w * 0.14, -h * 0.44, w * 0.28, h * 0.88);
+      ctx.fillStyle = "#fef08a";
+      ctx.beginPath();
+      ctx.arc(w * 0.32, 0, radiusPx * 0.2, 0, Math.PI * 2);
+      ctx.fill();
     } else if (proj.boomerang) {
       ctx.rotate(timeSeconds * 16);
       ctx.fillStyle = proj.color;

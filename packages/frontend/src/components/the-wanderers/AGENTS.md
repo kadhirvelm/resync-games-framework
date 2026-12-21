@@ -8,8 +8,8 @@ Solo & 1–4 player co-op 2D sketchbook exploration playground mounted at `/the-
 - `views/GridPlaneCanvas.tsx` — DPR-aware HTML5 canvas host for the sketchbook world, depth-sorted props/actors, pond ripples, animations, and keyboard/mouse combat input.
 - `views/MiniMap.tsx` — Fog-of-war minimap with landmark pins, camera viewport box, and click-to-travel.
 - `views/CharacterSheetModal.tsx` — Character sheet (`C` or portrait click) for allocating Health/Mana/Defense/Attack/Speed points via `previewStatPoint`.
-- `views/EvolutionChoiceModal.tsx` — 1-of-3 Wild Evolution picker (`Ember Giant`, `Frost Wisp`, `Verdant Warden`).
-- `views/CoopLobbyModal.tsx` — 1–4 player co-op lobby wired to `useWanderersRoom`.
+- `views/EvolutionChoiceModal.tsx` (`EvolutionChoiceModal.module.scss`) — Celebratory 1-of-3 Wild Evolution picker (`Ember Giant`, `Frost Wisp`, `Verdant Warden`) with live miniature transformation stages.
+- `views/CoopLobbyModal.tsx` (`CoopLobbyModal.module.scss`) — 1–4 player co-op storybook lobby with illustrated campfire party stage wired to `useWanderersRoom`.
 - `audio/useTheWanderersAudio.ts` & `data/audio.ts` — Blueprint Workshop audio clips (`[the-wanderers:audio:*]`), meadow ambience, surface-aware footsteps, and Web Audio fallback.
 
 ## Simulation, World & Core Gameplay
@@ -17,6 +17,7 @@ Solo & 1–4 player co-op 2D sketchbook exploration playground mounted at `/the-
 - `data/regionContent.ts` — Curated Region 1 content: enemy placements, items, wild boosts, lore markers, and Level 1–4 visual stages.
 - `logic/wandererSimulation.ts` — Velocity-based movement, buffered `Space` dodge dash, mana regen, and zoomed follow-camera projection.
 - `logic/worldMap.ts` & `logic/fogOfWar.ts` — Deterministic `48 × 36` open world (5 regions, trails, Ripple Pond & footbridge, surface lookup) and `Uint8Array` exploration mask.
+- `logic/homeTown.ts` — Moonlighter-style two-zone loop (`"home"` Haven Town <-> `"wilds"` action world): `generateHomeTownWorld`, Mayor Rowan NPC, Wilds Gate & Home Waystone portals, full run-ability reset on returning home, and active run snapshot serialization/hydration across page refreshes.
 - `logic/gameplayTypes.ts` — Shared core gameplay types, state interfaces (`GameplayState`, `EnemyInstance`, `ActiveAttackEffect`, `GameplayEvent`), hotbar slot constants, and combat tuning constants.
 - `logic/gameplayLoop.ts` — Pure core gameplay loop (re-exports everything from `gameplayTypes.ts`): stats/leveling, items, evolution, basic melee & Ink Nova, slotted abilities, enemy AI/telegraphs, companions, dodge i-frames, boss victory, and full reset.
 - `logic/combatUtils.ts` — Shared pure combat helpers (`clamp`, `normalizeDir`, `mergeStatusInto`, `mergeStatuses`, `findNearestEntity`, `pickBestTargetAlongAim`, `pushRingEffect`).
@@ -27,7 +28,7 @@ Solo & 1–4 player co-op 2D sketchbook exploration playground mounted at `/the-
 
 - `logic/abilities.ts`, `logic/auras.ts`, `logic/cooldownLoops.ts`, `logic/marks.ts`, `logic/passives.ts` — Active abilities, defensive states, player auras, multi-charge cooldown loops, enemy marks, and roguelike passives.
 - `logic/meleeSkills.ts` & `logic/meleeBehaviors.ts` — 13 melee weapons, spatial hitboxes, footwork lunges, weapon signatures, charge whirlwind, and 14 extended melee behaviors.
-- `logic/rangedProjectiles.ts` & `logic/projectileBehaviors.ts` — 8 ranged weapons, pierce/boomerang/homing/orbit/chain/split/recall, and 14 extended projectile behaviors.
+- `logic/rangedProjectiles.ts` & `logic/projectileBehaviors.ts` — 14 ranged weapons (8 classic + 6 firearms), pierce/boomerang/homing/orbit/chain/split/recall, and 14 extended projectile behaviors.
 - `logic/beamSkills.ts` — Echoes of Mystralia-inspired continuous/charge beams, ramping, Overflow bursts, sweeping cones, static arcs, and wall bounces.
 - `logic/comboWeapons.ts` & `views/ComboWeaponControls.tsx` — Chaos random and custom multi-weapon chains with optional paired melee movement.
 - `logic/companions.ts` & `logic/companionRelations.ts` — Scalable companions, melee/ranged roles, formations, buffs, and 15 companion relationship mechanics.
@@ -51,7 +52,7 @@ Solo & 1–4 player co-op 2D sketchbook exploration playground mounted at `/the-
 
 ## NPC & Interactables Foundation
 
-- `logic/npc/` (`types.ts`, `runtime.ts`, `index.ts`), `views/canvas/npcsRenderer.ts`, `views/NpcInteractionModal.tsx` (`NpcInteractionModal.module.scss`), and `__tests__/npcFoundation.test.ts` — Preset-free base foundation for non-player interactable characters and world objects (`character`, `station`, `shrine`, `container`, `signpost`, `custom`): multi-currency `wallet`, per-run `worldFlags`, availability gating, solid collision (`resolveNpcCollision`), movement (`stationary`, `idle-turn`, `patrol`), proximity prompt (`KeyG`), shop-like constructs (multi-cost buy/barter, finite stock, purchase caps, item selling), branching dialogue (including choice transitions into shops), services, and custom hooks.
+- `logic/npc/` (`types.ts`, `runtime.ts`, `presentation.ts`, `index.ts`), `views/canvas/npcsRenderer.ts`, `views/NpcVisualStage.tsx`, `views/NpcInteractionModal.tsx` (`NpcInteractionModal.module.scss`), and `__tests__/npcFoundation.test.ts` — Preset-free base foundation for non-player interactable characters and world objects (`character`, `station`, `shrine`, `container`, `signpost`, `custom`): multi-currency `wallet`, per-run `worldFlags`, availability gating, solid collision (`resolveNpcCollision`), movement (`stationary`, `idle-turn`, `patrol`), proximity prompt (`KeyG`), shop-like constructs (multi-cost buy/barter, finite stock, purchase caps, item selling), branching dialogue (with typewriter pacing, keyboard shortcuts, and choice transitions into shops), services, and custom hooks.
 
 ## Content Pipeline Runtime
 

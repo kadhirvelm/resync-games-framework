@@ -32,11 +32,41 @@ model ProductNowOAuthSession {
 /// One browser's player. The id is the `resync_player` cookie; there are no
 /// accounts, so a browser that clears its cookies starts a new player.
 model Player {
-  id          String       @id
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
-  cultivators Cultivator[]
-  climbs      Climb[]
+  id                   String                @id
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  cultivators          Cultivator[]
+  climbs               Climb[]
+  wanderersProgression WanderersProgression?
+}
+
+/// Persistent meta-progression and active run bookmark for one browser player
+/// in The Wanderers. Supports the town ("home") <-> action ("wilds") loop and
+/// restores the player's current location and run state across page refreshes.
+model WanderersProgression {
+  id                   String   @id @default(uuid())
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  playerId             String   @unique
+  player               Player   @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  schemaVersion        Int      @default(1)
+  /// `"home"` (Haven Town) or `"wilds"` (Action World)
+  currentZone          String   @default("home")
+  playerX              Float    @default(0)
+  playerY              Float    @default(-2)
+  runsStarted          Int      @default(0)
+  runsCompleted        Int      @default(0)
+  totalEnemiesDefeated Int      @default(0)
+  totalBossesDefeated  Int      @default(0)
+  highestLevelReached  Int      @default(1)
+  /// Persistent town/story/NPC flags (e.g., `met_mayor: true`)
+  metaFlags            Json     @default("{}")
+  /// Persistent meta-progression wallet for future town upgrades
+  metaWallet           Json     @default("{}")
+  /// Serializable snapshot of the active `"wilds"` run; cleared when returning home
+  activeRunSnapshot    Json?
+
+  @@index([updatedAt])
 }
 
 /// A named cultivator the player climbs as. Portrait and sprite are generated

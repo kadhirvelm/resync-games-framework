@@ -20,7 +20,7 @@ Mastra agents live in `packages/backend/src/mastra/agents/<name>/` and shared to
 | `sprite-sheet`        | Paints pixel-art anchor + 4×6 sheet (idle/attack/defend/hurt on white) for backend keying/splitting                                          |
 | `frame-inbetween`     | Generates in-between animation frames between keyframes                                                                                      |
 | `image-variation`     | Studies 1–6 example images and generates a batch of distinct, style-matched variations                                                       |
-| `static-image`        | Paints one reusable icon, cutout, texture, illustration, or backdrop                                                                         |
+| `static-image`        | Paints one reusable icon, cutout, texture, illustration, or backdrop (optional reference drawings to flesh out)                              |
 | `audio`               | Renders one SFX, ambience loop, or instrumental bed via ElevenLabs                                                                           |
 | `three-d`             | Designs structured low-poly 3D models or 3D world prototypes                                                                                 |
 | `dungeon-coordinator` | Turns one broad setup prompt into a dungeon package (2 rooms, 3 characters × 4 cards + sprites, 2 enemies + sprites) without painting assets |
@@ -30,13 +30,13 @@ Mastra agents live in `packages/backend/src/mastra/agents/<name>/` and shared to
 
 Registered in `src/mastra/shared/resyncGameFrameworkAgentToolRegistry.ts`:
 
-| Tool id                  | What it does                                                                                | Requires                                 |
-| ------------------------ | ------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| `generate-image`         | Paints 1+ images via Gemini or OpenAI GPT Image (can anchor subsequent images on the first) | `GEMINI_CREDENTIALS` or `OPENAI_API_KEY` |
-| `generate-audio`         | Renders SFX, ambience loop, or instrumental bed                                             | `ELEVENLABS_API_KEY`                     |
-| `generate-3d-model`      | Compiles low-poly JSON to GLB, builds demo model, or calls Meshy                            | `MESHY_API_KEY` (`meshy` only)           |
-| `consult-productnow`     | Answers one lore question via the ProductNow research subagent                              | Connected ProductNow session             |
-| `record-productnow-lore` | Appends an entry to a named document in a game's ProductNow folder                          | Connected ProductNow session             |
+| Tool id                  | What it does                                                                                                                                   | Requires                                 |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `generate-image`         | Routes 1+ images via `imageModelRouting.ts` across Gemini (Nano Banana 3 / 2.1 / Pro / Flash-Lite) and OpenAI (GPT Image 2.6 Sunburst / Flare) | `GEMINI_CREDENTIALS` or `OPENAI_API_KEY` |
+| `generate-audio`         | Renders SFX, ambience loop, or instrumental bed                                                                                                | `ELEVENLABS_API_KEY`                     |
+| `generate-3d-model`      | Compiles low-poly JSON to GLB, builds demo model, or calls Meshy                                                                               | `MESHY_API_KEY` (`meshy` only)           |
+| `consult-productnow`     | Answers one lore question via the ProductNow research subagent                                                                                 | Connected ProductNow session             |
+| `record-productnow-lore` | Appends an entry to a named document in a game's ProductNow folder                                                                             | Connected ProductNow session             |
 
 ## Adding a new tool
 

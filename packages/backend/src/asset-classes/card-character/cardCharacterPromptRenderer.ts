@@ -16,6 +16,7 @@ Four full-body watercolor paintings of one character facing right, toward the en
 
 ## Tool arguments
 - provider: \`gemini\` or \`open-ai\`. Use the same provider for the whole set. Use \`gemini\` unless the user asks for OpenAI.
+- taskProfile: \`multi-ref-consistency\`
 - aspectRatio: \`3:4\`
 - imageSize: \`1K\`
 - useFirstImageAsReference: true
