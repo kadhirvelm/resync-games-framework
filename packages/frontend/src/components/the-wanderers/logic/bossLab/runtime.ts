@@ -32,18 +32,21 @@ export const BOSS_ATTACK_GEOMETRY = {
   crossLaserLength: 7.6,
   crossLaserSweepArcRad: Math.PI / 2,
   curtainCount: 12,
-  dashPassDistance: 4.8,
-  dashWidth: 1.35,
-  donutInnerSafeRadius: 2.25,
-  donutOuterRadius: 6.4,
-  fissureLength: 8.6,
+  dashPassDistance: 5.8,
+  dashWidth: 1.55,
+  donutInnerSafeRadius: 2.0,
+  donutOuterRadius: 7.4,
+  fissureLength: 9.6,
   fissureSideOffset: 1.65,
-  fissureWidth: 1.05,
+  fissureWidth: 1.55,
   gravityPullRadius: 4.8,
   gravitySlamRadius: 2.55,
   laserLength: 8.2,
   laserSweepArcRad: 1.35,
   laserWidth: 0.75,
+  leapDurationSeconds: 0.62,
+  leapMaxRange: 10.5,
+  leapSlamRadius: 2.75,
   meteorOffsets: [
     { x: 0, y: 0 },
     { x: 2.3, y: 1.2 },
@@ -67,8 +70,8 @@ export const BOSS_ATTACK_GEOMETRY = {
   pieWedgeHalfAngleRad: Math.PI / 4,
   pylonSpawnRadius: 3.0,
   roarShockwaveRadius: 3.4,
-  shockwaveMaxRadius: 6.4,
-  shockwaveRingHalfThickness: 0.45,
+  shockwaveMaxRadius: 8.2,
+  shockwaveRingHalfThickness: 0.52,
   sniperRange: 10.5,
   windPushDistance: 3.8,
   windPushRadius: 6.8,
@@ -308,6 +311,27 @@ export function buildBossTelegraphShape(
       })),
       color: "#dc2626",
       kind: "multi-circle",
+    };
+  }
+
+  if (slot?.bossSignature === "leap-slam") {
+    const dx = targetPos.x - bossPos.x;
+    const dy = targetPos.y - bossPos.y;
+    const dist = Math.hypot(dx, dy);
+    const clampedDist = Math.min(dist, BOSS_ATTACK_GEOMETRY.leapMaxRange);
+    const landingCenter =
+      dist > 0.01
+        ? {
+            x: bossPos.x + (dx / dist) * clampedDist,
+            y: bossPos.y + (dy / dist) * clampedDist,
+          }
+        : { ...bossPos };
+    return {
+      center: landingCenter,
+      color: "#dc2626",
+      kind: "circle",
+      radius: BOSS_ATTACK_GEOMETRY.leapSlamRadius,
+      style: "danger",
     };
   }
 
@@ -640,7 +664,7 @@ export function evaluateBossIncomingHit(
       absorbed: true,
       damageMultiplier: 0,
       feedbackColor: "#f8fafc",
-      feedbackText: "PHASE SHIFT!",
+      feedbackText: null,
       knockbackMultiplier: 0,
     };
   }
@@ -825,11 +849,11 @@ export function executeBossAttackSlot(
     out.activeMechanic = {
       center: { ...bossPos },
       damage: dmg,
-      durationSeconds: 1.35,
+      durationSeconds: 1.05,
       hitWaveIndices: [],
       kind: "shockwave-rings",
       maxRadius: BOSS_ATTACK_GEOMETRY.shockwaveMaxRadius,
-      remainingSeconds: 1.35,
+      remainingSeconds: 1.05,
     };
     return out;
   }
@@ -864,8 +888,9 @@ export function executeBossAttackSlot(
       dashDir: dir,
       kind: "triple-dash-chain",
       passPhase: "dashing",
-      passRemainingSeconds: 0.3,
+      passRemainingSeconds: 0.34,
       totalPasses: 3,
+      trailGroupId: `bdash-${nextIdRef.value++}-p1`,
     };
     return out;
   }
@@ -1046,16 +1071,41 @@ export function executeBossAttackSlot(
     return out;
   }
 
+  if (slot.bossSignature === "leap-slam") {
+    const dx = targetPos.x - bossPos.x;
+    const dy = targetPos.y - bossPos.y;
+    const dist = Math.hypot(dx, dy);
+    const clampedDist = Math.min(dist, BOSS_ATTACK_GEOMETRY.leapMaxRange);
+    const landingPos =
+      dist > 0.01
+        ? {
+            x: bossPos.x + (dx / dist) * clampedDist,
+            y: bossPos.y + (dy / dist) * clampedDist,
+          }
+        : { ...bossPos };
+    out.activeMechanic = {
+      damage: Math.round(dmg * 1.25),
+      detonated: false,
+      durationSeconds: BOSS_ATTACK_GEOMETRY.leapDurationSeconds,
+      kind: "leap-slam",
+      landingRadius: BOSS_ATTACK_GEOMETRY.leapSlamRadius,
+      remainingSeconds: BOSS_ATTACK_GEOMETRY.leapDurationSeconds,
+      startPos: { ...bossPos },
+      targetPos: landingPos,
+    };
+    return out;
+  }
+
   if (slot.bossSignature === "donut-ring") {
     out.activeMechanic = {
       center: { ...bossPos },
       damage: Math.round(dmg * 1.25),
       detonated: false,
-      durationSeconds: 1.15,
+      durationSeconds: 0.62,
       innerSafeRadius: BOSS_ATTACK_GEOMETRY.donutInnerSafeRadius,
       kind: "donut-ring",
       outerRadius: BOSS_ATTACK_GEOMETRY.donutOuterRadius,
-      remainingSeconds: 1.15,
+      remainingSeconds: 0.62,
     };
     return out;
   }
@@ -1096,11 +1146,11 @@ export function executeBossAttackSlot(
       angleRad: baseAngle,
       damage: dmg,
       detonatedBatches: [],
-      durationSeconds: 1.45,
+      durationSeconds: 1.0,
       kind: "fissure-lines",
       length: BOSS_ATTACK_GEOMETRY.fissureLength,
       origin: { ...bossPos },
-      remainingSeconds: 1.45,
+      remainingSeconds: 1.0,
       width: BOSS_ATTACK_GEOMETRY.fissureWidth,
     };
     return out;
@@ -1181,15 +1231,15 @@ export function executeBossAttackSlot(
   }
 
   if (slot.bossSignature === "sticky-web-barrage") {
-    const speed = 5.6;
-    for (const off of [-0.52, -0.26, 0, 0.26, 0.52]) {
+    const speed = 8.4;
+    for (const off of [-0.66, -0.44, -0.22, 0, 0.22, 0.44, 0.66]) {
       const angle = baseAngle + off;
       out.projectiles.push({
         color: "#e2e8f0",
         damage: Math.max(5, Math.round(dmg * 0.55)),
         distanceTraveled: 0,
         id: `bweb-${nextIdRef.value++}`,
-        maxRange: 9.8,
+        maxRange: 10.8,
         position: { ...bossPos },
         radius: 0.31,
         remainingSeconds: 2.3,
@@ -1400,12 +1450,37 @@ export function stepBossEncounter(params: {
         dt * (3 + 5 * (params.health / Math.max(1, params.maxHealth))),
     ),
     pylonEnemyIds: [...params.bossRuntime.pylonEnemyIds],
+    rangedPressure: params.bossRuntime.rangedPressure ?? 0,
+    reactiveCloserCooldownSeconds: Math.max(
+      0,
+      (params.bossRuntime.reactiveCloserCooldownSeconds ?? 0) - dt,
+    ),
     triggeredPhaseIndices: [...params.bossRuntime.triggeredPhaseIndices],
     vulnerableRemainingSeconds: Math.max(
       0,
       params.bossRuntime.vulnerableRemainingSeconds - dt,
     ),
   };
+
+  // Track ranged-attack pressure so every boss reacts aggressively to ranged kiting
+  // by closing the distance faster with its leap or dash closer.
+  const preStepDist = Math.hypot(playerPos.x - pos.x, playerPos.y - pos.y);
+  const prevHp = params.bossRuntime.lastKnownHealth ?? params.health;
+  let rangedPressure = runtime.rangedPressure ?? 0;
+  if (params.health < prevHp && preStepDist > 4.2) {
+    rangedPressure = Math.min(6, rangedPressure + 1.25);
+  }
+  if (preStepDist > 5.5) {
+    rangedPressure = Math.min(6, rangedPressure + dt * 0.45);
+  } else if (preStepDist <= 4.0) {
+    rangedPressure = Math.max(0, rangedPressure - dt * 1.1);
+  }
+  runtime.rangedPressure = rangedPressure;
+  runtime.lastKnownHealth = params.health;
+  if (rangedPressure >= 1.2 && preStepDist > 4.6 && attackCooldown > 0) {
+    // Tick cooldown 1.6x faster under sustained ranged fire so the boss closes in sooner.
+    attackCooldown = Math.max(0, attackCooldown - dt * 0.6);
+  }
 
   const aoeBursts: StepBossEncounterResult["aoeBursts"] = [];
   const beamStrikes: StepBossEncounterResult["beamStrikes"] = [];
@@ -1585,7 +1660,11 @@ export function stepBossEncounter(params: {
 
   const advanceCadenceAfterAttack = () => {
     runtime.attacksSinceRecovery += 1;
-    if (runtime.attacksSinceRecovery >= boss.stats.attacksBeforeRecovery) {
+    if (
+      boss.stats.recoveryWindowSeconds > 0 &&
+      boss.stats.attacksBeforeRecovery > 0 &&
+      runtime.attacksSinceRecovery >= boss.stats.attacksBeforeRecovery
+    ) {
       runtime.attacksSinceRecovery = 0;
       runtime.vulnerableRemainingSeconds = boss.stats.recoveryWindowSeconds;
       attackCooldown = Math.max(
@@ -1668,13 +1747,15 @@ export function stepBossEncounter(params: {
       );
       for (const [waveIdx, delay] of [
         [0, 0],
-        [1, 0.36],
+        [1, 0.28],
+        [2, 0.56],
       ] as const) {
         const waveAge = elapsed - delay;
         if (waveAge <= 0 || mech.hitWaveIndices.includes(waveIdx)) continue;
         const waveR = Math.min(
           mech.maxRadius,
-          (waveAge / (mech.durationSeconds - 0.36)) * mech.maxRadius,
+          (waveAge / Math.max(0.25, mech.durationSeconds - 0.56)) *
+            mech.maxRadius,
         );
         if (
           Math.abs(dist - waveR) <=
@@ -1733,7 +1814,7 @@ export function stepBossEncounter(params: {
     } else if (mech.kind === "triple-dash-chain") {
       mech.passRemainingSeconds -= dt;
       if (mech.passPhase === "dashing") {
-        const dashSpeed = enemyConstruct.stats.moveSpeed * 3.8;
+        const dashSpeed = enemyConstruct.stats.moveSpeed * 4.8;
         const intended = {
           x: pos.x + mech.dashDir.x * dashSpeed * dt,
           y: pos.y + mech.dashDir.y * dashSpeed * dt,
@@ -1742,27 +1823,38 @@ export function stepBossEncounter(params: {
         const crashed =
           Math.hypot(resolved.x - intended.x, resolved.y - intended.y) > 0.04;
         pos = resolved;
-        if (Math.hypot(playerPos.x - pos.x, playerPos.y - pos.y) <= 1.35) {
+        if (Math.hypot(playerPos.x - pos.x, playerPos.y - pos.y) <= 1.55) {
           aoeBursts.push({
             center: { ...pos },
             color: boss.accentColor,
             damage: mech.damage,
-            radius: 1.35,
+            radius: 1.55,
           });
         }
-        groundHazards.push({
-          color: boss.accentColor,
-          damagePerTick: Math.max(3, Math.round(mech.damage * 0.3)),
-          durationSeconds: 2.2,
-          id: `bdashtrail-${nextIdRef.value++}`,
-          kind: "flame",
-          ownerTeam: "enemy",
-          position: { ...pos },
-          radius: 0.85,
-          remainingSeconds: 2.2,
-          tickAccumulator: 0,
-          tickIntervalSeconds: 0.65,
-        });
+        const shouldEmitTrailNode =
+          !mech.lastTrailPos ||
+          Math.hypot(
+            pos.x - mech.lastTrailPos.x,
+            pos.y - mech.lastTrailPos.y,
+          ) >= 0.58;
+        if (shouldEmitTrailNode) {
+          mech.lastTrailPos = { ...pos };
+          groundHazards.push({
+            color: boss.accentColor,
+            damagePerTick: Math.max(3, Math.round(mech.damage * 0.3)),
+            durationSeconds: 2.2,
+            id: `bdashtrail-${nextIdRef.value++}`,
+            kind: "flame",
+            ownerTeam: "enemy",
+            position: { ...pos },
+            radius: 0.78,
+            remainingSeconds: 2.2,
+            tickAccumulator: 0,
+            tickIntervalSeconds: 0.65,
+            trailGroupId:
+              mech.trailGroupId ?? `bdash-${boss.id}-p${mech.currentPass}`,
+          });
+        }
         if (crashed && boss.bossTraits.includes("baitable-dash-stun")) {
           // Crabtaur mechanic: baited into crashing into arena wall/obstacle!
           runtime.activeMechanic = null;
@@ -1775,8 +1867,10 @@ export function stepBossEncounter(params: {
             advanceCadenceAfterAttack();
           } else {
             mech.currentPass += 1;
+            mech.lastTrailPos = undefined;
+            mech.trailGroupId = `bdash-${nextIdRef.value++}-p${mech.currentPass}`;
             mech.passPhase = "windup";
-            mech.passRemainingSeconds = 0.36;
+            mech.passRemainingSeconds = 0.18;
             mech.dashDir = normalizeVec(
               playerPos.x - pos.x,
               playerPos.y - pos.y,
@@ -1785,7 +1879,7 @@ export function stepBossEncounter(params: {
         }
       } else if (mech.passRemainingSeconds <= 0) {
         mech.passPhase = "dashing";
-        mech.passRemainingSeconds = 0.28;
+        mech.passRemainingSeconds = 0.34;
       }
     } else if (mech.kind === "gravity-singularity") {
       mech.remainingSeconds -= dt;
@@ -2051,8 +2145,8 @@ export function stepBossEncounter(params: {
       const dir = { x: Math.cos(mech.angleRad), y: Math.sin(mech.angleRad) };
       const perp = { x: -dir.y, y: dir.x };
       const batches: Array<{ lanes: number[]; triggerAt: number }> = [
-        { lanes: [0], triggerAt: 0.6 },
-        { lanes: [-1, 1], triggerAt: 1.2 },
+        { lanes: [0], triggerAt: 0.42 },
+        { lanes: [-1, 1], triggerAt: 0.82 },
       ];
       for (const [bIdx, b] of batches.entries()) {
         if (elapsed >= b.triggerAt && !mech.detonatedBatches.includes(bIdx)) {
@@ -2211,6 +2305,47 @@ export function stepBossEncounter(params: {
         runtime.activeMechanic = null;
         advanceCadenceAfterAttack();
       }
+    } else if (mech.kind === "leap-slam") {
+      mech.remainingSeconds -= dt;
+      const progress = Math.max(
+        0,
+        Math.min(
+          1,
+          1 -
+            Math.max(0, mech.remainingSeconds) /
+              Math.max(0.05, mech.durationSeconds),
+        ),
+      );
+      const nextPt = {
+        x: mech.startPos.x + (mech.targetPos.x - mech.startPos.x) * progress,
+        y: mech.startPos.y + (mech.targetPos.y - mech.startPos.y) * progress,
+      };
+      pos = resolveCollision(nextPt);
+      if (Math.abs(mech.targetPos.x - mech.startPos.x) > 0.05) {
+        facing = mech.targetPos.x >= mech.startPos.x ? 1 : -1;
+      }
+      if (mech.remainingSeconds <= 0 && !mech.detonated) {
+        mech.detonated = true;
+        aoeBursts.push({
+          center: { ...pos },
+          color: boss.accentColor,
+          damage: mech.damage,
+          radius: mech.landingRadius,
+        });
+        effects.push({
+          affinity: null,
+          angle: 0,
+          color: boss.accentColor,
+          durationSeconds: 0.42,
+          id: `bleap-${nextIdRef.value++}`,
+          kind: "nova",
+          origin: { ...pos },
+          radius: mech.landingRadius,
+          remainingSeconds: 0.42,
+        });
+        runtime.activeMechanic = null;
+        advanceCadenceAfterAttack();
+      }
     } else if (mech.kind === "wind-push-wave") {
       mech.remainingSeconds -= dt;
       if (mech.remainingSeconds <= 0 && !mech.detonated) {
@@ -2273,9 +2408,34 @@ export function stepBossEncounter(params: {
   // 7. Handle active telegraph countdown & execute the current phase's BossAttackSlot!
   if (telegraphRemaining > 0) {
     telegraphRemaining -= dt;
+    const pendingSlot = getActiveBossAttackSlot(boss, runtime);
+    // Track the player's live position until the final 0.18s commit window so
+    // lazily circling the boss no longer dodges every directional attack.
+    if (telegraphRemaining > 0.18) {
+      telegraphTarget = { ...playerPos };
+      if (Math.abs(playerPos.x - pos.x) > 0.05) {
+        facing = playerPos.x - pos.x > 0 ? 1 : -1;
+      }
+      // Step forward aggressively during close-range melee slams so the boss closes distance.
+      if (pendingSlot && !pendingSlot.bossSignature) {
+        const toDist = Math.hypot(playerPos.x - pos.x, playerPos.y - pos.y);
+        if (toDist > 1.8) {
+          const stepDir = normalizeVec(
+            playerPos.x - pos.x,
+            playerPos.y - pos.y,
+          );
+          const lungeStep =
+            enemyConstruct.stats.moveSpeed * enrageSpeedMult * 0.9 * dt;
+          pos = resolveCollision({
+            x: pos.x + stepDir.x * lungeStep,
+            y: pos.y + stepDir.y * lungeStep,
+          });
+        }
+      }
+    }
     if (telegraphRemaining <= 0) {
       const target = telegraphTarget ?? playerPos;
-      const slot = getActiveBossAttackSlot(boss, runtime);
+      const slot = pendingSlot;
       if (slot) {
         const exec = executeBossAttackSlot(
           boss,
@@ -2336,6 +2496,28 @@ export function stepBossEncounter(params: {
     distToPlayer <= enemyConstruct.stats.attackRange &&
     attackCooldown <= 0
   ) {
+    // Under ranged pressure or kiting distance, reactively prioritize a gap-closer
+    // (leap-slam or triple-dash-chain) if the current phase has one.
+    const activePhaseSlots = getActiveBossPhase(
+      boss,
+      runtime.activePhaseIndex,
+    ).attackSlots;
+    const closerIdx = activePhaseSlots.findIndex(
+      (slot) =>
+        slot.bossSignature === "leap-slam" ||
+        slot.bossSignature === "triple-dash-chain",
+    );
+    const shouldForceCloser =
+      closerIdx !== -1 &&
+      (runtime.reactiveCloserCooldownSeconds ?? 0) <= 0 &&
+      ((runtime.rangedPressure ?? 0) >= 1.2 ||
+        (distToPlayer > 6.0 && (runtime.rangedPressure ?? 0) >= 0.65));
+    if (shouldForceCloser) {
+      runtime.nextSlotIndex = closerIdx;
+      runtime.rangedPressure = 0;
+      runtime.reactiveCloserCooldownSeconds = 1.15;
+    }
+
     if (Math.abs(playerPos.x - pos.x) > 0.05) {
       facing = playerPos.x - pos.x > 0 ? 1 : -1;
     }

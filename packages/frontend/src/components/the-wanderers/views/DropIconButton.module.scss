@@ -1,0 +1,60 @@
+.dropIconBtn {
+  align-items: center;
+  background: #fef2f2;
+  border: 1.5px solid #f87171;
+  border-radius: 7px;
+  color: #dc2626;
+  cursor: pointer;
+  display: inline-flex;
+  flex-shrink: 0;
+  height: 26px;
+  justify-content: center;
+  margin-left: auto;
+  padding: 0;
+  position: relative;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+  width: 26px;
+
+  &::after {
+    background: #263349;
+    border-radius: 6px;
+    bottom: calc(100% + 6px);
+    color: #fffaf0;
+    content: attr(data-tooltip);
+    font-size: 10.5px;
+    font-weight: 800;
+    line-height: 1.2;
+    opacity: 0;
+    padding: 4px 8px;
+    pointer-events: none;
+    position: absolute;
+    right: 0;
+    transform: translateY(2px);
+    transition:
+      opacity 140ms ease 0ms,
+      transform 140ms ease 0ms;
+    white-space: nowrap;
+    z-index: 20;
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+
+  &:hover:not(:disabled) {
+    background: #fee2e2;
+    border-color: #dc2626;
+    color: #991b1b;
+  }
+
+  &:hover::after,
+  &:focus-visible::after {
+    opacity: 1;
+    transform: translateY(0);
+    transition-delay: 420ms;
+  }
+}

@@ -441,8 +441,12 @@ export interface PowerLabRuntimeState {
   pendingPerfectDodgeWindowSeconds?: number;
   perfectDodgeNextHitBonusMult?: number;
   pendingCopies?: import("../companionRelations").CompanionCopySourceAction[];
+  channelAimDir?: GridPoint;
+  channelColor?: string;
   channelConfig?: Extract<ExtendedMeleeBehavior, { kind: "channeling" }>;
   channelDamage?: number;
+  channelReach?: number;
+  channelWeaponKind?: import("../meleeSkills").MeleeWeaponKind;
   activeResourceModifiers?: ResourceModifierConfig;
   activeTickBudgets?: TickActivationBudgets;
   arenaRules?: ArenaRulesState;

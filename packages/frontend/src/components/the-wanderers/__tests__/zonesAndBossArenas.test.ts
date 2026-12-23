@@ -170,9 +170,9 @@ describe("World Zone Delineation", () => {
       if (!boss) continue;
       expect(getZoneForPoint(boss.homePoint, world)?.name).toBe(expected.zone);
       expect(getRegionName(boss.homePoint, world)).toBe(expected.zone);
-      // Boss stands inside its arena guarding the gate ahead of it
+      // Boss stands centered inside its arena room ahead of its sealed gate
       expect(Math.abs(expected.wallX - boss.homePoint.x)).toBeLessThanOrEqual(
-        15,
+        20,
       );
     }
 
@@ -288,18 +288,22 @@ describe("Boss Arena Zone Activation", () => {
     expect(getVisibleBoss(awakenStep.gameplay, insideEdge)?.id).toBe(
       meadowBoss.id,
     );
-    expect(awakenStep.gameplay.toast?.title).toContain("Awakened");
+    expect(awakenStep.gameplay.toast?.title ?? "").not.toContain("Awakened");
 
-    // After reveal settles, attacks damage the awakened boss normally
-    const postReveal = stepGameplayLoop(
-      awakenStep.gameplay,
-      { x: meadowBoss.homePoint.x - 1, y: meadowBoss.homePoint.y },
-      false,
-      BOSS_REVEAL_DURATION_SECONDS + 0.1,
-      identityResolve,
-    );
+    // After the intro roar cutscene finishes, attacks damage the awakened boss normally
+    let postRevealState = awakenStep.gameplay;
+    const stepsPastReveal = Math.ceil(BOSS_REVEAL_DURATION_SECONDS / 0.1) + 2;
+    for (let i = 0; i < stepsPastReveal; i += 1) {
+      postRevealState = stepGameplayLoop(
+        postRevealState,
+        { x: meadowBoss.homePoint.x - 1, y: meadowBoss.homePoint.y },
+        false,
+        0.1,
+        identityResolve,
+      ).gameplay;
+    }
     const hit = triggerBasicAttack(
-      postReveal.gameplay,
+      postRevealState,
       { x: meadowBoss.homePoint.x - 1, y: meadowBoss.homePoint.y },
       { x: 1, y: 0 },
       identityResolve,

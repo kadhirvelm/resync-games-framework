@@ -26,11 +26,28 @@ describe("coopMultiplayer", () => {
       getCoopEnemyHealthMultiplier(2),
     );
 
-    const solo = createInitialGameplayState(undefined, 1);
-    const quad = createInitialGameplayState(undefined, 4);
+    const solo = createInitialGameplayState(undefined, 1, null, 12345);
+    const duo = createInitialGameplayState(undefined, 2, null, 12345);
+    const quad = createInitialGameplayState(undefined, 4, null, 12345);
     const soloBoss = solo.enemies.find((e) => e.isBoss);
     const quadBoss = quad.enemies.find((e) => e.isBoss);
     expect(quadBoss?.maxHealth).toBeGreaterThan(soloBoss?.maxHealth ?? 0);
+    expect(quadBoss?.bossConstruct?.stats.attackDamage).toBeGreaterThan(
+      soloBoss?.bossConstruct?.stats.attackDamage ?? 0,
+    );
+
+    // Co-op spawns extra normal mobs deterministically without duplicating bosses or Alphas
+    const soloNormal = solo.enemies.filter((e) => !e.isBoss && !e.isAlpha);
+    const duoNormal = duo.enemies.filter((e) => !e.isBoss && !e.isAlpha);
+    const quadNormal = quad.enemies.filter((e) => !e.isBoss && !e.isAlpha);
+    expect(duoNormal.length).toBeGreaterThan(soloNormal.length);
+    expect(quadNormal.length).toBeGreaterThan(duoNormal.length);
+    expect(quad.enemies.filter((e) => e.isBoss).length).toBe(
+      solo.enemies.filter((e) => e.isBoss).length,
+    );
+    expect(quad.enemies.filter((e) => e.isAlpha).length).toBe(
+      solo.enemies.filter((e) => e.isAlpha).length,
+    );
   });
 
   test("party only wipes when every player is downed, not when one player falls", () => {

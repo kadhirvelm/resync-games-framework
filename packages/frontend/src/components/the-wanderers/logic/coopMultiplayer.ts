@@ -74,20 +74,83 @@ export function getCoopPlayerColor(seatIndex: number): string {
   );
 }
 
+/** Complete co-op difficulty scaling profile for a 1–4 player party. */
+export interface CoopScalingProfile {
+  bossDamageMultiplier: number;
+  bossHealthMultiplier: number;
+  /** Fraction of additional normal (non-Alpha, non-boss) mobs to spawn (`0..1`). */
+  extraNormalMobRatio: number;
+  mobDamageMultiplier: number;
+  mobHealthMultiplier: number;
+  /** XP multiplier on normal mobs so extra co-op packs keep the Lv. 10/20/30 curve on pace. */
+  normalMobXpMultiplier: number;
+  partySize: number;
+}
+
 /**
- * Scales enemy health smoothly for 1–4 player parties (inspired by Shape of Dreams / Sephiria).
+ * Returns the full co-op scaling profile for 1–4 player parties:
+ * - Bosses scale strongly in HP (`1× / 1.75× / 2.45× / 3.15×`) and modestly in damage.
+ * - Normal mobs gain extra pack members (`+35% / +65% / +100%`) plus slightly higher HP & damage,
+ *   with XP per normal mob normalized so parties still hit Lv. 10 / 20 / 30 on schedule.
  * @param partySize - Number of active players (`1..4`)
- * @returns Enemy max HP multiplier
+ * @returns Full co-op scaling profile
  */
-export function getCoopEnemyHealthMultiplier(partySize: number): number {
+export function getCoopScalingProfile(partySize: number): CoopScalingProfile {
   const clamped = Math.min(
     MAX_COOP_PLAYERS,
     Math.max(1, Math.floor(partySize)),
   );
-  if (clamped === 1) return 1;
-  if (clamped === 2) return 1.55;
-  if (clamped === 3) return 2.05;
-  return 2.55;
+  if (clamped === 1) {
+    return {
+      bossDamageMultiplier: 1,
+      bossHealthMultiplier: 1,
+      extraNormalMobRatio: 0,
+      mobDamageMultiplier: 1,
+      mobHealthMultiplier: 1,
+      normalMobXpMultiplier: 1,
+      partySize: 1,
+    };
+  }
+  if (clamped === 2) {
+    return {
+      bossDamageMultiplier: 1.08,
+      bossHealthMultiplier: 1.75,
+      extraNormalMobRatio: 0.35,
+      mobDamageMultiplier: 1.1,
+      mobHealthMultiplier: 1.3,
+      normalMobXpMultiplier: 1 / 1.35,
+      partySize: 2,
+    };
+  }
+  if (clamped === 3) {
+    return {
+      bossDamageMultiplier: 1.15,
+      bossHealthMultiplier: 2.45,
+      extraNormalMobRatio: 0.65,
+      mobDamageMultiplier: 1.18,
+      mobHealthMultiplier: 1.55,
+      normalMobXpMultiplier: 1 / 1.65,
+      partySize: 3,
+    };
+  }
+  return {
+    bossDamageMultiplier: 1.22,
+    bossHealthMultiplier: 3.15,
+    extraNormalMobRatio: 1,
+    mobDamageMultiplier: 1.25,
+    mobHealthMultiplier: 1.8,
+    normalMobXpMultiplier: 0.5,
+    partySize: 4,
+  };
+}
+
+/**
+ * Scales boss health smoothly for 1–4 player parties.
+ * @param partySize - Number of active players (`1..4`)
+ * @returns Boss max HP multiplier
+ */
+export function getCoopEnemyHealthMultiplier(partySize: number): number {
+  return getCoopScalingProfile(partySize).bossHealthMultiplier;
 }
 
 /**

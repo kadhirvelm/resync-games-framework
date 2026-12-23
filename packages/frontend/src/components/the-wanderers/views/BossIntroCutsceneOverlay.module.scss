@@ -1,0 +1,111 @@
+.overlay {
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  position: fixed;
+  z-index: 65;
+}
+
+.vignette {
+  background: radial-gradient(
+    circle at 50% 48%,
+    transparent 42%,
+    rgb(24 33 50 / 42%) 100%
+  );
+  inset: 0;
+  opacity: 0.72;
+  position: absolute;
+  transition: opacity 0.2s ease;
+}
+
+.vignetteRoar {
+  box-shadow: inset 0 0 90px
+    color-mix(in srgb, var(--boss-accent) 45%, transparent);
+  opacity: 1;
+}
+
+.letterbox {
+  background: #182132;
+  left: 0;
+  position: absolute;
+  right: 0;
+}
+
+.letterboxTop {
+  border-bottom: 3px solid color-mix(in srgb, var(--boss-accent) 70%, #ffe494);
+  top: 0;
+}
+
+.letterboxBottom {
+  border-top: 3px solid color-mix(in srgb, var(--boss-accent) 70%, #ffe494);
+  bottom: 0;
+}
+
+.titleCard {
+  align-items: center;
+  bottom: max(12.5vh, 88px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  left: 50%;
+  max-width: min(92vw, 860px);
+  position: absolute;
+  text-align: center;
+  transform: translateX(-50%) scale(var(--title-scale, 1));
+  transform-origin: center bottom;
+  width: max-content;
+}
+
+.eyebrow {
+  background: #263349;
+  border: 2px solid var(--boss-accent, #ffe494);
+  border-radius: 999px;
+  box-shadow: 0 3px #182132;
+  color: #ffe494;
+  font-size: clamp(0.7rem, 1.3vw, 0.9rem);
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  padding: 5px 16px;
+  text-transform: uppercase;
+}
+
+.bossName {
+  color: #ffe494;
+  font-family: var(--font-display), Georgia, "Times New Roman", serif;
+  font-size: clamp(2.5rem, 6.8vw, 5.25rem);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 0.96;
+  margin: 0;
+  paint-order: stroke fill;
+  text-shadow:
+    0 5px 0 #182132,
+    0 10px 26px rgb(24 33 50 / 72%);
+  -webkit-text-stroke: 5px #182132;
+}
+
+.accentRule {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--boss-accent, #ffe494) 18%,
+    #ffe494 50%,
+    var(--boss-accent, #ffe494) 82%,
+    transparent
+  );
+  border-radius: 999px;
+  box-shadow: 0 2px #182132;
+  height: 5px;
+  max-width: 100%;
+  min-width: 80px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .titleCard {
+    --title-scale: 1;
+  }
+
+  .vignette {
+    transition: none;
+  }
+}

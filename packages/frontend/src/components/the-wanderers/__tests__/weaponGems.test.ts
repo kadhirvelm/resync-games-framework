@@ -384,10 +384,6 @@ describe("Weapon & Gem Foundation", () => {
         .gameplay,
     ).toBe(step.gameplay);
     expect(takeGear(step.gameplay, pos, id, { kind: "keep" }).ok).toBe(false);
-    // RMB (slot 1) is reserved for the evolution class ability
-    expect(
-      takeGear(step.gameplay, pos, id, { kind: "equip", slot: 1 }).ok,
-    ).toBe(false);
     const equipped = takeGear(step.gameplay, pos, id, {
       kind: "equip",
       slot: 2,
@@ -471,22 +467,31 @@ describe("Weapon & Gem Foundation", () => {
     expect(remaining.some((w) => w.instanceId === bow.weapon?.instanceId)).toBe(
       false,
     );
+    // The replaced Bow is dropped onto the ground with its non-transferred gem intact
+    const droppedBow = result.gameplay.weaponPickups?.find(
+      (p) =>
+        p.baseId === "ranged:bow" && p.point.x === pos.x && p.point.y === pos.y,
+    );
+    expect(droppedBow).toBeDefined();
+    expect(droppedBow?.preInstalledGemIds).toEqual([
+      "gem:ranged-preset:boomerang",
+    ]);
   });
 
-  test("moves and swaps equipped weapons across LMB / Q / E while keeping RMB reserved for class", () => {
+  test("moves and swaps equipped weapons across all 4 slots (LMB / RMB / Q / E)", () => {
     let state = createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1);
     const bow = grantWeaponToArsenal(state, "ranged:bow", { equipSlot: 2 });
     state = bow.gameplay;
 
-    // Attempting to move Bow into RMB (1) is ignored
-    const blockedMove = moveOrSwapWeaponHotbarSlot(state, 2, 1);
-    expect(getEquippedAbilityInSlot(blockedMove, 1)).toBeUndefined();
-    expect(getEquippedAbilityInSlot(blockedMove, 2)?.name).toBe("Bow");
-
-    // Move Bow from Q (2) to empty E (3)
-    state = moveOrSwapWeaponHotbarSlot(state, 2, 3);
-    expect(getEquippedAbilityInSlot(state, 3)?.name).toBe("Bow");
+    // Move Bow from Q (2) to empty RMB (1)
+    state = moveOrSwapWeaponHotbarSlot(state, 2, 1);
+    expect(getEquippedAbilityInSlot(state, 1)?.name).toBe("Bow");
     expect(getEquippedAbilityInSlot(state, 2)).toBeUndefined();
+
+    // Move Bow from RMB (1) to empty E (3)
+    state = moveOrSwapWeaponHotbarSlot(state, 1, 3);
+    expect(getEquippedAbilityInSlot(state, 3)?.name).toBe("Bow");
+    expect(getEquippedAbilityInSlot(state, 1)).toBeUndefined();
 
     // Swap Bow on E (3) with starter Punch on LMB (0)
     state = moveOrSwapWeaponHotbarSlot(state, 3, 0);
@@ -653,5 +658,74 @@ describe("Weapon & Gem Foundation", () => {
     expect(punchReordered?.sockets[2]?.gemId).toBe(
       "gem:melee-preset:wideCleave",
     );
+  });
+
+  test("sockets elemental status gems onto Space movement abilities while enforcing restrictions", async () => {
+    const { selectEvolutionChoice, getEquippedMovementAbility } = await import(
+      "../logic/gameplayLoop"
+    );
+    const {
+      getMovementGemSockets,
+      installGemIntoMovement,
+      MOVEMENT_WEAPON_TARGET_ID,
+    } = await import("../logic/weaponGems");
+
+    // Default Dodge Dash (pre-evolution) rejects gem socketing
+    const base = createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1);
+    expect(installGemIntoMovement(base, "gem:status:burn").ok).toBe(false);
+
+    // Evolving to Ember grants Blaze Trail (powerRecipe movement ability)
+    let state = selectEvolutionChoice(
+      { ...base, level: 10, pendingEvolutionChoice: true },
+      "ember",
+    ).gameplay;
+    expect(getEquippedMovementAbility(state)?.powerRecipe).toBeDefined();
+
+    // Weapon-only gems are rejected on Movement sockets
+    expect(
+      installGemIntoMovement(state, "gem:ranged-preset:boomerang").ok,
+    ).toBe(false);
+
+    // Status gems socket cleanly via ground pickup (`takeGear`) into Space
+    const pos = { x: 0, y: 0 };
+    state = spawnWorldGemPickup(state, "gem:status:shock", pos);
+    const find = nearbyGear(state, pos)[0];
+    expect(find?.kind).toBe("gem");
+    if (!find) return;
+
+    const placements = gearPlacements(state, pos, find);
+    expect(
+      placements.some(
+        (p) =>
+          p.action.kind === "install" &&
+          p.action.weaponId === MOVEMENT_WEAPON_TARGET_ID &&
+          !p.blocked,
+      ),
+    ).toBe(true);
+
+    const installed = takeGear(state, pos, find.id, {
+      kind: "install",
+      socket: 0,
+      weaponId: MOVEMENT_WEAPON_TARGET_ID,
+    });
+    expect(installed.ok).toBe(true);
+    state = installed.gameplay;
+    expect(getMovementGemSockets(state)[0]?.gemId).toBe("gem:status:shock");
+    expect(
+      getEquippedMovementAbility(state)?.powerRecipe?.nodes.some(
+        (n) => n.featureId === "status:shock",
+      ),
+    ).toBe(true);
+
+    // Duplicate status gem is rejected
+    expect(installGemIntoMovement(state, "gem:status:shock", 1).ok).toBe(false);
+
+    // Dropping the gem via dropGemFromWeapon(MOVEMENT_WEAPON_TARGET_ID, ...) restores it to the ground
+    const dropped = dropGemFromWeapon(state, MOVEMENT_WEAPON_TARGET_ID, 0, pos);
+    expect(dropped.ok).toBe(true);
+    expect(getMovementGemSockets(dropped.gameplay)[0]).toBeNull();
+    expect(
+      dropped.gameplay.gemPickups?.some((g) => g.gemId === "gem:status:shock"),
+    ).toBe(true);
   });
 });

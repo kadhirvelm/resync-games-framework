@@ -887,8 +887,12 @@ export function getGameplayHaulSummary(
 export function saveWeaponArsenalToStorage(
   arsenal: WeaponArsenalState | undefined,
 ): void {
-  if (typeof window === "undefined" || !arsenal) return;
+  if (typeof window === "undefined") return;
   try {
+    if (!arsenal) {
+      window.localStorage.removeItem(ARSENAL_STORAGE_KEY);
+      return;
+    }
     window.localStorage.setItem(ARSENAL_STORAGE_KEY, JSON.stringify(arsenal));
   } catch {
     // Ignore quota or privacy mode errors

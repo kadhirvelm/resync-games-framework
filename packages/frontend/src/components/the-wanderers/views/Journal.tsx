@@ -45,6 +45,7 @@ import { FacetedGemIcon, WeaponStageIllustration } from "./WeaponForgeModal";
 const pages = [
   ["Character", "C", UserRound],
   ["Weapons", "V", Swords],
+  ["Boosts", "U", Sparkles],
   ["Pack", "B", Backpack],
 ] as const;
 export type Page = (typeof pages)[number][0];
@@ -104,7 +105,12 @@ export function Journal({
       >
         {sidePanel ? <div className={s.sideDock}>{sidePanel}</div> : null}
         <div className={s.book}>
-          <div aria-label="Journal pages" className={s.tabs} role="tablist">
+          <div
+            aria-label="Journal pages"
+            aria-orientation="vertical"
+            className={s.tabs}
+            role="tablist"
+          >
             {pages.map(([label, key, Icon], i) => (
               <button
                 aria-controls="journal-panel"
@@ -112,11 +118,20 @@ export function Journal({
                 key={label}
                 onClick={() => change(label)}
                 onKeyDown={(e) => {
-                  if (!["ArrowRight", "ArrowLeft"].includes(e.key)) return;
+                  if (
+                    ![
+                      "ArrowDown",
+                      "ArrowLeft",
+                      "ArrowRight",
+                      "ArrowUp",
+                    ].includes(e.key)
+                  ) {
+                    return;
+                  }
                   e.preventDefault();
-                  const next =
-                    (i + (e.key === "ArrowRight" ? 1 : -1) + pages.length) %
-                    pages.length;
+                  const step =
+                    e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : -1;
+                  const next = (i + step + pages.length) % pages.length;
                   const tab = pages[next];
                   if (tab) {
                     change(tab[0]);
@@ -130,7 +145,7 @@ export function Journal({
                 type="button"
               >
                 <Icon size={16} />
-                {label}
+                <span>{label}</span>
                 <kbd>{key}</kbd>
               </button>
             ))}
@@ -311,7 +326,7 @@ export function CompareFind({
   return (
     <aside aria-label="New find" className={s.findCard}>
       <section className={s.findHero}>
-        <span className={sheet.inspectLevelPill}>✦ Found {find.kind}</span>
+        <span className={sheet.inspectLevelPill}>{find.kind}</span>
         <h2 className={s.findName}>{def.name}</h2>
         <b className={s.findMeta}>{metaLabel}</b>
 
@@ -342,7 +357,7 @@ export function CompareFind({
         {/* Crisp "What happens" preview */}
         <div aria-live="polite" className={s.summary}>
           <div className={s.summaryHeader}>
-            <span>If placed in {targetSummary}</span>
+            <span>{targetSummary}</span>
           </div>
 
           <div className={s.changeHeadline}>
@@ -392,14 +407,14 @@ export function CompareFind({
           ) : null}
 
           {preview.ok && find.kind === "gem" && displaced ? (
-            <small>Replaces {displaced.name} (it will be lost).</small>
+            <small>Replaces {displaced.name}</small>
           ) : null}
 
           {(find.kind === "weapon" || find.kind === "ability") &&
             old &&
-            !current && <small>Replaces {old.name} on your hotbar.</small>}
+            !current && <small>Replaces {old.name}</small>}
           {(find.kind === "weapon" || find.kind === "ability") && current ? (
-            <small>Replaces {current.name} (it will be lost).</small>
+            <small>Replaces {current.name}</small>
           ) : null}
         </div>
 
@@ -411,7 +426,7 @@ export function CompareFind({
               onClick={() => accept(action)}
               type="button"
             >
-              {find.kind === "gem" ? "Equip Gem" : "Equip"}
+              Equip
             </button>
           </div>
         ) : null}

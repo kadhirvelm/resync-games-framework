@@ -13,8 +13,22 @@ import type {
   BoostAbilityId,
   ItemDefinition,
 } from "../data/regionContent";
+import {
+  getMossrootTerrainImages,
+  getMossrootTerrainVersion,
+  getMossrootWallPattern,
+  getPrescaledMossrootArenaCanvas,
+} from "../data/terrainVisualSet";
 import { resolveAbilityWeaponIconUrl } from "../data/weaponVisualSet";
 import { getTempBuffBonuses } from "../logic/abilities";
+import {
+  type ActionKeybindTuple,
+  type ActionSlotOrder,
+  DEFAULT_ACTION_KEYBINDS,
+  DEFAULT_ACTION_SLOT_ORDER,
+  findActionButtonByKeyCode,
+  findActionButtonByMouseButton,
+} from "../logic/actionBindings";
 import { createAdaptiveResolution } from "../logic/adaptiveResolution";
 import { computeAuraPlayerBonuses } from "../logic/auras";
 import {
@@ -26,6 +40,12 @@ import {
   type BeamSkillSpec,
   getBeamSpecFromRecipe,
 } from "../logic/beamSkills";
+import {
+  type BossIntroCutsceneState,
+  blendCutsceneCameraTarget,
+  computeBossIntroCutsceneState,
+  findActiveBossIntro,
+} from "../logic/bossIntroCutscene";
 import type { CompanionInstance } from "../logic/companions";
 import type { CoopPartyMember } from "../logic/coopMultiplayer";
 import {
@@ -44,6 +64,7 @@ import {
 } from "../logic/fogOfWar";
 import {
   type AllocatedStats,
+  BOSS_REVEAL_DURATION_SECONDS,
   castEquippedAbility,
   DEFAULT_PUNCH_ABILITY,
   type DiscoveryToast,
@@ -229,6 +250,7 @@ export interface WandererHudSnapshot {
   backpackHaulStacks?: number;
   backpackHaulValue?: number;
   boss: BossHudSnapshot | null;
+  bossIntro: BossIntroCutsceneState | null;
   burnDamagePerSecond: number;
   canDodge: boolean;
   characterScale: number;
@@ -299,6 +321,10 @@ interface GridPlaneCanvasProps {
   gameplayRef: MutableRefObject<GameplayState>;
   hasLivingTeammatesRef?: MutableRefObject<boolean>;
   menuOpen: boolean;
+  /** Custom 5-button keyboard/mouse bindings (default `LMB`, `RMB`, `Q`, `E`, `Space`). */
+  actionKeybinds?: ActionKeybindTuple;
+  /** 5-slot assignment mapping each physical button (`0..4`) to a hotbar slot (`0..3`) or `"movement"`. */
+  actionSlotOrder?: ActionSlotOrder;
   onHudUpdate: (snapshot: WandererHudSnapshot) => void;
   /** Invoked when the player triggers an NPC interaction from the world canvas. */
   onInspectFind?: (id: string) => void;
@@ -423,6 +449,7 @@ interface StaticTerrainCache {
   refreshMarginX: number;
   refreshMarginY: number;
   targetPpu: number;
+  terrainArtVersion: number;
 }
 
 type DynamicDrawable =
@@ -750,6 +777,12 @@ function paintBiomeScatter(
       ? getZoneTerrainTheme(zone?.zoneStyle)
       : getZoneTerrainTheme("earth");
     if (theme.scatterKind === "none") continue;
+    if (
+      zone?.zoneStyle === "earth" &&
+      getMossrootTerrainImages().groundTile !== null
+    ) {
+      continue;
+    }
 
     const sp = toPx(tuft);
     const sz = Math.max(2.2, tuft.scale * ppu * 0.085);
@@ -823,7 +856,7 @@ function buildStaticTerrainCache(
 
   const worldSpanX = worldMaxX - worldMinX;
   const worldSpanY = worldMaxY - worldMinY;
-  const marginUnits = 14;
+  const marginUnits = 8;
   const desiredSpanX = Math.min(
     worldSpanX,
     viewWidth / Math.max(1, ppu) + marginUnits * 2,
@@ -878,6 +911,22 @@ function buildStaticTerrainCache(
   ctx.fillStyle = "#efe9d6";
   ctx.fillRect(0, 0, canvasW, canvasH);
 
+  const mossrootArt = getMossrootTerrainImages();
+  const buildWorldLockedPattern = (
+    img: HTMLImageElement,
+    tileWorldUnits: number,
+  ): CanvasPattern | null => {
+    const pattern = ctx.createPattern(img, "repeat");
+    if (!pattern) return null;
+    const scale = (tileWorldUnits * cachePpu) / Math.max(1, img.width);
+    const originX = -minX * cachePpu;
+    const originY = maxY * cachePpu;
+    pattern.setTransform(
+      new DOMMatrix().translate(originX, originY).scale(scale, scale),
+    );
+    return pattern;
+  };
+
   const hasZoneCells = Boolean(world.zoneCells && world.zoneCells.length > 0);
   if (hasZoneCells && world.zoneCells) {
     const visibleCells = world.zoneCells.filter((cell) => {
@@ -885,19 +934,30 @@ function buildStaticTerrainCache(
       const cellMaxX = cell.landmark.maxX ?? worldMaxX;
       return cellMaxX >= minX - 2 && cellMinX <= maxX + 2;
     });
+    const earthGroundPattern = mossrootArt.groundTile
+      ? buildWorldLockedPattern(mossrootArt.groundTile, 5.4)
+      : null;
+    const earthDirtPattern = mossrootArt.dirtPathTile
+      ? buildWorldLockedPattern(mossrootArt.dirtPathTile, 4.4)
+      : null;
+
     // 1. Paint exact, non-overlapping zone fills, inner edge shading, and signature textures
     for (const cell of visibleCells) {
       if (cell.polygon.length < 3) continue;
       const theme = getZoneTerrainTheme(cell.landmark.zoneStyle);
+      const isEarth = cell.landmark.zoneStyle === "earth";
       ctx.save();
       traceZonePolygon(ctx, cell.polygon, toPx);
-      ctx.fillStyle = cell.landmark.fillColor ?? theme.baseFill;
+      ctx.fillStyle =
+        isEarth && earthGroundPattern
+          ? earthGroundPattern
+          : (cell.landmark.fillColor ?? theme.baseFill);
       ctx.fill();
 
       // Clip all washes, patches, and ground textures strictly to this region
       ctx.clip();
       ctx.save();
-      ctx.globalAlpha = 0.55;
+      ctx.globalAlpha = isEarth && earthGroundPattern ? 0.18 : 0.55;
       for (const patch of world.meadowPatches) {
         const patchR = Math.max(patch.radiusX, patch.radiusY);
         if (
@@ -928,7 +988,62 @@ function buildStaticTerrainCache(
       }
       ctx.restore();
 
-      paintZoneTexture(ctx, cell, toPx, cachePpu);
+      if (isEarth && earthGroundPattern) {
+        // Scatter hand-drawn floor decals (grass, pebbles, mushrooms, wildflowers, ferns)
+        // deterministically across walkable Mossroot floor while keeping the boss sanctum clear.
+        const readyDecals = mossrootArt.scatterDecals.filter(
+          (img): img is HTMLImageElement => img !== null,
+        );
+        if (readyDecals.length > 0) {
+          const step = 2.8;
+          const xStart = Math.floor(
+            Math.max(minX, cell.landmark.minX ?? minX) / step,
+          );
+          const xEnd = Math.ceil(
+            Math.min(maxX, cell.landmark.maxX ?? maxX) / step,
+          );
+          const yStart = Math.floor(minY / step);
+          const yEnd = Math.ceil(maxY / step);
+          for (let gx = xStart; gx <= xEnd; gx += 1) {
+            for (let gy = yStart; gy <= yEnd; gy += 1) {
+              const h1 = seededUnit(gx * 73856093 + gy * 19349663);
+              if (h1 > 0.34) continue;
+              const jx = (seededUnit(gx * 131 + gy * 977) - 0.5) * step * 0.72;
+              const jy = (seededUnit(gx * 313 + gy * 457) - 0.5) * step * 0.72;
+              const wx = gx * step + jx;
+              const wy = gy * step + jy;
+              // Keep the Mossroot Golem arena floor clear so combat telegraphs pop.
+              if (
+                Math.hypot(
+                  wx - BIOME_BOSS_CENTERS.earth.x,
+                  wy - BIOME_BOSS_CENTERS.earth.y,
+                ) < 9.9
+              ) {
+                continue;
+              }
+              const decalIdx = Math.floor(
+                seededUnit(gx * 19 + gy * 83) * readyDecals.length,
+              );
+              const decal = readyDecals[decalIdx % readyDecals.length];
+              if (!decal) continue;
+              const sizeUnits = 0.62 + seededUnit(gx * 211 + gy * 389) * 0.42;
+              const aspect = decal.height / Math.max(1, decal.width);
+              const drawW = sizeUnits * cachePpu;
+              const drawH = drawW * aspect;
+              const dp = toPx({ x: wx, y: wy });
+              const flip = seededUnit(gx * 571 + gy * 29) > 0.5 ? -1 : 1;
+              ctx.save();
+              ctx.translate(dp.x, dp.y);
+              ctx.scale(flip, 1);
+              ctx.globalAlpha = 0.88;
+              ctx.drawImage(decal, -drawW * 0.5, -drawH * 0.82, drawW, drawH);
+              ctx.restore();
+            }
+          }
+        }
+      } else {
+        paintZoneTexture(ctx, cell, toPx, cachePpu);
+      }
 
       // Rich themed inner-edge shading framing the transition into the biome
       traceZonePolygon(ctx, cell.polygon, toPx);
@@ -956,10 +1071,16 @@ function buildStaticTerrainCache(
           if (idx === 0) ctx.moveTo(sp.x, sp.y);
           else ctx.lineTo(sp.x, sp.y);
         });
-        ctx.strokeStyle = theme.trailEdgeColor;
-        ctx.lineWidth = path.width * cachePpu * 1.24;
-        ctx.stroke();
-        ctx.strokeStyle = theme.trailColor;
+        const useHandDrawnDirt =
+          cell.landmark.zoneStyle === "earth" && earthDirtPattern !== null;
+        if (!useHandDrawnDirt) {
+          ctx.strokeStyle = theme.trailEdgeColor;
+          ctx.lineWidth = path.width * cachePpu * 1.24;
+          ctx.stroke();
+        }
+        ctx.strokeStyle = useHandDrawnDirt
+          ? earthDirtPattern
+          : theme.trailColor;
         ctx.lineWidth = path.width * cachePpu;
         ctx.stroke();
       }
@@ -1086,6 +1207,13 @@ function buildStaticTerrainCache(
       },
     ];
     for (const sanctum of sanctums) {
+      if (
+        sanctum.center === BIOME_BOSS_CENTERS.earth &&
+        mossrootArt.bossArenaFloor
+      ) {
+        // Rendered directly at full native resolution inside `drawTerrain` so it stays razor-sharp.
+        continue;
+      }
       const sp = toPx(sanctum.center);
       const sr = 9.5 * cachePpu;
       ctx.save();
@@ -1311,6 +1439,7 @@ function buildStaticTerrainCache(
     refreshMarginX: Math.max(6, marginUnits * 0.7),
     refreshMarginY: Math.max(6, marginUnits * 0.7),
     targetPpu: ppu,
+    terrainArtVersion: getMossrootTerrainVersion(),
   };
 }
 
@@ -1347,6 +1476,51 @@ function drawStoneWallSegment(
   ctx.moveTo(startPt.x + 4, startPt.y + 7);
   ctx.lineTo(endPt.x + 4, endPt.y + 7);
   ctx.stroke();
+
+  const midX = (from.x + to.x) * 0.5;
+  const isMossroot = midX >= -226 && midX <= -74;
+  const isHorizontal = Math.abs(to.x - from.x) >= Math.abs(to.y - from.y);
+  const wallEntry = isMossroot
+    ? getMossrootWallPattern(ctx, isHorizontal)
+    : null;
+  if (wallEntry) {
+    const { image: wallStrip, pattern } = wallEntry;
+    const ppu = camera.pixelsPerUnit * camera.zoom;
+    const thickness = isHorizontal
+      ? Math.max(wallThickPx * 1.45, 58)
+      : Math.max(wallThickPx * 1.25, 48);
+    const origin = worldToScreen({ x: 0, y: 0 }, camera, width, height);
+    const crossScale = isHorizontal
+      ? thickness / Math.max(1, wallStrip.height)
+      : thickness / Math.max(1, wallStrip.width);
+    const scaleX = isHorizontal
+      ? Math.max(crossScale, (ppu * 3.8) / Math.max(1, wallStrip.width))
+      : crossScale;
+    const scaleY = isHorizontal
+      ? crossScale
+      : Math.max(crossScale, (ppu * 3.8) / Math.max(1, wallStrip.height));
+    const tx = isHorizontal ? origin.x : startPt.x - thickness * 0.5;
+    const ty = isHorizontal ? startPt.y - thickness * 0.5 : origin.y;
+    pattern.setTransform({ a: scaleX, b: 0, c: 0, d: scaleY, e: tx, f: ty });
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "#263349";
+    ctx.lineWidth = thickness + 6;
+    ctx.beginPath();
+    ctx.moveTo(startPt.x, startPt.y);
+    ctx.lineTo(endPt.x, endPt.y);
+    ctx.stroke();
+
+    ctx.strokeStyle = pattern;
+    ctx.lineWidth = thickness;
+    ctx.beginPath();
+    ctx.moveTo(startPt.x, startPt.y);
+    ctx.lineTo(endPt.x, endPt.y);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
 
   ctx.strokeStyle = "#1e293b";
   ctx.lineWidth = wallThickPx + 5;
@@ -1408,13 +1582,40 @@ function drawGatePillar(
   accentColor: string,
   width: number,
   height: number,
+  handDrawnSprite?: HTMLImageElement | null,
 ): void {
   if (
-    screenPt.x < -120 ||
-    screenPt.x > width + 120 ||
-    screenPt.y < -120 ||
-    screenPt.y > height + 120
+    screenPt.x < -140 ||
+    screenPt.x > width + 140 ||
+    screenPt.y < -180 ||
+    screenPt.y > height + 140
   ) {
+    return;
+  }
+
+  if (handDrawnSprite) {
+    const drawW = pillarR * 3.1;
+    const drawH =
+      drawW * (handDrawnSprite.height / Math.max(1, handDrawnSprite.width));
+    ctx.fillStyle = "rgba(15, 23, 42, 0.24)";
+    ctx.beginPath();
+    ctx.ellipse(
+      screenPt.x,
+      screenPt.y + 8,
+      drawW * 0.42,
+      pillarR * 0.62,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+    ctx.drawImage(
+      handDrawnSprite,
+      screenPt.x - drawW * 0.5,
+      screenPt.y - drawH * 0.78,
+      drawW,
+      drawH,
+    );
     return;
   }
 
@@ -1619,22 +1820,10 @@ function drawBiomeWallsAndArches(
       height,
     );
     const unlocked = isDividerGateUnlocked(gate, defeatedEncounterIds);
-
-    ctx.strokeStyle = `${gate.accentColor}44`;
-    ctx.lineWidth = wallThickPx * 0.85;
-    ctx.beginPath();
-    ctx.moveTo(pSouth.x, pSouth.y);
-    ctx.lineTo(pNorth.x, pNorth.y);
-    ctx.stroke();
-
-    ctx.strokeStyle = `${gate.accentColor}aa`;
-    ctx.lineWidth = 2.4;
-    ctx.setLineDash([8, 6]);
-    ctx.beginPath();
-    ctx.moveTo(pSouth.x, pSouth.y);
-    ctx.lineTo(pNorth.x, pNorth.y);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    const gatePillarArt =
+      gate.wallX >= -226 && gate.wallX <= -74
+        ? getMossrootTerrainImages().gatePillar
+        : null;
 
     if (!unlocked) {
       const pulse = 0.78 + 0.22 * Math.sin(timeSeconds * 3.4);
@@ -1700,6 +1889,7 @@ function drawBiomeWallsAndArches(
       gate.accentColor,
       width,
       height,
+      gatePillarArt,
     );
     drawGatePillar(
       ctx,
@@ -1709,6 +1899,7 @@ function drawBiomeWallsAndArches(
       gate.accentColor,
       width,
       height,
+      gatePillarArt,
     );
   }
 
@@ -1738,7 +1929,6 @@ function drawTerrain(
     ctx.fillStyle = "#e8e0cc";
     ctx.fillRect(0, 0, width, height);
     ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
     const scale = ppu / terrainCache.ppu;
     const camPxX = (camera.x - terrainCache.minX) * terrainCache.ppu;
     const camPxY = (terrainCache.maxY - camera.y) * terrainCache.ppu;
@@ -1750,6 +1940,35 @@ function drawTerrain(
   } else {
     ctx.fillStyle = "#efe9d6";
     ctx.fillRect(0, 0, width, height);
+  }
+
+  // Blit a pre-scaled 1:1 device-pixel canvas for Mossroot Golem's arena floor
+  // so it stays razor-sharp without paying bicubic scaling on every 60fps frame.
+  if (world.corridorBounds) {
+    const sp = worldToScreen(BIOME_BOSS_CENTERS.earth, camera, width, height);
+    const drawSize = 9.5 * 2.18 * ppu;
+    const half = drawSize * 0.5;
+    if (
+      sp.x + half >= -40 &&
+      sp.x - half <= width + 40 &&
+      sp.y + half >= -40 &&
+      sp.y - half <= height + 40
+    ) {
+      const dpr =
+        typeof window !== "undefined"
+          ? Math.min(window.devicePixelRatio || 1, 2)
+          : 1;
+      const arenaCanvas = getPrescaledMossrootArenaCanvas(drawSize * dpr);
+      if (arenaCanvas) {
+        ctx.drawImage(
+          arenaCanvas,
+          Math.round(sp.x - half),
+          Math.round(sp.y - half),
+          Math.round(drawSize),
+          Math.round(drawSize),
+        );
+      }
+    }
   }
 
   // Optional custom authored background terrain layers
@@ -2549,6 +2768,8 @@ export function GridPlaneCanvas({
   gameplayRef,
   hasLivingTeammatesRef,
   menuOpen,
+  actionKeybinds = DEFAULT_ACTION_KEYBINDS,
+  actionSlotOrder = DEFAULT_ACTION_SLOT_ORDER,
   onHudUpdate,
   onInspectFind,
   onNpcInteract,
@@ -2567,6 +2788,8 @@ export function GridPlaneCanvas({
   const pressedKeysRef = useRef<Set<string>>(new Set());
   const hoverPointRef = useRef<GridPoint | null>(null);
   const meleeChargeRef = useRef<MeleeChargeState | null>(null);
+  const meleeChargeSlotRef = useRef<HotbarSlotIndex | null>(null);
+  const channelingMouseButtonRef = useRef<number | null>(null);
   const rangedChargeRef = useRef<RangedChargeState | null>(null);
   const beamChargeRef = useRef<{
     aimDir: GridPoint;
@@ -2579,6 +2802,10 @@ export function GridPlaneCanvas({
   const lookaheadRef = useRef<GridPoint>({ x: 0, y: 0 });
   const showCoordsRef = useRef(showCoordinates);
   const menuOpenRef = useRef(menuOpen);
+  const actionKeybindsRef = useRef(actionKeybinds);
+  actionKeybindsRef.current = actionKeybinds;
+  const actionSlotOrderRef = useRef(actionSlotOrder);
+  actionSlotOrderRef.current = actionSlotOrder;
   const network = useRef(online);
   useEffect(() => {
     network.current = online;
@@ -2659,7 +2886,9 @@ export function GridPlaneCanvas({
         !isRunControllable(
           gameplayRef.current.runStatus,
           Boolean(network.current && !coopSessionRef?.current),
-        )
+        ) ||
+        findActiveBossIntro(gameplayRef.current, stateRef.current.position) !==
+          null
       )
         return;
       const target = event.target as HTMLElement | null;
@@ -2669,7 +2898,16 @@ export function GridPlaneCanvas({
       ) {
         return;
       }
-      if (WALK_MODIFIER_KEYS.has(event.code)) {
+      const matchedActionBtn = findActionButtonByKeyCode(
+        actionKeybindsRef.current,
+        event.code,
+      );
+      const matchedActionContent =
+        matchedActionBtn !== null
+          ? actionSlotOrderRef.current[matchedActionBtn]
+          : null;
+      const isMovementBind = matchedActionContent === "movement";
+      if (matchedActionBtn === null && WALK_MODIFIER_KEYS.has(event.code)) {
         pressedKeysRef.current.add(event.code);
         return;
       }
@@ -2689,21 +2927,21 @@ export function GridPlaneCanvas({
           stateRef.current.position,
           stateRef.current.facing,
         );
-        const slots = {
-          KeyE: ONLINE_HOTBAR_SLOTS[3].serverSlot,
-          KeyF: ONLINE_HOTBAR_SLOTS[0].serverSlot,
-          KeyJ: ONLINE_HOTBAR_SLOTS[0].serverSlot,
-          KeyK: ONLINE_HOTBAR_SLOTS[1].serverSlot,
-          KeyQ: ONLINE_HOTBAR_SLOTS[2].serverSlot,
-        } as const;
-        const slot = slots[event.code as keyof typeof slots];
-        if (event.code === "Space") {
+        const onlineSlot =
+          matchedActionContent !== null && matchedActionContent !== "movement"
+            ? ONLINE_HOTBAR_SLOTS[matchedActionContent].serverSlot
+            : event.code === "KeyF" || event.code === "KeyJ"
+              ? ONLINE_HOTBAR_SLOTS[0].serverSlot
+              : event.code === "KeyK"
+                ? ONLINE_HOTBAR_SLOTS[1].serverSlot
+                : undefined;
+        if (isMovementBind) {
           void network.current.submitDodge(aim);
-        } else if (slot !== undefined) {
-          void network.current.submitCastSlot(slot, aim);
+        } else if (onlineSlot !== undefined) {
+          void network.current.submitCastSlot(onlineSlot, aim);
         }
       }
-      if (event.code === "Space" && !event.repeat) {
+      if (isMovementBind && !event.repeat) {
         event.preventDefault();
         const moveInput = readMoveInput(pressedKeysRef.current);
         gameplayRef.current = resetComboOnDodge(gameplayRef.current);
@@ -2851,11 +3089,10 @@ export function GridPlaneCanvas({
         );
         return;
       }
-      const slotKeyMap: Record<string, HotbarSlotIndex> = {
-        KeyE: 3,
-        KeyQ: 2,
-      };
-      const slotIndex = slotKeyMap[event.code];
+      const slotIndex =
+        matchedActionContent !== null && matchedActionContent !== "movement"
+          ? matchedActionContent
+          : undefined;
       if (slotIndex !== undefined && !event.repeat) {
         const equippedInSlot = getEquippedAbilityInSlot(
           gameplayRef.current,
@@ -2870,6 +3107,21 @@ export function GridPlaneCanvas({
             stateRef.current.position,
             stateRef.current.facing,
           );
+          const isChargeGemEquipped =
+            equippedInSlot.powerRecipe?.delivery === "melee"
+              ? equippedInSlot.powerRecipe.nodes.some(
+                  (n) => n.featureId === "melee-preset:chargeStrike",
+                )
+              : equippedInSlot.id === DEFAULT_PUNCH_ABILITY.id &&
+                Boolean(getEffectiveMeleeSpec(gameplayRef.current).charge);
+          if (isChargeGemEquipped) {
+            meleeChargeRef.current = beginMeleeCharge(
+              getEffectiveMeleeSpec(gameplayRef.current),
+              aimDir,
+            );
+            meleeChargeSlotRef.current = slotIndex;
+            return;
+          }
           if (equippedInSlot.id === DEFAULT_PUNCH_ABILITY.id) {
             const punchRes = requestBasicAttack(
               gameplayRef.current,
@@ -3012,6 +3264,79 @@ export function GridPlaneCanvas({
         stopChannel();
         const releasedSlot: HotbarSlotIndex = event.code === "KeyQ" ? 2 : 3;
         if (
+          meleeChargeRef.current &&
+          meleeChargeSlotRef.current === releasedSlot
+        ) {
+          const ratio = getMeleeChargeRatio(meleeChargeRef.current);
+          const fallbackAim = meleeChargeRef.current.aimDir;
+          meleeChargeRef.current = null;
+          meleeChargeSlotRef.current = null;
+          if (
+            !menuOpenRef.current &&
+            isRunControllable(
+              gameplayRef.current.runStatus,
+              Boolean(network.current && !coopSessionRef?.current),
+            )
+          ) {
+            const moveVec = readMoveInput(pressedKeysRef.current);
+            const liveAim = resolveKeyboardAimDirection(
+              moveVec,
+              hoverPointRef.current,
+              stateRef.current.position,
+              stateRef.current.facing,
+            );
+            const releaseAim =
+              Math.hypot(liveAim.x, liveAim.y) > 0.01 ? liveAim : fallbackAim;
+            const equippedInSlot = getEquippedAbilityInSlot(
+              gameplayRef.current,
+              releasedSlot,
+            );
+            if (equippedInSlot?.powerRecipe?.delivery === "melee") {
+              const cast = castLivePower(
+                gameplayRef.current,
+                stateRef.current,
+                releasedSlot,
+                releaseAim,
+                world,
+                { chargeRatio: ratio },
+              );
+              gameplayRef.current = cast.gameplay;
+              stateRef.current = cast.wanderer;
+              onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodge, {
+                pitchJitter: ratio >= 0.45 ? -0.14 : 0.06,
+                volumeScale: 0.72 + ratio * 0.45,
+              });
+            } else if (equippedInSlot?.id === DEFAULT_PUNCH_ABILITY.id) {
+              const punchRes = requestBasicAttack(
+                gameplayRef.current,
+                stateRef.current.position,
+                releaseAim,
+                (pos) =>
+                  resolveWorldPosition(
+                    pos,
+                    world,
+                    0.42,
+                    gameplayRef.current.defeatedEncounterIds,
+                  ),
+                {
+                  dodgeRemainingSeconds: stateRef.current.dodgeRemainingSeconds,
+                  isDodging: stateRef.current.dodgeRemainingSeconds > 0,
+                },
+                ratio,
+              );
+              gameplayRef.current = punchRes.gameplay;
+              if (punchRes.lungeDistance > 0) {
+                stateRef.current = applyAttackLunge(
+                  stateRef.current,
+                  punchRes.lungeDirection,
+                  punchRes.lungeDistance,
+                );
+              }
+              playCombatEventSounds(punchRes.events, onPlaySoundRef.current);
+            }
+          }
+        }
+        if (
           beamChargeRef.current &&
           beamChargeRef.current.slotIndex === releasedSlot
         ) {
@@ -3077,6 +3402,7 @@ export function GridPlaneCanvas({
 
     const clearKeys = () => {
       stopChannel();
+      channelingMouseButtonRef.current = null;
       pressedKeysRef.current.clear();
       meleeChargeRef.current = null;
       rangedChargeRef.current = null;
@@ -3089,14 +3415,23 @@ export function GridPlaneCanvas({
       }
     };
 
+    const handleWindowMouseUp = (event: MouseEvent) => {
+      if (channelingMouseButtonRef.current === event.button) {
+        channelingMouseButtonRef.current = null;
+        stopChannel();
+      }
+    };
+
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
+    window.addEventListener("mouseup", handleWindowMouseUp);
     window.addEventListener("blur", clearKeys);
     document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
+      window.removeEventListener("mouseup", handleWindowMouseUp);
       window.removeEventListener("blur", clearKeys);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
@@ -3250,9 +3585,15 @@ export function GridPlaneCanvas({
         formSpeedMult *
         tempBuffs.moveSpeedMultiplier;
       const isSlowWalking = isWalkModifierHeld(pressedKeysRef.current);
+      const isChannelingMelee = Boolean(
+        gameplayRef.current.powerLab?.channelingMelee.active,
+      );
       const effectiveConfig: WandererConfig = {
         ...config,
-        manaRegenPerSecond: currentStats.manaRegenPerSecond,
+        // Pause passive mana regen while actively channeling so held strikes drain mana.
+        manaRegenPerSecond: isChannelingMelee
+          ? 0
+          : currentStats.manaRegenPerSecond,
         maxHealth: effectiveMaxHealth,
         maxMana: currentStats.maxMana,
         walkSpeedCellsPerSecond: isSlowWalking
@@ -3272,8 +3613,23 @@ export function GridPlaneCanvas({
           : stateRef.current;
 
       const isDowned = gameplayRef.current.runStatus === "downed";
+      const activeBossIntroEnemy =
+        !isFrozen && !isDowned
+          ? findActiveBossIntro(gameplayRef.current, syncedState.position)
+          : null;
+      const activeBossIntro = activeBossIntroEnemy
+        ? computeBossIntroCutsceneState(
+            activeBossIntroEnemy,
+            BOSS_REVEAL_DURATION_SECONDS,
+          )
+        : null;
+      if (activeBossIntro) {
+        meleeChargeRef.current = null;
+        rangedChargeRef.current = null;
+        beamChargeRef.current = null;
+      }
       const moveInput =
-        menuOpenRef.current || isFrozen || isDowned
+        menuOpenRef.current || isFrozen || isDowned || activeBossIntro !== null
           ? { x: 0, y: 0 }
           : readMoveInput(pressedKeysRef.current);
       const inHitStop = !isFrozen && gameplayRef.current.hitStopSeconds > 0;
@@ -3281,10 +3637,19 @@ export function GridPlaneCanvas({
         isFrozen ||
         isDowned ||
         inHitStop ||
+        activeBossIntro !== null ||
         activeLeap?.active ||
         activeBurrow?.active ||
         hasLockingMoveEffect
-          ? syncedState
+          ? activeBossIntro
+            ? {
+                ...syncedState,
+                activity: "idle" as const,
+                isMoving: false,
+                mode: "paused" as const,
+                velocity: { x: 0, y: 0 },
+              }
+            : syncedState
           : stepWanderer(
               syncedState,
               dtSeconds,
@@ -3624,46 +3989,87 @@ export function GridPlaneCanvas({
         DEFAULT_FOG_REVEAL_RADIUS,
       );
 
-      // Smooth velocity + aim lookahead (disabled under reduced motion)
-      const desiredLookahead = motionQuery.matches
-        ? { x: 0, y: 0 }
-        : computeDesiredLookahead(
-            nextState.velocity,
-            hoverPointRef.current,
-            nextState.position,
-          );
+      // Smooth velocity + aim lookahead (disabled under reduced motion or boss intro cutscene)
+      const desiredLookahead =
+        motionQuery.matches || activeBossIntro !== null
+          ? { x: 0, y: 0 }
+          : computeDesiredLookahead(
+              nextState.velocity,
+              hoverPointRef.current,
+              nextState.position,
+            );
       const lookLerp = 1 - 0.86 ** (clampedDt * 60);
-      lookaheadRef.current = {
-        x:
-          lookaheadRef.current.x +
-          (desiredLookahead.x - lookaheadRef.current.x) * lookLerp,
-        y:
-          lookaheadRef.current.y +
-          (desiredLookahead.y - lookaheadRef.current.y) * lookLerp,
-      };
+      lookaheadRef.current = activeBossIntro
+        ? { x: 0, y: 0 }
+        : {
+            x:
+              lookaheadRef.current.x +
+              (desiredLookahead.x - lookaheadRef.current.x) * lookLerp,
+            y:
+              lookaheadRef.current.y +
+              (desiredLookahead.y - lookaheadRef.current.y) * lookLerp,
+          };
 
-      const nextCamera = stepCamera(
-        cameraRef.current,
-        nextState.position,
+      // During a boss entrance cutscene, take over the camera and smoothly pan
+      // from the player to the boss, hold through the roar, and return.
+      const cameraFocus = activeBossIntro
+        ? blendCutsceneCameraTarget(
+            nextState.position,
+            activeBossIntro.bossPosition,
+            activeBossIntro.cameraBlend,
+          )
+        : nextState.position;
+      const steppedCamera = stepCamera(
+        activeBossIntro
+          ? {
+              ...cameraRef.current,
+              deadzoneHeight: 0,
+              deadzoneWidth: 0,
+              lerpX: 1,
+              lerpY: 1,
+            }
+          : cameraRef.current,
+        cameraFocus,
         width,
         height,
         world.bounds,
         dtSeconds,
         lookaheadRef.current,
       );
+      const nextCamera = activeBossIntro
+        ? {
+            ...cameraRef.current,
+            x: steppedCamera.x,
+            y: steppedCamera.y,
+          }
+        : steppedCamera;
       cameraRef.current = nextCamera;
 
-      // Subtle decaying screen shake on enemy/boss kills (skipped under reduced motion)
+      // Subtle decaying screen shake on kills or boss roar (skipped under reduced motion)
       const shakeSeconds = gameplayRef.current.screenShakeSeconds;
-      const shakeAmp =
-        !motionQuery.matches && shakeSeconds > 0
+      const baseShakeAmp =
+        shakeSeconds > 0
           ? gameplayRef.current.screenShakeIntensity *
             Math.min(1, shakeSeconds / 0.25)
           : 0;
+      const roarShakeAmp = activeBossIntro?.roarShakeIntensity ?? 0;
+      const shakeAmp = motionQuery.matches
+        ? 0
+        : Math.max(baseShakeAmp, roarShakeAmp);
       const shakeX = shakeAmp > 0 ? Math.sin(now * 0.085) * shakeAmp : 0;
       const shakeY = shakeAmp > 0 ? Math.cos(now * 0.115) * shakeAmp * 0.72 : 0;
+      const cutsceneZoom =
+        !motionQuery.matches && activeBossIntro
+          ? activeBossIntro.zoomMultiplier
+          : 1;
 
       ctx.save();
+      if (cutsceneZoom > 1.001) {
+        // Apply cutscene zoom on the canvas transform so `terrainCache` never rebuilds mid-pan.
+        ctx.translate(width / 2, height / 2);
+        ctx.scale(cutsceneZoom, cutsceneZoom);
+        ctx.translate(-width / 2, -height / 2);
+      }
       if (shakeAmp > 0) {
         ctx.translate(shakeX, shakeY);
       }
@@ -3680,9 +4086,11 @@ export function GridPlaneCanvas({
         x >= minVisX && x <= maxVisX && y >= minVisY && y <= maxVisY;
 
       const currentDprCap = resolution.getDprCap();
+      const currentTerrainArtVersion = getMossrootTerrainVersion();
       if (
         !terrainCache ||
         terrainCache.dprCap !== currentDprCap ||
+        terrainCache.terrainArtVersion !== currentTerrainArtVersion ||
         Math.abs(terrainCache.targetPpu - ppu) > 0.5 ||
         Math.abs(nextCamera.x - terrainCache.centerX) >
           terrainCache.refreshMarginX ||
@@ -3870,9 +4278,16 @@ export function GridPlaneCanvas({
           height,
           timeSeconds,
           itemPickup.guardianId
-            ? gameplayRef.current.enemies.find(
+            ? (gameplayRef.current.enemies.find(
                 (e) => e.id === itemPickup.guardianId,
-              )?.name
+              )?.name ??
+                (gameplayRef.current.dyingEnemies.some(
+                  (d) =>
+                    d.enemyId === itemPickup.guardianId &&
+                    d.deferDropUntilComplete,
+                )
+                  ? "Guardian"
+                  : undefined))
             : undefined,
         );
       }
@@ -4221,6 +4636,30 @@ export function GridPlaneCanvas({
             },
           };
         }
+        // Keep active channeling melee weapon aimed toward the player's latest cursor vector
+        const curLab = gameplayRef.current.powerLab;
+        if (curLab?.channelingMelee.active) {
+          const aimLen = Math.hypot(latestAim.x, latestAim.y);
+          if (aimLen > 0.01) {
+            const normAim = {
+              x: latestAim.x / aimLen,
+              y: latestAim.y / aimLen,
+            };
+            gameplayRef.current = {
+              ...gameplayRef.current,
+              powerLab: {
+                ...curLab,
+                channelAimDir: normAim,
+              },
+            };
+            if (Math.abs(normAim.x) > 0.05) {
+              nextState = {
+                ...nextState,
+                facing: normAim.x > 0 ? 1 : -1,
+              };
+            }
+          }
+        }
       }
 
       drawAttackEffects(
@@ -4423,6 +4862,13 @@ export function GridPlaneCanvas({
       const discreteMoveKey = equippedMovementSlot
         ? `${equippedMovementSlot.id}:${equippedMovementSlot.charges ?? ""}:${equippedMovementSlot.cooldownRemaining > 0.01 ? 1 : 0}`
         : "_";
+      const bossIntroHud = activeBossIntro;
+      const bossIntroDiscreteSig = bossIntroHud
+        ? `${bossIntroHud.bossId}:${bossIntroHud.isRoaring ? 1 : 0}`
+        : "";
+      const bossIntroHudSig = bossIntroHud
+        ? `${bossIntroHud.bossId}:${Math.round(bossIntroHud.progress * 50)}:${bossIntroHud.isRoaring ? 1 : 0}`
+        : "";
       const discreteHudKey = [
         cachedGearIds,
         discreteMoveKey,
@@ -4455,6 +4901,7 @@ export function GridPlaneCanvas({
         bossSnapshot
           ? `${bossSnapshot.name}:${bossSnapshot.maxHealth}:${formatStatusSignature(bossStatuses)}`
           : "",
+        bossIntroDiscreteSig,
         nearestNpcMatch ? nearestNpcMatch.npc.id : "",
       ].join("|");
       const hudKey = [
@@ -4469,11 +4916,12 @@ export function GridPlaneCanvas({
         exploredPercent,
         gameplay.xp,
         bossSnapshot ? bossSnapshot.health : "",
+        bossIntroHudSig,
       ].join("|");
       const discreteChanged = discreteHudKey !== lastDiscreteHudKey;
       if (
         hudKey !== lastHudKey &&
-        (discreteChanged || now - lastHudEmitAt >= 80)
+        (discreteChanged || bossIntroHud !== null || now - lastHudEmitAt >= 80)
       ) {
         lastDiscreteHudKey = discreteHudKey;
         lastHudKey = hudKey;
@@ -4488,6 +4936,7 @@ export function GridPlaneCanvas({
           backpackHaulStacks: haulSummary.stackCount,
           backpackHaulValue: haulSummary.totalValue,
           boss: bossSnapshot,
+          bossIntro: bossIntroHud,
           burnDamagePerSecond: gameplay.stats.burnDamagePerSecond,
           canDodge: ready,
           characterScale: gameplay.stats.characterScale,
@@ -4637,7 +5086,9 @@ export function GridPlaneCanvas({
       !isRunControllable(
         gameplayRef.current.runStatus,
         Boolean(network.current && !coopSessionRef?.current),
-      )
+      ) ||
+      findActiveBossIntro(gameplayRef.current, stateRef.current.position) !==
+        null
     )
       return;
     if (event.button !== 0 && event.button !== 2) return;
@@ -4659,10 +5110,39 @@ export function GridPlaneCanvas({
     }
     const aimDir = getMouseAimDir(event);
     if (!aimDir) return;
-    const slotIndex: HotbarSlotIndex = event.button === 0 ? 0 : 1;
+    const matchedMouseBtn = findActionButtonByMouseButton(
+      actionKeybindsRef.current,
+      event.button,
+    );
+    if (matchedMouseBtn === null) return;
+    const matchedMouseContent = actionSlotOrderRef.current[matchedMouseBtn];
+    if (matchedMouseContent === "movement") {
+      if (network.current && !coopSessionRef?.current) {
+        void network.current.submitDodge(aimDir);
+      }
+      gameplayRef.current = resetComboOnDodge(gameplayRef.current);
+      if (getEquippedMovementAbility(gameplayRef.current)) {
+        const castRes = castEquippedMovementAbility(
+          gameplayRef.current,
+          stateRef.current,
+          aimDir,
+          world,
+        );
+        if (castRes.castSucceeded) {
+          gameplayRef.current = castRes.gameplay;
+          stateRef.current = castRes.wanderer;
+          onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodge, {
+            pitchJitter: 0.06,
+          });
+        }
+        return;
+      }
+      stateRef.current = requestDodge(stateRef.current, aimDir, config);
+      return;
+    }
+    const slotIndex: HotbarSlotIndex = matchedMouseContent;
     if (network.current && !coopSessionRef?.current) {
-      const slotSpec =
-        event.button === 0 ? ONLINE_HOTBAR_SLOTS[0] : ONLINE_HOTBAR_SLOTS[1];
+      const slotSpec = ONLINE_HOTBAR_SLOTS[slotIndex];
       void network.current.submitCastSlot(slotSpec.serverSlot, aimDir);
     }
     if (Math.abs(aimDir.x) > 0.05) {
@@ -4675,15 +5155,99 @@ export function GridPlaneCanvas({
     const equipped = getEquippedAbilityInSlot(gameplayRef.current, slotIndex);
     if (!equipped) return;
 
-    const isMeleeSlot =
-      event.button === 0 &&
-      (equipped.id === DEFAULT_PUNCH_ABILITY.id ||
-        equipped.powerRecipe?.delivery === "melee");
-    if (isMeleeSlot) {
+    const isChannelingMelee =
+      equipped.powerRecipe?.delivery === "melee" &&
+      equipped.powerRecipe.nodes.some(
+        (node) => node.featureId === "melee-behavior:channeling",
+      );
+    if (isChannelingMelee) {
+      const cast = castLivePower(
+        gameplayRef.current,
+        stateRef.current,
+        slotIndex,
+        aimDir,
+        world,
+      );
+      gameplayRef.current = cast.gameplay;
+      stateRef.current = cast.wanderer;
+      channelingMouseButtonRef.current = event.button;
+      onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodge, {
+        pitchJitter: 0.06,
+        volumeScale: 0.78,
+      });
+      return;
+    }
+
+    const isMeleeChargeReady =
+      equipped.powerRecipe?.delivery === "melee"
+        ? equipped.powerRecipe.nodes.some(
+            (n) => n.featureId === "melee-preset:chargeStrike",
+          )
+        : equipped.id === DEFAULT_PUNCH_ABILITY.id &&
+          Boolean(getEffectiveMeleeSpec(gameplayRef.current).charge);
+    if (isMeleeChargeReady) {
       meleeChargeRef.current = beginMeleeCharge(
         getEffectiveMeleeSpec(gameplayRef.current),
         aimDir,
       );
+      meleeChargeSlotRef.current = slotIndex;
+      return;
+    }
+
+    if (equipped.id === DEFAULT_PUNCH_ABILITY.id) {
+      const result = requestBasicAttack(
+        gameplayRef.current,
+        stateRef.current.position,
+        aimDir,
+        (pos) =>
+          resolveWorldPosition(
+            pos,
+            world,
+            0.42,
+            gameplayRef.current.defeatedEncounterIds,
+          ),
+        {
+          dodgeRemainingSeconds: stateRef.current.dodgeRemainingSeconds,
+          isDodging: stateRef.current.dodgeRemainingSeconds > 0,
+        },
+        0,
+      );
+      gameplayRef.current = result.gameplay;
+      let nextPlayer = stateRef.current;
+      if (result.cancelledDodge) {
+        nextPlayer = cancelDodgeIntoStrike(
+          nextPlayer,
+          result.lungeDirection,
+          result.lungeDistance,
+        );
+      } else if (result.lungeDistance > 0) {
+        nextPlayer = applyAttackLunge(
+          nextPlayer,
+          result.lungeDirection,
+          result.lungeDistance,
+        );
+      }
+      if (result.playerHealAmount > 0) {
+        nextPlayer = {
+          ...nextPlayer,
+          health: Math.min(
+            result.gameplay.stats.maxHealth,
+            nextPlayer.health + result.playerHealAmount,
+          ),
+          maxHealth: result.gameplay.stats.maxHealth,
+        };
+      }
+      stateRef.current = nextPlayer;
+      if (result.events.includes("attack")) {
+        const isHeavy =
+          result.events.includes("dash-strike") ||
+          result.events.includes("combo-finisher");
+        onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodge, {
+          pitchJitter: isHeavy ? 0.06 : 0.14,
+          volumeScale: isHeavy ? 0.72 : 0.5,
+        });
+      }
+      playCombatEventSounds(result.events, onPlaySoundRef.current);
       return;
     }
 
@@ -4769,6 +5333,21 @@ export function GridPlaneCanvas({
       };
     }
 
+    if (channelingMouseButtonRef.current === event.button) {
+      channelingMouseButtonRef.current = null;
+      const lab = gameplayRef.current.powerLab;
+      if (lab?.channelingMelee.active) {
+        gameplayRef.current = {
+          ...gameplayRef.current,
+          powerLab: {
+            ...lab,
+            channelingMelee: { ...lab.channelingMelee, active: false },
+          },
+        };
+      }
+      return;
+    }
+
     const releasedSlot: HotbarSlotIndex | null =
       event.button === 0 ? 0 : event.button === 2 ? 1 : null;
     if (
@@ -4795,15 +5374,23 @@ export function GridPlaneCanvas({
       return;
     }
 
-    if (event.button === 0 && meleeChargeRef.current) {
+    if (
+      releasedSlot !== null &&
+      meleeChargeRef.current &&
+      meleeChargeSlotRef.current === releasedSlot
+    ) {
       const ratio = getMeleeChargeRatio(meleeChargeRef.current);
       meleeChargeRef.current = null;
-      const equippedSlot0 = getEquippedAbilityInSlot(gameplayRef.current, 0);
-      if (equippedSlot0?.powerRecipe?.delivery === "melee") {
+      meleeChargeSlotRef.current = null;
+      const equippedInSlot = getEquippedAbilityInSlot(
+        gameplayRef.current,
+        releasedSlot,
+      );
+      if (equippedInSlot?.powerRecipe?.delivery === "melee") {
         const cast = castLivePower(
           gameplayRef.current,
           stateRef.current,
-          0,
+          releasedSlot,
           aimDir,
           world,
           { chargeRatio: ratio },

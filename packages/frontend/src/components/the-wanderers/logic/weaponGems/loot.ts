@@ -7,6 +7,7 @@ import {
   type GameplayState,
   HOTBAR_SLOT_LABELS,
   type HotbarSlotIndex,
+  isClassAbility,
   isRunControllable,
   isWeaponHotbarSlot,
   WEAPON_HOTBAR_SLOT_INDICES,
@@ -16,13 +17,18 @@ import { validateEffectivePowerRecipe } from "../powerLab/validation";
 import type { GridPoint } from "../wandererSimulation";
 import { getWeaponBaseById, getWeaponGemById } from "./catalog";
 import {
+  checkGemCompatibilityForMovement,
   checkGemCompatibilityForWeapon,
   compileWeaponToRecipe,
   equipWeaponToSlot,
+  getMovementGemSockets,
   getWeaponArsenal,
   grantGemToPouch,
   grantWeaponToArsenal,
+  installGemIntoMovement,
   installGemIntoWeapon,
+  MOVEMENT_WEAPON_TARGET_ID,
+  spawnWorldWeaponPickup,
 } from "./runtime";
 import {
   WEAPON_GEM_SOCKET_INDICES,
@@ -282,45 +288,64 @@ export function takeGear(
   let lostGems: WeaponGemDefinition[] = [];
   if (find.kind === "gem") {
     if (action.kind !== "install") return fail("Choose a weapon socket.");
-    const grant = grantGemToPouch(game, find.def.id);
-    if (!grant.gem) return fail("Choose a weapon socket.");
     if (!WEAPON_GEM_SOCKET_INDICES.includes(action.socket))
       return fail("Select a valid socket.");
-    const result = installGemIntoWeapon(
-      grant.gameplay,
-      action.weaponId,
-      grant.gem.instanceId,
-      action.socket,
-    );
-    if (!result.ok) return fail(result.message);
-    const updatedArsenal = getWeaponArsenal(result.gameplay);
-    // Equip-or-lose: any displaced gem is discarded rather than stashed in a pouch
-    next = {
-      ...result.gameplay,
-      gemPickups: game.gemPickups?.filter((g) => g.id !== id),
-      weaponArsenal: {
-        ...updatedArsenal,
-        gemPouch: [],
-      },
-    };
-    weapon = updatedArsenal.weapons.find(
-      (w) => w.instanceId === action.weaponId,
-    );
-    message = result.message;
+    if (action.weaponId === MOVEMENT_WEAPON_TARGET_ID) {
+      const moveRes = installGemIntoMovement(game, find.def.id, action.socket);
+      if (!moveRes.ok) return fail(moveRes.message);
+      next = {
+        ...moveRes.gameplay,
+        gemPickups: game.gemPickups?.filter((g) => g.id !== id),
+      };
+      message = moveRes.message;
+    } else {
+      const grant = grantGemToPouch(game, find.def.id);
+      if (!grant.gem) return fail("Choose a weapon socket.");
+      const result = installGemIntoWeapon(
+        grant.gameplay,
+        action.weaponId,
+        grant.gem.instanceId,
+        action.socket,
+      );
+      if (!result.ok) return fail(result.message);
+      const updatedArsenal = getWeaponArsenal(result.gameplay);
+      // Equip-or-lose: any displaced gem is discarded rather than stashed in a pouch
+      next = {
+        ...result.gameplay,
+        gemPickups: game.gemPickups?.filter((g) => g.id !== id),
+        weaponArsenal: {
+          ...updatedArsenal,
+          gemPouch: [],
+        },
+      };
+      weapon = updatedArsenal.weapons.find(
+        (w) => w.instanceId === action.weaponId,
+      );
+      message = result.message;
+    }
   } else if (find.kind === "ability") {
     if (action.kind !== "equip") return fail("Choose a hotbar slot.");
     if (!isWeaponHotbarSlot(action.slot))
-      return fail("RMB is reserved for your class ability.");
+      return fail("Select a valid hotbar slot.");
+    if (isClassAbility(getEquippedAbilityInSlot(game, action.slot)))
+      return fail(
+        "Class ability cannot be dropped — drag it to another slot first.",
+      );
     if (!WEAPON_HOTBAR_SLOT_INDICES.includes(action.slot))
       return fail("Select a valid slot.");
     const currentArsenal = getWeaponArsenal(game);
+    const prevEquipped = currentArsenal.weapons.find(
+      (w) => w.equippedSlot === action.slot,
+    );
+    const pickupPoint =
+      game.itemPickups.find((p) => p.id === id)?.point ?? position;
     const cleanedArsenal = {
       ...currentArsenal,
       weapons: currentArsenal.weapons.filter(
         (w) => w.equippedSlot !== action.slot,
       ),
     };
-    const slotted = setEquippedAbilityAtSlot(
+    let slotted = setEquippedAbilityAtSlot(
       {
         ...game,
         itemPickups: game.itemPickups.filter((p) => p.id !== id),
@@ -329,8 +354,21 @@ export function takeGear(
       action.slot,
       find.def,
     );
+    if (prevEquipped) {
+      const prevGemIds = prevEquipped.sockets
+        .filter((s): s is NonNullable<typeof s> => s !== null)
+        .map((s) => s.gemId);
+      slotted = spawnWorldWeaponPickup(
+        slotted,
+        prevEquipped.baseId,
+        pickupPoint,
+        prevGemIds.length > 0 ? prevGemIds : undefined,
+      );
+    }
     next = slotted;
-    message = `Equipped on ${HOTBAR_SLOT_LABELS[action.slot]}.`;
+    message = prevEquipped
+      ? `Equipped on ${HOTBAR_SLOT_LABELS[action.slot]} (dropped ${prevEquipped.name}).`
+      : `Equipped on ${HOTBAR_SLOT_LABELS[action.slot]}.`;
   } else {
     if (action.kind !== "equip") return fail("Choose a hotbar slot.");
     const grant = grantWeaponToArsenal(game, find.def.id, {
@@ -338,7 +376,11 @@ export function takeGear(
     });
     if (!grant.weapon) return fail("Choose a hotbar slot.");
     if (!isWeaponHotbarSlot(action.slot))
-      return fail("RMB is reserved for your class ability.");
+      return fail("Select a valid hotbar slot.");
+    if (isClassAbility(getEquippedAbilityInSlot(game, action.slot)))
+      return fail(
+        "Class ability cannot be dropped — drag it to another slot first.",
+      );
     if (!WEAPON_HOTBAR_SLOT_INDICES.includes(action.slot))
       return fail("Select a valid slot.");
     weapon = grant.weapon;
@@ -357,13 +399,16 @@ export function takeGear(
       keptGems = carryover.kept;
       lostGems = carryover.lost;
     }
+    const pickupPoint =
+      game.weaponPickups?.find((w) => w.id === id)?.point ?? position;
     const equippedState = equipWeaponToSlot(
       workingState,
       weapon.instanceId,
       action.slot,
     );
     const updatedArsenal = getWeaponArsenal(equippedState);
-    // Equip-or-lose: any replaced weapon is discarded rather than stored
+    // Drop any replaced weapon onto the ground where the new pickup was found
+    // (preserving any gems that could not carry over without duplicating kept ones).
     next = {
       ...equippedState,
       weaponArsenal: {
@@ -373,12 +418,26 @@ export function takeGear(
       },
       weaponPickups: game.weaponPickups?.filter((w) => w.id !== id),
     };
+    if (prevEquipped) {
+      const droppedGemIds = lostGems.map((g) => g.id);
+      next = spawnWorldWeaponPickup(
+        next,
+        prevEquipped.baseId,
+        pickupPoint,
+        droppedGemIds.length > 0 ? droppedGemIds : undefined,
+      );
+    }
     const parts = [`Equipped on ${HOTBAR_SLOT_LABELS[action.slot]}.`];
+    if (prevEquipped) {
+      parts.push(`Dropped ${prevEquipped.name} on the ground.`);
+    }
     if (keptGems.length > 0) {
       parts.push(`Kept ${keptGems.map((g) => g.name).join(", ")}.`);
     }
     if (lostGems.length > 0) {
-      parts.push(`Dropped ${lostGems.map((g) => g.name).join(", ")}.`);
+      parts.push(
+        `Left ${lostGems.map((g) => g.name).join(", ")} on ${prevEquipped?.name ?? "old weapon"}.`,
+      );
     }
     message = parts.join(" ");
   }
@@ -460,6 +519,27 @@ export function gearPlacements(
   for (const target of targets) {
     const result = takeGear(game, position, find.id, target.action);
     if (!result.ok) target.blocked = result.message;
+  }
+  // Also expose Space movement sockets when comparing a ground gem
+  if (find.kind === "gem" && game.equippedMovementAbility?.powerRecipe) {
+    const moveSockets = getMovementGemSockets(game);
+    for (const socket of WEAPON_GEM_SOCKET_INDICES) {
+      const sock = moveSockets[socket];
+      const occupant = sock ? getWeaponGemById(sock.gemId)?.name : undefined;
+      const compat = checkGemCompatibilityForMovement(game, find.def, socket);
+      const blocked = compat.allowed ? undefined : compat.reason;
+      targets.push({
+        action: {
+          kind: "install",
+          socket,
+          weaponId: MOVEMENT_WEAPON_TARGET_ID,
+        },
+        blocked,
+        id: `install:${MOVEMENT_WEAPON_TARGET_ID}:${socket}`,
+        label: `Space · ${game.equippedMovementAbility.name} · Socket ${socket + 1}`,
+        occupant,
+      });
+    }
   }
   return targets;
 }

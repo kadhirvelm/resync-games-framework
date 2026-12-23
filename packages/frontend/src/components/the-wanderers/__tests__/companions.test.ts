@@ -293,10 +293,10 @@ describe("companions", () => {
     expect(state.companions[0]?.combatRole).toBe("melee");
     expect(state.companions[1]?.combatRole).toBe("ranged");
 
-    // Step simulation so melee pup closes in to bite and ranged wisp fires a bolt
+    // Step past the boss intro cutscene so melee pup closes in to bite and ranged wisp fires a bolt
     let sawProjectile = false;
     const bossHealthBefore = boss.health;
-    for (let i = 0; i < 16; i += 1) {
+    for (let i = 0; i < 48; i += 1) {
       const res = stepGameplayLoop(state, playerPos, false, 0.08);
       state = res.gameplay;
       if (state.playerProjectiles.length > 0) {

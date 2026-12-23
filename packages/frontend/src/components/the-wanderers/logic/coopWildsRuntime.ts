@@ -49,6 +49,7 @@ import {
 } from "./gameplayLoop";
 import { WILDS_ORIGIN_SPAWN } from "./homeTown";
 import { addItemToBackpack, getBackpackState } from "./inventory";
+import { PASSIVE_CATALOG } from "./passives";
 import {
   DEFAULT_WANDERER_CONFIG,
   type GridPoint,
@@ -806,6 +807,50 @@ export function captureCoopGameplayDiff(
         actorId: session.localPlayerId,
         drop,
         eventId: nextCoopEventId(session, "drop-gem"),
+        kind: "pickup-dropped",
+      };
+      markEventProcessed(session, ev.eventId);
+      session.queuedEvents.push(ev);
+    }
+  }
+
+  const prevItemIds = new Set(prevGame.itemPickups.map((p) => p.id));
+  for (const itemPickup of nextGame.itemPickups) {
+    const isPlayerDrop =
+      itemPickup.id.startsWith("dropped-item-") ||
+      itemPickup.id.startsWith("dropped-passive-");
+    if (
+      isPlayerDrop &&
+      !prevItemIds.has(itemPickup.id) &&
+      !session.droppedPickups.has(itemPickup.id)
+    ) {
+      const passiveIds = itemPickup.onPickup?.passives?.map((p) => p.id);
+      const drop: WanderersCoopDroppedPickup = {
+        itemPayload: {
+          attackBonus: itemPickup.item.attackBonus,
+          color: itemPickup.item.color,
+          description: itemPickup.item.description,
+          flavor: itemPickup.item.flavor,
+          id: itemPickup.item.id,
+          maxHealthBonus: itemPickup.item.maxHealthBonus,
+          moveSpeedBonus: itemPickup.item.moveSpeedBonus,
+          name: itemPickup.item.name,
+          ...(passiveIds?.length ? { passiveIds } : {}),
+          rarity: itemPickup.item.rarity,
+          shortTag: itemPickup.item.shortTag,
+          ...(itemPickup.item.wildsTrait
+            ? { wildsTrait: itemPickup.item.wildsTrait }
+            : {}),
+        },
+        pickupId: itemPickup.id,
+        pickupKind: "item",
+        point: { ...itemPickup.point },
+      };
+      session.droppedPickups.set(itemPickup.id, drop);
+      const ev: WanderersCoopEvent = {
+        actorId: session.localPlayerId,
+        drop,
+        eventId: nextCoopEventId(session, "drop-item"),
         kind: "pickup-dropped",
       };
       markEventProcessed(session, ev.eventId);
@@ -1690,6 +1735,9 @@ function applySingleCoopEvent(
 
     if (
       isBossDormant(target) ||
+      (target.isBoss &&
+        target.bossActivated &&
+        (target.bossRevealSeconds ?? 0) > 0) ||
       target.bossRuntime?.pylonEnemyIds.length ||
       (target.bossRuntime?.invulnerableTransitionSeconds ?? 0) > 0
     )
@@ -2589,6 +2637,16 @@ function applySharedRemotePickup(
     );
     if (pickup && !hasUnlockAbility) {
       session.collectedPickupIds.add(ev.pickupId);
+      // Dropped/gifted relics and passives transfer ownership cleanly instead of duplicating back to everyone
+      const isPlayerTransfer =
+        ev.pickupId.startsWith("dropped-item-") ||
+        ev.pickupId.startsWith("dropped-passive-");
+      if (isPlayerTransfer) {
+        return {
+          gameplay: removePickupById(game, ev.pickupId),
+          wanderer: actor,
+        };
+      }
       const collectedItems = [...game.collectedItems, pickup.item];
       const nextStats = computeDerivedStats(
         game.level,
@@ -3007,6 +3065,50 @@ function insertDroppedPickup(
           id: drop.pickupId,
           point: { ...drop.point },
           quantity: drop.quantity ?? 1,
+        },
+      ],
+    };
+  }
+  if (drop.pickupKind === "item" && drop.itemPayload) {
+    if (game.itemPickups.some((p) => p.id === drop.pickupId)) return game;
+    const payload = drop.itemPayload;
+    const passives = (payload.passiveIds ?? [])
+      .map((pid) => PASSIVE_CATALOG[pid as keyof typeof PASSIVE_CATALOG])
+      .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+    return {
+      ...game,
+      itemPickups: [
+        ...game.itemPickups,
+        {
+          hidden: false,
+          id: drop.pickupId,
+          item: {
+            attackBonus: payload.attackBonus,
+            ...(payload.passiveIds?.length
+              ? { attachedPassiveIds: payload.passiveIds }
+              : {}),
+            color: payload.color,
+            description: payload.description,
+            flavor: payload.flavor,
+            id: payload.id,
+            maxHealthBonus: payload.maxHealthBonus,
+            moveSpeedBonus: payload.moveSpeedBonus,
+            name: payload.name,
+            rarity: payload.rarity === "relic" ? "relic" : "rare",
+            shortTag: payload.shortTag,
+            ...(payload.wildsTrait
+              ? {
+                  wildsTrait: payload.wildsTrait as
+                    | "ambush"
+                    | "hunt"
+                    | "tempo"
+                    | "breaker"
+                    | "giant",
+                }
+              : {}),
+          },
+          ...(passives.length > 0 ? { onPickup: { passives } } : {}),
+          point: { ...drop.point },
         },
       ],
     };

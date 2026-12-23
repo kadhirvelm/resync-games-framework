@@ -5,6 +5,7 @@ import type { BeamPresetKey } from "../beamSkills";
 import {
   DEFAULT_PUNCH_ABILITY,
   HOTBAR_SLOT_INDICES,
+  isClassAbility,
   isWeaponHotbarSlot,
   setEquippedAbilityAtSlot,
 } from "../gameplayLoop";
@@ -659,13 +660,12 @@ export function uninstallGemFromWeapon(
 }
 
 /**
- * Equips an owned weapon into one of the 3 equippable weapon hotbar slots
- * (`0`, `2`, `3` = LMB, Q, E), compiling its current base + installed gems
- * into the active hotbar ability. Slot `1` (RMB) is reserved for the player's
- * evolution class ability and cannot hold weapons.
+ * Equips an owned weapon into one of the 4 hotbar slots (`0..3` = LMB, RMB, Q, E),
+ * compiling its current base + installed gems into the active hotbar ability.
+ * Refuses to overwrite whichever slot currently holds the evolution class ability.
  * @param gameplay - Current gameplay state
  * @param weaponInstanceId - Weapon instance to equip
- * @param slotIndex - Target weapon hotbar slot (`0`, `2`, or `3`)
+ * @param slotIndex - Target hotbar slot (`0..3`)
  * @returns Updated gameplay state
  */
 export function equipWeaponToSlot(
@@ -674,6 +674,9 @@ export function equipWeaponToSlot(
   slotIndex: HotbarSlotIndex,
 ): GameplayState {
   if (!isWeaponHotbarSlot(slotIndex)) return gameplay;
+  if (isClassAbility(gameplay.equippedAbilitySlotMap?.[slotIndex])) {
+    return gameplay;
+  }
   const arsenal = getWeaponArsenal(gameplay);
   const target = arsenal.weapons.find((w) => w.instanceId === weaponInstanceId);
   if (!target) return gameplay;
@@ -763,8 +766,9 @@ export function unequipWeaponFromSlot(
 }
 
 /**
- * Moves a weapon from `fromSlot` to `toSlot`, or swaps the two weapons when
- * `toSlot` is already occupied (Noita-style drag-to-reorder hotbar).
+ * Moves a weapon or equipped ability (including the evolution class ability)
+ * from `fromSlot` to `toSlot`, or swaps the two slots when `toSlot` is
+ * already occupied (Noita-style drag-to-reorder across all 4 hotbar slots).
  * @param gameplay - Current gameplay state
  * @param fromSlot - Source hotbar slot (`0..3`)
  * @param toSlot - Destination hotbar slot (`0..3`)
@@ -781,11 +785,13 @@ export function moveOrSwapWeaponHotbarSlot(
   }
   const arsenal = getWeaponArsenal(gameplay);
   const fromWeapon = arsenal.weapons.find((w) => w.equippedSlot === fromSlot);
-  if (!fromWeapon) return gameplay;
   const toWeapon = arsenal.weapons.find((w) => w.equippedSlot === toSlot);
+  const fromAbility = gameplay.equippedAbilitySlotMap?.[fromSlot];
+  const toAbility = gameplay.equippedAbilitySlotMap?.[toSlot];
+  if (!fromWeapon && !fromAbility) return gameplay;
 
   const nextWeapons = arsenal.weapons.map((w) => {
-    if (w.instanceId === fromWeapon.instanceId) {
+    if (fromWeapon && w.instanceId === fromWeapon.instanceId) {
       return { ...w, equippedSlot: toSlot };
     }
     if (toWeapon && w.instanceId === toWeapon.instanceId) {
@@ -794,9 +800,9 @@ export function moveOrSwapWeaponHotbarSlot(
     return w;
   });
 
-  const updatedFrom = nextWeapons.find(
-    (w) => w.instanceId === fromWeapon.instanceId,
-  );
+  const updatedFrom = fromWeapon
+    ? nextWeapons.find((w) => w.instanceId === fromWeapon.instanceId)
+    : undefined;
   const updatedTo = toWeapon
     ? nextWeapons.find((w) => w.instanceId === toWeapon.instanceId)
     : undefined;
@@ -809,12 +815,45 @@ export function moveOrSwapWeaponHotbarSlot(
     },
   };
 
+  const clearSlot = (
+    state: GameplayState,
+    slot: HotbarSlotIndex,
+  ): GameplayState => {
+    const nextSlotMap = { ...(state.equippedAbilitySlotMap ?? {}) };
+    delete nextSlotMap[slot];
+    const dense: ActiveAbilityDefinition[] = [];
+    for (const idx of HOTBAR_SLOT_INDICES) {
+      const ab = nextSlotMap[idx];
+      if (ab) dense.push(ab);
+    }
+    const nextPowerLab = state.powerLab
+      ? {
+          ...state.powerLab,
+          equippedRecipes: Object.fromEntries(
+            Object.entries(state.powerLab.equippedRecipes).filter(
+              ([k]) => Number(k) !== slot,
+            ),
+          ),
+        }
+      : state.powerLab;
+    return {
+      ...state,
+      equippedAbilities: dense,
+      equippedAbilitySlotMap: nextSlotMap,
+      powerLab: nextPowerLab,
+    };
+  };
+
   if (updatedFrom) {
     nextGameplay = setEquippedAbilityAtSlot(
       nextGameplay,
       toSlot,
       compileWeaponToAbility(updatedFrom),
     );
+  } else if (fromAbility) {
+    nextGameplay = setEquippedAbilityAtSlot(nextGameplay, toSlot, fromAbility);
+  } else {
+    nextGameplay = clearSlot(nextGameplay, toSlot);
   }
 
   if (updatedTo) {
@@ -823,30 +862,10 @@ export function moveOrSwapWeaponHotbarSlot(
       fromSlot,
       compileWeaponToAbility(updatedTo),
     );
+  } else if (toAbility) {
+    nextGameplay = setEquippedAbilityAtSlot(nextGameplay, fromSlot, toAbility);
   } else {
-    const nextSlotMap = { ...(nextGameplay.equippedAbilitySlotMap ?? {}) };
-    delete nextSlotMap[fromSlot];
-    const dense: ActiveAbilityDefinition[] = [];
-    for (const idx of HOTBAR_SLOT_INDICES) {
-      const ab = nextSlotMap[idx];
-      if (ab) dense.push(ab);
-    }
-    const nextPowerLab = nextGameplay.powerLab
-      ? {
-          ...nextGameplay.powerLab,
-          equippedRecipes: Object.fromEntries(
-            Object.entries(nextGameplay.powerLab.equippedRecipes).filter(
-              ([k]) => Number(k) !== fromSlot,
-            ),
-          ),
-        }
-      : nextGameplay.powerLab;
-    nextGameplay = {
-      ...nextGameplay,
-      equippedAbilities: dense,
-      equippedAbilitySlotMap: nextSlotMap,
-      powerLab: nextPowerLab,
-    };
+    nextGameplay = clearSlot(nextGameplay, fromSlot);
   }
 
   return nextGameplay;
@@ -1096,12 +1115,301 @@ export function dropWeaponFromLoadout(
  * @param dropPoint - World coordinate where the dropped gem pickup lands
  * @returns Updated gameplay state and status message
  */
+/** Sentinel weaponId targeting the player's `Space` movement ability sockets. */
+export const MOVEMENT_WEAPON_TARGET_ID = "__movement__";
+
+const MOVEMENT_GEM_NODE_PREFIX = "move-gem-";
+
+/**
+ * Returns the 3-socket tuple for the player's `Space` movement ability.
+ * @param gameplay - Current gameplay state
+ * @returns Fixed 3-element movement socket tuple
+ */
+export function getMovementGemSockets(
+  gameplay: GameplayState,
+): WeaponGemSockets {
+  const existing = getWeaponArsenal(gameplay).movementSockets;
+  if (existing) {
+    return [existing[0] ?? null, existing[1] ?? null, existing[2] ?? null];
+  }
+  return [null, null, null];
+}
+
+/**
+ * Recompiles a movement `ActiveAbilityDefinition` with any installed elemental
+ * status gems (stripping previously injected `move-gem-*` nodes first so
+ * upgrades and unslotting stay idempotent).
+ * @param ability - Base or previously gem-augmented movement ability
+ * @param sockets - Current 3 movement gem sockets
+ * @returns Updated movement ability with gem nodes & reaction-ready recipe
+ */
+export function applyMovementGemsToAbility(
+  ability: ActiveAbilityDefinition,
+  sockets: WeaponGemSockets,
+): ActiveAbilityDefinition {
+  if (!ability.powerRecipe) return ability;
+  const installed = sockets
+    .map((s) => (s ? getWeaponGemById(s.gemId) : undefined))
+    .filter((g): g is WeaponGemDefinition => Boolean(g));
+  const baseNodes = ability.powerRecipe.nodes.filter(
+    (n) => !n.nodeId.startsWith(MOVEMENT_GEM_NODE_PREFIX),
+  );
+  const gemNodes = installed.map((gem, idx) => ({
+    category: (gem.kind === "status" ? "status" : "behavior") as
+      | "behavior"
+      | "status",
+    featureId: gem.featureId,
+    nodeId: `${MOVEMENT_GEM_NODE_PREFIX}${idx}-${gem.key}`,
+    params: {},
+    timing: (gem.kind === "status" ? "on-hit" : "on-cast") as
+      | "on-cast"
+      | "on-hit",
+  }));
+  const nextRecipe: PowerRecipe = {
+    ...ability.powerRecipe,
+    nodes: [...baseNodes, ...gemNodes],
+  };
+  return {
+    ...ability,
+    powerRecipe: nextRecipe,
+  };
+}
+
+/**
+ * Checks whether `gemDef` can legally be installed into the player's `Space`
+ * movement ability, enforcing delivery compatibility, no duplicates, 3-socket
+ * capacity, and full Power Lab validation rules.
+ * @param gameplay - Current gameplay state
+ * @param gemDef - Gem definition to test
+ * @param targetSocket - Optional explicit socket index (`0..2`)
+ * @returns Structured compatibility verdict
+ */
+export function checkGemCompatibilityForMovement(
+  gameplay: GameplayState,
+  gemDef: WeaponGemDefinition,
+  targetSocket?: WeaponGemSocketIndex,
+): GemSlotCompatibility {
+  const movementAbility = gameplay.equippedMovementAbility;
+  if (!movementAbility?.powerRecipe) {
+    return {
+      allowed: false,
+      kind: "family-mismatch",
+      reason:
+        "Evolve at Level 10 (or equip a movement power) to socket gems into Space.",
+    };
+  }
+  if (gemDef.kind !== "status") {
+    return {
+      allowed: false,
+      kind: "family-mismatch",
+      reason: `Only elemental status gems fit into Movement sockets (${gemDef.name} is weapon-only).`,
+    };
+  }
+
+  const sockets = getMovementGemSockets(gameplay);
+  const openSocket =
+    targetSocket ??
+    WEAPON_GEM_SOCKET_INDICES.find((idx) => sockets[idx] === null) ??
+    null;
+  if (openSocket === null) {
+    return {
+      allowed: false,
+      kind: "sockets-full",
+      reason: `${movementAbility.name} already has all 3 gem sockets filled.`,
+    };
+  }
+
+  for (const idx of WEAPON_GEM_SOCKET_INDICES) {
+    if (idx === openSocket) continue;
+    const sock = sockets[idx];
+    if (sock && sock.gemId === gemDef.id) {
+      return {
+        allowed: false,
+        kind: "duplicate",
+        reason: `${gemDef.name} is already socketed in ${movementAbility.name}.`,
+      };
+    }
+  }
+
+  const baseSockets: WeaponGemSockets = [...sockets] as WeaponGemSockets;
+  baseSockets[openSocket] = null;
+  const baseRecipe = applyMovementGemsToAbility(
+    movementAbility,
+    baseSockets,
+  ).powerRecipe;
+  const nextSockets: WeaponGemSockets = [...sockets] as WeaponGemSockets;
+  nextSockets[openSocket] = {
+    gemId: gemDef.id,
+    instanceId: "preview-move-gem",
+  };
+  const candidateAbility = applyMovementGemsToAbility(
+    movementAbility,
+    nextSockets,
+  );
+  const candidateRecipe = candidateAbility.powerRecipe;
+  if (baseRecipe && candidateRecipe) {
+    const registry = createDefaultPowerRegistry();
+    const compat = checkNodeCompatibility(
+      baseRecipe,
+      gemDef.featureId,
+      createEmptyGearContext(),
+      registry,
+    );
+    if (compat.kind === "incompatible") {
+      return {
+        allowed: false,
+        kind: "incompatible",
+        reason: compat.reason ?? "Incompatible with current movement sockets.",
+      };
+    }
+    if (compat.kind === "requires") {
+      return {
+        allowed: false,
+        kind: "requires",
+        reason: compat.reason ?? "Missing prerequisite for this gem.",
+      };
+    }
+    const validation = validateEffectivePowerRecipe(
+      candidateRecipe,
+      createEmptyGearContext(),
+      { entryPath: "ui", registry },
+    );
+    if (validation.blockingDiagnostics.length > 0) {
+      return {
+        allowed: false,
+        kind: "incompatible",
+        reason:
+          validation.blockingDiagnostics[0]?.message ??
+          "Incompatible with current movement sockets.",
+      };
+    }
+    if (compat.kind === "synergy") {
+      return {
+        allowed: true,
+        kind: "synergy",
+        reason: compat.reason ?? `Synergy with ${movementAbility.name}.`,
+        synergyLabel: "Synergy",
+      };
+    }
+  }
+
+  return {
+    allowed: true,
+    kind: "compatible",
+    reason: `Infuses ${movementAbility.name} with ${gemDef.name}.`,
+  };
+}
+
+/**
+ * Installs a gem into the player's `Space` movement ability socket (`0..2`)
+ * and recompiles `equippedMovementAbility.powerRecipe`.
+ * @param gameplay - Current gameplay state
+ * @param gemId - Canonical gem ID (`gem:status:*`)
+ * @param targetSocket - Optional explicit socket index (`0..2`)
+ * @returns Updated gameplay state and status message
+ */
+export function installGemIntoMovement(
+  gameplay: GameplayState,
+  gemId: string,
+  targetSocket?: WeaponGemSocketIndex,
+): { gameplay: GameplayState; message: string; ok: boolean } {
+  const gemDef = getWeaponGemById(gemId);
+  if (!gemDef) {
+    return { gameplay, message: "Unknown gem definition.", ok: false };
+  }
+  const compat = checkGemCompatibilityForMovement(
+    gameplay,
+    gemDef,
+    targetSocket,
+  );
+  if (!compat.allowed) {
+    return { gameplay, message: compat.reason, ok: false };
+  }
+  const movementAbility = gameplay.equippedMovementAbility;
+  if (!movementAbility) {
+    return { gameplay, message: "No movement ability equipped.", ok: false };
+  }
+
+  const arsenal = getWeaponArsenal(gameplay);
+  const sockets = getMovementGemSockets(gameplay);
+  const slot =
+    targetSocket ??
+    WEAPON_GEM_SOCKET_INDICES.find((idx) => sockets[idx] === null) ??
+    0;
+  const nextSockets: WeaponGemSockets = [...sockets] as WeaponGemSockets;
+  nextSockets[slot] = {
+    gemId: gemDef.id,
+    instanceId: `m-gem-${arsenal.nextInstanceId}`,
+  };
+  const nextMovement = applyMovementGemsToAbility(movementAbility, nextSockets);
+  return {
+    gameplay: {
+      ...gameplay,
+      equippedMovementAbility: nextMovement,
+      weaponArsenal: {
+        ...arsenal,
+        movementSockets: nextSockets,
+        nextInstanceId: arsenal.nextInstanceId + 1,
+      },
+    },
+    message: compat.synergyLabel
+      ? `Socketed ${gemDef.name} into ${movementAbility.name} (${compat.synergyLabel}!).`
+      : `Socketed ${gemDef.name} into ${movementAbility.name}.`,
+    ok: true,
+  };
+}
+
+/**
+ * Removes a socketed gem from the player's `Space` movement ability and drops
+ * it onto the ground at `dropPoint`.
+ * @param gameplay - Current gameplay state
+ * @param socketIndex - Socket index (`0..2`) to empty
+ * @param dropPoint - World coordinate where the dropped gem lands
+ * @returns Updated gameplay state and status message
+ */
+export function dropGemFromMovement(
+  gameplay: GameplayState,
+  socketIndex: WeaponGemSocketIndex,
+  dropPoint: GridPoint,
+): { gameplay: GameplayState; message: string; ok: boolean } {
+  const sockets = getMovementGemSockets(gameplay);
+  const removed = sockets[socketIndex];
+  if (!removed) {
+    return { gameplay, message: "Socket is already empty.", ok: false };
+  }
+  const gemDef = getWeaponGemById(removed.gemId);
+  const arsenal = getWeaponArsenal(gameplay);
+  const nextSockets: WeaponGemSockets = [...sockets] as WeaponGemSockets;
+  nextSockets[socketIndex] = null;
+  const nextMovement = gameplay.equippedMovementAbility
+    ? applyMovementGemsToAbility(gameplay.equippedMovementAbility, nextSockets)
+    : gameplay.equippedMovementAbility;
+
+  let nextGameplay: GameplayState = {
+    ...gameplay,
+    equippedMovementAbility: nextMovement,
+    weaponArsenal: {
+      ...arsenal,
+      movementSockets: nextSockets,
+    },
+  };
+  nextGameplay = spawnWorldGemPickup(nextGameplay, removed.gemId, dropPoint);
+  return {
+    gameplay: nextGameplay,
+    message: `Dropped ${gemDef?.name ?? "gem"} on the ground.`,
+    ok: true,
+  };
+}
+
 export function dropGemFromWeapon(
   gameplay: GameplayState,
   weaponInstanceId: string,
   socketIndex: WeaponGemSocketIndex,
   dropPoint: GridPoint,
 ): { gameplay: GameplayState; message: string; ok: boolean } {
+  if (weaponInstanceId === MOVEMENT_WEAPON_TARGET_ID) {
+    return dropGemFromMovement(gameplay, socketIndex, dropPoint);
+  }
   const arsenal = getWeaponArsenal(gameplay);
   const weapon = arsenal.weapons.find((w) => w.instanceId === weaponInstanceId);
   const existing = weapon?.sockets[socketIndex];
@@ -1149,6 +1457,41 @@ export function moveGemBetweenWeapons(
   toSocket?: WeaponGemSocketIndex,
 ): { gameplay: GameplayState; message: string; ok: boolean } {
   const arsenal = getWeaponArsenal(gameplay);
+
+  // Movement socket reorder
+  if (
+    fromWeaponId === MOVEMENT_WEAPON_TARGET_ID &&
+    toWeaponId === MOVEMENT_WEAPON_TARGET_ID
+  ) {
+    const sockets = getMovementGemSockets(gameplay);
+    const moving = sockets[fromSocket];
+    if (!moving) {
+      return { gameplay, message: "No gem in that socket.", ok: false };
+    }
+    if (toSocket === undefined || toSocket === fromSocket) {
+      return { gameplay, message: "Gem is already in that socket.", ok: false };
+    }
+    const movingDef = getWeaponGemById(moving.gemId);
+    const nextSockets: WeaponGemSockets = [...sockets] as WeaponGemSockets;
+    nextSockets[fromSocket] = sockets[toSocket] ?? null;
+    nextSockets[toSocket] = moving;
+    const nextMovement = gameplay.equippedMovementAbility
+      ? applyMovementGemsToAbility(
+          gameplay.equippedMovementAbility,
+          nextSockets,
+        )
+      : gameplay.equippedMovementAbility;
+    return {
+      gameplay: {
+        ...gameplay,
+        equippedMovementAbility: nextMovement,
+        weaponArsenal: { ...arsenal, movementSockets: nextSockets },
+      },
+      message: `Moved ${movingDef?.name ?? "gem"} to Socket ${toSocket + 1}.`,
+      ok: true,
+    };
+  }
+
   const fromIdx = arsenal.weapons.findIndex(
     (w) => w.instanceId === fromWeaponId,
   );

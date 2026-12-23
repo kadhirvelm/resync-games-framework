@@ -1,9 +1,14 @@
 .screen {
+  --wanderers-font-display: var(
+    --font-display
+  ), georgia, "Times New Roman", serif;
+  --wanderers-font-ui: var(--font-inter), system-ui, -apple-system, sans-serif;
+
   background: #efe9d6;
   color: #1f2937;
   display: flex;
   flex: 1;
-  font-family: var(--font-inter), system-ui, sans-serif;
+  font-family: var(--wanderers-font-ui);
   height: 100vh;
   overflow: hidden;
   position: relative;
@@ -780,6 +785,93 @@
   max-width: 100%;
 }
 
+.minimapButton {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  display: block;
+  font: inherit;
+  padding: 0;
+  text-align: left;
+  width: 100%;
+}
+
+.minimapModal {
+  background: transparent;
+  border: 0;
+  max-height: 94dvh;
+  max-width: min(1080px, 96vw);
+  overflow: visible;
+  padding: 0;
+  width: min(1060px, 94vw);
+
+  &::backdrop {
+    backdrop-filter: blur(5px);
+    background: #18213275;
+  }
+}
+
+.minimapModalCard {
+  background: #fffaf0;
+  border: 3px solid #263349;
+  border-radius: 24px;
+  box-shadow:
+    0 6px #263349,
+    0 24px 60px #18213255;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px 20px;
+}
+
+.minimapModalHeader {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+
+  h2 {
+    color: #263349;
+    font-size: 20px;
+    font-weight: 900;
+    letter-spacing: -0.02em;
+    margin: 0;
+  }
+}
+
+.minimapModalClose {
+  align-items: center;
+  background: #fffdf8;
+  border: 2px solid #263349;
+  border-radius: 10px;
+  box-shadow: 0 2px #263349;
+  color: #263349;
+  cursor: pointer;
+  display: inline-flex;
+  height: 34px;
+  justify-content: center;
+  width: 34px;
+
+  &:hover {
+    background: #fff0b8;
+  }
+
+  &:active {
+    box-shadow: 0 0 #263349;
+    transform: translateY(2px);
+  }
+}
+
+.minimapModalCanvas {
+  background: #000;
+  border: 2px solid #263349;
+  border-radius: 14px;
+  cursor: pointer;
+  display: block;
+  height: auto;
+  max-height: 76dvh;
+  width: 100%;
+}
+
 /* Death / Victory & shared modal overlays */
 .menuBackdrop {
   align-items: center;
@@ -1063,13 +1155,16 @@
 .bossHeader {
   align-items: center;
   display: flex;
-  font-size: 13px;
-  font-weight: 800;
+  font-family: var(--wanderers-font-display);
+  font-size: 16px;
+  font-weight: 700;
   gap: 6px;
+  letter-spacing: 0.01em;
 }
 
 .bossHpText {
   color: #625b54;
+  font-family: var(--wanderers-font-ui);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   margin-left: auto;
@@ -1188,8 +1283,10 @@
 }
 
 .toastTitle {
-  font-size: 12px;
-  font-weight: 800;
+  font-family: var(--wanderers-font-display);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
 }
 
 .toastBody {
@@ -1336,12 +1433,16 @@
 }
 
 .inspectLeft {
-  background: linear-gradient(#fff4ce, #fff9e7 40%, #7cab77 75%);
+  background:
+    url("/the-wanderers/ui/character-stage-bg.webp") center 58% / cover
+      no-repeat,
+    #f8f4e6;
   border-radius: 21px 0 0 21px;
   border-right: 3px solid #263349;
   display: grid;
   grid-template-rows: auto 1fr auto;
   overflow: hidden;
+  position: relative;
 }
 
 .inspectIdentity {
@@ -1362,9 +1463,11 @@
 }
 
 .inspectName {
-  font-size: clamp(22px, 3vw, 30px);
-  font-weight: 900;
-  letter-spacing: -0.04em;
+  font-family: var(--wanderers-font-display);
+  font-size: clamp(24px, 3vw, 32px);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.08;
   margin: 7px 0 1px;
 }
 
@@ -1400,28 +1503,45 @@
 }
 
 .stageFloorPad {
-  background: #294f494a;
-  border: 2px solid #294f4933;
+  background: radial-gradient(
+    ellipse at center,
+    rgb(38 51 35 / 34%) 0%,
+    rgb(38 51 35 / 14%) 58%,
+    rgb(38 51 35 / 0%) 100%
+  );
+  border: 0;
   border-radius: 50%;
-  height: 24px;
+  height: 26px;
   position: absolute;
-  top: calc(50% + 78px);
-  width: 146px;
+  top: calc(50% + 76px);
+  width: 152px;
 }
 
 .stageFigureWrap[data-affinity="ember"] .stageFloorPad {
-  background: rgb(249 115 22 / 22%);
-  border-color: #f97316;
+  background: radial-gradient(
+    ellipse at center,
+    rgb(194 65 12 / 32%) 0%,
+    rgb(249 115 22 / 14%) 58%,
+    rgb(249 115 22 / 0%) 100%
+  );
 }
 
 .stageFigureWrap[data-affinity="frost"] .stageFloorPad {
-  background: rgb(56 189 248 / 22%);
-  border-color: #38bdf8;
+  background: radial-gradient(
+    ellipse at center,
+    rgb(3 105 161 / 30%) 0%,
+    rgb(56 189 248 / 14%) 58%,
+    rgb(56 189 248 / 0%) 100%
+  );
 }
 
 .stageFigureWrap[data-affinity="verdant"] .stageFloorPad {
-  background: rgb(34 197 94 / 22%);
-  border-color: #22c55e;
+  background: radial-gradient(
+    ellipse at center,
+    rgb(38 51 35 / 34%) 0%,
+    rgb(77 124 15 / 14%) 58%,
+    rgb(77 124 15 / 0%) 100%
+  );
 }
 
 .stageEmberCrown {
@@ -1538,13 +1658,7 @@
   align-items: center;
   display: flex;
   gap: 12px;
-
-  h3 {
-    font-size: 26px;
-    font-weight: 900;
-    letter-spacing: -0.04em;
-    margin: 0;
-  }
+  justify-content: flex-end;
 }
 
 .statRowList {

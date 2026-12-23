@@ -18,10 +18,27 @@ import {
   Zap,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import {
+  ACTION_BUTTON_INDICES,
+  ACTION_BUTTON_NAMES,
+  type ActionButtonIndex,
+  type ActionInputBinding,
+  type ActionKeybindTuple,
+  DEFAULT_ACTION_KEYBINDS,
+  validateActionKeyCode,
+} from "../logic/actionBindings";
+import {
+  BOSS_PREVIEW_PRESETS,
+  GUARDIAN_PREVIEW_PRESETS,
+} from "../logic/bossPreview";
 import styles from "./PauseMenuModal.module.scss";
 
 /** Props for the Wanderers Escape/Pause menu dialog. */
 interface PauseMenuModalProps {
+  /** Current 5-button keyboard/mouse action bindings. */
+  actionKeybinds?: ActionKeybindTuple;
+  /** Display names of whatever skill/weapon is currently on each of the 5 buttons. */
+  actionSlotSummaries?: readonly string[];
   /** Whether spawned Enemy Lab constructs are present to test-attack. */
   hasConstructEnemies: boolean;
   /** Current character level displayed in the subtitle. */
@@ -38,6 +55,15 @@ interface PauseMenuModalProps {
   onOpenEnemyLab: () => void;
   /** Callback to open the Character Power Lab modal (`` ` `` / `F2`). */
   onOpenPowerLab: () => void;
+  /** Callback to jump straight to a boss arena with appropriate level & gear (solo only). */
+  onPreviewBoss: (bossId: string) => void;
+  /** Callback to rebind one of the 5 action buttons. */
+  onRebindActionButton?: (
+    buttonIndex: ActionButtonIndex,
+    binding: ActionInputBinding,
+  ) => void;
+  /** Callback to reset all 5 action keybinds to defaults (`LMB`, `RMB`, `Q`, `E`, `Space`). */
+  onResetActionKeybinds?: () => void;
   /** Callback to restart the current run or town square. */
   onReset: () => void;
   /** Callback to resume gameplay and close the menu. */
@@ -80,6 +106,8 @@ const CONTROL_HINTS = [
  * @returns Escape menu dialog overlay
  */
 export function PauseMenuModal({
+  actionKeybinds = DEFAULT_ACTION_KEYBINDS,
+  actionSlotSummaries,
   hasConstructEnemies,
   level,
   muted,
@@ -88,6 +116,9 @@ export function PauseMenuModal({
   onOpenCoop,
   onOpenEnemyLab,
   onOpenPowerLab,
+  onPreviewBoss,
+  onRebindActionButton,
+  onResetActionKeybinds,
   onReset,
   onResume,
   onToggleGuides,
@@ -102,6 +133,10 @@ export function PauseMenuModal({
 }: PauseMenuModalProps) {
   const isHome = !online && zone === "home";
   const [confirming, setConfirming] = useState(false);
+  const [listeningBtn, setListeningBtn] = useState<ActionButtonIndex | null>(
+    null,
+  );
+  const [keybindError, setKeybindError] = useState<string | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const resume = useRef<HTMLButtonElement>(null);
   const reset = useRef<HTMLButtonElement>(null);
@@ -116,6 +151,56 @@ export function PauseMenuModal({
     resume.current?.focus();
     return () => node?.close();
   }, []);
+
+  useEffect(() => {
+    if (listeningBtn === null || !onRebindActionButton) return;
+    const handleKey = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.code === "Escape") {
+        setListeningBtn(null);
+        setKeybindError(null);
+        return;
+      }
+      const res = validateActionKeyCode(event.code);
+      if (!res.ok) {
+        setKeybindError(res.reason);
+        return;
+      }
+      onRebindActionButton(listeningBtn, res.binding);
+      setListeningBtn(null);
+      setKeybindError(null);
+    };
+    const handleMouse = (event: MouseEvent) => {
+      if (event.button !== 0 && event.button !== 2) return;
+      // Ignore the click that armed the button itself by only accepting mouse binds inside the dialog.
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("[data-rebind-control='true']")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const btn = event.button as 0 | 2;
+      onRebindActionButton(listeningBtn, {
+        button: btn,
+        kind: "mouse",
+        label: btn === 0 ? "LMB" : "RMB",
+      });
+      setListeningBtn(null);
+      setKeybindError(null);
+    };
+    const handleContext = (event: MouseEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("keydown", handleKey, { capture: true });
+    window.addEventListener("mousedown", handleMouse, { capture: true });
+    window.addEventListener("contextmenu", handleContext, { capture: true });
+    return () => {
+      window.removeEventListener("keydown", handleKey, { capture: true });
+      window.removeEventListener("mousedown", handleMouse, { capture: true });
+      window.removeEventListener("contextmenu", handleContext, {
+        capture: true,
+      });
+    };
+  }, [listeningBtn, onRebindActionButton]);
 
   useEffect(() => {
     if (confirming) cancel.current?.focus();
@@ -215,6 +300,36 @@ export function PauseMenuModal({
               <Crown />
               Boss Lab <kbd>F4</kbd>
             </button>
+            {!online && (
+              <div className={styles.bossPreview}>
+                <span className={styles.bossPreviewHeading}>
+                  Quick boss &amp; guardian preview
+                </span>
+                <div className={styles.bossPreviewGrid}>
+                  {[...GUARDIAN_PREVIEW_PRESETS, ...BOSS_PREVIEW_PRESETS].map(
+                    (preset) => (
+                      <button
+                        className={styles.bossPreviewBtn}
+                        key={preset.bossId}
+                        onClick={() => onPreviewBoss(preset.bossId)}
+                        title={`Jump to ${preset.label} (${preset.subtitle}) with matching evolution & gear`}
+                        type="button"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={styles.bossDot}
+                          style={{ background: preset.accentColor }}
+                        />
+                        <span className={styles.bossPreviewLabel}>
+                          {preset.label}
+                        </span>
+                        <small>{preset.level}</small>
+                      </button>
+                    ),
+                  )}
+                </div>
+              </div>
+            )}
             {!online && hasConstructEnemies && (
               <button onClick={onTriggerEnemyAttack} type="button">
                 <Zap />
@@ -223,6 +338,65 @@ export function PauseMenuModal({
             )}
           </section>
         </div>
+        {onRebindActionButton ? (
+          <details>
+            <summary>Keyboard settings (5 action keys)</summary>
+            <div className={styles.keybindPanel}>
+              <p className={styles.keybindHint}>
+                Click any keycap and press a key (or LMB / RMB elsewhere) to
+                rebind. Drag skills between these 5 slots in Weapons [V].
+              </p>
+              <div className={styles.keybindList}>
+                {ACTION_BUTTON_INDICES.map((btnIdx) => {
+                  const isListening = listeningBtn === btnIdx;
+                  const bind = actionKeybinds[btnIdx];
+                  const slotName =
+                    actionSlotSummaries?.[btnIdx] ??
+                    ACTION_BUTTON_NAMES[btnIdx];
+                  return (
+                    <div className={styles.keybindRow} key={btnIdx}>
+                      <span className={styles.keybindLabel}>
+                        <strong>{ACTION_BUTTON_NAMES[btnIdx]}</strong>
+                        <span className={styles.keybindSub}>{slotName}</span>
+                      </span>
+                      <button
+                        className={styles.keybindBtn}
+                        data-listening={isListening}
+                        data-rebind-control="true"
+                        onClick={() => {
+                          setListeningBtn(isListening ? null : btnIdx);
+                          setKeybindError(null);
+                        }}
+                        type="button"
+                      >
+                        {isListening ? "Press key…" : bind.label}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              {keybindError ? (
+                <p className={styles.keybindError} role="alert">
+                  {keybindError}
+                </p>
+              ) : null}
+              {onResetActionKeybinds ? (
+                <button
+                  className={styles.keybindReset}
+                  data-rebind-control="true"
+                  onClick={() => {
+                    onResetActionKeybinds();
+                    setListeningBtn(null);
+                    setKeybindError(null);
+                  }}
+                  type="button"
+                >
+                  Reset defaults (LMB · RMB · Q · E · Space)
+                </button>
+              ) : null}
+            </div>
+          </details>
+        ) : null}
         <details>
           <summary>Keyboard &amp; mouse controls</summary>
           <div className={styles.hints}>

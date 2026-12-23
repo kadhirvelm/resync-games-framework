@@ -10,6 +10,10 @@ import {
   worldToScreen,
 } from "../../logic/wandererSimulation";
 import { drawWorldLabel } from "./canvasHelpers";
+import {
+  drawGroundTrailRibbon,
+  type GroundTrailStyle,
+} from "./groundTrailRenderer";
 
 /**
  * Draws a diegetic hold-to-charge telegraph for beam skills: a converging outer
@@ -1008,39 +1012,39 @@ export function drawPowerLabVisualCues(
   }
 
   if (lab.movementTrailSegments && lab.movementTrailSegments.length > 0) {
-    const trailColors: Record<string, string> = {
-      fire: "#f97316",
-      frost: "#38bdf8",
-      lightning: "#facc15",
-      poison: "#22c55e",
-      shadow: "#818cf8",
-    };
+    const validStyles = new Set<GroundTrailStyle>([
+      "earth-roots",
+      "fire",
+      "frost",
+      "lightning",
+      "poison",
+      "shadow",
+    ]);
     for (const seg of lab.movementTrailSegments) {
-      const a = worldToScreen(seg.from, camera, width, height);
-      const b = worldToScreen(seg.to, camera, width, height);
-      const segAlpha = Math.max(
-        0.2,
-        Math.min(1, seg.remainingSeconds / Math.max(0.1, seg.durationSeconds)),
+      const candidate = seg.element as GroundTrailStyle | undefined;
+      const style: GroundTrailStyle =
+        candidate && validStyles.has(candidate) ? candidate : "fire";
+      drawGroundTrailRibbon(
+        ctx,
+        [
+          {
+            durationSeconds: seg.durationSeconds,
+            position: seg.from,
+            radius: seg.radius,
+            remainingSeconds: seg.remainingSeconds,
+          },
+          {
+            durationSeconds: seg.durationSeconds,
+            position: seg.to,
+            radius: seg.radius,
+            remainingSeconds: seg.remainingSeconds,
+          },
+        ],
+        camera,
+        width,
+        height,
+        { style, timeSeconds },
       );
-      const segColor = trailColors[seg.element ?? "fire"] ?? "#f97316";
-      const segWidth = Math.max(8, seg.radius * 2 * ppu);
-      ctx.lineCap = "round";
-      ctx.globalAlpha = segAlpha * 0.34;
-      ctx.strokeStyle = segColor;
-      ctx.lineWidth = segWidth;
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.stroke();
-
-      ctx.globalAlpha = segAlpha * 0.85;
-      ctx.lineWidth = Math.max(3, segWidth * 0.28);
-      ctx.setLineDash([7, 5]);
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
     }
   }
 

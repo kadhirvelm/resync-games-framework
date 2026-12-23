@@ -132,6 +132,15 @@ describe("abilities & passive triggers", () => {
     if (!boss) return;
 
     const playerPos = { x: boss.position.x + 1.2, y: boss.position.y };
+    // Activate past the intro roar so the boss is targetable by Storm Cloud
+    state = {
+      ...state,
+      enemies: state.enemies.map((e) =>
+        e.id === boss.id
+          ? { ...e, bossActivated: true, bossRevealSeconds: 0 }
+          : e,
+      ),
+    };
     // Periodic Storm Cloud zaps the nearest enemy (the boss) automatically
     const stepped = stepGameplayLoop(state, playerPos, false, 0.05);
     const zappedBoss = stepped.gameplay.enemies.find((e) => e.id === boss.id);

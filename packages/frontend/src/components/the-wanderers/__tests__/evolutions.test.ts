@@ -21,6 +21,7 @@ import {
 import {
   equipWeaponToSlot,
   grantWeaponToArsenal,
+  moveOrSwapWeaponHotbarSlot,
   spawnWorldWeaponPickup,
 } from "../logic/weaponGems";
 import { gearPlacements, nearbyGear, takeGear } from "../logic/weaponGems/loot";
@@ -145,11 +146,11 @@ describe("Egg Critter Evolutions (Lv. 10 / 20 / 30) & Class RMB Slot", () => {
     expect(move3?.name).toBe("Blaze Trail III");
   });
 
-  test("weapon equipment only targets LMB, Q, and E so RMB stays reserved for the class ability", () => {
+  test("class ability can be moved to any hotbar slot, upgrades in place, and cannot be dropped or overwritten", () => {
     const pos = { x: 0, y: 0 };
     let state = {
       ...createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1),
-      level: 5,
+      level: 10,
       pendingEvolutionChoice: true,
     };
     state = selectEvolutionChoice(state, "frost").gameplay;
@@ -157,17 +158,18 @@ describe("Egg Critter Evolutions (Lv. 10 / 20 / 30) & Class RMB Slot", () => {
       getEquippedAbilityInSlot(state, CLASS_ABILITY_SLOT_INDEX)?.name,
     ).toBe("Glacial Shatter I");
 
-    // World weapon drop only offers LMB (0), Q (2), and E (3)
+    // All 4 hotbar slots are exposed for weapon placement; whichever holds the class ability is blocked
     state = spawnWorldWeaponPickup(state, "ranged:bow", pos);
     const find = nearbyGear(state, pos)[0];
     expect(find?.kind).toBe("weapon");
     if (!find) return;
 
     const placements = gearPlacements(state, pos, find);
-    expect(placements.map((p) => p.label)).toEqual(["LMB", "Q", "E"]);
-    expect(WEAPON_HOTBAR_SLOT_INDICES).toEqual([0, 2, 3]);
+    expect(placements.map((p) => p.label)).toEqual(["LMB", "RMB", "Q", "E"]);
+    expect(WEAPON_HOTBAR_SLOT_INDICES).toEqual([0, 1, 2, 3]);
+    expect(placements.find((p) => p.label === "RMB")?.blocked).toBeTruthy();
 
-    // Attempting to equip directly to RMB fails and leaves Glacial Shatter intact
+    // Attempting to overwrite the slot currently holding Glacial Shatter fails
     const rejected = takeGear(state, pos, find.id, { kind: "equip", slot: 1 });
     expect(rejected.ok).toBe(false);
     expect(getEquippedAbilityInSlot(rejected.gameplay, 1)?.name).toBe(
@@ -182,7 +184,7 @@ describe("Egg Critter Evolutions (Lv. 10 / 20 / 30) & Class RMB Slot", () => {
       "Glacial Shatter I",
     );
 
-    // Arsenal helper also refuses to overwrite RMB
+    // Arsenal helper also refuses to overwrite the class ability's current slot
     const katana = grantWeaponToArsenal(equippedQ.gameplay, "melee:katana");
     const afterBlockedEquip = equipWeaponToSlot(
       katana.gameplay,
@@ -192,6 +194,29 @@ describe("Egg Critter Evolutions (Lv. 10 / 20 / 30) & Class RMB Slot", () => {
     expect(getEquippedAbilityInSlot(afterBlockedEquip, 1)?.name).toBe(
       "Glacial Shatter I",
     );
+
+    // Moving the class ability from RMB (1) to E (3) frees RMB for weapons and upgrades in place on E!
+    const movedClass = moveOrSwapWeaponHotbarSlot(afterBlockedEquip, 1, 3);
+    expect(getEquippedAbilityInSlot(movedClass, 3)?.name).toBe(
+      "Glacial Shatter I",
+    );
+    expect(getEquippedAbilityInSlot(movedClass, 1)).toBeUndefined();
+
+    // Now RMB (1) accepts a weapon freely
+    const katanaOnRmb = equipWeaponToSlot(
+      movedClass,
+      katana.weapon?.instanceId ?? "",
+      1,
+    );
+    expect(getEquippedAbilityInSlot(katanaOnRmb, 1)?.name).toBe("Katana");
+
+    // Upgrading to Tier 2 upgrades the class ability in-place on slot E (3)
+    const tier2 = selectEvolutionChoice(
+      { ...katanaOnRmb, level: 20, pendingEvolutionChoice: true },
+      "frost",
+    ).gameplay;
+    expect(getEquippedAbilityInSlot(tier2, 3)?.name).toContain("II");
+    expect(getEquippedAbilityInSlot(tier2, 1)?.name).toBe("Katana");
   });
 
   test("each Level 5 evolution has distinct, working RMB and Space movement abilities matching its role", () => {

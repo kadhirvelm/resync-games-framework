@@ -1,7 +1,8 @@
 "use client";
 
+import { X } from "lucide-react";
 import type { MutableRefObject } from "react";
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { CoopPartyMember } from "../logic/coopMultiplayer";
 import {
   DEFAULT_FOG_REVEAL_RADIUS,
@@ -72,16 +73,20 @@ function toMapPx(
 }
 
 /**
- * Pre-renders the static sketchbook terrain into an offscreen canvas so the
- * per-frame minimap loop only composites fog, markers, and the camera box.
+ * Pre-renders the static sketchbook terrain into an offscreen canvas at
+ * `rasterScale` (matching modal/DPR pixel density) so enlarged maps stay razor-sharp.
  */
-function renderStaticWorldLayer(world: WorldMapData): HTMLCanvasElement {
+function renderStaticWorldLayer(
+  world: WorldMapData,
+  rasterScale = 1,
+): HTMLCanvasElement {
   const { height: mapH, width: mapW } = getMinimapSize(world);
   const offscreen = document.createElement("canvas");
-  offscreen.width = mapW;
-  offscreen.height = mapH;
+  offscreen.width = Math.round(mapW * rasterScale);
+  offscreen.height = Math.round(mapH * rasterScale);
   const ctx = offscreen.getContext("2d", { alpha: false });
   if (!ctx) return offscreen;
+  ctx.setTransform(rasterScale, 0, 0, rasterScale, 0, 0);
 
   const scaleX = mapW / (world.bounds.maxX - world.bounds.minX);
   const scaleY = mapH / (world.bounds.maxY - world.bounds.minY);
@@ -373,13 +378,13 @@ function stampExploredFogCells(
 
 /**
  * Compact bottom-right minimap with light parchment fog of war so only
- * previously explored parts of the sketchbook world are revealed.
+ * previously explored parts of the sketchbook world are revealed. Clicking
+ * opens a large interactive map modal where clicking navigates and closes.
  * @param props - World layout, fog mask ref, camera ref, region name, and click handler
- * @returns Framed interactive minimap widget
+ * @returns Framed interactive minimap widget and expandable modal
  */
 export const MiniMap = memo(function MiniMap({
   cameraRef,
-  exploredPercent,
   fogRef,
   gameplayRef,
   onNavigate,
@@ -390,25 +395,45 @@ export const MiniMap = memo(function MiniMap({
   world,
 }: MiniMapProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const modalCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const modalDialogRef = useRef<HTMLDialogElement | null>(null);
+  const [expanded, setExpanded] = useState(false);
 
   const { height: mapH, width: mapW } = getMinimapSize(world);
+  const modalScale = world.corridorBounds ? 3.8 : 3.2;
+  const modalW = Math.round(mapW * modalScale);
+  const modalH = Math.round(mapH * modalScale);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
+    const dialog = modalDialogRef.current;
+    if (!expanded || !dialog) return;
+    if (!dialog.open) dialog.showModal();
+    return () => {
+      if (dialog.open) dialog.close();
+    };
+  }, [expanded]);
+
+  useEffect(() => {
+    const canvas = expanded ? modalCanvasRef.current : canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) return;
 
+    const targetW = expanded ? modalW : mapW;
+    const targetH = expanded ? modalH : mapH;
+    const drawScale = expanded ? modalScale : 1;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = mapW * dpr;
-    canvas.height = mapH * dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    canvas.width = Math.round(targetW * dpr);
+    canvas.height = Math.round(targetH * dpr);
+    ctx.setTransform(dpr * drawScale, 0, 0, dpr * drawScale, 0, 0);
 
-    const worldLayer = renderStaticWorldLayer(world);
+    const rasterScale = drawScale * dpr;
+    const worldLayer = renderStaticWorldLayer(world, rasterScale);
     const fogLayer = document.createElement("canvas");
-    fogLayer.width = mapW;
-    fogLayer.height = mapH;
+    fogLayer.width = Math.round(mapW * rasterScale);
+    fogLayer.height = Math.round(mapH * rasterScale);
     const fogCtx = fogLayer.getContext("2d");
+    fogCtx?.setTransform(rasterScale, 0, 0, rasterScale, 0, 0);
     let lastExploredCount = -1;
     let lastFogCellsRef: Uint8Array | null = null;
     let paintedMask: Uint8Array | null = null;
@@ -473,9 +498,9 @@ export const MiniMap = memo(function MiniMap({
         }
       }
 
-      // Draw full static map, then soft fog over unexplored regions
-      ctx.drawImage(worldLayer, 0, 0);
-      ctx.drawImage(fogLayer, 0, 0);
+      // Draw full static map, then soft fog over unexplored regions at crisp logical size
+      ctx.drawImage(worldLayer, 0, 0, mapW, mapH);
+      ctx.drawImage(fogLayer, 0, 0, mapW, mapH);
 
       // Show landmark pins only after discovering them
       for (const landmark of world.landmarks) {
@@ -517,17 +542,8 @@ export const MiniMap = memo(function MiniMap({
           if (!enemy.isBoss || !enemy.bossZoneRadius) continue;
           if (!isPointExplored(fog, enemy.homePoint)) continue;
           const bp = toMapPx(enemy.homePoint, world);
-          const br = Math.max(4, enemy.bossZoneRadius * scaleX);
           const dormant = isBossDormant(enemy);
           ctx.save();
-          ctx.strokeStyle = dormant ? "rgba(180, 35, 24, 0.72)" : "#dc2626";
-          ctx.lineWidth = dormant ? 1.1 : 1.5;
-          if (dormant) ctx.setLineDash([2.5, 2]);
-          ctx.beginPath();
-          ctx.arc(bp.x, bp.y, br, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.setLineDash([]);
-
           ctx.translate(bp.x, bp.y);
           ctx.rotate(Math.PI / 4);
           ctx.fillStyle = dormant ? "#f59e0b" : "#dc2626";
@@ -641,10 +657,14 @@ export const MiniMap = memo(function MiniMap({
     };
   }, [
     cameraRef,
+    expanded,
     fogRef,
     gameplayRef,
     mapH,
     mapW,
+    modalH,
+    modalScale,
+    modalW,
     stateRef,
     teammatesRef,
     viewportSizeRef,
@@ -652,11 +672,13 @@ export const MiniMap = memo(function MiniMap({
   ]);
 
   /**
-   * Clicking anywhere on the minimap sends the character to that world point.
-   * @param event - Mouse click on the minimap canvas
+   * Clicking anywhere on the enlarged map modal sends the character to that
+   * world point and closes the modal.
    */
-  const handleClick = (event: React.MouseEvent<HTMLCanvasElement>): void => {
-    const canvas = canvasRef.current;
+  const handleModalMapClick = (
+    event: React.MouseEvent<HTMLCanvasElement>,
+  ): void => {
+    const canvas = modalCanvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const xRatio = (event.clientX - rect.left) / rect.width;
@@ -666,27 +688,66 @@ export const MiniMap = memo(function MiniMap({
     const worldY =
       world.bounds.maxY - yRatio * (world.bounds.maxY - world.bounds.minY);
     onNavigate({ x: worldX, y: worldY });
+    setExpanded(false);
   };
 
   return (
-    <aside aria-label="World minimap" className={styles.minimapCard}>
-      <div className={styles.minimapHeader}>
-        <span className={styles.minimapRegion}>{regionName}</span>
-        <span className={styles.minimapMeta}>
-          <span className={styles.minimapExplored}>{exploredPercent}%</span>
-          <span aria-hidden="true" className={styles.minimapCompass}>
-            N
-          </span>
-        </span>
-      </div>
-      <canvas
-        aria-label="Fog-of-war minimap of the sketchbook world. Click to travel."
-        className={styles.minimapCanvas}
-        height={mapH}
-        onClick={handleClick}
-        ref={canvasRef}
-        width={mapW}
-      />
-    </aside>
+    <>
+      <aside aria-label="World minimap" className={styles.minimapCard}>
+        <button
+          aria-label={`Open full ${regionName} map`}
+          className={styles.minimapButton}
+          onClick={() => setExpanded(true)}
+          type="button"
+        >
+          <div className={styles.minimapHeader}>
+            <span className={styles.minimapRegion}>{regionName}</span>
+          </div>
+          <canvas
+            className={styles.minimapCanvas}
+            height={mapH}
+            ref={canvasRef}
+            width={mapW}
+          />
+        </button>
+      </aside>
+
+      {expanded ? (
+        <dialog
+          aria-label={`${regionName} full map`}
+          className={styles.minimapModal}
+          onCancel={(e) => {
+            e.preventDefault();
+            setExpanded(false);
+          }}
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget) setExpanded(false);
+          }}
+          ref={modalDialogRef}
+        >
+          <div className={styles.minimapModalCard}>
+            <div className={styles.minimapModalHeader}>
+              <h2>{regionName}</h2>
+              <button
+                aria-label="Close map"
+                className={styles.minimapModalClose}
+                onClick={() => setExpanded(false)}
+                type="button"
+              >
+                <X aria-hidden="true" size={18} strokeWidth={2.5} />
+              </button>
+            </div>
+            <canvas
+              aria-label="Full fog-of-war map. Click anywhere to travel."
+              className={styles.minimapModalCanvas}
+              height={modalH}
+              onClick={handleModalMapClick}
+              ref={modalCanvasRef}
+              width={modalW}
+            />
+          </div>
+        </dialog>
+      ) : null}
+    </>
   );
 });

@@ -685,7 +685,7 @@ export class WanderersRoomService implements OnModuleDestroy {
           continue;
         }
         const revivedActor = entry.state.actors[ev.targetPlayerId];
-        if (!revivedActor || revivedActor.status !== "downed") {
+        if (revivedActor?.status !== "downed") {
           continue;
         }
         revivedActor.status = "alive";

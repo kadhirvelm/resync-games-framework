@@ -561,15 +561,15 @@ export function getRoomAtPoint(
   return undefined;
 }
 
-/** Canonical center positions for each Act Boss guarding the exit gate ahead of it. */
+/** Canonical center positions for each Act Boss centered inside its boss room. */
 export const BIOME_BOSS_CENTERS: Record<BiomeElement, GridPoint> = {
-  earth: { x: -84, y: 0 },
-  fire: { x: 220, y: 0 },
-  frost: { x: 64, y: 0 },
+  earth: { x: -89, y: 0 },
+  fire: { x: 214, y: 0 },
+  frost: { x: 59, y: 0 },
 };
 
 /** Canonical center position for the Pinnacle Level 30 Final Boss (Astral Archon). */
-export const FINALE_BOSS_CENTER: GridPoint = { x: 252, y: 0 };
+export const FINALE_BOSS_CENTER: GridPoint = { x: 247, y: 0 };
 
 /** Procedural ground texture style painted inside each region's clipped cell. */
 export type ZoneTextureKind = "glacial" | "mossy" | "parchment" | "volcanic";
@@ -1125,7 +1125,7 @@ export function generateSketchWorld(): WorldMapData {
     { x: -128, y: 0 },
     { x: -115, y: -13.5 },
     { x: -102, y: -8 },
-    { x: -84, y: 0 },
+    { x: -89, y: 0 },
     { x: -76, y: -8.5 },
     { x: -63, y: -12.5 },
     { x: -50, y: 10.0 },
@@ -1138,7 +1138,7 @@ export function generateSketchWorld(): WorldMapData {
     { x: 22, y: -5.0 },
     { x: 34, y: -12 },
     { x: 46, y: -8 },
-    { x: 64, y: 0 },
+    { x: 59, y: 0 },
     { x: 72, y: 8.5 },
     { x: 85, y: -13.0 },
     { x: 98, y: -9.5 },
@@ -1151,9 +1151,9 @@ export function generateSketchWorld(): WorldMapData {
     { x: 172, y: 0 },
     { x: 186, y: -11 },
     { x: 200, y: -8 },
-    { x: 220, y: 0 },
+    { x: 214, y: 0 },
     { x: 228, y: 6.0 },
-    { x: 252, y: 0 },
+    { x: 247, y: 0 },
     { x: 266, y: -6.5 },
     { x: 277.5, y: 0 },
   ];
@@ -1269,45 +1269,15 @@ export function generateSketchWorld(): WorldMapData {
     if (biome === "frost") {
       props.push({
         biome: "frost",
-        collisionRadius: roll < 0.52 ? 0.55 : 0.48,
-        kind: roll < 0.52 ? "pine" : roll < 0.78 ? "crystal" : "rock",
+        collisionRadius: 0.48,
+        kind: roll < 0.56 ? "crystal" : "rock",
         scale: 0.8 + rng() * 0.4,
-        tint:
-          roll < 0.26
-            ? "#5b89a8"
-            : roll < 0.52
-              ? "#78a6c4"
-              : roll < 0.78
-                ? "#7dd3fc"
-                : "#94abc0",
+        tint: roll < 0.56 ? "#7dd3fc" : "#94abc0",
         x,
         y,
       });
-      continue;
     }
-    props.push({
-      biome: "earth",
-      collisionRadius: roll < 0.5 ? 0.6 : roll < 0.76 ? 0.52 : 0.34,
-      kind:
-        roll < 0.22
-          ? "pine"
-          : roll < 0.5
-            ? "tree"
-            : roll < 0.76
-              ? "rock"
-              : "bush",
-      scale: 0.82 + rng() * 0.38,
-      tint:
-        roll < 0.22
-          ? "#3f6e4b"
-          : roll < 0.5
-            ? "#5e8f53"
-            : roll < 0.76
-              ? "#8e8878"
-              : "#6d9c5e",
-      x,
-      y,
-    });
+    // Mossroot Hollow uses hand-drawn ground scatter decals instead of procedural SVG rocks/bushes.
   }
 
   const earthFlowerColors = ["#e9c46a", "#f4a261", "#9ec17a", "#f2cc8f"];
@@ -1324,7 +1294,7 @@ export function generateSketchWorld(): WorldMapData {
     const y = rMinY + 1.6 + rng() * Math.max(1, rMaxY - rMinY - 3.2);
     if (isPointInPond({ x, y }, WORLD_POND, WORLD_BRIDGE)) continue;
     const biome = getCorridorBiomeAtX(x);
-    if (!biome) continue;
+    if (!biome || biome === "earth") continue;
     let palette = earthFlowerColors;
     if (biome === "frost") palette = frostFlowerColors;
     else if (biome === "fire") palette = fireFlowerColors;

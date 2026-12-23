@@ -7,6 +7,11 @@ import {
   SFX_NORMALIZATION_OPTIONS,
 } from "../audio/audioMix";
 import {
+  readSavedWanderersMuted,
+  WANDERERS_MUTED_STORAGE_KEY,
+  writeSavedWanderersMuted,
+} from "../audio/useTheWanderersAudio";
+import {
   getMusicAudioIdForRegion,
   shouldPlayMeadowAmbienceInRegion,
   THE_WANDERERS_AUDIO_IDS,
@@ -71,5 +76,33 @@ describe("audioMix", () => {
     expect(shouldPlayMeadowAmbienceInRegion("Mossroot Hollow")).toBe(true);
     expect(shouldPlayMeadowAmbienceInRegion("Ember Caldera")).toBe(false);
     expect(shouldPlayMeadowAmbienceInRegion("Frostspire Reach")).toBe(false);
+  });
+
+  test("persists and restores muted audio preference cleanly across reloads", () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+    };
+
+    expect(readSavedWanderersMuted(storage)).toBe(false);
+    writeSavedWanderersMuted(true, storage);
+    expect(store.get(WANDERERS_MUTED_STORAGE_KEY)).toBe("true");
+    expect(readSavedWanderersMuted(storage)).toBe(true);
+
+    writeSavedWanderersMuted(false, storage);
+    expect(readSavedWanderersMuted(storage)).toBe(false);
+
+    // Safe fallback when storage throws or is unavailable
+    expect(
+      readSavedWanderersMuted({
+        getItem: () => {
+          throw new Error("denied");
+        },
+      }),
+    ).toBe(false);
+    expect(readSavedWanderersMuted(null)).toBe(false);
   });
 });

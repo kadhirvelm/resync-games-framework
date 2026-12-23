@@ -31,10 +31,10 @@ import { createDefaultSandboxDraft } from "../logic/sandboxBuilder";
 const identityResolve = (pt: { x: number; y: number }) => pt;
 
 describe("Boss Lab multi-phase encounters & boss-only signatures", () => {
-  it("provides 13 curated starter bosses, 12 colossal forms, and 23 boss-only signature attacks", () => {
+  it("provides 13 curated starter bosses, 12 colossal forms, and 24 boss-only signature attacks", () => {
     expect(BOSS_STARTER_PRESETS.length).toBe(13);
     expect(ALL_BOSS_COLOSSAL_SHAPES.length).toBe(12);
-    expect(ALL_BOSS_SIGNATURE_ATTACKS.length).toBe(23);
+    expect(ALL_BOSS_SIGNATURE_ATTACKS.length).toBe(24);
 
     for (const preset of BOSS_STARTER_PRESETS) {
       const summary = computeBossEncounterSummary(preset);
@@ -407,7 +407,7 @@ describe("Boss Lab multi-phase encounters & boss-only signatures", () => {
     const catalog = getBossLabAgentCatalog();
     expect(catalog.colossalForms.length).toBe(12);
     expect(catalog.monsterForms.length).toBe(24);
-    expect(catalog.bossSignatures.length).toBe(23);
+    expect(catalog.bossSignatures.length).toBe(24);
     expect(catalog.bossRules.length).toBe(8);
 
     // Agent assembles a 2-phase dragon boss in ~15 lines with smart defaults
@@ -619,7 +619,7 @@ describe("Boss Lab multi-phase encounters & boss-only signatures", () => {
       nextIdRef,
       0,
     );
-    expect(webExec.projectiles.length).toBe(5);
+    expect(webExec.projectiles.length).toBe(7);
     expect(webExec.projectiles[0]?.slowRatio).toBeCloseTo(0.55, 2);
     expect(webExec.groundHazards.length).toBe(3);
     expect(webExec.groundHazards[0]?.kind).toBe("web");

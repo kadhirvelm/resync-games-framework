@@ -48,6 +48,7 @@ import {
 } from "./wandererSimulation";
 import {
   compileWeaponToAbility,
+  createInitialWeaponArsenal,
   getWeaponArsenal,
   type WeaponArsenalState,
 } from "./weaponGems";
@@ -209,63 +210,6 @@ export function generateHomeTownWorld(): WorldMapData {
         tint: "#c49a6c",
         x: -2.4,
         y: 1.8,
-      },
-      // Perimeter trees framing Haven Town
-      {
-        collisionRadius: 0.6,
-        kind: "tree",
-        scale: 1.15,
-        tint: "#5a9a5e",
-        x: -8.8,
-        y: 5.8,
-      },
-      {
-        collisionRadius: 0.6,
-        kind: "pine",
-        scale: 1.1,
-        tint: "#3e7652",
-        x: -6.2,
-        y: 6.4,
-      },
-      {
-        collisionRadius: 0.6,
-        kind: "pine",
-        scale: 1.1,
-        tint: "#3e7652",
-        x: 6.4,
-        y: 6.2,
-      },
-      {
-        collisionRadius: 0.6,
-        kind: "tree",
-        scale: 1.15,
-        tint: "#5a9a5e",
-        x: 9.2,
-        y: 4.8,
-      },
-      {
-        collisionRadius: 0.6,
-        kind: "tree",
-        scale: 1.1,
-        tint: "#67a461",
-        x: -9.4,
-        y: -5.4,
-      },
-      {
-        collisionRadius: 0.6,
-        kind: "tree",
-        scale: 1.05,
-        tint: "#5a9a5e",
-        x: -5.6,
-        y: -6.4,
-      },
-      {
-        collisionRadius: 0.6,
-        kind: "pine",
-        scale: 1.1,
-        tint: "#3e7652",
-        x: 4.2,
-        y: -6.8,
       },
       // Garden flowers & bushes
       {
@@ -593,15 +537,14 @@ function syncPreservedArsenalOntoHotbar(
 
 /**
  * Creates a clean `GameplayState` for Haven Town (`"home"`).
- * Returning home resets run levels, evolutions, temporary relics, and stat
- * allocations while preserving your Pack, meta flags/wallet, and optional
- * equipped Weapons & socketed Weapon Gems.
+ * Returning home resets run levels, evolutions, temporary relics, passives,
+ * stat allocations, and all run weapons & socketed gems — preserving only the
+ * Pack and persistent meta flags/wallet.
  * @param metaFlags - Persistent town/story flags
  * @param metaWallet - Persistent meta wallet
  * @param runsCompleted - Lifetime completed runs
  * @param baseConfig - Base wanderer config
  * @param preservedBackpack - Optional Pack brought home from the Wilds
- * @param preservedWeaponArsenal - Optional Weapons & socketed Gems brought home
  * @returns Safe Haven Town gameplay state
  */
 export function createHomeTownGameplayState(
@@ -610,7 +553,6 @@ export function createHomeTownGameplayState(
   runsCompleted = 0,
   baseConfig: WandererConfig = DEFAULT_WANDERER_CONFIG,
   preservedBackpack?: BackpackState,
-  preservedWeaponArsenal?: WeaponArsenalState,
 ): GameplayState {
   const base = createInitialGameplayState(baseConfig, 1);
   const backpack = preservedBackpack ?? createEmptyBackpack();
@@ -634,6 +576,7 @@ export function createHomeTownGameplayState(
     dyingEnemies: [],
     enemies: [],
     equippedAbilities: [],
+    equippedAbilitySlotMap: undefined,
     equippedMovementAbility: undefined,
     evolutionTier: 0,
     floatingTexts: [],
@@ -672,14 +615,13 @@ export function createHomeTownGameplayState(
     unlockedAbilities: [],
     unspentStatPoints: 0,
     wallet: { ...metaWallet },
+    weaponArsenal: createInitialWeaponArsenal(),
     weaponPickups: [],
     wildsSeed: undefined,
     worldFlags: { ...metaFlags },
     xp: 0,
   };
-  return preservedWeaponArsenal
-    ? syncPreservedArsenalOntoHotbar(townState, preservedWeaponArsenal)
-    : townState;
+  return townState;
 }
 
 /**

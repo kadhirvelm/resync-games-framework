@@ -3,6 +3,11 @@ import {
   type VisualSetDefinition,
 } from "@resync-game-framework/api";
 import {
+  extractBossVisualKey,
+  tagBossVfxOutputs,
+} from "../data/bossParticleSet";
+import { getEnemyVisualSet } from "../data/enemyVisualSet";
+import {
   type AffinityPath,
   ENEMY_ARCHETYPES,
   type EnemyArchetype,
@@ -40,6 +45,10 @@ import {
   createAuraInstance,
   stepAuras,
 } from "./auras";
+import {
+  BOSS_INTRO_CUTSCENE_SECONDS,
+  findActiveBossIntro,
+} from "./bossIntroCutscene";
 import {
   BOSS_ATTACK_GEOMETRY,
   BOSS_STARTER_PRESETS,
@@ -98,7 +107,7 @@ import {
   refundAbilityCharges,
   stepAbilityCharges,
 } from "./cooldownLoops";
-import { getCoopEnemyHealthMultiplier } from "./coopMultiplayer";
+import { getCoopScalingProfile } from "./coopMultiplayer";
 import {
   cloneEnemyConstruct,
   createInitialBehaviorRuntime,
@@ -128,6 +137,7 @@ import {
 import {
   type ActiveAttackEffect,
   type ActiveCustomPassive,
+  ALPHA_DEATH_DURATION_SECONDS,
   type AllocatedStats,
   ATTACK_BUFFER_SECONDS,
   BASIC_ATTACK_COOLDOWN_SECONDS,
@@ -173,6 +183,7 @@ import {
   EVOLUTION_MODAL_KEY_LABEL,
   type EvolutionTier,
   type FloatingText,
+  findClassAbilitySlot,
   type GameplayEvent,
   type GameplayState,
   type GameplayStepResult,
@@ -183,6 +194,7 @@ import {
   INK_NOVA_MANA_COST,
   INK_NOVA_RADIUS,
   type ItemPickupEffects,
+  isClassAbility,
   isRunControllable,
   isWeaponHotbarSlot,
   MAX_CHARACTER_LEVEL,
@@ -279,7 +291,10 @@ import {
   type GridPoint,
   type WandererConfig,
 } from "./wandererSimulation";
-import { createInitialWeaponArsenal } from "./weaponGems";
+import {
+  applyMovementGemsToAbility,
+  createInitialWeaponArsenal,
+} from "./weaponGems";
 import { createWildsInitialLootPickups, rollWildsSpoils } from "./wildsLoot";
 import {
   damageAfterArmor,
@@ -301,6 +316,7 @@ export {
   type ActiveAttackEffect,
   type ActiveCustomPassive,
   type ActiveEvolutionTier,
+  ALPHA_DEATH_DURATION_SECONDS,
   type AllocatedStats,
   ATTACK_BUFFER_SECONDS,
   BASIC_ATTACK_COOLDOWN_SECONDS,
@@ -352,6 +368,7 @@ export {
   type EvolutionTier,
   type EvolutionTierSpec,
   type FloatingText,
+  findClassAbilitySlot,
   type GameplayEvent,
   type GameplayState,
   type GameplayStepResult,
@@ -365,6 +382,7 @@ export {
   INK_NOVA_MANA_COST,
   INK_NOVA_RADIUS,
   type ItemPickupEffects,
+  isClassAbility,
   isRunControllable,
   isWeaponHotbarSlot,
   MAX_CHARACTER_LEVEL,
@@ -723,9 +741,11 @@ export function isRegionVictoryBoss(
 }
 
 /**
- * Duration (in seconds) of a zone-sealed boss's dramatic awakening entrance.
+ * Duration (in seconds) of a zone-sealed boss's full entrance cutscene (camera pan-in,
+ * roar animation with title slam, and pan-out). Bosses remain untouchable and nearby
+ * players are protected & locked while this plays.
  */
-export const BOSS_REVEAL_DURATION_SECONDS = 0.85;
+export const BOSS_REVEAL_DURATION_SECONDS = BOSS_INTRO_CUTSCENE_SECONDS;
 
 /**
  * Returns `true` while a boss is sealed inside its arena zone waiting for the
@@ -921,7 +941,7 @@ export function createInitialGameplayState(
   releaseOverlay?: WanderersReleaseOverlay | null,
   seed?: number,
 ): GameplayState {
-  const coopHpScale = getCoopEnemyHealthMultiplier(partySize);
+  const coopScale = getCoopScalingProfile(partySize);
   const wildsSeed = seed ?? Math.floor(Math.random() * 0x100000000);
   const initialLootRng = createSeededRng(wildsSeed);
   const rewards = dealWildsRewards(createSeededRng(wildsSeed ^ 0x45ad));
@@ -930,7 +950,10 @@ export function createInitialGameplayState(
     const arch = ENEMY_ARCHETYPES[spawn.kind];
     const isAlpha = Boolean(spawn.isAlpha);
     const baseHp = isAlpha ? Math.round(arch.maxHealth * 1.75) : arch.maxHealth;
-    const maxHealth = Math.round(baseHp * coopHpScale);
+    const hpMult = arch.isBoss
+      ? coopScale.bossHealthMultiplier
+      : coopScale.mobHealthMultiplier;
+    const maxHealth = Math.round(baseHp * hpMult);
     const bossZoneRadius = arch.isBoss ? (spawn.arenaRadius ?? 5.5) : undefined;
     return {
       attackCooldownSeconds: 0.4,
@@ -979,6 +1002,10 @@ export function createInitialGameplayState(
       telegraphTarget: null,
       velocity: { x: 0, y: 0 },
       ...(spawn.victoryPolicy ? { victoryPolicy: spawn.victoryPolicy } : {}),
+      visualSet: getEnemyVisualSet(
+        spawn.visualSetKey ??
+          (spawn.kind === "slime" ? "moss-slime" : undefined),
+      ),
     };
   });
 
@@ -992,22 +1019,32 @@ export function createInitialGameplayState(
       cloned.accentColor = spawn.accentColorOverride;
     }
     if (spawn.scaleOverride) cloned.scale = spawn.scaleOverride;
+    const baseAttackDamage = spawn.damageScale
+      ? Math.max(1, Math.round(cloned.stats.attackDamage * spawn.damageScale))
+      : cloned.stats.attackDamage;
+    const baseMaxHealth = spawn.healthScale
+      ? Math.max(1, Math.round(cloned.stats.maxHealth * spawn.healthScale))
+      : cloned.stats.maxHealth;
+    const baseXp =
+      spawn.xpRewardOverride !== undefined
+        ? Math.max(1, Math.round(spawn.xpRewardOverride))
+        : cloned.stats.xpReward;
     cloned.stats = {
       ...cloned.stats,
       aggroRadius: Math.max(11, cloned.stats.aggroRadius),
-      attackDamage: spawn.damageScale
-        ? Math.max(1, Math.round(cloned.stats.attackDamage * spawn.damageScale))
-        : cloned.stats.attackDamage,
+      attackDamage: Math.max(
+        1,
+        Math.round(baseAttackDamage * coopScale.mobDamageMultiplier),
+      ),
       leashRadius: Math.max(20, cloned.stats.leashRadius),
-      maxHealth: spawn.healthScale
-        ? Math.max(1, Math.round(cloned.stats.maxHealth * spawn.healthScale))
-        : cloned.stats.maxHealth,
-      xpReward:
-        spawn.xpRewardOverride !== undefined
-          ? Math.max(1, Math.round(spawn.xpRewardOverride))
-          : cloned.stats.xpReward,
+      maxHealth: baseMaxHealth,
+      xpReward: spawn.isAlpha
+        ? baseXp
+        : Math.max(1, Math.round(baseXp * coopScale.normalMobXpMultiplier)),
     };
-    const maxHealth = Math.round(cloned.stats.maxHealth * coopHpScale);
+    const maxHealth = Math.round(
+      cloned.stats.maxHealth * coopScale.mobHealthMultiplier,
+    );
     enemies.push({
       attackCooldownSeconds: 0.6,
       behaviorState: createInitialBehaviorRuntime(cloned, idx + 100, 0),
@@ -1044,6 +1081,9 @@ export function createInitialGameplayState(
       telegraphRemainingSeconds: 0,
       telegraphTarget: null,
       velocity: { x: 0, y: 0 },
+      ...(spawn.visualSetKey
+        ? { visualSet: getEnemyVisualSet(spawn.visualSetKey) }
+        : {}),
     });
   }
 
@@ -1086,9 +1126,22 @@ export function createInitialGameplayState(
             : cloned.stats.xpReward,
       };
     }
-    tuneWildsBoss(cloned, spawn.id);
+    if (coopScale.bossDamageMultiplier > 1) {
+      cloned.stats = {
+        ...cloned.stats,
+        attackDamage: Math.max(
+          1,
+          Math.round(
+            cloned.stats.attackDamage * coopScale.bossDamageMultiplier,
+          ),
+        ),
+      };
+    }
+    tuneWildsBoss(cloned, spawn.encounterId);
     const projected = projectBossPhaseToEnemyConstruct(cloned, 0);
-    const maxHealth = Math.round(cloned.stats.maxHealth * coopHpScale);
+    const maxHealth = Math.round(
+      cloned.stats.maxHealth * coopScale.bossHealthMultiplier,
+    );
     const bossZoneRadius = spawn.arenaRadius ?? 5.2;
     enemies.push({
       attackCooldownSeconds: 0.75,
@@ -1136,7 +1189,66 @@ export function createInitialGameplayState(
       triggerRadius: bossZoneRadius,
       velocity: { x: 0, y: 0 },
       victoryPolicy: spawn.victoryPolicy ?? "encounter-reward",
+      ...(spawn.visualSetKey
+        ? { visualSet: getEnemyVisualSet(spawn.visualSetKey) }
+        : {}),
     });
+  }
+
+  // Scale normal (non-Alpha, non-boss) mob packs deterministically in 2–4 player co-op
+  // using a prefix-consistent seeded shuffle (2P ⊂ 3P ⊂ 4P) so late-joining guests
+  // match every host mob ID identically on recovery snapshot sync.
+  if (coopScale.extraNormalMobRatio > 0) {
+    const normalPool = enemies.filter((e) => !e.isBoss && !e.isAlpha);
+    const extraCount = Math.round(
+      normalPool.length * coopScale.extraNormalMobRatio,
+    );
+    const packRng = createSeededRng(wildsSeed ^ 0xc009);
+    const shuffledPool = [...normalPool];
+    for (let i = shuffledPool.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(packRng() * (i + 1));
+      const tmp = shuffledPool[i];
+      const swap = shuffledPool[j];
+      if (tmp && swap) {
+        shuffledPool[i] = swap;
+        shuffledPool[j] = tmp;
+      }
+    }
+    for (let i = 0; i < extraCount; i += 1) {
+      const source = shuffledPool[i];
+      if (!source) continue;
+      const angle = packRng() * Math.PI * 2;
+      const dist = 1.6 + packRng() * 1.4;
+      const spawnPt = {
+        x: source.homePoint.x + Math.cos(angle) * dist,
+        y: source.homePoint.y + Math.sin(angle) * dist,
+      };
+      const clonedConstruct = source.construct
+        ? cloneEnemyConstruct(source.construct)
+        : undefined;
+      enemies.push({
+        ...source,
+        ...(clonedConstruct
+          ? {
+              behaviorState: createInitialBehaviorRuntime(
+                clonedConstruct,
+                i + 400,
+                0,
+              ),
+              construct: clonedConstruct,
+            }
+          : {}),
+        facing: i % 2 === 0 ? 1 : -1,
+        hitRecoilDir: { x: 0, y: 0 },
+        homePoint: { ...spawnPt },
+        id: `${source.id}-coop-${i + 1}`,
+        marks: [],
+        patrolPhase: source.patrolPhase + 0.9 + i * 0.37,
+        position: { ...spawnPt },
+        telegraphTarget: null,
+        velocity: { x: 0, y: 0 },
+      });
+    }
   }
 
   const { itemPickups } = rewards;
@@ -1176,7 +1288,7 @@ export function createInitialGameplayState(
       const clonedBp = cloneEnemyConstruct(spawn.blueprint);
       const maxHealth = Math.max(
         1,
-        Math.round(clonedBp.stats.maxHealth * coopHpScale),
+        Math.round(clonedBp.stats.maxHealth * coopScale.mobHealthMultiplier),
       );
       clonedBp.stats.maxHealth = maxHealth;
       const seed = nextEffectId++;
@@ -1236,7 +1348,7 @@ export function createInitialGameplayState(
       const clonedBoss = cloneBossConstruct(bossSpawn.bossConstruct);
       const maxHealth = Math.max(
         1,
-        Math.round(clonedBoss.stats.maxHealth * coopHpScale),
+        Math.round(clonedBoss.stats.maxHealth * coopScale.bossHealthMultiplier),
       );
       clonedBoss.stats.maxHealth = maxHealth;
       const projected = projectBossPhaseToEnemyConstruct(clonedBoss, 0);
@@ -1669,6 +1781,49 @@ export function selectEvolutionChoice(
   const hasAnotherMilestone = unlockedTier > nextTier;
   const moveSuffix = movementAbility ? ` · Space: ${movementAbility.name}` : "";
 
+  const existingClassSlot = findClassAbilitySlot(gameplay);
+  const preferredOrder: readonly HotbarSlotIndex[] = [
+    CLASS_ABILITY_SLOT_INDEX,
+    2,
+    3,
+    0,
+  ];
+  const targetClassSlot: HotbarSlotIndex =
+    existingClassSlot ??
+    preferredOrder.find((slot) => !gameplay.equippedAbilitySlotMap?.[slot]) ??
+    CLASS_ABILITY_SLOT_INDEX;
+
+  // If all 4 slots were full on first evolution, drop the displaced weapon cleanly to the ground
+  const displacedWeapon =
+    existingClassSlot === null
+      ? gameplay.weaponArsenal?.weapons.find(
+          (w) => w.equippedSlot === targetClassSlot,
+        )
+      : undefined;
+  let nextArsenal = gameplay.weaponArsenal;
+  let nextWeaponPickups = gameplay.weaponPickups;
+  if (displacedWeapon && nextArsenal) {
+    const displacedGemIds = displacedWeapon.sockets
+      .filter((s): s is NonNullable<typeof s> => s !== null)
+      .map((s) => s.gemId);
+    nextArsenal = {
+      ...nextArsenal,
+      weapons: nextArsenal.weapons.filter(
+        (w) => w.instanceId !== displacedWeapon.instanceId,
+      ),
+    };
+    nextWeaponPickups = [
+      ...(gameplay.weaponPickups ?? []),
+      {
+        baseId: displacedWeapon.baseId,
+        id: `world-wpn-${nextIdRef.value++}`,
+        point: { x: playerPos.x, y: playerPos.y },
+        preInstalledGemIds:
+          displacedGemIds.length > 0 ? displacedGemIds : undefined,
+      },
+    ];
+  }
+
   let nextGameplay: GameplayState = {
     ...gameplay,
     activeEffects: [...gameplay.activeEffects, burstEffect],
@@ -1683,15 +1838,17 @@ export function selectEvolutionChoice(
     stats: nextStats,
     toast: {
       accentColor: color,
-      body: `RMB: ${classAbility.name}${moveSuffix} · ${spec.mechanicalNote}`,
+      body: `${HOTBAR_SLOT_LABELS[targetClassSlot]}: ${classAbility.name}${moveSuffix} · ${spec.mechanicalNote}`,
       remainingSeconds: 5.5,
       title: `Tier ${nextTier} Evolution · ${label}`,
     },
+    weaponArsenal: nextArsenal,
+    weaponPickups: nextWeaponPickups,
   };
 
   nextGameplay = setEquippedAbilityAtSlot(
     nextGameplay,
-    CLASS_ABILITY_SLOT_INDEX,
+    targetClassSlot,
     classAbility,
   );
   if (movementAbility) {
@@ -2162,9 +2319,17 @@ function recordEnemyDeath(
   screenShakeSeconds: number;
 } {
   const arch = ENEMY_ARCHETYPES[enemy.kind];
-  const durationSeconds = enemy.isBoss
-    ? BOSS_DEATH_DURATION_SECONDS
-    : ENEMY_DEATH_DURATION_SECONDS;
+  const hasCustomDeathStrip = Boolean(
+    enemy.visualSet?.slots.some((slot) => slot.slotId === "death"),
+  );
+  const deferDropUntilComplete =
+    enemy.isAlpha && !enemy.isBoss && hasCustomDeathStrip;
+  let durationSeconds = ENEMY_DEATH_DURATION_SECONDS;
+  if (enemy.isBoss) {
+    durationSeconds = BOSS_DEATH_DURATION_SECONDS;
+  } else if (deferDropUntilComplete) {
+    durationSeconds = ALPHA_DEATH_DURATION_SECONDS;
+  }
   const seed = nextIdRef.value * 1.6180339;
   const dir = normalizeDir(knockbackDir);
 
@@ -2174,9 +2339,12 @@ function recordEnemyDeath(
   dyingEnemies.push({
     accentColor: enemy.construct?.accentColor,
     bodyShape,
+    deferDropUntilComplete,
     durationSeconds,
+    enemyId: enemy.id,
     facing: enemy.facing,
     id: `dying-${enemy.id}-${nextIdRef.value}`,
+    isAlpha: enemy.isAlpha,
     isBoss: enemy.isBoss,
     kind: enemy.kind,
     knockbackDir: dir,
@@ -2415,7 +2583,10 @@ function damageEnemy(
   wasBoss: boolean;
   xpAwarded: number;
 } {
-  if (isBossDormant(enemy)) {
+  if (
+    isBossDormant(enemy) ||
+    (enemy.isBoss && enemy.bossActivated && (enemy.bossRevealSeconds ?? 0) > 0)
+  ) {
     return {
       alphaBonusPoints: 0,
       enemy,
@@ -2753,17 +2924,15 @@ export function triggerBasicAttack(
     options?.extraModifiers ?? [],
   );
   const chargedSpec = applyChargeToMeleeSpec(composedSpec, chargeRatio);
-  // Keep charged Punch strictly directional (bigger, harder forward punch instead of 360° whirlwind)
-  // unless a modifier explicitly enabled fullCircle.
-  const finalSpec =
-    chargedSpec.weaponKind === "punch" && !composedSpec.fullCircle
-      ? {
-          ...chargedSpec,
-          fullCircle: false,
-          widthMultiplier:
-            chargedSpec.widthMultiplier * (1 + chargeRatio * 0.45),
-        }
-      : chargedSpec;
+  // Keep charged melee weapons strictly directional (bigger, wider, harder strike along aim)
+  // unless a modifier/gem explicitly enabled fullCircle.
+  const finalSpec = !composedSpec.fullCircle
+    ? {
+        ...chargedSpec,
+        fullCircle: false,
+        widthMultiplier: chargedSpec.widthMultiplier * (1 + chargeRatio * 0.45),
+      }
+    : chargedSpec;
 
   const activeStep: 1 | 2 | 3 =
     !isDashStrike && gameplay.comboResetSeconds > 0 ? gameplay.comboStep : 1;
@@ -3768,9 +3937,16 @@ export function stepGameplayLoop(
   const spoils: WorldLootPickup[] = [];
   const droppedWeapons: NonNullable<GameplayState["weaponPickups"]> = [];
   const droppedGems: NonNullable<GameplayState["gemPickups"]> = [];
+  const deferredRevealEffects: ActiveAttackEffect[] = [];
   const dyingEnemies: DyingEnemy[] = [];
   for (const dying of gameplay.dyingEnemies) {
+    const remaining = dying.remainingSeconds - dt;
+    const isFinished = remaining <= 0;
+    const shouldDropNow =
+      Boolean(dying.pendingDrop) &&
+      (!dying.deferDropUntilComplete || isFinished);
     if (
+      shouldDropNow &&
       dying.pendingDrop &&
       coopOptions?.role !== "client" &&
       gameplay.wildsSeed !== undefined
@@ -3795,12 +3971,24 @@ export function stepGameplayLoop(
       );
       droppedWeapons.push(...gearDrops.weapons);
       droppedGems.push(...gearDrops.gems);
+      if (dying.deferDropUntilComplete) {
+        deferredRevealEffects.push({
+          affinity: null,
+          angle: 0,
+          color: "#f59e0b",
+          durationSeconds: 0.45,
+          id: `loot-reveal-${nextIdRef.value++}`,
+          kind: "nova",
+          origin: { ...dying.position },
+          radius: 1.9,
+          remainingSeconds: 0.45,
+        });
+      }
     }
-    const remaining = dying.remainingSeconds - dt;
-    if (remaining <= 0) continue;
+    if (isFinished) continue;
     const progress = 1 - remaining / Math.max(0.01, dying.durationSeconds);
     const slideFactor = Math.max(0, 1 - progress * 2.4);
-    const resistance = dying.isBoss ? 0.35 : 1;
+    const resistance = dying.isBoss || dying.deferDropUntilComplete ? 0.35 : 1;
     const nextPos = resolveCollision({
       x:
         dying.position.x +
@@ -3819,7 +4007,7 @@ export function stepGameplayLoop(
     });
     dyingEnemies.push({
       ...dying,
-      pendingDrop: undefined,
+      pendingDrop: shouldDropNow ? undefined : dying.pendingDrop,
       position: nextPos,
       remainingSeconds: remaining,
     });
@@ -3839,6 +4027,9 @@ export function stepGameplayLoop(
       remainingSeconds: effect.remainingSeconds - dt,
     }))
     .filter((effect) => effect.remainingSeconds > 0);
+  if (deferredRevealEffects.length > 0) {
+    activeEffects.push(...deferredRevealEffects);
+  }
   if (activeEffects.length > MAX_ACTIVE_EFFECTS) {
     activeEffects.splice(0, activeEffects.length - MAX_ACTIVE_EFFECTS);
   }
@@ -4402,10 +4593,12 @@ export function stepGameplayLoop(
       pickup.point.x - playerPos.x,
       pickup.point.y - playerPos.y,
     );
-    if (
-      dist <= PICKUP_RADIUS &&
-      !gameplay.enemies.some((e) => e.id === pickup.guardianId)
-    ) {
+    const guardianStillActive =
+      gameplay.enemies.some((e) => e.id === pickup.guardianId) ||
+      dyingEnemies.some(
+        (d) => d.enemyId === pickup.guardianId && d.deferDropUntilComplete,
+      );
+    if (dist <= PICKUP_RADIUS && !guardianStillActive) {
       // Ability-unlock pickups (auras, constructs, defenses, etc.) use the explicit
       // [G] Pick up & compare -> Equip menu so walking over them never overwrites a slot.
       if (isAbilityUnlockPickup(pickup) && pickup.unlockAbility) {
@@ -4435,6 +4628,27 @@ export function stepGameplayLoop(
           continue;
         }
       }
+      if (
+        pickup.id.startsWith("dropped-passive-") &&
+        pickup.onPickup?.passives?.length
+      ) {
+        pendingItemEffects.push(pickup.onPickup);
+        events.push("pickup");
+        pushFloatingText(
+          floatingTexts,
+          nextIdRef,
+          pickup.point,
+          pickup.item.shortTag,
+          pickup.item.color,
+        );
+        toast = {
+          accentColor: pickup.item.color,
+          body: pickup.item.description,
+          remainingSeconds: 3.6,
+          title: `Passive Picked Up · ${pickup.item.name}`,
+        };
+        continue;
+      }
       const stackCap = pickup.maxStacks ?? pickup.item.maxStacks;
       if (stackCap !== undefined) {
         const currentStacks = collectedItems.filter(
@@ -4450,8 +4664,12 @@ export function stepGameplayLoop(
           continue;
         }
       }
+      const onPickupPassiveIds = pickup.onPickup?.passives?.map((p) => p.id);
       const collectedEntry: CollectedItemDefinition = {
         ...pickup.item,
+        ...(onPickupPassiveIds?.length
+          ? { attachedPassiveIds: onPickupPassiveIds }
+          : {}),
         contentDefId: pickup.contentDefId ?? pickup.item.contentDefId,
         iconUrl: pickup.iconUrl ?? pickup.item.iconUrl,
         itemKind: pickup.itemKind ?? pickup.item.itemKind,
@@ -4873,6 +5091,12 @@ export function stepGameplayLoop(
           slowRatio: proj.slowRatio ?? 0.5,
           tickAccumulator: 0,
           tickIntervalSeconds: 0.75,
+          ...(proj.visualSourceKey
+            ? {
+                visualParticleSlot: "bramble-web-zone",
+                visualSourceKey: proj.visualSourceKey,
+              }
+            : {}),
         });
       }
       if (!proj.piercing) {
@@ -5477,6 +5701,7 @@ export function stepGameplayLoop(
 
   // 4d. Step persistent ground hazards (flame pools, spiderwebs, toxic slime trails)
   const nextGroundHazards: GroundHazard[] = [];
+  const damagedEnemyTrailGroups = new Set<string>();
   for (const hazard of gameplay.groundHazards) {
     const remaining = hazard.remainingSeconds - dt;
     if (remaining <= 0) continue;
@@ -5506,7 +5731,12 @@ export function stepGameplayLoop(
           playerPos.x - hazard.position.x,
           playerPos.y - hazard.position.y,
         );
-        if (distToPlayer <= hazard.radius + 0.42) {
+        const trailKey = hazard.trailGroupId;
+        if (
+          distToPlayer <= hazard.radius + 0.42 &&
+          (!trailKey || !damagedEnemyTrailGroups.has(trailKey))
+        ) {
+          if (trailKey) damagedEnemyTrailGroups.add(trailKey);
           tryDamagePlayer(hazard.damagePerTick, hazard.position);
         }
         damageCompanionsInRadius(
@@ -5839,37 +6069,6 @@ export function stepGameplayLoop(
           ) <= zoneRadius,
       );
       if (anyInsideZone) {
-        const accent =
-          enemy.bossConstruct?.accentColor ??
-          ENEMY_ARCHETYPES[enemy.kind].bodyColor;
-        activeEffects.push({
-          affinity: null,
-          angle: 0,
-          color: accent,
-          durationSeconds: 0.72,
-          id: `boss-awaken-${nextIdRef.value++}`,
-          kind: "nova",
-          origin: { ...enemy.homePoint },
-          radius: zoneRadius,
-          remainingSeconds: 0.72,
-        });
-        pushFloatingText(
-          floatingTexts,
-          nextIdRef,
-          { x: enemy.homePoint.x, y: enemy.homePoint.y + 0.9 },
-          "AWAKENED!",
-          accent,
-          "heavy",
-        );
-        toast = {
-          accentColor: accent,
-          body:
-            enemy.bossConstruct?.tagline ??
-            "Stand your ground inside the arena!",
-          remainingSeconds: 3.4,
-          title: `${enemy.name} Awakened`,
-        };
-        shake = mergeShake(shake.seconds, shake.intensity, 0.24, 5.5);
         events.push("boss-awakened");
         nextEnemies.push({
           ...enemy,
@@ -6046,8 +6245,21 @@ export function stepGameplayLoop(
     const hitFlashSeconds = Math.max(0, enemy.hitFlashSeconds - dt);
     const bossRevealSeconds = Math.max(0, (enemy.bossRevealSeconds ?? 0) - dt);
     let attackCooldown = Math.max(0, enemy.attackCooldownSeconds - dt);
+    let attackAnimRemaining = Math.max(
+      0,
+      (enemy.attackAnimRemainingSeconds ?? 0) - dt,
+    );
+    let attackAnimSlot =
+      attackAnimRemaining > 0 || enemy.telegraphRemainingSeconds > 0
+        ? enemy.attackAnimSlot
+        : undefined;
+    let attackPatternIndex = enemy.attackPatternIndex ?? 0;
+    let telegraphKind = enemy.telegraphKind;
+    let telegraphDuration = enemy.telegraphDurationSeconds;
+    let telegraphRadius = enemy.telegraphRadius;
     let telegraphRemaining = enemy.telegraphRemainingSeconds;
     let telegraphTarget = enemy.telegraphTarget;
+    const prevPos = enemy.position;
     let pos = enemy.position;
     let facing = enemy.facing;
     let nextBehaviorState = enemy.behaviorState;
@@ -6175,25 +6387,10 @@ export function stepGameplayLoop(
       nextBehaviorState = bStep.behaviorState;
       nextBossRuntime = bStep.bossRuntime;
       nextConstruct = bStep.enemyConstruct;
+      tagBossVfxOutputs(extractBossVisualKey(enemy.visualSet), bStep);
       nextProjectiles.push(...bStep.projectiles);
       nextGroundHazards.push(...bStep.groundHazards);
       activeEffects.push(...bStep.effects);
-      if (bStep.phaseTransitionBanner) {
-        pushFloatingText(
-          floatingTexts,
-          nextIdRef,
-          { x: pos.x, y: pos.y + 0.75 },
-          bStep.phaseTransitionBanner,
-          enemy.bossConstruct.accentColor,
-          "heavy",
-        );
-        toast = {
-          accentColor: enemy.bossConstruct.accentColor,
-          body: enemy.bossConstruct.tagline,
-          remainingSeconds: 3.2,
-          title: `${enemy.name} · ${bStep.phaseTransitionBanner}`,
-        };
-      }
       if (bStep.spawnPylonCount > 0) {
         pendingBossPylons.push({
           boss: enemy.bossConstruct,
@@ -6399,8 +6596,103 @@ export function stepGameplayLoop(
         const attackDmg = enemy.isAlpha
           ? Math.round(arch.attackDamage * 1.2)
           : arch.attackDamage;
+        const isAlphaSprite = enemy.isAlpha && enemy.kind === "sprite";
         if (control && control.missChance > 0 && rng() < control.missChance) {
           events.push("player-dodged");
+        } else if (isAlphaSprite && telegraphKind === "ember-volley") {
+          const baseDir = normalizeDir({
+            x: target.x - pos.x,
+            y: target.y - pos.y,
+          });
+          const baseAngle = Math.atan2(baseDir.y, baseDir.x);
+          for (const offset of [-0.26, 0, 0.26]) {
+            const ang = baseAngle + offset;
+            nextProjectiles.push({
+              color: "#ea580c",
+              damage: attackDmg,
+              id: `proj-${nextIdRef.value}`,
+              position: { ...pos },
+              radius: 0.25,
+              remainingSeconds: 1.55,
+              velocity: {
+                x: Math.cos(ang) * (arch.projectileSpeed * 1.05),
+                y: Math.sin(ang) * (arch.projectileSpeed * 1.05),
+              },
+            });
+            nextIdRef.value += 1;
+          }
+          attackAnimRemaining = 0.26;
+        } else if (isAlphaSprite && telegraphKind === "bramble-snare") {
+          const snareRadius = telegraphRadius ?? 2.2;
+          const dist = Math.hypot(
+            playerPos.x - target.x,
+            playerPos.y - target.y,
+          );
+          activeEffects.push({
+            affinity: "verdant",
+            angle: 0,
+            color: "#65a30d",
+            durationSeconds: 0.34,
+            id: `snare-${nextIdRef.value++}`,
+            kind: "nova",
+            origin: { ...target },
+            radius: snareRadius,
+            remainingSeconds: 0.34,
+          });
+          nextGroundHazards.push({
+            color: "#65a30d",
+            damagePerTick: Math.max(4, Math.round(attackDmg * 0.28)),
+            durationSeconds: 2.6,
+            id: `bsnare-${nextIdRef.value++}`,
+            kind: "web",
+            ownerTeam: "enemy",
+            position: { ...target },
+            radius: snareRadius * 0.9,
+            remainingSeconds: 2.6,
+            slowRatio: 0.35,
+            tickAccumulator: 0,
+            tickIntervalSeconds: 0.7,
+          });
+          if (dist <= snareRadius) {
+            tryDamagePlayer(Math.round(attackDmg * 1.15), target);
+          }
+          damageCompanionsInRadius(target, snareRadius, attackDmg);
+          attackAnimRemaining = 0.28;
+        } else if (isAlphaSprite && telegraphKind === "thorn-lunge") {
+          const dir = normalizeDir({
+            x: target.x - pos.x,
+            y: target.y - pos.y,
+          });
+          const dashDist = Math.min(
+            3.6,
+            Math.max(
+              1.8,
+              Math.hypot(target.x - pos.x, target.y - pos.y) * 0.92,
+            ),
+          );
+          pos = resolveCollision({
+            x: pos.x + dir.x * dashDist,
+            y: pos.y + dir.y * dashDist,
+          });
+          if (Math.abs(dir.x) > 0.05) facing = dir.x > 0 ? 1 : -1;
+          const impactRadius = 1.45;
+          activeEffects.push({
+            affinity: null,
+            angle: Math.atan2(dir.y, dir.x),
+            color: "#f59e0b",
+            durationSeconds: 0.24,
+            id: `lunge-${nextIdRef.value++}`,
+            kind: "nova",
+            origin: { ...pos },
+            radius: impactRadius,
+            remainingSeconds: 0.24,
+          });
+          const slamDist = Math.hypot(playerPos.x - pos.x, playerPos.y - pos.y);
+          if (slamDist <= impactRadius) {
+            tryDamagePlayer(Math.round(attackDmg * 1.25), pos);
+          }
+          damageCompanionsInRadius(pos, impactRadius, attackDmg);
+          attackAnimRemaining = 0.24;
         } else if (arch.projectileSpeed > 0) {
           const dir = normalizeDir({
             x: target.x - pos.x,
@@ -6447,7 +6739,10 @@ export function stepGameplayLoop(
         }
         telegraphRemaining = 0;
         telegraphTarget = null;
-        attackCooldown = arch.attackCooldownSeconds;
+        telegraphKind = undefined;
+        telegraphDuration = undefined;
+        telegraphRadius = undefined;
+        attackCooldown = isAlphaSprite ? 1.15 : arch.attackCooldownSeconds;
       }
     } else if (
       distToPlayer <= arch.aggroRadius &&
@@ -6457,8 +6752,53 @@ export function stepGameplayLoop(
         facing = toPlayerX > 0 ? 1 : -1;
       }
       if (distToPlayer <= arch.attackRange && attackCooldown <= 0) {
-        telegraphRemaining = arch.telegraphSeconds;
-        telegraphTarget = { ...aiTargetPos };
+        if (enemy.isAlpha && enemy.kind === "sprite") {
+          // Cycle 3 signature Alpha Bramble Sprite patterns:
+          // 0: Ember Fork Volley (3-bolt spread), 1: Bramble Snare Ring (AoE + hazard), 2: Horned Mask Charge (gap-closer)
+          const patternCycle: ReadonlyArray<{
+            duration: number;
+            kind: "ember-volley" | "bramble-snare" | "thorn-lunge";
+            radius?: number;
+            slot: string;
+          }> = [
+            {
+              duration: 0.56,
+              kind: "ember-volley",
+              slot: "attack-ember-volley",
+            },
+            {
+              duration: 0.72,
+              kind: "bramble-snare",
+              radius: 2.2,
+              slot: "attack-bramble-snare",
+            },
+            {
+              duration: 0.52,
+              kind: "thorn-lunge",
+              radius: 1.45,
+              slot: "attack-thorn-lunge",
+            },
+          ];
+          // Prefer Thorn Lunge immediately when the player is kiting far away on non-volley turns
+          const chosenIdx =
+            distToPlayer > 5.0 && attackPatternIndex % 3 !== 2
+              ? 2
+              : attackPatternIndex % patternCycle.length;
+          const chosen = patternCycle[chosenIdx] ?? patternCycle[0];
+          if (chosen) {
+            telegraphKind = chosen.kind;
+            telegraphDuration = chosen.duration;
+            telegraphRadius = chosen.radius;
+            telegraphRemaining = chosen.duration;
+            attackAnimSlot = chosen.slot;
+            attackAnimRemaining = chosen.duration + 0.28;
+          }
+          telegraphTarget = { ...aiTargetPos };
+          attackPatternIndex = (attackPatternIndex + 1) % patternCycle.length;
+        } else {
+          telegraphRemaining = arch.telegraphSeconds;
+          telegraphTarget = { ...aiTargetPos };
+        }
       } else if (distToPlayer > Math.max(0.85, arch.attackRange * 0.72)) {
         const dir = normalizeDir({ x: toPlayerX, y: toPlayerY });
         pos = resolveCollision({
@@ -6499,9 +6839,21 @@ export function stepGameplayLoop(
       toast = phaseStep.bannerToast;
     }
 
+    const safeDt = Math.max(0.001, dt);
+    const nextVelocity =
+      enemy.isAlpha && enemy.kind === "sprite"
+        ? {
+            x: (pos.x - prevPos.x) / safeDt,
+            y: (pos.y - prevPos.y) / safeDt,
+          }
+        : enemy.velocity;
+
     nextEnemies.push({
       ...enemy,
+      attackAnimRemainingSeconds: attackAnimRemaining,
+      attackAnimSlot,
       attackCooldownSeconds: attackCooldown,
+      attackPatternIndex,
       behaviorState: nextBehaviorState,
       bleedDamagePerSecond: bleedDps,
       bleedRemainingSeconds: bleedRemaining,
@@ -6528,9 +6880,13 @@ export function stepGameplayLoop(
       poisonTickAccumulator: poisonAcc,
       position: pos,
       stunRemainingSeconds: stunRemaining,
+      telegraphDurationSeconds: telegraphDuration,
+      telegraphKind,
+      telegraphRadius,
       telegraphRemainingSeconds: telegraphRemaining,
       telegraphTarget,
       triggeredPhaseIds: phaseStep.triggeredPhaseIds,
+      velocity: nextVelocity,
     });
   }
 
@@ -7342,6 +7698,13 @@ export function stepGameplayLoop(
     }
   }
 
+  const activeBossIntro = findActiveBossIntro(nextGameplay, playerPos);
+  if (activeBossIntro) {
+    // Protect players from stray enemy/hazard hits while their screen & controls
+    // are locked inside the boss entrance cutscene.
+    playerDamageTaken = 0;
+  }
+
   return {
     domainEvents: stepDomainEvents,
     events,
@@ -7351,7 +7714,9 @@ export function stepGameplayLoop(
     playerDamageTaken,
     playerHealAmount,
     playerManaRefund,
-    playerPositionOverride,
+    playerPositionOverride: activeBossIntro
+      ? undefined
+      : playerPositionOverride,
   };
 }
 
@@ -8755,20 +9120,28 @@ export function setEquippedMovementAbility(
       equippedMovementAbility: undefined,
     };
   }
+  const movementSockets = gameplay.weaponArsenal?.movementSockets;
+  const effectiveAbility =
+    ability.powerRecipe && movementSockets
+      ? applyMovementGemsToAbility(ability, movementSockets)
+      : ability;
   const nextCharges = { ...gameplay.abilityCharges };
-  if (ability.maxCharges && ability.maxCharges > 1) {
-    nextCharges[ability.id] = {
-      charges: ability.maxCharges,
-      maxCharges: ability.maxCharges,
+  if (effectiveAbility.maxCharges && effectiveAbility.maxCharges > 1) {
+    nextCharges[effectiveAbility.id] = {
+      charges: effectiveAbility.maxCharges,
+      maxCharges: effectiveAbility.maxCharges,
       rechargeRemainingSeconds: 0,
-      rechargeSeconds: ability.cooldownSeconds,
+      rechargeSeconds: effectiveAbility.cooldownSeconds,
     };
   }
   return {
     ...gameplay,
     abilityCharges: nextCharges,
-    abilityCooldowns: { ...gameplay.abilityCooldowns, [ability.id]: 0 },
-    equippedMovementAbility: ability,
+    abilityCooldowns: {
+      ...gameplay.abilityCooldowns,
+      [effectiveAbility.id]: 0,
+    },
+    equippedMovementAbility: effectiveAbility,
   };
 }
 
@@ -8817,6 +9190,165 @@ export function applyItemPickupEffects(
     next = addCompanionModifiers(next, effects.companionModifiers);
   }
   return next;
+}
+
+/**
+ * Drops a collected relic from `gameplay.collectedItems` back into the world as a
+ * physical `WorldItemPickup` (optionally near a chosen ally for co-op gifting).
+ * Removes any passives tied to that relic via `attachedPassiveIds` and re-attaches
+ * them onto the dropped pickup so ownership transfers cleanly.
+ * @param gameplay - Current gameplay state
+ * @param itemIndex - Zero-based index inside `gameplay.collectedItems`
+ * @param dropPoint - World coordinate where the dropped relic lands
+ * @param recipientLabel - Optional ally name when gifting in co-op
+ * @returns Updated gameplay state, status flag, and feedback message
+ */
+export function dropCollectedRelic(
+  gameplay: GameplayState,
+  itemIndex: number,
+  dropPoint: GridPoint,
+  recipientLabel?: string,
+): { gameplay: GameplayState; message: string; ok: boolean } {
+  const item = gameplay.collectedItems[itemIndex];
+  if (!item) {
+    return { gameplay, message: "Relic not found.", ok: false };
+  }
+
+  const nextCollected = gameplay.collectedItems.filter(
+    (_, idx) => idx !== itemIndex,
+  );
+  const detachedIds = new Set(item.attachedPassiveIds ?? []);
+  // Only drop a passive if no remaining collected relic still grants that same passive ID
+  const stillHeldIds = new Set(
+    nextCollected.flatMap((entry) => entry.attachedPassiveIds ?? []),
+  );
+  const detachedPassives = gameplay.passives.filter(
+    (p) => detachedIds.has(p.id) && !stillHeldIds.has(p.id),
+  );
+  const nextPassives =
+    detachedPassives.length > 0
+      ? gameplay.passives.filter(
+          (p) => !(detachedIds.has(p.id) && !stillHeldIds.has(p.id)),
+        )
+      : gameplay.passives;
+
+  const chosenEvo = getChosenCustomEvolution(gameplay);
+  const nextStats = computeDerivedStats(
+    gameplay.level,
+    nextCollected,
+    gameplay.affinityPath,
+    DEFAULT_WANDERER_CONFIG,
+    gameplay.allocatedStats,
+    gameplay.activeCustomPassives ?? [],
+    chosenEvo,
+    gameplay.evolutionTier,
+    gameplay.evolutionFormId,
+    gameplay.evolutionTier2FormId,
+    gameplay.evolutionTier3FormId,
+  );
+
+  const pickupId = `dropped-item-${item.id}-${gameplay.nextEffectId}`;
+  const droppedPickup: WorldItemPickup = {
+    hidden: false,
+    id: pickupId,
+    item,
+    ...(detachedPassives.length > 0
+      ? { onPickup: { passives: detachedPassives } }
+      : {}),
+    point: { ...dropPoint },
+  };
+  const message = recipientLabel
+    ? `Sent ${item.name} to ${recipientLabel}.`
+    : `Dropped ${item.name}.`;
+
+  return {
+    gameplay: {
+      ...gameplay,
+      collectedItems: nextCollected,
+      itemPickups: [...gameplay.itemPickups, droppedPickup],
+      nextEffectId: gameplay.nextEffectId + 1,
+      passives: nextPassives,
+      stats: nextStats,
+      toast: {
+        accentColor: item.color,
+        body: recipientLabel
+          ? `${item.name} landed beside ${recipientLabel}.`
+          : `${item.name} is on the ground for you or an ally to pick up.`,
+        remainingSeconds: 3,
+        title: recipientLabel
+          ? `Gifted · ${item.name}`
+          : `Dropped · ${item.name}`,
+      },
+    },
+    message,
+    ok: true,
+  };
+}
+
+/**
+ * Drops a standalone passive from `gameplay.passives` into the world as a
+ * physical token pickup so you or an ally can pick it up.
+ * @param gameplay - Current gameplay state
+ * @param passiveId - ID of the passive to drop
+ * @param dropPoint - World coordinate where the token lands
+ * @param recipientLabel - Optional ally name when gifting in co-op
+ * @returns Updated gameplay state, status flag, and feedback message
+ */
+export function dropStandalonePassive(
+  gameplay: GameplayState,
+  passiveId: string,
+  dropPoint: GridPoint,
+  recipientLabel?: string,
+): { gameplay: GameplayState; message: string; ok: boolean } {
+  const passive = gameplay.passives.find((p) => p.id === passiveId);
+  if (!passive) {
+    return { gameplay, message: "Passive not found.", ok: false };
+  }
+  const nextPassives = gameplay.passives.filter((p) => p.id !== passiveId);
+  const pickupId = `dropped-passive-${passive.id}-${gameplay.nextEffectId}`;
+  const tokenPickup: WorldItemPickup = {
+    hidden: false,
+    id: pickupId,
+    item: {
+      attachedPassiveIds: [passive.id],
+      attackBonus: 0,
+      color: passive.color,
+      description: passive.description,
+      flavor: "A crystallized combat passive.",
+      id: `passive-token-${passive.id}`,
+      maxHealthBonus: 0,
+      moveSpeedBonus: 0,
+      name: passive.name,
+      rarity: "rare",
+      shortTag: passive.name,
+    },
+    onPickup: { passives: [passive] },
+    point: { ...dropPoint },
+  };
+  const message = recipientLabel
+    ? `Sent ${passive.name} to ${recipientLabel}.`
+    : `Dropped ${passive.name}.`;
+
+  return {
+    gameplay: {
+      ...gameplay,
+      itemPickups: [...gameplay.itemPickups, tokenPickup],
+      nextEffectId: gameplay.nextEffectId + 1,
+      passives: nextPassives,
+      toast: {
+        accentColor: passive.color,
+        body: recipientLabel
+          ? `${passive.name} landed beside ${recipientLabel}.`
+          : `${passive.name} is on the ground for you or an ally to pick up.`,
+        remainingSeconds: 3,
+        title: recipientLabel
+          ? `Gifted · ${passive.name}`
+          : `Dropped · ${passive.name}`,
+      },
+    },
+    message,
+    ok: true,
+  };
 }
 
 /**
@@ -10481,18 +11013,12 @@ export function getVisibleBoss(
   }
   if (!bestBoss) return null;
   if (bestBoss.bossConstruct && bestBoss.bossRuntime) {
-    const phase = getActiveBossPhase(
-      bestBoss.bossConstruct,
-      bestBoss.bossRuntime.activePhaseIndex,
-    );
     const suffix =
       bestBoss.bossRuntime.pylonEnemyIds.length > 0
         ? " · SHIELDED (BREAK PYLONS)"
         : bestBoss.bossRuntime.vulnerableRemainingSeconds > 0
           ? " · VULNERABLE!"
-          : bestBoss.bossConstruct.phases.length > 1
-            ? ` · P${bestBoss.bossRuntime.activePhaseIndex + 1}/${bestBoss.bossConstruct.phases.length} (${phase.title.replace(/^Phase \d+ · /, "")})`
-            : "";
+          : "";
     return {
       ...bestBoss,
       name: `${bestBoss.name}${suffix}`,
@@ -10615,6 +11141,7 @@ export function triggerBossConstructAction(
       nextIdRef,
       enemy.bossRuntime.patternStep,
     );
+    tagBossVfxOutputs(extractBossVisualKey(enemy.visualSet), exec);
     nextProjectiles.push(...exec.projectiles);
     nextGroundHazards.push(...exec.groundHazards);
     nextEffects.push(...exec.effects);

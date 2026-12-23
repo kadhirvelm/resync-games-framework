@@ -18,6 +18,10 @@ import type { GridPoint } from "./wandererSimulation";
 /** Ground hazard archetype controlling visual style & flavor. */
 export type GroundHazardKind = "flame" | "poison" | "web";
 
+/** Visual theme for continuous sprouting ground trail ribbons (bosses & character powers). */
+export type GroundTrailStyle =
+  "earth-roots" | "fire" | "frost" | "lightning" | "poison" | "shadow";
+
 /** Live persistent ground zone dropped by abilities or dodge triggers. */
 export interface GroundHazard {
   color: string;
@@ -34,6 +38,14 @@ export interface GroundHazard {
   statusEffect?: MeleeStatusApplication;
   tickAccumulator: number;
   tickIntervalSeconds: number;
+  /** Optional group ID linking ordered nodes into one continuous sprouting trail ribbon. */
+  trailGroupId?: string;
+  /** Optional ribbon visual theme when rendered as a continuous sprouting trail. */
+  trailStyle?: GroundTrailStyle;
+  /** Optional boss particle slot override (e.g. `"bramble-web-zone"`). */
+  visualParticleSlot?: string;
+  /** Optional boss visual key owning custom particle art (e.g. `"mossroot-golem"`). */
+  visualSourceKey?: string;
 }
 
 /** Temporary damage-absorbing shield active on the player (Sephiria Barrier / Crab Turtle Down). */

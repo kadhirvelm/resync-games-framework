@@ -134,7 +134,7 @@ export function getBossBodyShapeMeta(shape: BossBodyShape): {
   return ENEMY_BODY_SHAPE_CATALOG[shape as EnemyBodyShape];
 }
 
-/** Ordered list of all 22 boss-exclusive signature attacks. */
+/** Ordered list of all 24 boss-exclusive signature attacks. */
 export const ALL_BOSS_SIGNATURE_ATTACKS: readonly BossSignatureAttackId[] = [
   "sweeping-lasers",
   "rotating-cross-laser",
@@ -145,6 +145,7 @@ export const ALL_BOSS_SIGNATURE_ATTACKS: readonly BossSignatureAttackId[] = [
   "donut-ring",
   "checkerboard-blast",
   "fissure-lines",
+  "leap-slam",
   "triple-dash-chain",
   "meteor-cataclysm",
   "minefield-bombs",
@@ -236,6 +237,16 @@ export const BOSS_SIGNATURE_ATTACK_CATALOG: Record<
       "Projects a dark gravity well that pulls you inward, then charges a separate inner shockwave slam with a clear escape beat.",
     telegraphCue:
       "Inward purple vortex rings followed by inner crimson slam zone",
+  },
+  "leap-slam": {
+    counterplay:
+      "Watch the boss crouch to charge, then dash clear of the expanding crimson landing crater right before touchdown!",
+    hint: "Airborne gap-closer jump onto the player",
+    id: "leap-slam",
+    label: "Seismic Leap Slam",
+    summary:
+      "Crouches to coil, then launches skyward across the arena to crash directly onto the player's position with a heavy seismic crater.",
+    telegraphCue: "Crouch charge + crimson target crater filling to impact",
   },
   "meteor-cataclysm": {
     counterplay:
@@ -1355,13 +1366,14 @@ export function createMossrootGolemBossConstruct(): BossConstructBlueprint {
   return {
     accentColor: "#366931",
     bodyShape: "golem",
-    bossTraits: ["unstoppable", "baitable-dash-stun", "arena-ring-hazards"],
+    bossTraits: ["unstoppable", "arena-ring-hazards"],
     id: "boss-meadow-golem-construct",
     interactionTraits: ["enrage-low-hp"],
     name: "Mossroot Golem",
     phases: [
       {
         attackSlots: [
+          createBossSignatureSlot("leap-slam"),
           createBossDraftSlot(
             {
               ...createDefaultSandboxDraft(),
@@ -1372,10 +1384,9 @@ export function createMossrootGolemBossConstruct(): BossConstructBlueprint {
             "Colossal Root Slam",
           ),
           createBossSignatureSlot("donut-ring"),
-          createBossSignatureSlot("fissure-lines"),
         ],
         movementBehavior: "lunge-dash",
-        paceMultiplier: 1.06,
+        paceMultiplier: 1.12,
         title: "Phase 1 · Rooted Sentinel",
         transition: "roar-shockwave",
         triggerHpPercent: 100,
@@ -1383,26 +1394,25 @@ export function createMossrootGolemBossConstruct(): BossConstructBlueprint {
       {
         attackSlots: [
           createBossSignatureSlot("triple-dash-chain"),
-          createBossSignatureSlot("shockwave-rings"),
-          createBossSignatureSlot("sticky-web-barrage"),
+          createBossSignatureSlot("fissure-lines"),
+          createBossSignatureSlot("donut-ring"),
         ],
         movementBehavior: "chase",
-        paceMultiplier: 1.22,
+        paceMultiplier: 1.28,
         title: "Phase 2 · Bramble Stampede",
         transition: "roar-shockwave",
         triggerHpPercent: 65,
       },
       {
         attackSlots: [
-          createBossSignatureSlot("meteor-cataclysm"),
           createBossSignatureSlot("triple-dash-chain"),
+          createBossSignatureSlot("fissure-lines"),
           createBossSignatureSlot("donut-ring"),
-          createBossSignatureSlot("shockwave-rings"),
         ],
         movementBehavior: "lunge-dash",
-        paceMultiplier: 1.35,
-        title: "Phase 3 · Heartwood Ward",
-        transition: "ward-pylons",
+        paceMultiplier: 1.44,
+        title: "Phase 3 · Splintered Heart",
+        transition: "roar-shockwave",
         triggerHpPercent: 30,
       },
     ],
@@ -1410,16 +1420,17 @@ export function createMossrootGolemBossConstruct(): BossConstructBlueprint {
     stats: {
       ...BOSS_TIER_PROFILE_CATALOG["act-guardian"].stats,
       aggroRadius: 16,
-      attackCooldownSeconds: 1.75,
-      attackRange: 8.5,
-      attacksBeforeRecovery: 4,
+      attackCooldownSeconds: 0.72,
+      attackRange: 11.5,
+      attacksBeforeRecovery: 0,
       leashRadius: 24,
-      moveSpeed: 2.85,
-      recoveryWindowSeconds: 1.85,
+      moveSpeed: 4.45,
+      recoveryWindowSeconds: 0,
+      telegraphSeconds: 0.46,
     },
     subtitle: "Lv. 10 Ancient Root Titan",
     tagline:
-      "Three-phase root colossus that punishes ranged kiting with Donut Blasts & Fissures, charges in 3-pass dashes, and raises Ward Pylons at 30% HP.",
+      "Relentless root colossus with clean, readable cycles: Slam & Ring → Fissures & Ring → Triple Charge, Fissures & Ring.",
   };
 }
 

@@ -100,6 +100,8 @@ export interface WeaponInstance {
 /** Player's weapon arsenal and loose gem pouch stored on `GameplayState`. */
 export interface WeaponArsenalState {
   gemPouch: WeaponGemInstance[];
+  /** Optional 3 gem sockets bound to the Space movement ability. */
+  movementSockets?: WeaponGemSockets;
   nextInstanceId: number;
   weapons: WeaponInstance[];
 }

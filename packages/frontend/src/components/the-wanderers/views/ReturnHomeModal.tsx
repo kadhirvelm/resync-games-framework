@@ -239,6 +239,27 @@ export function ReturnHomeModal({
       label: `${gameplay.collectedItems.length} Run ${gameplay.collectedItems.length === 1 ? "Relic" : "Relics"}`,
     });
   }
+  const extraWeaponCount = (gameplay.weaponArsenal?.weapons ?? []).filter(
+    (w) => w.baseId !== "melee:punch",
+  ).length;
+  const gemCount =
+    (gameplay.weaponArsenal?.gemPouch.length ?? 0) +
+    (gameplay.weaponArsenal?.weapons ?? []).reduce(
+      (sum, w) => sum + w.sockets.filter(Boolean).length,
+      0,
+    );
+  if (extraWeaponCount > 0) {
+    resetChips.push({
+      id: "weapons",
+      label: `${extraWeaponCount} ${extraWeaponCount === 1 ? "Weapon" : "Weapons"}`,
+    });
+  }
+  if (gemCount > 0) {
+    resetChips.push({
+      id: "gems",
+      label: `${gemCount} ${gemCount === 1 ? "Gem" : "Gems"}`,
+    });
+  }
 
   const packPct =
     haul.capacity > 0
@@ -273,39 +294,12 @@ export function ReturnHomeModal({
               Return Home?
             </h2>
             <span className={styles.sub}>
-              Your Pack, Coins, Weapons &amp; Gems come safely back to Haven
-              Town
+              Only your Pack &amp; Coins come back to Haven — Weapons, Gems,
+              Level &amp; Boosts reset. Town
             </span>
           </div>
 
           <div className={styles.stageFigureWrap}>
-            <svg
-              aria-hidden="true"
-              className={styles.landscape}
-              preserveAspectRatio="none"
-              viewBox="0 0 300 240"
-            >
-              <circle cx="150" cy="112" fill="#d1fae5" r="94" />
-              <circle
-                cx="150"
-                cy="112"
-                fill="none"
-                r="104"
-                stroke="#38c9a1"
-                strokeDasharray="3 7"
-              />
-              <path
-                d="M0 164 45 96 87 150 124 120 193 154 249 84 300 144V240H0Z"
-                fill="#9ab5a8"
-              />
-              <path d="M0 142Q182 224 300 134V240H0Z" fill="#607b72" />
-              <path d="M0 178Q90 162 173 182T300 168V240H0Z" fill="#d9bd8b" />
-              <path d="M0 198Q110 222 300 184V240H0Z" fill="#b89563" />
-              <path
-                d="M53 42l3 9 9 3-9 3-3 9-3-9-9-3 9-3ZM246 32l4 11 11 4-11 4-4 11-4-11-11-4 11-4Z"
-                fill="#fffdf3"
-              />
-            </svg>
             <div className={styles.stageSprite}>
               <WaystoneArchIllustration />
             </div>
