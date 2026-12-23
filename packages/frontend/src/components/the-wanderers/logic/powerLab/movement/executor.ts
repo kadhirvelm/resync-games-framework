@@ -82,6 +82,7 @@ export interface MovementExecutionRequest {
     bombRadius?: number;
     bonusDamageMultiplier?: number;
     cloneDurationSeconds?: number;
+    color?: string;
     cooldownRefundSeconds?: number;
     damagePerTick?: number;
     distance?: number;
@@ -436,7 +437,7 @@ export function executeMovementMechanic(
 
   switch (req.mechanic) {
     case "blink": {
-      const distance = Math.max(0.5, params.distance ?? 4.0);
+      const distance = Math.max(0.5, params.distance ?? 3.8);
       const desired = computeBlinkDestination(from, aim, distance);
       const landing = resolveTeleportLanding(from, desired, ctx);
       const dist = Math.hypot(
@@ -473,7 +474,7 @@ export function executeMovementMechanic(
         to: landing.position,
         visualCues: [
           {
-            color: MOVEMENT_MECHANIC_CATALOG.blink.color,
+            color: params.color ?? MOVEMENT_MECHANIC_CATALOG.blink.color,
             durationSeconds: 0.25,
             kind: "trail-segment",
             label: "Blink",
@@ -487,7 +488,7 @@ export function executeMovementMechanic(
     }
 
     case "burrow": {
-      const distance = Math.max(1.0, params.distance ?? 4.8);
+      const distance = Math.max(1.0, params.distance ?? 4.2);
       const desired = computeBlinkDestination(from, aim, distance);
       // Burrow tunnels beneath enemies and erupts to knock them back, so only walls/bounds block the exit.
       const landing = resolveTeleportLanding(from, desired, {
@@ -529,7 +530,7 @@ export function executeMovementMechanic(
         to: landing.position,
         visualCues: [
           {
-            color: MOVEMENT_MECHANIC_CATALOG.burrow.color,
+            color: params.color ?? MOVEMENT_MECHANIC_CATALOG.burrow.color,
             durationSeconds: 0.3,
             kind: "field-ring",
             label: "Burrow Dive",
@@ -586,7 +587,7 @@ export function executeMovementMechanic(
     }
 
     case "leap": {
-      const distance = Math.max(0.5, params.distance ?? 4.2);
+      const distance = Math.max(0.5, params.distance ?? 4.0);
       const desired = computeBlinkDestination(from, aim, distance);
       // Leaps jump over interior hazards/gaps, so validate the final landing surface strictly.
       const landing = resolveTeleportLanding(from, desired, {
@@ -794,7 +795,21 @@ export function executeMovementMechanic(
         { ...ctx, ignoreActorIds: sharedIgnore, phaseActive: false },
         false,
       );
-      if (!casterCheck.valid || !targetCheck.valid) {
+      const casterRay = resolveMovementRay(from, swap.nextA, {
+        ...ctx,
+        ignoreActorIds: sharedIgnore,
+      });
+      const targetRay = resolveMovementRay(req.targetPosition, swap.nextB, {
+        ...ctx,
+        ignoreActorIds: sharedIgnore,
+        phaseActive: false,
+      });
+      if (
+        !casterCheck.valid ||
+        !targetCheck.valid ||
+        casterRay.blocked ||
+        targetRay.blocked
+      ) {
         return makeRejectedResult(req, "invalid-swap-destination");
       }
       const dist = Math.hypot(swap.nextA.x - from.x, swap.nextA.y - from.y);
@@ -937,29 +952,18 @@ export function executeMovementMechanic(
         ],
       };
       let chosen = candidates[0] ?? req.targetPosition;
-      let foundDirect = false;
+      let directRay: ReturnType<typeof resolveMovementRay> | null = null;
       for (const candidate of candidates) {
-        if (checkLandingValidity(candidate, stepCtx, true).valid) {
+        if (!checkLandingValidity(candidate, stepCtx, true).valid) continue;
+        const ray = resolveMovementRay(from, candidate, stepCtx);
+        if (!ray.blocked) {
           chosen = candidate;
-          foundDirect = true;
+          directRay = ray;
           break;
         }
       }
-      const landing = foundDirect
-        ? {
-            blocked: false,
-            clamped: false,
-            phaseBypassed:
-              phaseActive &&
-              !checkLandingValidity(
-                chosen,
-                { ...stepCtx, phaseActive: false },
-                false,
-              ).valid,
-            position: chosen,
-            surface: ctx.collision.getSurface(chosen),
-          }
-        : resolveTeleportLanding(from, chosen, stepCtx);
+      const landing =
+        directRay ?? resolveTeleportLanding(from, chosen, stepCtx);
 
       const dist = Math.hypot(
         landing.position.x - from.x,
@@ -1032,7 +1036,8 @@ export function executeMovementMechanic(
         trailSegment: seg,
         visualCues: [
           {
-            color: MOVEMENT_MECHANIC_CATALOG["dash-trail"].color,
+            color:
+              params.color ?? MOVEMENT_MECHANIC_CATALOG["dash-trail"].color,
             durationSeconds: Math.min(1.0, seg.durationSeconds),
             kind: "trail-segment",
             label: "Dash Trail",
@@ -1576,7 +1581,7 @@ export function executeMovementMechanic(
     case "reset-dash": {
       const distance = Math.max(
         1.0,
-        params.distance ?? (req.mechanic === "reset-dash" ? 4.0 : 4.2),
+        params.distance ?? (req.mechanic === "reset-dash" ? 4.0 : 3.8),
       );
       const desired = computeBlinkDestination(from, aim, distance);
       const landing = resolveTeleportLanding(from, desired, {
@@ -1850,10 +1855,10 @@ export const MOVEMENT_SAMPLE_RECIPES: Record<
     timing: "on-cast",
   }),
   blink: createSampleRecipe("blink", {
-    cooldownSeconds: 2.0,
-    distance: 4.0,
+    cooldownSeconds: 2.2,
+    distance: 3.8,
     manaCost: 14,
-    params: { distance: 4.0 },
+    params: { distance: 3.8 },
     timing: "on-cast",
   }),
   "bull-rush": createSampleRecipe("bull-rush", {
@@ -1864,11 +1869,11 @@ export const MOVEMENT_SAMPLE_RECIPES: Record<
     timing: "on-cast",
   }),
   burrow: createSampleRecipe("burrow", {
-    cooldownSeconds: 3.2,
-    distance: 4.8,
+    cooldownSeconds: 3.0,
+    distance: 4.2,
     manaCost: 18,
     params: {
-      distance: 4.8,
+      distance: 4.2,
       durationSeconds: 0.55,
       eruptDamageRatio: 1.15,
       eruptKnockbackDist: 2.0,
@@ -1898,9 +1903,9 @@ export const MOVEMENT_SAMPLE_RECIPES: Record<
   }),
   "dash-slash": createSampleRecipe("dash-slash", {
     cooldownSeconds: 2.2,
-    distance: 4.2,
+    distance: 3.8,
     manaCost: 14,
-    params: { distance: 4.2, radius: 0.95 },
+    params: { distance: 3.8, radius: 0.95 },
     timing: "on-cast",
   }),
   "dash-trail": createSampleRecipe("dash-trail", {
@@ -1938,10 +1943,10 @@ export const MOVEMENT_SAMPLE_RECIPES: Record<
   }),
   leap: createSampleRecipe("leap", {
     cooldownSeconds: 2.8,
-    distance: 4.2,
+    distance: 4.0,
     manaCost: 15,
     params: {
-      distance: 4.2,
+      distance: 4.0,
       durationSeconds: 0.45,
       peakHeight: 2.0,
       slamDamageRatio: 0.8,

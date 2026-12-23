@@ -49,7 +49,7 @@ export type NpcCategory =
 
 /** Fallback procedural canvas silhouette when no `visualSet` sprite is provided. */
 export type NpcFallbackShape =
-  "chest" | "custom" | "figure" | "shrine" | "sign" | "stall";
+  "chest" | "custom" | "figure" | "portal-arch" | "shrine" | "sign" | "stall";
 
 /** Renderer-neutral visual configuration for an NPC or interactable world object. */
 export interface NpcVisualConfig {

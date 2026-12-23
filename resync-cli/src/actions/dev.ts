@@ -7,6 +7,7 @@ import { getRoot } from "../utils/getRoot";
 import { logColorMessage } from "../utils/logColorMessage";
 import {
   type NgrokSession,
+  type NgrokUrls,
   printNgrokUrls,
   startNgrok,
   stopNgrok,
@@ -205,10 +206,65 @@ function runDev(forEndToEnd?: boolean): ChildProcess {
   });
 }
 
+/**
+ * Builds the game once, then serves it without file watching. Friends get small,
+ * cacheable files, and edits made on this machine cannot reload their game.
+ * @param urls - Public tunnel URLs baked into the frontend build
+ * @returns Process running both servers; it exits when either one stops
+ */
+function runPlay(urls: NgrokUrls): ChildProcess {
+  const root = getRoot();
+  logColorMessage("Building the game for play (no live reload)...", "yellow");
+  // `nest start` compiles the backend itself; only its dependencies are needed.
+  execSync(
+    "bun run turbo run build --filter=@resync-game-framework/backend^...",
+    {
+      cwd: root,
+      stdio: "inherit",
+    },
+  );
+  const frontendEnvironment = {
+    ...process.env,
+    APP_BASE_URL: urls.frontend,
+    NODE_ENV: "production",
+    // Production builds read the API origin from PUBLIC_URL.
+    PUBLIC_URL: urls.backend,
+  };
+  const frontendDirectory = join(root, "packages/frontend");
+  execSync("bun run build", {
+    cwd: frontendDirectory,
+    env: frontendEnvironment,
+    stdio: "inherit",
+  });
+
+  const frontend = spawn("bun", ["run", "start"], {
+    cwd: frontendDirectory,
+    env: frontendEnvironment,
+    stdio: "inherit",
+  });
+  const backend = spawn("bun", ["run", "start"], {
+    cwd: join(root, "packages/backend"),
+    env: process.env,
+    stdio: "inherit",
+  });
+  frontend.on("exit", () => backend.kill("SIGTERM"));
+  backend.on("exit", () => frontend.kill("SIGTERM"));
+  return backend;
+}
+
+/**
+ * Boots the local stack.
+ * @param network - Publish the stack through ngrok tunnels
+ * @param reset - Recreate the Docker containers and their data
+ * @param forEndToEnd - Use the end-to-end test database
+ * @param play - Serve a production build instead of the live-reloading dev
+ * servers; requires `network`
+ */
 export async function dev(
   network?: boolean,
   reset?: boolean,
   forEndToEnd?: boolean,
+  play?: boolean,
 ) {
   // Ensure HTTPS certificates exist. The stack always binds to localhost;
   // `--network` publishes that localhost listener through ngrok.
@@ -233,7 +289,7 @@ export async function dev(
   let ngrokSession: NgrokSession | undefined;
   if (network && !forEndToEnd) {
     try {
-      ngrokSession = await startNgrok(environmentFile);
+      ngrokSession = await startNgrok(environmentFile, play ? "http" : "https");
     } catch (error) {
       logColorMessage(
         `Failed to start ngrok: ${error instanceof Error ? error.message : String(error)}`,
@@ -299,10 +355,11 @@ export async function dev(
 
   // Run open and runDev in separate threads
   if (!forEndToEnd) {
-    open(ngrokSession?.urls);
+    open(ngrokSession?.urls, play ? "http://localhost:3000" : undefined);
   }
 
-  const devChild = runDev(forEndToEnd);
+  const devChild =
+    play && ngrokSession ? runPlay(ngrokSession.urls) : runDev(forEndToEnd);
   if (!ngrokSession) return;
 
   const session = ngrokSession;

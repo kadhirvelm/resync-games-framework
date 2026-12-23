@@ -149,6 +149,8 @@ export interface NgrokTunnelSpec {
   port: number;
   /** Public hostname (e.g. `resync-game-framework-kadhir-frontend.ngrok.app`). */
   domain: string;
+  /** Scheme of the local listener; defaults to `https`. */
+  scheme?: "http" | "https";
 }
 
 const NGROK_START_TIMEOUT_MS = 30_000;
@@ -200,11 +202,11 @@ function getNgrokConfigVersion(defaultConfigPath: string): 2 | 3 {
 }
 
 function renderV2TunnelConfig(tunnels: NgrokTunnelSpec[]): string {
-  const blocks = tunnels.map(({ name, port, domain }) =>
+  const blocks = tunnels.map(({ name, port, domain, scheme = "https" }) =>
     [
       `  ${name}:`,
       "    proto: http",
-      `    addr: https://localhost:${port}`,
+      `    addr: ${scheme}://localhost:${port}`,
       `    domain: ${domain}`,
     ].join("\n"),
   );
@@ -218,12 +220,12 @@ function renderV2TunnelConfig(tunnels: NgrokTunnelSpec[]): string {
  * @returns YAML contents for the generated ngrok config.
  */
 export function renderV3EndpointConfig(tunnels: NgrokTunnelSpec[]): string {
-  const blocks = tunnels.map(({ name, port, domain }) =>
+  const blocks = tunnels.map(({ name, port, domain, scheme = "https" }) =>
     [
       `  - name: ${name}`,
       `    url: https://${domain}`,
       "    upstream:",
-      `      url: https://localhost:${port}`,
+      `      url: ${scheme}://localhost:${port}`,
     ].join("\n"),
   );
   return `version: 3\nagent: {}\nendpoints:\n${blocks.join("\n")}\n`;
@@ -291,15 +293,20 @@ export function killExistingNgrokSessions(): void {
  *
  * @param environmentFile - Parsed root `.env`, consulted for reserved domains
  *   when they aren't exported in the shell.
+ * @param frontendScheme - Scheme the local frontend listens on; the production
+ *   server used by `resync play` only speaks plain HTTP.
  */
 export async function startNgrok(
   environmentFile: Record<string, string>,
+  frontendScheme: "http" | "https" = "https",
 ): Promise<NgrokSession> {
   ensureNgrokInstalled();
   killExistingNgrokSessions();
 
   const defaultConfigPath = getDefaultNgrokConfigPath();
-  const tunnels = tunnelsToStart(environmentFile);
+  const tunnels = tunnelsToStart(environmentFile).map((tunnel) =>
+    tunnel.name === "frontend" ? { ...tunnel, scheme: frontendScheme } : tunnel,
+  );
   const tunnelConfigPath = writeTunnelConfig(tunnels, defaultConfigPath);
 
   logColorMessage("Starting ngrok tunnels...", "yellow");

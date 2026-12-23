@@ -1,0 +1,226 @@
+.panel {
+  display: grid;
+  gap: 14px;
+}
+
+.modeTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.segmented {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.modeBtn {
+  align-items: center;
+  background: #f5edd8;
+  border: 2px solid #263349;
+  border-radius: 12px;
+  box-shadow: 0 2px 0 #263349;
+  color: #263349;
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 13px;
+  font-weight: 850;
+  gap: 7px;
+  padding: 7px 14px;
+  transition: transform 120ms ease;
+
+  &:hover {
+    transform: translateY(-1px);
+  }
+
+  &[data-active="true"] {
+    background: #263349;
+    color: #ffe494;
+  }
+}
+
+.forgeShortcutBtn {
+  align-items: center;
+  background: #ffe494;
+  border: 2px solid #263349;
+  border-radius: 12px;
+  box-shadow: 0 2px 0 #263349;
+  color: #263349;
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 12.5px;
+  font-weight: 900;
+  gap: 6px;
+  padding: 7px 12px;
+
+  &:hover {
+    background: #fde047;
+    transform: translateY(-1px);
+  }
+}
+
+.toolbar {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.filterGroup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.filterChip {
+  background: #fffdf7;
+  border: 1.5px solid #263349;
+  border-radius: 999px;
+  color: #263349;
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 4px 10px;
+
+  &[data-active="true"] {
+    background: #263349;
+    color: #fffaf0;
+  }
+}
+
+.searchInput {
+  background: #fffdf7;
+  border: 2px solid #263349;
+  border-radius: 10px;
+  color: #263349;
+  font-size: 12.5px;
+  font-weight: 700;
+  min-width: 180px;
+  padding: 5px 10px;
+}
+
+.cardGrid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+  max-height: 410px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.card {
+  background: #fffdf7;
+  border: 2px solid #263349;
+  border-radius: 14px;
+  box-shadow: 0 3px 0 #263349;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  justify-content: space-between;
+  padding: 11px 12px;
+}
+
+.cardHead {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+}
+
+.weaponBadge {
+  border: 2px solid #263349;
+  border-radius: 10px;
+  color: #fffaf0;
+  display: grid;
+  flex-shrink: 0;
+  height: 34px;
+  place-items: center;
+  width: 34px;
+}
+
+.cardTitle {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+
+  strong {
+    font-size: 13.5px;
+    font-weight: 900;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  small {
+    color: #5b667a;
+    font-size: 11px;
+    font-weight: 700;
+  }
+}
+
+.cardDesc {
+  color: #3f4b61;
+  font-size: 11.5px;
+  line-height: 1.35;
+  margin: 0;
+}
+
+.familyTagRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.familyTag {
+  background: #f5edd8;
+  border: 1px solid #b9ab92;
+  border-radius: 999px;
+  color: #263349;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 7px;
+  text-transform: uppercase;
+}
+
+.cardActions {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: 1fr;
+}
+
+.dropBtn,
+.grantBtn {
+  align-items: center;
+  border: 2px solid #263349;
+  border-radius: 9px;
+  box-shadow: 0 2px 0 #263349;
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 11.5px;
+  font-weight: 850;
+  gap: 5px;
+  justify-content: center;
+  padding: 5px 8px;
+}
+
+.dropBtn {
+  background: #e0f2fe;
+  color: #0c4a6e;
+}
+
+.grantBtn {
+  background: #dcfce7;
+  color: #14532d;
+}
+
+.dropBtn:disabled,
+.grantBtn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.dropBtn:hover:not(:disabled),
+.grantBtn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}

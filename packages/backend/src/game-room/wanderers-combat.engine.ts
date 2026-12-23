@@ -18,6 +18,7 @@ import {
   type WanderersDomainEvent,
   type WanderersEnemySummary,
   type WanderersPoint,
+  type WanderersRunMode,
   type WanderersServerRoomState,
 } from "@resync-game-framework/api";
 
@@ -655,12 +656,15 @@ export function createInitialWanderersRoomState(
 export function createWanderersRunState(options: {
   allowLabMutations: boolean;
   contentReleasePin?: WanderersContentReleasePin;
+  mode?: WanderersRunMode;
   players: ReadonlyArray<{ id: string; name: string }>;
   runId: string;
   runNonce: number;
   seed: number;
 }): WanderersCombatState {
   const normalizedSeed = normalizeSeed(options.seed);
+  const mode: WanderersRunMode =
+    options.mode === "coop-wilds" ? "coop-wilds" : "arena";
   const rng = createSeededRng(normalizedSeed);
   const actors: Record<string, WanderersActorRuntime> = {};
   const members: Record<string, WanderersActorSummary> = {};
@@ -686,6 +690,7 @@ export function createWanderersRunState(options: {
     defeatedEnemyIds: [],
     enemies: [],
     members,
+    mode,
     nextDeltaSeq: 1,
     nextEntitySeq: 1,
     phase: "playing",
@@ -715,7 +720,9 @@ export function createWanderersRunState(options: {
     roomState,
   };
 
-  spawnSeededEncounter(state);
+  if (mode !== "coop-wilds") {
+    spawnSeededEncounter(state);
+  }
   syncCompactRoomState(state);
   return state;
 }

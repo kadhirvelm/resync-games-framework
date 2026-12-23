@@ -38,7 +38,7 @@ export function drawCharacterEvolutionFlair(
     ctx.beginPath();
     ctx.ellipse(
       sp.x,
-      sp.y + 4,
+      sp.y,
       ppu * 0.48 * scale * pulse,
       ppu * 0.22 * scale * pulse,
       0,
@@ -52,7 +52,7 @@ export function drawCharacterEvolutionFlair(
     ctx.beginPath();
     ctx.ellipse(
       sp.x,
-      sp.y + 4,
+      sp.y,
       ppu * 0.42 * pulse,
       ppu * 0.19 * pulse,
       0,
@@ -62,108 +62,10 @@ export function drawCharacterEvolutionFlair(
     ctx.fill();
   }
 
-  // Distinct visual silhouette per chosen evolution
-  if (gameplay.affinityPath === "ember") {
-    // Blazing flame horns + rising ember sparks
-    const flicker = Math.sin(timeSeconds * 11) * 3;
-    ctx.fillStyle = "#f97316";
-    ctx.strokeStyle = "#263349";
-    ctx.lineWidth = 2;
-    for (const side of [-1, 1]) {
-      ctx.beginPath();
-      ctx.moveTo(sp.x + side * 12, headY + 8);
-      ctx.quadraticCurveTo(
-        sp.x + side * 26,
-        headY - 4,
-        sp.x + side * 18,
-        headY - 18 - flicker,
-      );
-      ctx.quadraticCurveTo(
-        sp.x + side * 14,
-        headY - 2,
-        sp.x + side * 5,
-        headY + 4,
-      );
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    }
-    // Center flame plume
-    ctx.fillStyle = "#facc15";
-    ctx.beginPath();
-    ctx.moveTo(sp.x - 6, headY + 2);
-    ctx.quadraticCurveTo(sp.x, headY - 16 - flicker, sp.x + 6, headY + 2);
-    ctx.closePath();
-    ctx.fill();
-  } else if (gameplay.affinityPath === "frost") {
-    // Three orbiting crystal ice shards around the character
-    for (let i = 0; i < 3; i += 1) {
-      const angle = timeSeconds * 2.6 + (i * Math.PI * 2) / 3;
-      const sx = sp.x + Math.cos(angle) * ppu * 0.56 * scale;
-      const sy =
-        sp.y - ppu * 0.52 * scale + Math.sin(angle) * ppu * 0.22 * scale;
-      ctx.fillStyle = "#bae6fd";
-      ctx.strokeStyle = "#0369a1";
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(sx, sy - 7);
-      ctx.lineTo(sx + 5, sy);
-      ctx.lineTo(sx, sy + 7);
-      ctx.lineTo(sx - 5, sy);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    }
-  } else if (gameplay.affinityPath === "verdant") {
-    // Sprouting emerald antlers / leaf crown
-    ctx.strokeStyle = "#15803d";
-    ctx.lineWidth = 3;
-    ctx.lineCap = "round";
-    for (const side of [-1, 1]) {
-      ctx.beginPath();
-      ctx.moveTo(sp.x + side * 8, headY + 6);
-      ctx.lineTo(sp.x + side * 18, headY - 10);
-      ctx.lineTo(sp.x + side * 24, headY - 16);
-      ctx.moveTo(sp.x + side * 15, headY - 5);
-      ctx.lineTo(sp.x + side * 11, headY - 15);
-      ctx.stroke();
-
-      // Little emerald leaf bud
-      ctx.fillStyle = "#4ade80";
-      ctx.strokeStyle = "#263349";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.ellipse(
-        sp.x + side * 24,
-        headY - 16,
-        6,
-        3.5,
-        side * 0.5,
-        0,
-        Math.PI * 2,
-      );
-      ctx.fill();
-      ctx.stroke();
-    }
-  }
-
-  // Stage II–IV golden crest pips above the character
-  if (stage.crestCount > 0) {
-    const topY = headY - (gameplay.affinityPath ? 24 : 4);
-    const spacing = 11;
-    const startX = sp.x - ((stage.crestCount - 1) * spacing) / 2;
-    ctx.fillStyle = gameplay.affinityPath
-      ? gameplay.stats.attackColor
-      : "#facc15";
-    ctx.strokeStyle = "#263349";
-    ctx.lineWidth = 1.5;
-    for (let i = 0; i < stage.crestCount; i += 1) {
-      ctx.beginPath();
-      ctx.arc(startX + i * spacing, topY, 3.6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    }
-  }
+  // Ember, Frost, and Earth (verdant) all use hand-drawn Procreate sprites
+  // (`hero-ember/`, `hero-frost/`, `hero-earth/`), so keep only the ground
+  // aura ring here to avoid covering the drawn art.
+  void headY;
 
   // Translucent barrier shield bubble when Turtle Barrier / Spiny Shell is active
   if (gameplay.playerBarrier.amount > 0) {
@@ -539,8 +441,7 @@ export function drawCharacterEvolutionFlair(
   }
 
   // Animated golden ping above the character when an Evolution choice or Stat Points are waiting
-  const needsEvolution =
-    gameplay.pendingEvolutionChoice && !gameplay.affinityPath;
+  const needsEvolution = gameplay.pendingEvolutionChoice;
   const needsStats = gameplay.unspentStatPoints > 0;
   const pingPhase = (timeSeconds * 1.35) % 1;
   const bob = Math.sin(timeSeconds * 5.2) * 4;
@@ -557,7 +458,7 @@ export function drawCharacterEvolutionFlair(
     ctx.stroke();
     ctx.restore();
 
-    drawWorldLabel(ctx, sp.x, pingY, "✦ EVOLVE [E]", "#fef08a", "#d97706");
+    drawWorldLabel(ctx, sp.x, pingY, "✦ EVOLVE [T]", "#fef08a", "#d97706");
     indicatorOffset += 28;
   }
 

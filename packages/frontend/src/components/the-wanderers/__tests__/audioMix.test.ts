@@ -6,6 +6,11 @@ import {
   linearToDb,
   SFX_NORMALIZATION_OPTIONS,
 } from "../audio/audioMix";
+import {
+  getMusicAudioIdForRegion,
+  shouldPlayMeadowAmbienceInRegion,
+  THE_WANDERERS_AUDIO_IDS,
+} from "../data/audio";
 
 describe("audioMix", () => {
   test("detects peak, active RMS, and onset/end while ignoring leading silence", () => {
@@ -43,5 +48,28 @@ describe("audioMix", () => {
     const quietGain = computeNormalizedGain(quiet, SFX_NORMALIZATION_OPTIONS);
     expect(quietGain).not.toBeNull();
     expect(linearToDb((quietGain ?? 0) * quiet.activeRms)).toBeCloseTo(-16, 1);
+  });
+
+  test("routes each radial biome section to its dedicated music track and gates meadow ambience", () => {
+    expect(getMusicAudioIdForRegion("Origin Clearing")).toBe(
+      THE_WANDERERS_AUDIO_IDS.musicSanctuary,
+    );
+    expect(getMusicAudioIdForRegion("Haven Town Square")).toBe(
+      THE_WANDERERS_AUDIO_IDS.musicSanctuary,
+    );
+    expect(getMusicAudioIdForRegion("Ember Caldera")).toBe(
+      THE_WANDERERS_AUDIO_IDS.musicFire,
+    );
+    expect(getMusicAudioIdForRegion("Frostspire Reach")).toBe(
+      THE_WANDERERS_AUDIO_IDS.musicFrost,
+    );
+    expect(getMusicAudioIdForRegion("Mossroot Hollow")).toBe(
+      THE_WANDERERS_AUDIO_IDS.musicEarth,
+    );
+
+    expect(shouldPlayMeadowAmbienceInRegion("Origin Clearing")).toBe(true);
+    expect(shouldPlayMeadowAmbienceInRegion("Mossroot Hollow")).toBe(true);
+    expect(shouldPlayMeadowAmbienceInRegion("Ember Caldera")).toBe(false);
+    expect(shouldPlayMeadowAmbienceInRegion("Frostspire Reach")).toBe(false);
   });
 });

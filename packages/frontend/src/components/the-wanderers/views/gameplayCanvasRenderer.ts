@@ -45,9 +45,13 @@ export {
 } from "./canvas/visualSetResolver";
 export {
   drawBoostPickup,
+  drawBossArenaZones,
   drawDifficultyRings,
   drawEngravedOriginControls,
   drawForageSpot,
+  drawGemPickup,
   drawItemPickup,
+  drawLootPickup,
   drawLoreSpots,
+  drawWeaponPickup,
 } from "./canvas/worldPickupsRenderer";

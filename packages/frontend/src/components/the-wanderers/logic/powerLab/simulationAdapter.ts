@@ -13,18 +13,23 @@ import {
   commandCompanions,
   computeDerivedStats,
   type EnemyInstance,
+  EVOLUTION_MODAL_KEY_LABEL,
   fuseActiveCompanions,
   type GameplayEvent,
   type GameplayState,
   getEffectiveMeleeSpec,
   getEffectiveRangedSpec,
   getEquippedAbilityInSlot,
+  getUnlockedEvolutionTierForLevel,
   infuseCompanions,
+  LEVEL_UP_HEAL_AMOUNT,
   possessTargetEnemy,
   rallyCompanions,
+  recordDefeatedBossOutcome,
   requestBasicAttack,
   requestInkNova,
   resetComboOnDodge,
+  STAT_POINTS_PER_LEVEL,
   sacrificeWeakestCompanion,
   setEquippedAbilityAtSlot,
   stepGameplayLoop,
@@ -35,6 +40,7 @@ import {
   stepScheduledMeleeStrikes,
 } from "../meleeBehaviors";
 import {
+  applyChargeToMeleeSpec,
   BASE_MELEE_SKILL_SPEC,
   clampSignedKnockbackDistance,
   composeMeleeSpec,
@@ -932,6 +938,7 @@ export function executeRecipeCast(
         nextEffectIdRef,
         totalXpAwarded: 0,
         visualCues: [...workingRuntime.visualCues],
+        wildsTraits: workingGameplay.stats.wildsTraits,
       };
       for (const hit of moveRes.instantHits) {
         const dmg = Math.max(
@@ -958,20 +965,47 @@ export function executeRecipeCast(
           team: "player",
         });
       }
+      const moveXp = applyArenaXpAndEvolution(
+        workingGameplay,
+        moveArena,
+        effectivePlayerPos,
+      );
       workingGameplay = {
         ...workingGameplay,
         activeEffects: moveArena.activeEffects,
+        defeatedEncounterIds: moveXp.defeatedEncounterIds,
         dyingEnemies: moveArena.dyingEnemies,
         enemies: moveArena.enemies,
         floatingTexts: moveArena.floatingTexts,
+        level: moveXp.level,
+        levelUpCelebrationSeconds: moveXp.levelUpCelebrationSeconds,
         nextEffectId: nextEffectIdRef.value,
+        pendingEvolutionChoice: moveXp.pendingEvolutionChoice,
         runStats: {
           ...workingGameplay.runStats,
           bossDefeated: moveArena.bossDefeated,
           enemiesDefeated:
             workingGameplay.runStats.enemiesDefeated + moveArena.kills,
         },
+        runStatus: moveArena.bossDefeated
+          ? "victory"
+          : workingGameplay.runStatus,
+        stats: moveXp.stats,
+        toast: moveXp.toast,
+        unspentStatPoints: moveXp.unspentStatPoints,
+        xp: moveXp.xp,
+        xpToNextLevel: moveXp.xpToNextLevel,
       };
+      if (moveXp.levelHeal > 0 && workingWanderer) {
+        workingWanderer = {
+          ...workingWanderer,
+          health: Math.min(
+            moveXp.stats.maxHealth,
+            workingWanderer.health + moveXp.levelHeal,
+          ),
+          maxHealth: moveXp.stats.maxHealth,
+        };
+      }
       // Handle Reset Dash cooldown refund (40% on hit, full reset on kill)
       const resetHit = moveRes.instantHits.find(
         (h) => h.resetOnKill || h.refundOnHitRatio,
@@ -1190,7 +1224,104 @@ export function executeRecipeCast(
     nextEffectIdRef,
     totalXpAwarded: 0,
     visualCues: [...workingRuntime.visualCues],
+    wildsTraits: workingGameplay.stats.wildsTraits,
   });
+
+  function applyArenaXpAndEvolution(
+    gameplay: GameplayState,
+    arena: WorkingCombatArena,
+    origin: GridPoint,
+  ) {
+    const xpProg = resolveStepXpProgression(
+      gameplay.level,
+      gameplay.xp,
+      gameplay.xpToNextLevel,
+      arena.totalXpAwarded,
+    );
+    const unlockedTier = getUnlockedEvolutionTierForLevel(xpProg.level);
+    const unlockedNewEvolution =
+      !gameplay.chosenCustomEvolutionId &&
+      unlockedTier > gameplay.evolutionTier;
+    const nextUnspent =
+      gameplay.unspentStatPoints +
+      arena.alphaBonusPoints +
+      xpProg.gainedLevels * STAT_POINTS_PER_LEVEL;
+    const chosenCustomEvolution =
+      gameplay.chosenCustomEvolutionId && gameplay.customEvolutions
+        ? (gameplay.customEvolutions.find(
+            (entry) => entry.contentDefId === gameplay.chosenCustomEvolutionId,
+          ) ?? null)
+        : null;
+    const nextStats =
+      xpProg.gainedLevels > 0
+        ? computeDerivedStats(
+            xpProg.level,
+            gameplay.collectedItems,
+            gameplay.affinityPath,
+            DEFAULT_WANDERER_CONFIG,
+            gameplay.allocatedStats,
+            gameplay.activeCustomPassives ?? [],
+            chosenCustomEvolution,
+            gameplay.evolutionTier,
+            gameplay.evolutionFormId,
+            gameplay.evolutionTier2FormId,
+            gameplay.evolutionTier3FormId,
+          )
+        : gameplay.stats;
+    let nextCelebration = gameplay.levelUpCelebrationSeconds;
+    let nextToast = gameplay.toast;
+    if (xpProg.gainedLevels > 0) {
+      arena.legacyEvents.push("level-up");
+      nextCelebration = Math.max(nextCelebration, 4.5);
+      arena.floatingTexts.push({
+        color: "#facc15",
+        durationSeconds: 1.2,
+        emphasis: "heavy",
+        id: `ft-lvl-${arena.nextEffectIdRef.value}`,
+        point: { x: origin.x, y: origin.y + 0.5 },
+        remainingSeconds: 1.2,
+        text: unlockedNewEvolution
+          ? `LEVEL ${xpProg.level}! EVOLUTION READY!`
+          : `LEVEL ${xpProg.level}! +${xpProg.gainedLevels * STAT_POINTS_PER_LEVEL} PTS`,
+      });
+      arena.nextEffectIdRef.value += 1;
+    }
+    if (unlockedNewEvolution) {
+      nextCelebration = Math.max(nextCelebration, 4.5);
+      nextToast = {
+        accentColor: "#eab308",
+        body: `Tier ${unlockedTier} Evolution unlocked! Press [${EVOLUTION_MODAL_KEY_LABEL}] or click the Evolution banner to evolve.`,
+        remainingSeconds: 6,
+        title: `EVOLUTION READY — Level ${xpProg.level}!`,
+      };
+    }
+    const defeatedEncounterIds = [...(gameplay.defeatedEncounterIds ?? [])];
+    if (arena.kills > 0) {
+      for (const enemy of gameplay.enemies) {
+        if (!enemy.isBoss || !arena.defeatedEnemyIds[enemy.id]) continue;
+        const outcome = recordDefeatedBossOutcome(
+          enemy,
+          defeatedEncounterIds,
+          gameplay.runStats.bossDefeated,
+        );
+        if (outcome.toast) nextToast = outcome.toast;
+      }
+    }
+    const levelHeal = xpProg.gainedLevels * LEVEL_UP_HEAL_AMOUNT;
+    return {
+      defeatedEncounterIds,
+      level: xpProg.level,
+      levelHeal,
+      levelUpCelebrationSeconds: nextCelebration,
+      pendingEvolutionChoice:
+        gameplay.pendingEvolutionChoice || unlockedNewEvolution,
+      stats: nextStats,
+      toast: nextToast,
+      unspentStatPoints: nextUnspent,
+      xp: xpProg.xp,
+      xpToNextLevel: xpProg.xpToNextLevel,
+    };
+  }
 
   const finalizeArenaResult = (
     arena: WorkingCombatArena,
@@ -1200,44 +1331,25 @@ export function executeRecipeCast(
     nextShockwaves = workingRuntime.meleeShockwaves ?? [],
     nextActiveBeams = workingRuntime.activeBeams ?? [],
   ) => {
-    const xpProg = resolveStepXpProgression(
-      workingGameplay.level,
-      workingGameplay.xp,
-      workingGameplay.xpToNextLevel,
-      arena.totalXpAwarded,
+    const xpOutcome = applyArenaXpAndEvolution(
+      workingGameplay,
+      arena,
+      effectivePlayerPos,
     );
-    const nextUnspent =
-      workingGameplay.unspentStatPoints +
-      arena.alphaBonusPoints +
-      xpProg.gainedLevels * 2;
-    const nextStats =
-      xpProg.gainedLevels > 0
-        ? computeDerivedStats(
-            xpProg.level,
-            workingGameplay.collectedItems,
-            workingGameplay.affinityPath,
-            DEFAULT_WANDERER_CONFIG,
-            workingGameplay.allocatedStats,
-          )
-        : workingGameplay.stats;
-    if (xpProg.gainedLevels > 0) {
-      arena.legacyEvents.push("level-up");
-    }
-    const levelHeal =
-      xpProg.gainedLevels > 0
-        ? Math.max(0, nextStats.maxHealth - workingGameplay.stats.maxHealth)
-        : 0;
     return {
       barrierDelta: resourceBarrierDelta,
       domainEvents: eventBuffer.events,
       gameplay: {
         ...workingGameplay,
         activeEffects: arena.activeEffects,
+        defeatedEncounterIds: xpOutcome.defeatedEncounterIds,
         dyingEnemies: arena.dyingEnemies,
         enemies: arena.enemies,
         floatingTexts: arena.floatingTexts,
-        level: xpProg.level,
+        level: xpOutcome.level,
+        levelUpCelebrationSeconds: xpOutcome.levelUpCelebrationSeconds,
         nextEffectId: arena.nextEffectIdRef.value,
+        pendingEvolutionChoice: xpOutcome.pendingEvolutionChoice,
         runStats: {
           ...workingGameplay.runStats,
           bossDefeated: arena.bossDefeated,
@@ -1245,15 +1357,16 @@ export function executeRecipeCast(
             workingGameplay.runStats.enemiesDefeated + arena.kills,
         },
         runStatus: arena.bossDefeated ? "victory" : workingGameplay.runStatus,
-        stats: nextStats,
-        unspentStatPoints: nextUnspent,
-        xp: xpProg.xp,
-        xpToNextLevel: xpProg.xpToNextLevel,
+        stats: xpOutcome.stats,
+        toast: xpOutcome.toast,
+        unspentStatPoints: xpOutcome.unspentStatPoints,
+        xp: xpOutcome.xp,
+        xpToNextLevel: xpOutcome.xpToNextLevel,
       },
       hpSpent: resourceHpSpent,
       legacyEvents: arena.legacyEvents,
       manaSpent: resourceManaSpent,
-      playerHealAmount: levelHeal,
+      playerHealAmount: xpOutcome.levelHeal,
       rejected: false,
       runtime: {
         ...workingRuntime,
@@ -1407,12 +1520,37 @@ export function executeRecipeCast(
       }
     }
     const baseSpec = getEffectiveMeleeSpec(workingGameplay, extraModifiers);
-    const effectiveSpec = composeMeleeSpec(baseSpec, []);
+    const rawChargedSpec = applyChargeToMeleeSpec(
+      composeMeleeSpec(baseSpec, []),
+      chargeRatio,
+    );
+    // Keep charged Punch strictly directional (same punch, bigger & stronger)
+    // unless a modifier explicitly enabled fullCircle.
+    const effectiveSpec =
+      rawChargedSpec.weaponKind === "punch" && !baseSpec.fullCircle
+        ? {
+            ...rawChargedSpec,
+            fullCircle: false,
+            widthMultiplier:
+              rawChargedSpec.widthMultiplier * (1 + chargeRatio * 0.55),
+          }
+        : rawChargedSpec;
+    const chargeDamageScale =
+      chargeRatio > 0 && baseSpec.damageMultiplier > 0
+        ? effectiveSpec.damageMultiplier / baseSpec.damageMultiplier
+        : 1;
+    const chargedCritBonus = Math.max(
+      0,
+      effectiveSpec.critChance - baseSpec.critChance,
+    );
+    const meleeCastDamage = Math.round(effectiveCastDamage * chargeDamageScale);
+    const isChargedHeavy = chargeRatio >= 0.45;
     const weaponDef = MELEE_WEAPON_CATALOG[effectiveSpec.weaponKind];
-    const reach =
+    const baseReach =
       compiled.effectiveRange > 0
         ? compiled.effectiveRange
-        : BASIC_ATTACK_RANGE * effectiveSpec.rangeMultiplier;
+        : BASIC_ATTACK_RANGE * baseSpec.rangeMultiplier;
+    const reach = baseReach * (1 + chargeRatio * 0.45);
     const aimAngle = Math.atan2(normalizedAim.y, normalizedAim.x);
 
     // Hades-style forward footwork lunge (stops cleanly before enemy body collision)
@@ -1469,13 +1607,14 @@ export function executeRecipeCast(
           affinity: workingGameplay.affinityPath,
           angle: offset.angle,
           color: recipe.presentation.accentColor,
-          durationSeconds: 0.24,
+          durationSeconds: isChargedHeavy ? 0.3 : 0.24,
           id: `slash-${arena.nextEffectIdRef.value}`,
           kind: "slash",
           origin: { ...effectivePlayerPos },
           radius: reach,
-          remainingSeconds: 0.24,
+          remainingSeconds: isChargedHeavy ? 0.3 : 0.24,
           sweepDirection: offset.sweepDirection,
+          variant: isChargedHeavy ? "finisher" : undefined,
           weaponKind: effectiveSpec.weaponKind,
         });
         arena.nextEffectIdRef.value += 1;
@@ -1673,7 +1812,7 @@ export function executeRecipeCast(
           castId,
           critChance: Math.min(
             1,
-            compiled.critChance + sigEval.bonusCritChance,
+            compiled.critChance + sigEval.bonusCritChance + chargedCritBonus,
           ),
           critMultiplier: compiled.critMultiplier,
           depth: 0,
@@ -1686,7 +1825,7 @@ export function executeRecipeCast(
           originEntityKind: "player",
           rawDamage: Math.max(
             1,
-            Math.round(effectiveCastDamage * sigEval.damageMultiplier),
+            Math.round(meleeCastDamage * sigEval.damageMultiplier),
           ),
           resolveCollision: worldAdapter.resolveCollision,
           rng,
@@ -1916,6 +2055,7 @@ export function executeRecipeCast(
  */
 export function stepPowerLabTick(
   gameplay: {
+    stats?: GameplayState["stats"];
     activeEffects: GameplayState["activeEffects"];
     dyingEnemies: GameplayState["dyingEnemies"];
     enemies: EnemyInstance[];
@@ -1999,6 +2139,7 @@ export function stepPowerLabTick(
     nextEffectIdRef,
     totalXpAwarded: 0,
     visualCues: survivingCues,
+    wildsTraits: gameplay.stats?.wildsTraits,
   };
 
   for (const ev of context?.fieldEvents ?? [])

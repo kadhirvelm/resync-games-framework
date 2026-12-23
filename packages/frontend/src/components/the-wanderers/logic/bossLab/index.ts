@@ -25,11 +25,13 @@ export {
   BOSS_TIER_PROFILE_CATALOG,
   cloneBossConstruct,
   computeBossEncounterSummary,
+  createAstralArchonFinalBossConstruct,
   createBossDraftSlot,
   createBossEnemySignatureSlot,
   createBossRecipeSlot,
   createBossSignatureSlot,
   createDefaultBossConstruct,
+  createMossrootGolemBossConstruct,
   getBossBodyShapeMeta,
   isBossColossalShape,
 } from "./catalog";

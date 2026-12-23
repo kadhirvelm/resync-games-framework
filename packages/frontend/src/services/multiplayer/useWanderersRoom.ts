@@ -7,8 +7,11 @@ import type {
   WanderersAdminActionPayload,
   WanderersCommandAck,
   WanderersCompactSnapshot,
+  WanderersCoopFrameBroadcast,
+  WanderersCoopSyncPayload,
   WanderersDomainEvent,
   WanderersPoint,
+  WanderersRunMode,
   WanderersServerRoomState,
 } from "@resync-game-framework/api";
 import {
@@ -62,6 +65,8 @@ export interface UseWanderersRoomOptions {
   apiUrl?: string;
   /** Automatically rejoin, sync, and recover on reconnect or sequence gaps. */
   autoSyncOnReconnect?: boolean;
+  /** Optional listener invoked when a peer broadcasts a `coop-wilds` sync frame. */
+  onCoopFrame?: (frame: WanderersCoopFrameBroadcast) => void;
   /** Optional listener invoked when a transport or protocol error occurs. */
   onError?: (message: string) => void;
   /** Optional listener invoked with ordered authoritative domain events. */
@@ -72,6 +77,8 @@ export interface UseWanderersRoomOptions {
   ) => void;
   /** Optional listener invoked once when a new authoritative `runId` starts. */
   onRunStarted?: (snapshot: WanderersCompactSnapshot | null) => void;
+  /** Optional listener invoked whenever a full recovery snapshot is accepted. */
+  onSnapshot?: (snapshot: WanderersCompactSnapshot) => void;
   /** Optional listener invoked after each accepted prediction/delta/snapshot update. */
   onStateReconciled?: (
     state: WanderersClientWorldState,
@@ -89,6 +96,8 @@ export interface UseWanderersRoomOptions {
 export interface UseWanderersRoomResult {
   /** Whether arbitrary Power Lab/admin mutations are currently permitted. */
   canApplyLabMutation: boolean;
+  /** Whether a co-op frame can be sent now; keep events queued while `false`. */
+  canSendCoopFrame: () => boolean;
   /** Underlying authoritative client instance while mounted (`null` before mount). */
   client: WanderersRoomClient | null;
   /** Predicted/reconciled/interpolated client world state ref for the game loop. */
@@ -132,6 +141,7 @@ export interface UseWanderersRoomResult {
   /** Starts or restarts a seeded authoritative run (host only). */
   startRun: (options?: {
     allowLabMutations?: boolean;
+    mode?: WanderersRunMode;
     seed?: number;
   }) => Promise<WanderersCommandAck>;
   /** Current socket and room lifecycle status. */
@@ -166,6 +176,12 @@ export interface UseWanderersRoomResult {
     aim: WanderersPoint,
     chargeRatio?: number,
   ) => Promise<WanderersCommandAck>;
+  /** Sends a full-Wilds co-op synchronization frame (`coop-wilds` mode). */
+  syncCoopFrame: (input: {
+    events?: WanderersCoopSyncPayload["events"];
+    player: WanderersCoopSyncPayload["player"];
+    world?: WanderersCoopSyncPayload["world"];
+  }) => Promise<WanderersCommandAck>;
   /** React snapshot of remote party members for HUD strips. */
   teammates: CoopPartyMember[];
   /** Ref holding remote `CoopPartyMember[]` for `GridPlaneCanvas`. */
@@ -273,6 +289,7 @@ export function useWanderersRoom(
 
   const isConnectedRef = useRef(false);
   const lastRunIdRef = useRef<string | null>(null);
+  const lastSnapshotRef = useRef<WanderersCompactSnapshot | null>(null);
   const lastUiSigRef = useRef("");
 
   const syncRefsAndMaybeUi = useCallback(
@@ -395,6 +412,7 @@ export function useWanderersRoom(
         setStatus("joined");
       } else {
         lastRunIdRef.current = null;
+        lastSnapshotRef.current = null;
         setStatus(isConnectedRef.current ? "connected" : "connecting");
       }
       optionsRef.current.onRoomChanged?.(nextRoom);
@@ -410,13 +428,18 @@ export function useWanderersRoom(
           nextRunId !== lastRunIdRef.current
         ) {
           lastRunIdRef.current = nextRunId;
+          const matchingSnapshot =
+            lastSnapshotRef.current?.roomState.runId === nextRunId
+              ? lastSnapshotRef.current
+              : null;
           optionsRef.current.onRunStarted?.(
-            nextState.roomState
-              ? {
-                  roomState: nextState.roomState,
-                  seq: nextState.lastSnapshotSeq,
-                }
-              : null,
+            matchingSnapshot ??
+              (nextState.roomState
+                ? {
+                    roomState: nextState.roomState,
+                    seq: nextState.lastSnapshotSeq,
+                  }
+                : null),
           );
         }
         optionsRef.current.onStateReconciled?.(nextState, lastResult);
@@ -425,6 +448,15 @@ export function useWanderersRoom(
 
     const removeEventsListener = roomClient.onEvents((events) => {
       optionsRef.current.onEvents?.(events);
+    });
+    const removeCoopFrameListener = roomClient.onCoopFrame((frame) => {
+      optionsRef.current.onCoopFrame?.(frame);
+    });
+    const removeSnapshotListener = roomClient.onSnapshot((snapshot) => {
+      // A recovery snapshot proves the room is healthy again.
+      lastSnapshotRef.current = snapshot;
+      setError(null);
+      optionsRef.current.onSnapshot?.(snapshot);
     });
 
     roomClient.connect();
@@ -435,6 +467,8 @@ export function useWanderersRoom(
       removeRoomListener();
       removeStateListener();
       removeEventsListener();
+      removeCoopFrameListener();
+      removeSnapshotListener();
       roomClient.disconnect();
       if (clientRef.current === roomClient) {
         clientRef.current = null;
@@ -442,6 +476,45 @@ export function useWanderersRoom(
       isConnectedRef.current = false;
     };
   }, [apiUrl, autoSyncOnReconnect, player.id, syncRefsAndMaybeUi, transport]);
+
+  useEffect(() => {
+    const activeClient = clientRef.current;
+    if (!activeClient) {
+      return;
+    }
+    const nextName = player.name.trim();
+    if (!nextName) {
+      return;
+    }
+    activeClient.setPlayerName(nextName);
+    const activeRoom = activeClient.getRoom();
+    if (!activeRoom || !isConnectedRef.current) {
+      return;
+    }
+    const currentMember = activeRoom.players.find(
+      (member) => member.id === player.id,
+    );
+    if (currentMember && currentMember.name === nextName) {
+      return;
+    }
+    // Debounce live re-join so typing a new name in the lobby doesn't spam RPCs.
+    const timer = window.setTimeout(() => {
+      const latestRoom = activeClient.getRoom();
+      if (!latestRoom || !isConnectedRef.current) {
+        return;
+      }
+      const latestMember = latestRoom.players.find(
+        (member) => member.id === player.id,
+      );
+      if (latestMember && latestMember.name === nextName) {
+        return;
+      }
+      void activeClient.joinRoom(latestRoom.id);
+    }, 450);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [player.id, player.name]);
 
   const createRoom = useCallback(async () => {
     const activeClient = clientRef.current;
@@ -513,13 +586,18 @@ export function useWanderersRoom(
       setError(result.error.message);
     }
     lastRunIdRef.current = null;
+    lastSnapshotRef.current = null;
     syncRefsAndMaybeUi(activeClient.getState(), null, true);
     setStatus(isConnectedRef.current ? "connected" : "connecting");
     return result;
   }, [syncRefsAndMaybeUi]);
 
   const startRun = useCallback(
-    async (runOptions?: { allowLabMutations?: boolean; seed?: number }) => {
+    async (runOptions?: {
+      allowLabMutations?: boolean;
+      mode?: WanderersRunMode;
+      seed?: number;
+    }) => {
       const activeClient = clientRef.current;
       if (!activeClient) {
         return createUnavailableAck(
@@ -651,6 +729,29 @@ export function useWanderersRoom(
     [],
   );
 
+  const canSendCoopFrame = useCallback(
+    () => clientRef.current?.canSendCoopFrame() ?? false,
+    [],
+  );
+
+  const syncCoopFrame = useCallback(
+    async (input: {
+      events?: WanderersCoopSyncPayload["events"];
+      player: WanderersCoopSyncPayload["player"];
+      world?: WanderersCoopSyncPayload["world"];
+    }) => {
+      const activeClient = clientRef.current;
+      if (!activeClient) {
+        return createUnavailableAck(
+          "NOT_A_MEMBER",
+          "Multiplayer client is not ready.",
+        );
+      }
+      return activeClient.syncCoopFrame(input);
+    },
+    [],
+  );
+
   const stepInterpolation = useCallback((dtSeconds: number) => {
     const activeClient = clientRef.current;
     if (!activeClient) {
@@ -699,6 +800,7 @@ export function useWanderersRoom(
 
   return {
     canApplyLabMutation: labPolicy.allowAdminMutations,
+    canSendCoopFrame,
     client,
     clientWorldRef,
     createRoom,
@@ -727,6 +829,7 @@ export function useWanderersRoom(
     submitMove,
     submitReviveStep,
     submitTestCast,
+    syncCoopFrame,
     teammates: ui.teammates,
     teammatesRef,
   };

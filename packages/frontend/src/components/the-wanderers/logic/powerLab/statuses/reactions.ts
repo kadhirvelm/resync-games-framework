@@ -5,6 +5,8 @@ import {
 } from "../../marks";
 import {
   type ActiveExtendedStatus,
+  CONDUCT_JUMP_RADIUS,
+  CONDUCT_SECONDARY_DAMAGE_RATIO,
   ELEMENTAL_REACTIONS,
   type ElementalReactionId,
   type ExtendedStatusId,
@@ -12,10 +14,6 @@ import {
   STATUS_CATALOG,
 } from "../../statusReactions";
 import type { GridPoint } from "../../wandererSimulation";
-import {
-  CONDUCT_JUMP_RADIUS,
-  CONDUCT_SECONDARY_DAMAGE_RATIO,
-} from "../dispatcher";
 
 /** Detailed execution specification for one elemental reaction. */
 export interface ReactionRuleSpec {

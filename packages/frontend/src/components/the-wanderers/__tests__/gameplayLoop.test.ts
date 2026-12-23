@@ -50,8 +50,19 @@ describe("gameplayLoop", () => {
       );
     }
     expect(previewStatPoint(state, "speed").nextStats.moveSpeed).toBeCloseTo(
-      computeDerivedStats(3, state.collectedItems, "ember").moveSpeed + 0.45,
+      computeDerivedStats(3, state.collectedItems, "ember").moveSpeed + 0.35,
     );
+
+    // High-speed builds smoothly soft-cap at 7.2 u/s and hard-cap at 8.8 u/s
+    const maxedSpeed = computeDerivedStats(
+      30,
+      Object.values(REGION_ITEMS),
+      "frost",
+      undefined,
+      { attack: 0, defense: 0, health: 0, mana: 0, speed: 30 },
+    );
+    expect(maxedSpeed.moveSpeed).toBeLessThanOrEqual(8.8);
+    expect(maxedSpeed.moveSpeed).toBeGreaterThan(7.2);
   });
 
   test("scales base stats from level and scales boost strength off base stats", () => {
@@ -90,20 +101,40 @@ describe("gameplayLoop", () => {
     );
   });
 
-  test("touching the Evolution Altar opens the 1-of-3 choice and applies the chosen evolution", () => {
+  test("removes the Sanctum evolution gem at start while Evolution Altar boosts still apply choices when placed", () => {
     let state = createInitialGameplayState();
-    const evoAltar = state.boostPickups.find(
-      (b) => b.boost.kind === "evolution",
-    );
-    expect(evoAltar).toBeDefined();
-    if (!evoAltar) return;
+    // Origin Clearing no longer spawns a free Evolution Gem at the start of runs
+    expect(
+      state.boostPickups.find((b) => b.boost.kind === "evolution"),
+    ).toBeUndefined();
 
-    state = stepGameplayLoop(state, evoAltar.point, false, 0.05).gameplay;
+    // Placing an Evolution Altar boost explicitly still opens the 1-of-3 choice cleanly
+    const altarPoint = { x: -230, y: 2 };
+    state = {
+      ...state,
+      boostPickups: [
+        ...state.boostPickups,
+        {
+          boost: {
+            color: "#eab308",
+            description: "Choose an evolution",
+            id: "wild-evolution",
+            kind: "evolution",
+            name: "Evolution Altar",
+            shortTag: "Choose Evolution",
+          },
+          id: "test-evo-altar",
+          point: altarPoint,
+        },
+      ],
+    };
+
+    state = stepGameplayLoop(state, altarPoint, false, 0.05).gameplay;
     expect(state.pendingEvolutionChoice).toBe(true);
     expect(state.affinityPath).toBeNull();
 
     // Choosing Verdant Warden applies its path, +25 Max HP, leech heal, and clears pending choice
-    const chosen = selectEvolutionChoice(state, "verdant", evoAltar.point);
+    const chosen = selectEvolutionChoice(state, "verdant", altarPoint);
     expect(chosen.gameplay.pendingEvolutionChoice).toBe(false);
     expect(chosen.gameplay.affinityPath).toBe("verdant");
     expect(chosen.healAmount).toBe(25);
@@ -247,21 +278,77 @@ describe("gameplayLoop", () => {
     expect(hit.events).toContain("player-hurt");
   });
 
-  test("defeating the Meadow Golem transitions runStatus to victory", () => {
+  test("defeating the Astral Archon final boss transitions runStatus to victory while Act 1–3 bosses unseal gates", () => {
     const initial = createInitialGameplayState();
-    const boss = initial.enemies.find((e) => e.isBoss);
-    expect(boss).toBeDefined();
-    if (!boss) return;
+    const stage1Boss = initial.enemies.find(
+      (e) => e.id === "boss-meadow-golem",
+    );
+    const stage3Boss = initial.enemies.find(
+      (e) => e.id === "zone-boss-ember-wyrm",
+    );
+    const finalBoss = initial.enemies.find(
+      (e) => e.id === "zone-boss-final-archon",
+    );
+    expect(stage1Boss).toBeDefined();
+    expect(stage3Boss).toBeDefined();
+    expect(finalBoss).toBeDefined();
+    if (!stage1Boss || !stage3Boss || !finalBoss) return;
 
+    // Defeating Act 1 boss unseals Gate 1 without ending the run
+    const weakenedStage1 = {
+      ...initial,
+      enemies: initial.enemies.map((e) =>
+        e.id === stage1Boss.id ? { ...e, health: 5 } : e,
+      ),
+    };
+    const stage1Finish = triggerBasicAttack(
+      weakenedStage1,
+      { x: stage1Boss.position.x - 1, y: stage1Boss.position.y },
+      { x: 1, y: 0 },
+    );
+    expect(stage1Finish.gameplay.runStatus).toBe("playing");
+    expect(stage1Finish.gameplay.runStats.bossDefeated).toBe(false);
+    expect(stage1Finish.gameplay.defeatedEncounterIds).toContain(
+      "boss-meadow-golem",
+    );
+
+    // Defeating Act 3 boss (Cinder Wyrm) unseals the Astral Threshold without ending the run
+    const weakenedStage3 = {
+      ...initial,
+      enemies: initial.enemies.map((e) =>
+        e.id === stage3Boss.id ? { ...e, health: 5 } : e,
+      ),
+    };
+    const stage3Finish = triggerBasicAttack(
+      weakenedStage3,
+      { x: stage3Boss.position.x - 1, y: stage3Boss.position.y },
+      { x: 1, y: 0 },
+    );
+    expect(stage3Finish.gameplay.runStatus).toBe("playing");
+    expect(stage3Finish.gameplay.runStats.bossDefeated).toBe(false);
+    expect(stage3Finish.gameplay.defeatedEncounterIds).toContain(
+      "boss-ember-wyrm",
+    );
+
+    // Defeating Pinnacle Final Boss (Astral Archon, after Rebirth Bar triggers) transitions runStatus to victory
     const weakened = {
       ...initial,
       enemies: initial.enemies.map((e) =>
-        e.id === boss.id ? { ...e, health: 5 } : e,
+        e.id === finalBoss.id
+          ? {
+              ...e,
+              bossActivated: true,
+              bossRuntime: e.bossRuntime
+                ? { ...e.bossRuntime, rebirthTriggered: true }
+                : undefined,
+              health: 5,
+            }
+          : e,
       ),
     };
     const finish = triggerBasicAttack(
       weakened,
-      { x: boss.position.x - 1, y: boss.position.y },
+      { x: finalBoss.position.x - 1, y: finalBoss.position.y },
       { x: 1, y: 0 },
     );
     expect(finish.gameplay.runStatus).toBe("victory");
@@ -543,14 +630,28 @@ describe("gameplayLoop", () => {
 
   test("foraging heals and grants XP, idle enemies patrol, and Alpha predator grants a bonus stat point", () => {
     const initial = createInitialGameplayState();
-    const forage = initial.foragePickups[0];
+    const forage = initial.foragePickups.find((f) => f.id === "forage-earth-1");
     expect(forage).toBeDefined();
     if (!forage) return;
 
-    // 1. Stepping onto a Sunberry cluster heals and awards safe forage XP
+    // 1. Stepping onto a Mossberry cluster heals and awards safe forage XP (60 XP -> Lv. 2 + 10 XP)
     const foraged = stepGameplayLoop(initial, forage.point, false, 0.08);
     expect(foraged.playerHealAmount).toBeGreaterThanOrEqual(forage.healAmount);
-    expect(foraged.gameplay.xp).toBeGreaterThanOrEqual(forage.xpAmount);
+    expect(foraged.gameplay.level).toBe(2);
+    expect(foraged.gameplay.xp).toBe(10);
+
+    // 1b. Stepping onto a Healing Fountain restores full HP and Mana
+    const fountain = initial.foragePickups.find((f) => f.kind === "fountain");
+    expect(fountain).toBeDefined();
+    if (fountain) {
+      const healed = stepGameplayLoop(initial, fountain.point, false, 0.08);
+      expect(healed.playerHealAmount).toBeGreaterThanOrEqual(
+        fountain.healAmount,
+      );
+      expect(healed.playerManaRefund ?? 0).toBeGreaterThanOrEqual(
+        fountain.manaAmount ?? 0,
+      );
+    }
     expect(foraged.gameplay.foragePickups).toHaveLength(
       initial.foragePickups.length - 1,
     );

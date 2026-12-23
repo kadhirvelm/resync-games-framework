@@ -24,6 +24,10 @@ import { CustomWsExceptionFilter } from "./WsExceptions.filter";
     origin: process.env.FRONTEND_URL ?? "http://localhost:3000",
   },
   namespace: "/",
+  // Detect dropped players in under 20s (Socket.IO defaults allow 45s), so a
+  // vanished host hands over its room quickly.
+  pingInterval: 10_000,
+  pingTimeout: 8_000,
 })
 export class SocketGateway<Events extends WebsocketEvents>
   implements OnGatewayConnection, OnGatewayDisconnect

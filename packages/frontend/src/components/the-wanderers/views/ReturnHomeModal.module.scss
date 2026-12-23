@@ -1,0 +1,685 @@
+.backdrop {
+  align-items: center;
+  backdrop-filter: blur(6px);
+  background: rgb(24 33 50 / 48%);
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  padding: 18px;
+  position: fixed;
+  z-index: 48;
+}
+
+.dismiss {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  inset: 0;
+  position: absolute;
+}
+
+.modal {
+  background: #fffaf0;
+  border: 3px solid #263349;
+  border-radius: 24px;
+  box-shadow:
+    0 6px #263349,
+    0 24px 60px #18213250;
+  color: #263349;
+  display: grid;
+  grid-template-columns: 36% minmax(0, 1fr);
+  max-height: min(84vh, 660px);
+  position: relative;
+  width: min(820px, 100%);
+  z-index: 1;
+}
+
+/* LEFT PANE — Illustrated Haven Portal stage */
+.leftPane {
+  background: linear-gradient(#d1fae5, #f0fdf4 42%, #b89563 78%);
+  border-radius: 21px 0 0 21px;
+  border-right: 3px solid #263349;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.identity {
+  padding: 20px 14px 0;
+  text-align: center;
+}
+
+.rolePill {
+  background: #263349;
+  border-radius: 6px;
+  color: #ffe494;
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  padding: 4px 13px;
+  text-transform: uppercase;
+}
+
+.title {
+  font-size: clamp(20px, 2.5vw, 26px);
+  font-weight: 900;
+  letter-spacing: -0.04em;
+  line-height: 1.15;
+  margin: 8px 0 2px;
+}
+
+.sub {
+  color: #4b586d;
+  display: inline-block;
+  font-size: 12.5px;
+  font-weight: 750;
+}
+
+.stageFigureWrap {
+  display: grid;
+  flex: 1;
+  min-height: 196px;
+  place-items: center;
+  position: relative;
+}
+
+.landscape {
+  height: 100%;
+  inset: 0;
+  position: absolute;
+  width: 100%;
+}
+
+.stageSprite {
+  position: relative;
+  z-index: 2;
+}
+
+.archSvg {
+  display: block;
+  filter: drop-shadow(0 4px 0 rgb(38 51 73 / 18%));
+  height: 162px;
+  width: 162px;
+}
+
+.stageFloorPad {
+  background: #47362642;
+  border: 2px solid #47362630;
+  border-radius: 50%;
+  height: 20px;
+  position: absolute;
+  top: calc(50% + 60px);
+  width: 130px;
+}
+
+.resetCard {
+  background: #fffdf8;
+  border-top: 2.5px solid #263349;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px 16px;
+}
+
+.resetLabel {
+  align-items: center;
+  color: #9a3412;
+  display: inline-flex;
+  font-size: 11.5px;
+  font-weight: 900;
+  gap: 5px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.resetNote {
+  color: #625b54;
+  font-size: 12px;
+  font-weight: 650;
+  margin: 0;
+}
+
+.resetChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.resetChip {
+  align-items: center;
+  background: #fee2e2;
+  border: 1.5px solid #263349;
+  border-radius: 7px;
+  color: #7f1d1d;
+  display: inline-flex;
+  font-size: 11px;
+  font-weight: 850;
+  gap: 4px;
+  padding: 2px 7px;
+}
+
+.footerBar {
+  background: #263349;
+  color: #fffaf0;
+  display: grid;
+  gap: 8px;
+  padding: 14px 18px;
+}
+
+.miniBarRow {
+  align-items: center;
+  display: grid;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  gap: 6px;
+  grid-template-columns: 16px auto 1fr auto;
+
+  span {
+    min-width: 44px;
+    text-align: right;
+  }
+}
+
+.miniTrack {
+  background: #d8d2c6;
+  border: 1.5px solid #263349;
+  border-radius: 999px;
+  height: 9px;
+  overflow: hidden;
+}
+
+.miniFill {
+  background: linear-gradient(90deg, #facc15, #f59e0b);
+  height: 100%;
+}
+
+.footerValueRow {
+  align-items: center;
+  border-top: 1px dashed rgb(255 250 240 / 22%);
+  display: grid;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  gap: 7px;
+  grid-template-columns: 16px 1fr auto;
+  padding-top: 8px;
+
+  b {
+    color: #e6dfd0;
+    font-weight: 750;
+  }
+
+  span {
+    color: #ffe494;
+    font-size: 14.5px;
+    font-weight: 900;
+  }
+}
+
+/* RIGHT PANE — Haul grid matching BackpackModal */
+.rightPane {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  min-width: 0;
+  padding: 20px 24px 24px;
+}
+
+.topBar {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+
+  h3 {
+    font-size: 25px;
+    font-weight: 900;
+    letter-spacing: -0.04em;
+    margin: 0;
+  }
+}
+
+.packPill {
+  align-items: center;
+  background: #fff0b8;
+  border: 2px solid #263349;
+  border-radius: 10px;
+  box-shadow: 0 2px #263349;
+  color: #263349;
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 12.5px;
+  font-weight: 850;
+  gap: 5px;
+  padding: 5px 12px;
+  transition:
+    background-color 120ms ease,
+    transform 120ms ease;
+
+  &:hover {
+    background: #ffdb57;
+  }
+
+  &:active {
+    box-shadow: 0 1px #263349;
+    transform: translateY(1px);
+  }
+}
+
+.closeBtn {
+  align-items: center;
+  background: #fffaf0;
+  border: 2px solid #263349;
+  border-radius: 10px;
+  color: #263349;
+  cursor: pointer;
+  display: inline-flex;
+  flex-shrink: 0;
+  height: 34px;
+  justify-content: center;
+  margin-left: auto;
+  width: 34px;
+
+  &:hover {
+    background: #ece4d2;
+  }
+}
+
+.scrollBody {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 4px 6px;
+}
+
+.emptyHaul {
+  align-items: center;
+  background: #f5eedc;
+  border: 2px dashed #c8beaa;
+  border-radius: 16px;
+  color: #263349;
+  display: flex;
+  gap: 12px;
+  margin: auto 0;
+  padding: 20px 18px;
+
+  svg {
+    color: #d97706;
+    flex-shrink: 0;
+  }
+
+  div {
+    display: grid;
+    gap: 3px;
+  }
+
+  strong {
+    font-size: 14px;
+    font-weight: 900;
+  }
+
+  span {
+    color: #625b54;
+    font-size: 12.5px;
+    font-weight: 650;
+  }
+}
+
+.grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.haulSlot {
+  align-items: center;
+  background: #fffdf8;
+  border: 2px solid #263349;
+  border-radius: 14px;
+  box-shadow: 0 3px #263349;
+  color: #263349;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  justify-content: center;
+  min-height: 98px;
+  padding: 10px 8px;
+  position: relative;
+}
+
+.slotIcon {
+  background: var(--slot-accent, #ffdb57);
+  border: 2px solid #263349;
+  border-radius: 46% 54% 48% 52%;
+  box-shadow:
+    0 2px #263349,
+    inset 0 3px #fff6;
+  color: #263349;
+  display: grid;
+  height: 36px;
+  place-items: center;
+  transform: rotate(-5deg);
+  width: 36px;
+}
+
+.slotName {
+  font-size: 11.5px;
+  font-weight: 850;
+  line-height: 1.2;
+  max-width: 100%;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slotPrice {
+  background: #fff0b8;
+  border-radius: 6px;
+  color: #422006;
+  font-size: 10.5px;
+  font-weight: 850;
+  padding: 1px 6px;
+}
+
+.slotQty {
+  background: #263349;
+  border-radius: 999px;
+  bottom: 5px;
+  color: #ffe494;
+  font-size: 10.5px;
+  font-weight: 900;
+  line-height: 1;
+  padding: 2px 6px;
+  position: absolute;
+  right: 5px;
+}
+
+.actions {
+  display: flex;
+  gap: 10px;
+}
+
+.chunkyPrimaryBtn,
+.chunkySecondaryBtn {
+  align-items: center;
+  border: 2px solid #263349;
+  border-radius: 12px;
+  box-shadow: 0 3px #263349;
+  color: #263349;
+  cursor: pointer;
+  display: inline-flex;
+  flex: 1;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 900;
+  gap: 6px;
+  justify-content: center;
+  padding: 10px 14px;
+  transition:
+    background-color 120ms ease,
+    box-shadow 120ms ease,
+    transform 120ms ease;
+}
+
+.chunkyPrimaryBtn {
+  background: #ffdb57;
+
+  &:hover {
+    background: #ffe680;
+  }
+}
+
+.chunkySecondaryBtn {
+  background: #fffaf0;
+
+  &:hover {
+    background: #f3ead3;
+  }
+}
+
+.chunkyPrimaryBtn:active,
+.chunkySecondaryBtn:active {
+  box-shadow: 0 1px #263349;
+  transform: translateY(2px);
+}
+
+/* PHASE 2 — MOONLIGHTER-INSPIRED WAYSTONE PORTAL TRANSITION */
+.portalOverlay {
+  background: radial-gradient(circle at 50% 50%, #1d3c4e 0%, #121d2d 72%);
+  display: grid;
+  inset: 0;
+  overflow: hidden;
+  place-items: center;
+  position: fixed;
+  z-index: 60;
+}
+
+.portalStage {
+  display: grid;
+  gap: 18px;
+  place-items: center center;
+  position: relative;
+}
+
+.portalVortex {
+  display: grid;
+  height: 220px;
+  place-items: center;
+  position: relative;
+  width: 220px;
+}
+
+.ringOuter,
+.ringInner {
+  border-radius: 50%;
+  inset: 0;
+  position: absolute;
+}
+
+.ringOuter {
+  border: 4px dashed #7be3c2;
+  box-shadow:
+    0 0 36px rgb(56 201 161 / 55%),
+    inset 0 0 32px rgb(255 228 148 / 35%);
+}
+
+.ringInner {
+  border: 3px solid #ffe494;
+  box-shadow: 0 0 24px rgb(255 228 148 / 65%);
+  inset: 24px;
+}
+
+.portalCore {
+  background: radial-gradient(circle, #fffaf0 0%, #99f6e4 52%, transparent 74%);
+  border-radius: 50%;
+  display: grid;
+  height: 126px;
+  place-items: center;
+  position: relative;
+  width: 126px;
+  z-index: 2;
+}
+
+.portalHero {
+  filter: drop-shadow(0 6px 14px rgb(20 35 55 / 45%));
+  height: 82px;
+  object-fit: contain;
+  width: 82px;
+}
+
+.portalText {
+  color: #fffaf0;
+  display: grid;
+  gap: 4px;
+  text-align: center;
+  z-index: 2;
+
+  strong {
+    font-size: 22px;
+    font-weight: 900;
+    letter-spacing: -0.02em;
+  }
+
+  span {
+    color: #b5f0de;
+    font-size: 13px;
+    font-weight: 700;
+  }
+}
+
+.portalFlash {
+  background: #fffaf0;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  position: absolute;
+  z-index: 3;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .modal {
+    animation: return-modal-enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .portalOverlay {
+    animation: portal-backdrop 1450ms ease-in-out forwards;
+  }
+
+  .ringOuter {
+    animation: portal-spin 1450ms linear forwards;
+  }
+
+  .ringInner {
+    animation: portal-spin-rev 1450ms linear forwards;
+  }
+
+  .portalHero {
+    animation: portal-ascend 1450ms cubic-bezier(0.32, 0, 0.25, 1) forwards;
+  }
+
+  .portalFlash {
+    animation: portal-flash 1450ms ease-in-out forwards;
+  }
+}
+
+@keyframes return-modal-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes portal-backdrop {
+  0% {
+    opacity: 0;
+  }
+
+  18% {
+    opacity: 1;
+  }
+
+  78% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes portal-spin {
+  0% {
+    transform: scale(0.75) rotate(0deg);
+  }
+
+  55% {
+    transform: scale(1.12) rotate(170deg);
+  }
+
+  100% {
+    transform: scale(1.45) rotate(320deg);
+  }
+}
+
+@keyframes portal-spin-rev {
+  0% {
+    transform: scale(0.85) rotate(0deg);
+  }
+
+  55% {
+    transform: scale(1.06) rotate(-190deg);
+  }
+
+  100% {
+    transform: scale(0.6) rotate(-360deg);
+  }
+}
+
+@keyframes portal-ascend {
+  0% {
+    opacity: 1;
+    transform: translateY(10px) scale(0.95);
+  }
+
+  42% {
+    opacity: 1;
+    transform: translateY(-10px) scale(1.06);
+  }
+
+  62% {
+    opacity: 0;
+    transform: translateY(-34px) scale(0.68);
+  }
+
+  100% {
+    opacity: 0;
+    transform: translateY(-34px) scale(0.68);
+  }
+}
+
+@keyframes portal-flash {
+  0%,
+  44% {
+    opacity: 0;
+  }
+
+  56% {
+    opacity: 0.92;
+  }
+
+  74%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (width <= 680px) {
+  .modal {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .leftPane {
+    border: 0;
+    border-bottom: 3px solid #263349;
+    border-radius: 20px 20px 0 0;
+  }
+
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .actions {
+    flex-direction: column-reverse;
+  }
+}

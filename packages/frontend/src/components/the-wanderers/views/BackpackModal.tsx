@@ -2,7 +2,6 @@
 
 import {
   ArrowDownWideNarrow,
-  Backpack,
   Coins,
   FlaskConical,
   Gem,
@@ -11,7 +10,6 @@ import {
   Package,
   ScrollText,
   Sparkles,
-  Trash2,
   X,
 } from "lucide-react";
 import { type CSSProperties, useState } from "react";
@@ -311,10 +309,6 @@ export function BackpackModal({
   const backpack = getBackpackState(gameplay);
   const usedSlots = getBackpackUsedSlots(backpack);
   const totalWeight = getBackpackTotalWeight(backpack);
-  const slotPct =
-    backpack.capacity > 0
-      ? Math.min(100, (usedSlots / backpack.capacity) * 100)
-      : 0;
   const weightPct =
     backpack.maxWeight && backpack.maxWeight > 0
       ? Math.min(100, (totalWeight / backpack.maxWeight) * 100)
@@ -348,52 +342,43 @@ export function BackpackModal({
     : false;
 
   return (
-    <div className={styles.backdrop}>
-      <button
-        aria-label="Dismiss backpack"
-        className={styles.dismissLayer}
-        onClick={onClose}
-        tabIndex={-1}
-        type="button"
-      />
-      <div
-        aria-labelledby="wanderers-backpack-title"
-        aria-modal="true"
-        className={styles.modal}
-        role="dialog"
-      >
-        {/* LEFT PANE — Illustrated satchel or selected item inspector */}
-        <aside className={styles.packLeft}>
-          <div className={styles.packIdentity}>
-            <span className={styles.rolePill}>
-              {activeStack
-                ? ITEM_CATEGORY_LABELS[activeStack.definition.category]
-                : "Backpack"}
-            </span>
-            <h2 className={styles.packName} id="wanderers-backpack-title">
-              {activeStack ? activeStack.definition.name : "Wanderer's Pack"}
-            </h2>
+    <div
+      aria-labelledby="wanderers-backpack-title"
+      className={styles.modal}
+      id="journal-panel"
+      role="tabpanel"
+    >
+      {/* LEFT PANE — Illustrated satchel or selected item inspector */}
+      <aside className={styles.packLeft}>
+        <div className={styles.packIdentity}>
+          <span className={styles.rolePill}>
+            {activeStack
+              ? ITEM_CATEGORY_LABELS[activeStack.definition.category]
+              : "Backpack"}
+          </span>
+          <h2 className={styles.packName} id="wanderers-backpack-title">
+            {activeStack ? activeStack.definition.name : "Wanderer's Pack"}
+          </h2>
+          {!activeStack ? (
             <span className={styles.packSub}>
-              {activeStack
-                ? activeStack.definition.rarity
-                  ? `${activeStack.definition.rarity} item`
-                  : "Collected item"
-                : `${usedSlots} of ${backpack.capacity} slots filled`}
+              {usedSlots} of {backpack.capacity} slots filled
             </span>
-          </div>
+          ) : null}
+        </div>
 
-          <BackpackVisualStage activeStack={activeStack} />
+        <BackpackVisualStage activeStack={activeStack} />
 
-          {activeStack ? (
-            <div className={styles.selectedCard}>
-              <p className={styles.selectedDesc}>
-                {activeStack.definition.description}
+        {activeStack ? (
+          <div className={styles.selectedCard}>
+            <p className={styles.selectedDesc}>
+              {activeStack.definition.description}
+            </p>
+            {activeStack.definition.loreNote ? (
+              <p className={styles.selectedLore}>
+                {activeStack.definition.loreNote}
               </p>
-              {activeStack.definition.loreNote ? (
-                <p className={styles.selectedLore}>
-                  {activeStack.definition.loreNote}
-                </p>
-              ) : null}
+            ) : null}
+            <div className={styles.selectedFooterRow}>
               <div className={styles.tagRow}>
                 {isItemSellable(activeStack.definition) ? (
                   <span className={styles.valueTag}>
@@ -416,182 +401,166 @@ export function BackpackModal({
                   </span>
                 ))}
               </div>
-              <div className={styles.selectedActions}>
-                {canUseSelected ? (
-                  <button
-                    className={styles.chunkyPrimaryBtn}
-                    onClick={() => onUseSlot(activeStack.slotIndex)}
-                    type="button"
-                  >
-                    Use
-                  </button>
-                ) : null}
+              {canDropSelected ? (
                 <button
-                  className={styles.chunkySecondaryBtn}
-                  disabled={!canDropSelected}
+                  aria-label={`Drop 1 ${activeStack.definition.name}`}
+                  className={styles.tinyDropBtn}
                   onClick={() => onDropSlot(activeStack.slotIndex, 1)}
+                  title="Drop 1 onto the ground"
                   type="button"
                 >
-                  <Trash2 aria-hidden="true" size={13} />
-                  {canDropSelected ? "Drop 1" : "Locked"}
+                  Drop
+                </button>
+              ) : null}
+            </div>
+            {canUseSelected ? (
+              <div className={styles.selectedActions}>
+                <button
+                  className={styles.chunkyPrimaryBtn}
+                  onClick={() => onUseSlot(activeStack.slotIndex)}
+                  type="button"
+                >
+                  Use
                 </button>
               </div>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
+        ) : null}
 
+        {backpack.maxWeight !== undefined ? (
           <div className={styles.packFooterBar}>
             <div className={styles.miniBarRow}>
-              <Backpack aria-hidden="true" color="#ffe494" size={15} />
-              <b>Slots</b>
+              <Package aria-hidden="true" color="#6ad5aa" size={15} />
+              <b>Wt</b>
               <div className={styles.miniTrack}>
                 <div
-                  className={styles.miniFillSlots}
-                  style={{ width: `${slotPct}%` }}
+                  className={styles.miniFillWeight}
+                  style={{ width: `${weightPct}%` }}
                 />
               </div>
               <span>
-                {usedSlots}/{backpack.capacity}
+                {totalWeight.toFixed(1)}/{backpack.maxWeight}
               </span>
             </div>
-
-            {backpack.maxWeight !== undefined ? (
-              <div className={styles.miniBarRow}>
-                <Package aria-hidden="true" color="#6ad5aa" size={15} />
-                <b>Wt</b>
-                <div className={styles.miniTrack}>
-                  <div
-                    className={styles.miniFillWeight}
-                    style={{ width: `${weightPct}%` }}
-                  />
-                </div>
-                <span>
-                  {totalWeight.toFixed(1)}/{backpack.maxWeight}
-                </span>
-              </div>
-            ) : null}
-
-            <div className={styles.footerWallet}>
-              {displayWallet.map(([currencyId, amount]) => (
-                <div className={styles.footerWalletRow} key={currencyId}>
-                  <Coins aria-hidden="true" color="#ffdb57" size={15} />
-                  <b>{currencyId}</b>
-                  <span>{Math.max(0, Math.floor(amount))}</span>
-                </div>
-              ))}
-            </div>
           </div>
-        </aside>
+        ) : null}
+      </aside>
 
-        {/* RIGHT PANE — Category filters, sort control & sketchbook slot grid */}
-        <div className={styles.packRight}>
-          <div className={styles.packTopBar}>
-            <h3>Inventory</h3>
-            <button
-              className={styles.sortPill}
-              onClick={onSort}
-              title="Sort items by category & rarity"
-              type="button"
-            >
-              <ArrowDownWideNarrow aria-hidden="true" size={14} />
-              Sort
-            </button>
-            <button
-              aria-label="Close backpack"
-              className={styles.closeBtn}
-              onClick={onClose}
-              type="button"
-            >
-              <X aria-hidden="true" size={18} />
-            </button>
-          </div>
-
-          <div className={styles.filterRow} role="tablist">
-            {FILTER_ORDER.map((category) => (
-              <button
-                aria-selected={filter === category}
-                className={styles.filterPill}
-                data-active={filter === category}
-                key={category}
-                onClick={() => setFilter(category)}
-                role="tab"
-                type="button"
+      {/* RIGHT PANE — Category filters, sort control & sketchbook slot grid */}
+      <div className={styles.packRight}>
+        <div className={styles.packTopBar}>
+          <h3>Inventory</h3>
+          <button
+            className={styles.sortPill}
+            onClick={onSort}
+            title="Sort items by category"
+            type="button"
+          >
+            <ArrowDownWideNarrow aria-hidden="true" size={14} />
+            Sort
+          </button>
+          <div className={styles.topWallet}>
+            {displayWallet.map(([currencyId, amount]) => (
+              <span
+                className={styles.walletPill}
+                key={currencyId}
+                title={currencyId}
               >
-                {category === "all" ? "All" : ITEM_CATEGORY_LABELS[category]}
-              </button>
+                <Coins aria-hidden="true" size={14} />
+                <strong>{Math.max(0, Math.floor(amount))}</strong>
+              </span>
             ))}
           </div>
+          <button
+            aria-label="Close backpack"
+            className={styles.closeBtn}
+            onClick={onClose}
+            type="button"
+          >
+            <X aria-hidden="true" size={18} />
+          </button>
+        </div>
 
-          <div className={styles.scrollBody}>
-            {statusMessage ? (
-              <p className={styles.statusNote} role="status">
-                <Sparkles aria-hidden="true" size={14} />
-                {statusMessage}
-              </p>
-            ) : null}
+        <div className={styles.filterRow} role="tablist">
+          {FILTER_ORDER.map((category) => (
+            <button
+              aria-selected={filter === category}
+              className={styles.filterPill}
+              data-active={filter === category}
+              key={category}
+              onClick={() => setFilter(category)}
+              role="tab"
+              type="button"
+            >
+              {category === "all" ? "All" : ITEM_CATEGORY_LABELS[category]}
+            </button>
+          ))}
+        </div>
 
-            <div className={styles.grid}>
-              {visibleSlots.map(({ hidden, slotIndex, stack }) => {
-                if (!stack || hidden) {
-                  return (
-                    <div
-                      className={styles.slotEmpty}
-                      key={`empty-${slotIndex}`}
-                    >
-                      <span aria-hidden="true" className={styles.slotIndex}>
-                        {slotIndex + 1}
-                      </span>
-                    </div>
-                  );
-                }
-                const rarityColor =
-                  stack.definition.color ??
-                  ITEM_RARITY_COLORS[stack.definition.rarity ?? "common"];
-                const isSelected = selectedSlot === slotIndex;
+        <div className={styles.scrollBody}>
+          {statusMessage ? (
+            <p className={styles.statusNote} role="status">
+              <Sparkles aria-hidden="true" size={14} />
+              {statusMessage}
+            </p>
+          ) : null}
+
+          <div className={styles.grid}>
+            {visibleSlots.map(({ hidden, slotIndex, stack }) => {
+              if (!stack || hidden) {
                 return (
-                  <button
-                    aria-label={`${stack.definition.name} (${stack.quantity})`}
-                    aria-pressed={isSelected}
-                    className={styles.slotFilled}
-                    data-selected={isSelected}
-                    key={`slot-${slotIndex}`}
-                    onClick={() =>
-                      setSelectedSlot(isSelected ? null : slotIndex)
-                    }
-                    style={{ "--slot-accent": rarityColor } as CSSProperties}
-                    type="button"
-                  >
+                  <div className={styles.slotEmpty} key={`empty-${slotIndex}`}>
                     <span aria-hidden="true" className={styles.slotIndex}>
                       {slotIndex + 1}
                     </span>
-                    <span className={styles.slotIcon}>
-                      <CategoryIcon
-                        category={stack.definition.category}
-                        size={18}
-                      />
-                    </span>
-                    <span className={styles.slotName}>
-                      {stack.definition.name}
-                    </span>
-                    {stack.quantity > 1 ? (
-                      <span className={styles.slotQty}>{stack.quantity}</span>
-                    ) : null}
-                  </button>
+                  </div>
                 );
-              })}
-            </div>
-
-            {usedSlots === 0 ? (
-              <p className={styles.emptyHint}>
-                Your satchel is empty. Valuables, ingredients, consumables,
-                keys, and quest items you gather on expeditions will appear
-                here.
-              </p>
-            ) : !activeStack ? (
-              <p className={styles.selectHint}>
-                Click any item slot to inspect, use, or drop it.
-              </p>
-            ) : null}
+              }
+              const rarityColor =
+                stack.definition.color ??
+                ITEM_RARITY_COLORS[stack.definition.rarity ?? "common"];
+              const isSelected = selectedSlot === slotIndex;
+              return (
+                <button
+                  aria-label={`${stack.definition.name} (${stack.quantity})`}
+                  aria-pressed={isSelected}
+                  className={styles.slotFilled}
+                  data-selected={isSelected}
+                  key={`slot-${slotIndex}`}
+                  onClick={() => setSelectedSlot(isSelected ? null : slotIndex)}
+                  style={{ "--slot-accent": rarityColor } as CSSProperties}
+                  type="button"
+                >
+                  <span aria-hidden="true" className={styles.slotIndex}>
+                    {slotIndex + 1}
+                  </span>
+                  <span className={styles.slotIcon}>
+                    <CategoryIcon
+                      category={stack.definition.category}
+                      size={18}
+                    />
+                  </span>
+                  <span className={styles.slotName}>
+                    {stack.definition.name}
+                  </span>
+                  {stack.quantity > 1 ? (
+                    <span className={styles.slotQty}>{stack.quantity}</span>
+                  ) : null}
+                </button>
+              );
+            })}
           </div>
+
+          {usedSlots === 0 ? (
+            <p className={styles.emptyHint}>
+              Your satchel is empty. Valuables, ingredients, consumables, keys,
+              and quest items you gather on expeditions will appear here.
+            </p>
+          ) : !activeStack ? (
+            <p className={styles.selectHint}>
+              Click any item slot to inspect, use, or drop it.
+            </p>
+          ) : null}
         </div>
       </div>
     </div>

@@ -701,14 +701,13 @@ export const BOSS_STARTER_PRESETS: readonly [
   {
     accentColor: "#dc2626",
     bodyShape: "leviathan-crab",
-    bossTraits: ["unstoppable", "baitable-dash-stun"],
+    bossTraits: ["unstoppable", "baitable-dash-stun", "arena-ring-hazards"],
     id: "boss-preset-krabken",
     interactionTraits: ["armor-plates"],
     name: "Krabken Sovereign",
     phases: [
       {
         attackSlots: [
-          createBossSignatureSlot("shockwave-rings"),
           createBossDraftSlot(
             {
               ...createDefaultSandboxDraft(),
@@ -718,9 +717,11 @@ export const BOSS_STARTER_PRESETS: readonly [
             },
             "Colossal Claw Slam",
           ),
+          createBossSignatureSlot("donut-ring"),
+          createBossSignatureSlot("fissure-lines"),
         ],
         movementBehavior: "lunge-dash",
-        paceMultiplier: 1.0,
+        paceMultiplier: 1.06,
         title: "Phase 1 · Territorial Shell",
         transition: "roar-shockwave",
         triggerHpPercent: 100,
@@ -730,24 +731,25 @@ export const BOSS_STARTER_PRESETS: readonly [
           createBossSignatureSlot("meteor-cataclysm"),
           createBossSignatureSlot("triple-dash-chain"),
           createBossSignatureSlot("shockwave-rings"),
+          createBossSignatureSlot("donut-ring"),
         ],
         movementBehavior: "chase",
-        paceMultiplier: 1.2,
+        paceMultiplier: 1.24,
         title: "Phase 2 · Tidal Cataclysm",
         transition: "cataclysm-storm",
         triggerHpPercent: 55,
       },
     ],
-    scale: 1.55,
+    scale: 1.6,
     stats: { ...BOSS_TIER_PROFILE_CATALOG["act-guardian"].stats },
     subtitle: "Apex Carapace Titan",
     tagline:
-      "Stomps expanding shockwave rings and charges hard — bait its dash to stun it, then survive its Phase 2 Meteor Cataclysm.",
+      "Punishes kiting with Donut Blasts & Triple Fissures, closes gaps with Triple Dashes, and unleashes Phase 2 Meteor Cataclysms.",
   },
   {
     accentColor: "#0e7490",
     bodyShape: "titan-erma",
-    bossTraits: ["unstoppable", "arena-ring-hazards"],
+    bossTraits: ["unstoppable", "arena-ring-hazards", "rotating-shield-orbs"],
     id: "boss-preset-erma",
     interactionTraits: ["directional-shield"],
     name: "Erma, Runed Colossus",
@@ -755,10 +757,12 @@ export const BOSS_STARTER_PRESETS: readonly [
       {
         attackSlots: [
           createBossSignatureSlot("sweeping-lasers"),
-          createBossEnemySignatureSlot("mortar-lob"),
+          createBossSignatureSlot("sniper-lockon"),
+          createBossSignatureSlot("double-helix-spiral"),
+          createBossSignatureSlot("gravity-singularity"),
         ],
-        movementBehavior: "turret",
-        paceMultiplier: 1.0,
+        movementBehavior: "flank",
+        paceMultiplier: 1.08,
         title: "Phase 1 · Calibration",
         transition: "roar-shockwave",
         triggerHpPercent: 100,
@@ -767,20 +771,43 @@ export const BOSS_STARTER_PRESETS: readonly [
         attackSlots: [
           createBossSignatureSlot("safe-zone-cataclysm"),
           createBossSignatureSlot("sweeping-lasers"),
+          createBossSignatureSlot("arena-wall-sweep"),
           createBossSignatureSlot("rotating-curtain"),
         ],
-        movementBehavior: "turret",
-        paceMultiplier: 1.22,
+        movementBehavior: "teleport-ambush",
+        paceMultiplier: 1.24,
         title: "Phase 2 · Overdrive Protocol",
         transition: "ward-pylons",
         triggerHpPercent: 50,
       },
+      {
+        attackSlots: [
+          createBossSignatureSlot("rotating-cross-laser"),
+          createBossSignatureSlot("safe-zone-cataclysm"),
+          createBossSignatureSlot("double-helix-spiral"),
+          createBossSignatureSlot("triple-dash-chain"),
+        ],
+        movementBehavior: "teleport-ambush",
+        paceMultiplier: 1.38,
+        title: "Phase 3 · Glacial Singularity",
+        transition: "cataclysm-storm",
+        triggerHpPercent: 25,
+      },
     ],
-    scale: 1.65,
-    stats: { ...BOSS_TIER_PROFILE_CATALOG["colossus-raid"].stats },
+    scale: 1.68,
+    stats: {
+      ...BOSS_TIER_PROFILE_CATALOG["colossus-raid"].stats,
+      aggroRadius: 17,
+      attackCooldownSeconds: 1.65,
+      attackRange: 9.2,
+      attacksBeforeRecovery: 4,
+      leashRadius: 25,
+      moveSpeed: 2.65,
+      recoveryWindowSeconds: 1.75,
+    },
     subtitle: "Twin-Hand Monolith",
     tagline:
-      "Sweeps paired lasers from center stage; at 50% HP raises Tethered Ward Pylons and unleashes Safe-Spot Cataclysms.",
+      "Flanks behind rotating shields with Sniper Lock-Ons, Gravity Pulls, Ward Pylons at 50% HP, and Phase 3 Cross-Laser Cataclysms.",
   },
   {
     accentColor: "#15803d",
@@ -1106,40 +1133,70 @@ export const BOSS_STARTER_PRESETS: readonly [
   {
     accentColor: "#dc2626",
     bodyShape: "dread-dragon",
-    bossTraits: ["baitable-dash-stun", "arena-ring-hazards"],
+    bossTraits: [
+      "unstoppable",
+      "baitable-dash-stun",
+      "arena-ring-hazards",
+      "rotating-shield-orbs",
+    ],
     id: "boss-preset-elder-wyrm",
-    interactionTraits: ["enrage-low-hp"],
+    interactionTraits: ["enrage-low-hp", "projectile-reflect"],
     name: "Elder Wyrm",
     phases: [
       {
         attackSlots: [
           createBossSignatureSlot("fissure-lines"),
           createBossSignatureSlot("donut-ring"),
+          createBossSignatureSlot("triple-dash-chain"),
+          createBossSignatureSlot("double-helix-spiral"),
         ],
-        movementBehavior: "flank",
-        paceMultiplier: 1.0,
+        movementBehavior: "lunge-dash",
+        paceMultiplier: 1.1,
         title: "Phase 1 · Scorched Earth",
         transition: "roar-shockwave",
         triggerHpPercent: 100,
       },
       {
         attackSlots: [
+          createBossSignatureSlot("meteor-cataclysm"),
           createBossSignatureSlot("wind-push-wave"),
-          createBossSignatureSlot("fissure-lines"),
+          createBossSignatureSlot("arena-wall-sweep"),
+          createBossSignatureSlot("echo-afterimage"),
+        ],
+        movementBehavior: "teleport-ambush",
+        paceMultiplier: 1.26,
+        title: "Phase 2 · Ash Gale",
+        transition: "ward-pylons",
+        triggerHpPercent: 62,
+      },
+      {
+        attackSlots: [
+          createBossSignatureSlot("safe-zone-cataclysm"),
+          createBossSignatureSlot("triple-dash-chain"),
+          createBossSignatureSlot("rotating-cross-laser"),
           createBossSignatureSlot("donut-ring"),
         ],
         movementBehavior: "lunge-dash",
-        paceMultiplier: 1.22,
-        title: "Phase 2 · Ash Gale",
+        paceMultiplier: 1.42,
+        title: "Phase 3 · Caldera Apocalypse",
         transition: "cataclysm-storm",
-        triggerHpPercent: 50,
+        triggerHpPercent: 30,
       },
     ],
-    scale: 1.7,
-    stats: { ...BOSS_TIER_PROFILE_CATALOG["colossus-raid"].stats },
+    scale: 1.76,
+    stats: {
+      ...BOSS_TIER_PROFILE_CATALOG["pinnacle-boss"].stats,
+      aggroRadius: 18,
+      attackCooldownSeconds: 1.55,
+      attackRange: 9.8,
+      attacksBeforeRecovery: 5,
+      leashRadius: 26,
+      moveSpeed: 3.05,
+      recoveryWindowSeconds: 1.6,
+    },
     subtitle: "Cinderwing Sovereign",
     tagline:
-      "Cracks triple ground fissures, forces you inward with Donut Blasts, and uses Gale Pushback Waves to shove you into burning edges.",
+      "Three-phase pinnacle dragon combining Donut Blasts, Triple Dashes, Ward Pylons, Gale Pushback Waves, and Cross-Laser Cataclysms.",
   },
   {
     accentColor: "#6d28d9",
@@ -1287,6 +1344,186 @@ export function cloneBossConstruct(
  */
 export function createDefaultBossConstruct(): BossConstructBlueprint {
   return cloneBossConstruct(BOSS_STARTER_PRESETS[0]);
+}
+
+/**
+ * Builds the 3-phase Act 1 Boss Construct (*Mossroot Golem*) with anti-kiting
+ * Donut Blasts, Triple Fissure Lanes, Triple Dashes, Sticky Root Webs, and
+ * Phase 3 Tethered Ward Pylons.
+ */
+export function createMossrootGolemBossConstruct(): BossConstructBlueprint {
+  return {
+    accentColor: "#366931",
+    bodyShape: "golem",
+    bossTraits: ["unstoppable", "baitable-dash-stun", "arena-ring-hazards"],
+    id: "boss-meadow-golem-construct",
+    interactionTraits: ["enrage-low-hp"],
+    name: "Mossroot Golem",
+    phases: [
+      {
+        attackSlots: [
+          createBossDraftSlot(
+            {
+              ...createDefaultSandboxDraft(),
+              abilityFamily: "melee",
+              meleeKeys: ["wideCleave", "heavyKnockback"],
+              meleeWeapon: "greatsword",
+            },
+            "Colossal Root Slam",
+          ),
+          createBossSignatureSlot("donut-ring"),
+          createBossSignatureSlot("fissure-lines"),
+        ],
+        movementBehavior: "lunge-dash",
+        paceMultiplier: 1.06,
+        title: "Phase 1 · Rooted Sentinel",
+        transition: "roar-shockwave",
+        triggerHpPercent: 100,
+      },
+      {
+        attackSlots: [
+          createBossSignatureSlot("triple-dash-chain"),
+          createBossSignatureSlot("shockwave-rings"),
+          createBossSignatureSlot("sticky-web-barrage"),
+        ],
+        movementBehavior: "chase",
+        paceMultiplier: 1.22,
+        title: "Phase 2 · Bramble Stampede",
+        transition: "roar-shockwave",
+        triggerHpPercent: 65,
+      },
+      {
+        attackSlots: [
+          createBossSignatureSlot("meteor-cataclysm"),
+          createBossSignatureSlot("triple-dash-chain"),
+          createBossSignatureSlot("donut-ring"),
+          createBossSignatureSlot("shockwave-rings"),
+        ],
+        movementBehavior: "lunge-dash",
+        paceMultiplier: 1.35,
+        title: "Phase 3 · Heartwood Ward",
+        transition: "ward-pylons",
+        triggerHpPercent: 30,
+      },
+    ],
+    scale: 1.62,
+    stats: {
+      ...BOSS_TIER_PROFILE_CATALOG["act-guardian"].stats,
+      aggroRadius: 16,
+      attackCooldownSeconds: 1.75,
+      attackRange: 8.5,
+      attacksBeforeRecovery: 4,
+      leashRadius: 24,
+      moveSpeed: 2.85,
+      recoveryWindowSeconds: 1.85,
+    },
+    subtitle: "Lv. 10 Ancient Root Titan",
+    tagline:
+      "Three-phase root colossus that punishes ranged kiting with Donut Blasts & Fissures, charges in 3-pass dashes, and raises Ward Pylons at 30% HP.",
+  };
+}
+
+/**
+ * Builds the Pinnacle Level 30 Final Boss (*Astral Archon*) guarding the Haven
+ * Return Gate beyond Act 3. Combines Master Sura's multi-elemental Power Lab
+ * arcana, Radiance's Light-Wall Sweeps, Sekiro's Posture Break + Reflectable
+ * Volley Orb, Ward Pylons + Eclipse Spotlight, and Hades' Undying Rebirth Bar.
+ */
+export function createAstralArchonFinalBossConstruct(): BossConstructBlueprint {
+  return {
+    accentColor: "#7c3aed",
+    bodyShape: "sun-radiance",
+    bossTraits: [
+      "unstoppable",
+      "posture-bar",
+      "rotating-shield-orbs",
+      "spotlight-darkness",
+      "arena-ring-hazards",
+    ],
+    id: "boss-final-archon-construct",
+    interactionTraits: ["projectile-reflect", "enrage-low-hp"],
+    name: "Astral Archon",
+    phases: [
+      {
+        attackSlots: [
+          createBossDraftSlot(
+            {
+              ...createDefaultSandboxDraft(),
+              abilityFamily: "beam",
+              beamImpactStatuses: ["burn"],
+              beamKeys: ["multiCone"],
+              beamWidth: 0.75,
+            },
+            "Solar Prism Arcana",
+          ),
+          createBossSignatureSlot("donut-ring"),
+          createBossDraftSlot(
+            {
+              ...createDefaultSandboxDraft(),
+              abilityFamily: "ranged",
+              rangedImpactStatuses: ["chill"],
+              rangedKeys: ["ringBurst", "homing"],
+              rangedWeapon: "chakram",
+            },
+            "Rime Tempest Arcana",
+          ),
+          createBossSignatureSlot("fissure-lines"),
+          createBossSignatureSlot("double-helix-spiral"),
+        ],
+        movementBehavior: "flank",
+        paceMultiplier: 1.12,
+        title: "Phase 1 · Tri-Elemental Trial",
+        transition: "roar-shockwave",
+        triggerHpPercent: 100,
+      },
+      {
+        attackSlots: [
+          createBossSignatureSlot("arena-wall-sweep"),
+          createBossSignatureSlot("checkerboard-blast"),
+          createBossSignatureSlot("triple-dash-chain"),
+          createBossSignatureSlot("sniper-lockon"),
+          createBossSignatureSlot("gravity-singularity"),
+        ],
+        movementBehavior: "teleport-ambush",
+        paceMultiplier: 1.28,
+        title: "Phase 2 · Eclipse Citadel",
+        transition: "ward-pylons",
+        triggerHpPercent: 55,
+      },
+      {
+        attackSlots: [
+          createBossSignatureSlot("volley-orb"),
+          createBossSignatureSlot("safe-zone-cataclysm"),
+          createBossSignatureSlot("rotating-cross-laser"),
+          createBossSignatureSlot("echo-afterimage"),
+          createBossSignatureSlot("meteor-cataclysm"),
+        ],
+        movementBehavior: "lunge-dash",
+        paceMultiplier: 1.42,
+        title: "Phase 3 · Undying Ascension",
+        transition: "rebirth-bar",
+        triggerHpPercent: 10,
+      },
+    ],
+    scale: 1.88,
+    stats: {
+      ...BOSS_TIER_PROFILE_CATALOG["pinnacle-boss"].stats,
+      aggroRadius: 19,
+      attackCooldownSeconds: 1.45,
+      attackDamage: 28,
+      attackRange: 10.5,
+      attacksBeforeRecovery: 5,
+      leashRadius: 28,
+      maxHealth: 900,
+      moveSpeed: 3.15,
+      recoveryWindowSeconds: 1.55,
+      telegraphSeconds: 0.62,
+      xpReward: 3000,
+    },
+    subtitle: "Lv. 30 Sovereign of the Ink",
+    tagline:
+      "Pinnacle 3-phase final boss: masters all three elements, raises Eclipse Ward Pylons at 55% HP, and rises with an Undying Rebirth Bar & Reflectable Volley Orbs!",
+  };
 }
 
 /**

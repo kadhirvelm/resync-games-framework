@@ -91,7 +91,9 @@ describe("Enemy Lab composable enemy constructs", () => {
     let sawEruptionBurst = false;
     let sawGroundHazard = false;
 
+    const escapedPlayer = { x: 8, y: 6 };
     for (let i = 0; i < 40; i += 1) {
+      const activePlayerPos = sawEmerging ? escapedPlayer : playerPos;
       const step = stepEnemyConstructBehavior({
         attackCooldownSeconds: attackCooldown,
         blueprint: mole,
@@ -103,13 +105,47 @@ describe("Enemy Lab composable enemy constructs", () => {
         maxHealth: mole.stats.maxHealth,
         nextIdRef,
         patrolPhase: i * 0.08,
-        playerPos,
+        playerPos: activePlayerPos,
         resolveCollision: identityResolve,
         runtime,
         speedMult: 1,
         telegraphRemainingSeconds: telegraphRemaining,
         telegraphTarget,
       });
+      if (step.runtime.phase === "emerging" && step.telegraphTarget) {
+        const emergeShape = buildEnemyTelegraphShape(
+          mole,
+          step.runtime,
+          step.position,
+          step.telegraphTarget,
+        );
+        expect(emergeShape.kind).toBe("circle");
+        if (emergeShape.kind === "circle") {
+          expect(emergeShape.radius).toBe(
+            ENEMY_ATTACK_GEOMETRY.burrowEruptRadius,
+          );
+          expect(emergeShape.center).toEqual(step.position);
+        }
+      }
+      if (sawEmerging && step.aoeBursts.length > 0) {
+        // Both burrow eruption AND equipped Power Lab burst must land at the indicator (not the escaped player)
+        for (const burst of step.aoeBursts) {
+          expect(
+            Math.hypot(
+              burst.center.x - step.position.x,
+              burst.center.y - step.position.y,
+            ),
+          ).toBeLessThan(0.05);
+        }
+        for (const hz of step.groundHazards) {
+          expect(
+            Math.hypot(
+              hz.position.x - step.position.x,
+              hz.position.y - step.position.y,
+            ),
+          ).toBeLessThan(0.05);
+        }
+      }
       pos = step.position;
       runtime = step.runtime;
       telegraphRemaining = step.telegraphRemainingSeconds;

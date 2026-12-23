@@ -658,6 +658,37 @@ export function drawBossEncounterOverlays(
 ): void {
   const ppu = camera.pixelsPerUnit * camera.zoom;
 
+  if (bossRuntime.chargingRoar) {
+    const radius = BOSS_ATTACK_GEOMETRY.roarShockwaveRadius * ppu;
+    const progress = 1 - Math.min(1, bossRuntime.invulnerableTransitionSeconds);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(bossScreenPos.x, bossScreenPos.y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(220,38,38,0.21)";
+    ctx.fill();
+    ctx.strokeStyle = "#b91c1c";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(
+      bossScreenPos.x,
+      bossScreenPos.y,
+      radius * progress,
+      0,
+      Math.PI * 2,
+    );
+    ctx.strokeStyle = "#fff4cc";
+    ctx.stroke();
+    ctx.fillStyle = "#801d1d";
+    ctx.textAlign = "center";
+    ctx.font = "900 12px sans-serif";
+    ctx.fillText(
+      "SHOCKWAVE · MOVE OUT",
+      bossScreenPos.x,
+      bossScreenPos.y - radius - 7,
+    );
+    ctx.restore();
+  }
   // 0. Rotating Guard Shields (`rotating-shield-orbs` — Furi style)
   if (
     bossTraits?.includes("rotating-shield-orbs") &&
@@ -675,8 +706,8 @@ export function drawBossEncounterOverlays(
         bossScreenPos.x,
         bossScreenPos.y - bossRadiusPx * 0.25,
         bossRadiusPx * 1.38,
-        a - 0.34,
-        a + 0.34,
+        -a - 0.36,
+        -a + 0.36,
       );
       ctx.stroke();
     }

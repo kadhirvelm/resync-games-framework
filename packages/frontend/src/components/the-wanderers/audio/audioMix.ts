@@ -45,6 +45,15 @@ export const AMBIENCE_NORMALIZATION_OPTIONS: AudioNormalizationOptions = {
   trimSilence: false,
 };
 
+/** Default normalization profile for looping instrumental biome music beds. */
+export const MUSIC_NORMALIZATION_OPTIONS: AudioNormalizationOptions = {
+  maxGainDb: 18,
+  maxPeakDb: -6,
+  minUsablePeakDb: -42,
+  targetRmsDb: -18,
+  trimSilence: false,
+};
+
 const DB_EPSILON = 1e-8;
 
 /**

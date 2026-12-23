@@ -118,6 +118,8 @@ export interface BossConstructStats {
 
 /** Complete authored Boss Construct blueprint created in the Boss Lab. */
 export interface BossConstructBlueprint {
+  /** Wilds roars telegraph through the transition instead of hitting on the threshold frame. */
+  warnBeforeRoar?: boolean;
   accentColor: string;
   bodyShape: BossBodyShape;
   bossTraits: BossExclusiveTraitId[];
@@ -134,6 +136,8 @@ export interface BossConstructBlueprint {
 
 /** Active Boss Lab runtime state attached to a boss `EnemyInstance`. */
 export interface BossEncounterRuntime {
+  /** Charge a stationary shockwave until transition immunity ends. */
+  chargingRoar?: boolean;
   /** Active boss-specific continuous hazard/telegraph state (sweeping beams, expanding rings, safe-spot wipe, dash chain). */
   activeMechanic: BossActiveMechanic | null;
   /** Current 0-based index into `blueprint.phases`. */

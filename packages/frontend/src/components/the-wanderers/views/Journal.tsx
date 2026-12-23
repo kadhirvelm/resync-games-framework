@@ -1,0 +1,538 @@
+"use client";
+import {
+  ArrowRight,
+  Backpack,
+  Gem,
+  Sparkles,
+  Swords,
+  UserRound,
+} from "lucide-react";
+import {
+  type ReactNode,
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useRef,
+} from "react";
+import {
+  BASIC_ATTACK_RANGE,
+  type GameplayState,
+  getEquippedAbilityInSlot,
+  HOTBAR_SLOT_LABELS,
+  type HotbarSlotIndex,
+} from "../logic/gameplayLoop";
+import { compilePowerRecipe } from "../logic/powerLab/compiler";
+import type { GridPoint } from "../logic/wandererSimulation";
+import {
+  compileWeaponToAbility,
+  getWeaponArsenal,
+  getWeaponElementalReactions,
+  getWeaponGemById,
+  WEAPON_GEM_SOCKET_INDICES,
+  type WeaponGemSocketIndex,
+  type WeaponInstance,
+} from "../logic/weaponGems";
+import {
+  type Find,
+  type LootAction,
+  type Placement,
+  takeGear,
+} from "../logic/weaponGems/loot";
+import sheet from "../TheWanderersExperience.module.scss";
+import s from "./Journal.module.scss";
+import { FacetedGemIcon, WeaponStageIllustration } from "./WeaponForgeModal";
+
+const pages = [
+  ["Character", "C", UserRound],
+  ["Weapons", "V", Swords],
+  ["Pack", "B", Backpack],
+] as const;
+export type Page = (typeof pages)[number][0];
+
+/** Current target selection shared between the docked New Find card and the Weapons tab. */
+export interface FindTarget {
+  slot: HotbarSlotIndex;
+  socket: WeaponGemSocketIndex;
+  weaponId: string;
+}
+
+/**
+ * Unified sketchbook Journal modal hosting Character, Weapons, and Pack tabs,
+ * with an optional docked left-hand New Find card displayed side by side.
+ * @param props - Active page, tab change/close handlers, optional docked `sidePanel`, and tab body
+ * @returns Accessible modal dialog
+ */
+export function Journal({
+  page,
+  change,
+  close,
+  children,
+  sidePanel,
+}: {
+  page: Page;
+  change: (page: Page) => void;
+  close: () => void;
+  children: ReactNode;
+  sidePanel?: ReactNode;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const node = dialog.current;
+    node?.showModal();
+    node?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
+    return () => node?.close();
+  }, []);
+
+  return (
+    <dialog
+      aria-label="Wanderer's journal"
+      className={s.journal}
+      data-with-find={Boolean(sidePanel)}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      onPointerDown={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+      ref={dialog}
+    >
+      <div
+        className={s.layout}
+        data-page={page}
+        data-with-find={Boolean(sidePanel)}
+      >
+        {sidePanel ? <div className={s.sideDock}>{sidePanel}</div> : null}
+        <div className={s.book}>
+          <div aria-label="Journal pages" className={s.tabs} role="tablist">
+            {pages.map(([label, key, Icon], i) => (
+              <button
+                aria-controls="journal-panel"
+                aria-selected={page === label}
+                key={label}
+                onClick={() => change(label)}
+                onKeyDown={(e) => {
+                  if (!["ArrowRight", "ArrowLeft"].includes(e.key)) return;
+                  e.preventDefault();
+                  const next =
+                    (i + (e.key === "ArrowRight" ? 1 : -1) + pages.length) %
+                    pages.length;
+                  const tab = pages[next];
+                  if (tab) {
+                    change(tab[0]);
+                    e.currentTarget.parentElement
+                      ?.querySelectorAll("button")
+                      [next]?.focus();
+                  }
+                }}
+                role="tab"
+                tabIndex={page === label ? 0 : -1}
+                type="button"
+              >
+                <Icon size={16} />
+                {label}
+                <kbd>{key}</kbd>
+              </button>
+            ))}
+          </div>
+          {children}
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
+/** Shows the 3 gem sockets of a found weapon in compact badge form. */
+function Sockets({ weapon }: { weapon: WeaponInstance }) {
+  return (
+    <div className={s.chips}>
+      {WEAPON_GEM_SOCKET_INDICES.map((i) => {
+        const socket = weapon.sockets[i];
+        const gem = socket && getWeaponGemById(socket.gemId);
+        return (
+          <span key={i}>
+            {gem ? (
+              <>
+                <FacetedGemIcon color={gem.color} cut={gem.cut} size={16} />
+                {gem.name}
+              </>
+            ) : (
+              <>
+                <Gem size={13} />
+                Open
+              </>
+            )}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Computes a directional tone for a stat change (`better`, `worse`, or `same`). */
+function getDeltaTone(
+  key: "Cooldown" | "Hit" | "Mana" | "Reach",
+  before: number | undefined,
+  after: number | undefined,
+): "better" | "same" | "worse" {
+  if (before === undefined || after === undefined) return "same";
+  const diff = Number((after - before).toFixed(2));
+  if (diff === 0) return "same";
+  const lowerIsBetter = key === "Mana" || key === "Cooldown";
+  if (lowerIsBetter) {
+    return diff < 0 ? "better" : "worse";
+  }
+  return diff > 0 ? "better" : "worse";
+}
+
+/**
+ * Left-hand docked New Find card rendered side by side with the Weapon Forge.
+ * Supports dragging the discovered item onto any pulsing socket or hotbar slot
+ * on the right, while displaying a crisp before→after preview of what changes
+ * on your character.
+ * @param props - Live gameplay state, staged find, synced target, drag callbacks, and decision actions
+ * @returns Docked draggable New Find card
+ */
+export function CompareFind({
+  game,
+  find,
+  position,
+  target,
+  hasSelectedTarget,
+  placements,
+  onPreview,
+  onDragTarget,
+  showWeapons,
+  weaponsOpen,
+  accept,
+  others,
+  select,
+}: {
+  game: GameplayState;
+  find: Find;
+  position: GridPoint;
+  target: FindTarget;
+  hasSelectedTarget: boolean;
+  placements: Placement[];
+  onPreview: (id: string) => void;
+  onDragTarget: (id: string | null) => void;
+  weaponsOpen: boolean;
+  showWeapons: () => void;
+  accept: (action: LootAction) => void;
+  others: Find[];
+  select: (id: string) => void;
+}) {
+  const { weapons } = getWeaponArsenal(game);
+  const equippedWeapons = weapons.filter((w) => w.equippedSlot !== null);
+  const weapon =
+    equippedWeapons.find((w) => w.instanceId === target.weaponId) ??
+    equippedWeapons[0];
+  const bound = equippedWeapons.find((w) => w.equippedSlot === target.slot);
+  const current = find.kind === "gem" ? weapon : bound;
+
+  let old = getEquippedAbilityInSlot(game, target.slot);
+  if (find.kind === "gem" && weapon) {
+    const active =
+      weapon.equippedSlot === null
+        ? undefined
+        : getEquippedAbilityInSlot(game, weapon.equippedSlot);
+    old = active ?? compileWeaponToAbility(weapon);
+  }
+
+  const resolvedWeaponId = weapon?.instanceId ?? target.weaponId;
+  const action: LootAction =
+    find.kind === "gem"
+      ? { kind: "install", socket: target.socket, weaponId: resolvedWeaponId }
+      : { kind: "equip", slot: target.slot };
+  const preview = takeGear(game, position, find.id, action);
+  const candidate = preview.ok ? preview.weapon : undefined;
+  const after =
+    find.kind === "ability"
+      ? find.def
+      : candidate && compileWeaponToAbility(candidate);
+
+  const beforeStats =
+    old?.powerRecipe && compilePowerRecipe(old.powerRecipe, game);
+  const afterStats =
+    after?.powerRecipe && compilePowerRecipe(after.powerRecipe, game);
+  const punch = old?.id === "default-punch";
+  const comparison = [
+    [
+      "Hit",
+      "",
+      beforeStats?.modifiedDamage ??
+        (punch ? game.stats.attackDamage : undefined),
+      afterStats?.modifiedDamage,
+    ],
+    ["Mana", " MP", old?.manaCost, after?.manaCost],
+    ["Cooldown", "s", old?.cooldownSeconds, after?.cooldownSeconds],
+    [
+      "Reach",
+      "u",
+      beforeStats?.effectiveRange ?? (punch ? BASIC_ATTACK_RANGE : undefined),
+      afterStats?.effectiveRange,
+    ],
+  ] as const;
+
+  const removed = weapon?.sockets[target.socket];
+  const displaced = removed && getWeaponGemById(removed.gemId);
+  const reactions = candidate ? getWeaponElementalReactions(candidate) : [];
+  const { def } = find;
+
+  const targetSummary =
+    find.kind === "gem"
+      ? `${weapon?.name ?? "Weapon"} · Socket ${target.socket + 1}`
+      : `${HOTBAR_SLOT_LABELS[target.slot]} Slot`;
+
+  let icon: ReactNode;
+  if (find.kind === "gem") {
+    icon = (
+      <FacetedGemIcon color={find.def.color} cut={find.def.cut} size={76} />
+    );
+  } else if (find.kind === "weapon") {
+    icon = (
+      <WeaponStageIllustration
+        color={find.def.color}
+        family={find.def.family}
+        weaponKey={find.def.weaponKey}
+      />
+    );
+  } else {
+    icon = <Sparkles color={find.def.color} size={64} />;
+  }
+
+  let metaLabel = "Ability";
+  if (find.kind === "gem") {
+    metaLabel = find.def.compatibleFamilies.join(" / ");
+  } else if (find.kind === "weapon") {
+    metaLabel = `${find.def.family} weapon`;
+  }
+
+  return (
+    <aside aria-label="New find" className={s.findCard}>
+      <section className={s.findHero}>
+        <span className={sheet.inspectLevelPill}>✦ Found {find.kind}</span>
+        <h2 className={s.findName}>{def.name}</h2>
+        <b className={s.findMeta}>{metaLabel}</b>
+
+        {weaponsOpen ? (
+          <DragPiece
+            accept={accept}
+            highlight={onDragTarget}
+            key={find.id}
+            name={def.name}
+            placements={placements}
+            preview={onPreview}
+          >
+            {icon}
+          </DragPiece>
+        ) : (
+          <button onClick={showWeapons} type="button">
+            Back to Weapons →
+          </button>
+        )}
+        <p className={s.findDesc}>{def.description}</p>
+
+        {find.kind === "weapon" && candidate ? (
+          <Sockets weapon={candidate} />
+        ) : null}
+      </section>
+
+      <div className={s.findBody}>
+        {/* Crisp "What happens" preview */}
+        <div aria-live="polite" className={s.summary}>
+          <div className={s.summaryHeader}>
+            <span>If placed in {targetSummary}</span>
+          </div>
+
+          <div className={s.changeHeadline}>
+            <span className={s.beforeName}>
+              {old ? old.name : "Empty slot"}
+            </span>
+            {after ? (
+              <strong className={s.afterName}>
+                <ArrowRight aria-hidden="true" size={14} />
+                {after.name}
+              </strong>
+            ) : null}
+          </div>
+
+          {after ? (
+            <div className={s.stats}>
+              {comparison.map(([key, unit, before, value]) => {
+                const tone = getDeltaTone(key, before, value);
+                return (
+                  <span data-tone={tone} key={key}>
+                    {key}
+                    <strong>
+                      {before !== undefined
+                        ? `${Number(before.toFixed(2))}${unit} → `
+                        : ""}
+                      {value === undefined
+                        ? "—"
+                        : `${Number(value.toFixed(2))}${unit}`}
+                    </strong>
+                  </span>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {reactions.map((r) => (
+            <div className={s.reactionPill} key={r.id}>
+              <Sparkles aria-hidden="true" size={13} />
+              <span>
+                {r.label}: {r.effectSummary}
+              </span>
+            </div>
+          ))}
+
+          {!preview.ok ? (
+            <strong className={s.error}>{preview.message}</strong>
+          ) : null}
+
+          {preview.ok && find.kind === "gem" && displaced ? (
+            <small>Replaces {displaced.name} (it will be lost).</small>
+          ) : null}
+
+          {(find.kind === "weapon" || find.kind === "ability") &&
+            old &&
+            !current && <small>Replaces {old.name} on your hotbar.</small>}
+          {(find.kind === "weapon" || find.kind === "ability") && current ? (
+            <small>Replaces {current.name} (it will be lost).</small>
+          ) : null}
+        </div>
+
+        {hasSelectedTarget ? (
+          <div className={s.actions}>
+            <button
+              className={s.primaryAction}
+              disabled={!preview.ok}
+              onClick={() => accept(action)}
+              type="button"
+            >
+              {find.kind === "gem" ? "Equip Gem" : "Equip"}
+            </button>
+          </div>
+        ) : null}
+
+        {others.length > 1 ? (
+          <div className={s.near}>
+            <span>Also here:</span>
+            {others
+              .filter((o) => o.id !== find.id)
+              .map((o) => (
+                <button key={o.id} onClick={() => select(o.id)} type="button">
+                  {o.def.name}
+                </button>
+              ))}
+          </div>
+        ) : null}
+      </div>
+    </aside>
+  );
+}
+
+/** Carry a small copy above the dialog. Only a deliberate release over a live target commits. */
+function DragPiece({
+  children,
+  placements,
+  preview,
+  highlight,
+  accept,
+  name,
+}: {
+  children: ReactNode;
+  placements: Placement[];
+  preview: (id: string) => void;
+  highlight: (id: string | null) => void;
+  accept: (action: LootAction) => void;
+  name: string;
+}) {
+  const ghost = useRef<HTMLDivElement>(null);
+  const gesture = useRef<{
+    pointer: number;
+    x: number;
+    y: number;
+    moving: boolean;
+    over?: string;
+  } | null>(null);
+  /** Clear capture visuals on a miss, cancellation or focus loss. */
+  const reset = useCallback(() => {
+    if (!gesture.current) return;
+    gesture.current = null;
+    if (ghost.current) ghost.current.hidden = true;
+    highlight(null);
+  }, [highlight]);
+  useEffect(() => {
+    window.addEventListener("blur", reset);
+    return () => window.removeEventListener("blur", reset);
+  }, [reset]);
+  /** Hit test the exact underlying socket rather than the last hovered destination. */
+  const hit = (e: ReactPointerEvent) => {
+    const element = document
+      .elementFromPoint(e.clientX, e.clientY)
+      ?.closest<HTMLElement>("[data-placement]");
+    if (!element || !e.currentTarget.closest("dialog")?.contains(element))
+      return;
+    return placements.find((p) => p.id === element.dataset.placement);
+  };
+  return (
+    <>
+      <section
+        aria-label={`Drag ${name}`}
+        className={s.piece}
+        onLostPointerCapture={reset}
+        onPointerCancel={reset}
+        onPointerDown={(e) => {
+          if (!e.isPrimary || e.button !== 0) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          gesture.current = {
+            moving: false,
+            pointer: e.pointerId,
+            x: e.clientX,
+            y: e.clientY,
+          };
+        }}
+        onPointerMove={(e) => {
+          const g = gesture.current;
+          const node = ghost.current;
+          if (!g || g.pointer !== e.pointerId || !node) return;
+          if (!g.moving && Math.hypot(e.clientX - g.x, e.clientY - g.y) < 6)
+            return;
+          g.moving = true;
+          node.hidden = false;
+          const x = Math.min(window.innerWidth - 106, Math.max(106, e.clientX));
+          const y = e.clientY < 116 ? e.clientY + 24 : e.clientY - 78;
+          node.style.transform = `translate3d(${x - 32}px,${y}px,0)`;
+          const dest = hit(e);
+          if (dest?.id !== g.over) {
+            g.over = dest?.id;
+            highlight(g.over ?? null);
+            if (dest) preview(dest.id);
+          }
+          node.dataset.ready = String(!!dest && !dest.blocked);
+          const caption = node.querySelector("span");
+          if (caption)
+            caption.textContent = dest
+              ? `Release · ${dest.label}`
+              : "Move to a slot";
+          if (caption && dest?.blocked) caption.textContent = "Doesn’t fit";
+        }}
+        onPointerUp={(e) => {
+          const g = gesture.current;
+          if (!g || g.pointer !== e.pointerId) return;
+          const dest = g.moving ? hit(e) : undefined;
+          reset();
+          if (dest && !dest.blocked && dest.id === g.over) accept(dest.action);
+        }}
+      >
+        <div className={s.sun}>{children}</div>
+      </section>
+      <div aria-hidden="true" className={s.ghost} hidden={true} ref={ghost}>
+        {children}
+        <span />
+      </div>
+    </>
+  );
+}

@@ -77,6 +77,25 @@ const DESCENT_AUDIO_DIRECTIONS = new Set<string>(
 
 type AudioClip = ListAudioResponse["clips"][number];
 
+/** Folder id prefix for drawing-inspiration sketches stored alongside static images. */
+export const INSPIRATION_ID_PREFIX = "inspiration-";
+
+/** Prompt tag prefix marking a generated image as drawing inspiration. */
+export const INSPIRATION_PROMPT_PREFIX = "[inspiration]";
+
+/**
+ * Checks whether a static image belongs in the Inspiration tab rather than the
+ * main Static Images library.
+ * @param image - Static image asset from the workshop library
+ * @returns True when the asset is tagged as inspiration
+ */
+export function isInspirationStaticImage(image: StaticImageAsset): boolean {
+  return (
+    image.id.startsWith(INSPIRATION_ID_PREFIX) ||
+    image.prompt.trim().toLowerCase().startsWith(INSPIRATION_PROMPT_PREFIX)
+  );
+}
+
 /**
  * Resolves which games use a static image based on bundled ids and canonical
  * prompt tags.
@@ -111,6 +130,14 @@ export function staticImageGameTags(image: StaticImageAsset): AssetGameTag[] {
     title.includes("coreborn")
   ) {
     tags.push(TOWERS_OF_COREBORN_TAG);
+  }
+
+  if (
+    prompt.includes("the-wanderers") ||
+    prompt.includes("the wanderers") ||
+    title.includes("the wanderers")
+  ) {
+    tags.push(THE_WANDERERS_TAG);
   }
 
   return tags;

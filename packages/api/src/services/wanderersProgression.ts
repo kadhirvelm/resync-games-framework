@@ -38,11 +38,24 @@ export interface WanderersRunStatsSnapshot {
  * the player returns `"home"`.
  */
 export interface WanderersActiveRunSnapshot {
+  /** Reproduce the seeded Wilds deal and keep claimed pickups off the ground. */
+  wildsSeed?: number;
+  remainingWildsPickupIds?: string[];
   affinityPath: "ember" | "frost" | "verdant" | null;
   allocatedStats: WanderersAllocatedStatsSnapshot;
   collectedItemIds: string[];
   defeatedEnemyIds: string[];
   discoveredLoreIds: string[];
+  /** Optional saved active evolution form ID (e.g. `ember-titan`, `frost-monarch`). */
+  evolutionFormId?: string | null;
+  /** Optional saved evolution tier (`0–3`). */
+  evolutionTier?: number;
+  /** Optional saved Tier-2 (Lv. 10) specialization form ID for compounding stats. */
+  evolutionTier2FormId?: string | null;
+  /** Optional saved Tier-3 (Lv. 15) apex form ID for compounding stats. */
+  evolutionTier3FormId?: string | null;
+  /** Optional saved non-weapon Power Lab recipes keyed by hotbar slot index string. */
+  equippedRecipes?: Record<string, unknown>;
   /** Compact run-length or hex-encoded fog-of-war explored mask. */
   exploredMaskHex?: string;
   health: number;
@@ -57,6 +70,8 @@ export interface WanderersActiveRunSnapshot {
   schemaVersion: number;
   unlockedAbilities: string[];
   unspentStatPoints: number;
+  /** Optional saved weapon arsenal (owned weapons, equipped slots, installed gems). */
+  weaponArsenal?: unknown;
   xp: number;
 }
 

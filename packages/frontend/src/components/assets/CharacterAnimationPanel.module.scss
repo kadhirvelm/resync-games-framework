@@ -1,0 +1,1019 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+}
+
+.composerCard {
+  background: #fff;
+  border: 1px solid #e7e5e4;
+  border-radius: 18px;
+  display: grid;
+  gap: 20px;
+  grid-template-columns: minmax(220px, 280px) 1fr;
+  padding: 20px;
+
+  @media (width <= 760px) {
+    grid-template-columns: 1fr;
+  }
+}
+
+.dropzone {
+  align-items: center;
+  background:
+    linear-gradient(45deg, rgb(24 24 27 / 4%) 25%, transparent 25%),
+    linear-gradient(-45deg, rgb(24 24 27 / 4%) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgb(24 24 27 / 4%) 75%),
+    linear-gradient(-45deg, transparent 75%, rgb(24 24 27 / 4%) 75%),
+    #f5f5f4;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
+  background-size: 16px 16px;
+  border: 1.5px dashed #d6d3d1;
+  border-radius: 14px;
+  color: #52525b;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  justify-content: center;
+  min-height: 220px;
+  overflow: hidden;
+  padding: 16px;
+  position: relative;
+  text-align: center;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease;
+
+  &:hover {
+    border-color: #18181b;
+  }
+}
+
+.dropzonePreview {
+  height: 188px;
+  object-fit: contain;
+  width: 100%;
+}
+
+.dropzoneInput {
+  display: none;
+}
+
+.dropzoneLabel {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dropzoneHint {
+  color: #71717a;
+  font-size: 12px;
+}
+
+.clearPreviewBtn {
+  align-items: center;
+  background: rgb(255 255 255 / 92%);
+  border: 1px solid #d6d3d1;
+  border-radius: 999px;
+  color: #18181b;
+  cursor: pointer;
+  display: inline-flex;
+  height: 28px;
+  justify-content: center;
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  width: 28px;
+}
+
+.controls {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fieldLabel {
+  color: #3f3f46;
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+  font-weight: 600;
+  gap: 6px;
+}
+
+.textArea {
+  min-height: 76px;
+  resize: vertical;
+}
+
+.textInput,
+.selectInput,
+.textArea {
+  background: #fff;
+  border: 1px solid #d6d3d1;
+  border-radius: 10px;
+  color: #18181b;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  padding: 9px 11px;
+
+  &:focus {
+    border-color: #18181b;
+    outline: none;
+  }
+}
+
+.actionRow {
+  align-items: flex-end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+.submitCluster {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+}
+
+.libraryGrid {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  width: 100%;
+}
+
+.assetCard {
+  background: #fff;
+  border: 1px solid #e7e5e4;
+  border-radius: 16px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  font: inherit;
+  gap: 10px;
+  overflow: hidden;
+  padding: 0 0 14px;
+  text-align: left;
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  &:hover {
+    border-color: #d6d3d1;
+    box-shadow: 0 12px 32px rgb(0 0 0 / 8%);
+    transform: translateY(-2px);
+  }
+}
+
+.cardStage {
+  align-items: center;
+  background:
+    linear-gradient(45deg, rgb(24 24 27 / 4%) 25%, transparent 25%),
+    linear-gradient(-45deg, rgb(24 24 27 / 4%) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgb(24 24 27 / 4%) 75%),
+    linear-gradient(-45deg, transparent 75%, rgb(24 24 27 / 4%) 75%),
+    #f5f5f4;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
+  background-size: 16px 16px;
+  display: flex;
+  height: 220px;
+  justify-content: center;
+  width: 100%;
+}
+
+.cardMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 14px;
+}
+
+.cardTitle {
+  color: #18181b;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.cardSubtitle {
+  color: #71717a;
+  font-size: 12px;
+}
+
+.dialogBody {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.playerStage {
+  align-items: center;
+  border: 1px solid #e7e5e4;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  justify-content: center;
+  min-height: 260px;
+  padding: 20px;
+}
+
+.stageChecker {
+  background:
+    linear-gradient(45deg, rgb(24 24 27 / 5%) 25%, transparent 25%),
+    linear-gradient(-45deg, rgb(24 24 27 / 5%) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgb(24 24 27 / 5%) 75%),
+    linear-gradient(-45deg, transparent 75%, rgb(24 24 27 / 5%) 75%),
+    #f5f5f4;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
+  background-size: 16px 16px;
+}
+
+.stageMeadow {
+  background: #4e6e4a;
+}
+
+.clipTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.clipTab {
+  background: #f5f5f4;
+  border: 1px solid #d6d3d1;
+  border-radius: 999px;
+  color: #3f3f46;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 14px;
+  text-transform: capitalize;
+}
+
+.clipTabActive {
+  background: #18181b;
+  border-color: #18181b;
+  color: #fff;
+}
+
+.playerControls {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: space-between;
+}
+
+.stripPreview {
+  border: 1px solid #e7e5e4;
+  border-radius: 10px;
+  overflow-x: auto;
+  padding: 8px;
+}
+
+.stripImage {
+  display: block;
+  height: 112px;
+  max-width: none;
+  width: auto;
+}
+
+.poseGrid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+}
+
+.poseCard {
+  background: #f5f5f4;
+  border: 1px solid #e7e5e4;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  text-align: center;
+}
+
+.poseImage {
+  height: 92px;
+  object-fit: contain;
+  width: 100%;
+}
+
+.poseLabel {
+  color: #52525b;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.spriteFrame {
+  background-repeat: no-repeat;
+  flex-shrink: 0;
+}
+
+.topToolbar {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+.filterPills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: 6px;
+}
+
+.filterPill {
+  background: #fff;
+  border: 1.5px solid #d6d3d1;
+  border-radius: 999px;
+  color: #3f3f46;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 12px;
+  transition:
+    background-color 130ms ease,
+    border-color 130ms ease,
+    color 130ms ease;
+
+  &:hover {
+    border-color: #18181b;
+  }
+
+  &[data-active="true"] {
+    background: #18181b;
+    border-color: #18181b;
+    color: #fff;
+  }
+
+  &[data-active="true"][data-element="fire"] {
+    background: #ea580c;
+    border-color: #c2410c;
+  }
+
+  &[data-active="true"][data-element="frost"] {
+    background: #0284c7;
+    border-color: #0369a1;
+  }
+
+  &[data-active="true"][data-element="earth"] {
+    background: #16a34a;
+    border-color: #15803d;
+  }
+}
+
+.zoomToggle {
+  background: #f5f5f4;
+  border: 1px solid #d6d3d1;
+  border-radius: 999px;
+  display: inline-flex;
+  margin: 0;
+  padding: 2px;
+}
+
+.zoomBtn {
+  background: transparent;
+  border: 0;
+  border-radius: 999px;
+  color: #52525b;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 10px;
+
+  &[data-active="true"] {
+    background: #18181b;
+    color: #fff;
+  }
+}
+
+.graphViewport {
+  background: radial-gradient(#d6d3d1 1px, transparent 1px), #fafaf9;
+  background-size: 20px 20px;
+  border: 1.5px solid #e7e5e4;
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  width: 100%;
+}
+
+.flowContainer {
+  background: #fafaf9;
+  border: 1.5px solid #e7e5e4;
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  width: 100%;
+}
+
+.flowStage {
+  height: min(74vh, 720px);
+  min-height: 460px;
+  width: 100%;
+}
+
+.flowColHeader {
+  align-items: baseline;
+  display: flex;
+  gap: 6px;
+  pointer-events: none;
+  user-select: none;
+}
+
+.flowNodeCard {
+  --node-accent: #263349;
+  --node-soft: #fff;
+
+  align-items: center;
+  background: var(--node-soft);
+  border: 1.5px solid #d6d3d1;
+  border-radius: 14px;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 5%);
+  color: #18181b;
+  cursor: pointer;
+  display: grid;
+  font: inherit;
+  gap: 8px;
+  grid-template-columns: 58px minmax(0, 1fr);
+  height: 100%;
+  padding: 6px 10px 6px 6px;
+  position: relative;
+  text-align: left;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    opacity 140ms ease,
+    transform 140ms ease;
+  width: 100%;
+
+  &[data-accent="fire"] {
+    --node-accent: #ea580c;
+    --node-soft: #fffaf5;
+  }
+
+  &[data-accent="frost"] {
+    --node-accent: #0284c7;
+    --node-soft: #f7fcff;
+  }
+
+  &[data-accent="earth"] {
+    --node-accent: #16a34a;
+    --node-soft: #f7fef9;
+  }
+
+  &[data-column="0"],
+  &[data-column="1"] {
+    border-color: var(--node-accent);
+    border-width: 2px;
+  }
+
+  &[data-dimmed="true"] {
+    opacity: 0.32;
+  }
+
+  &[data-highlighted="true"],
+  &:hover,
+  &:focus-visible {
+    border-color: var(--node-accent);
+    box-shadow:
+      0 0 0 2px var(--node-accent),
+      0 8px 20px rgb(0 0 0 / 10%);
+    outline: none;
+    transform: translateY(-1px);
+  }
+}
+
+.flowHandle {
+  background: var(--node-accent, #71717a);
+  border: 1.5px solid #fff;
+  height: 8px;
+  width: 8px;
+}
+
+.graphHintBar {
+  background: rgb(255 255 255 / 92%);
+  border-bottom: 1px solid #e7e5e4;
+  color: #71717a;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 8px 16px;
+}
+
+.graphScroll {
+  overflow: auto;
+  width: 100%;
+}
+
+.graphScaler {
+  margin: 0 auto;
+  position: relative;
+}
+
+.graphCanvas {
+  position: relative;
+  transform-origin: top left;
+}
+
+.graphColHeader {
+  align-items: baseline;
+  display: flex;
+  gap: 6px;
+  position: absolute;
+  top: 14px;
+}
+
+.graphColTitle {
+  color: #18181b;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.graphColSub {
+  color: #71717a;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.graphSvg {
+  left: 0;
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+}
+
+.graphEdgeGroup {
+  --edge-color: #a8a29e;
+  --edge-highlight: #18181b;
+
+  transition: opacity 140ms ease;
+
+  &[data-accent="fire"] {
+    --edge-color: #fdba74;
+    --edge-highlight: #ea580c;
+  }
+
+  &[data-accent="frost"] {
+    --edge-color: #7dd3fc;
+    --edge-highlight: #0284c7;
+  }
+
+  &[data-accent="earth"] {
+    --edge-color: #86efac;
+    --edge-highlight: #16a34a;
+  }
+
+  &[data-dimmed="true"] {
+    opacity: 0.2;
+  }
+}
+
+.graphEdge {
+  fill: none;
+  stroke: var(--edge-color);
+  stroke-linecap: round;
+  stroke-width: 2.25;
+  transition:
+    stroke 140ms ease,
+    stroke-width 140ms ease;
+}
+
+.graphPort {
+  fill: var(--edge-color);
+  transition: fill 140ms ease;
+}
+
+.graphEdgeGroup[data-highlighted="true"] .graphEdge {
+  stroke: var(--edge-highlight);
+  stroke-width: 3.5;
+}
+
+.graphEdgeGroup[data-highlighted="true"] .graphPort {
+  fill: var(--edge-highlight);
+}
+
+.graphNode {
+  --node-accent: #263349;
+  --node-soft: #fff;
+
+  align-items: center;
+  background: var(--node-soft);
+  border: 1.5px solid #d6d3d1;
+  border-radius: 14px;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 5%);
+  color: #18181b;
+  cursor: pointer;
+  display: grid;
+  font: inherit;
+  gap: 8px;
+  grid-template-columns: 58px minmax(0, 1fr);
+  padding: 6px 10px 6px 6px;
+  position: absolute;
+  text-align: left;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    opacity 140ms ease,
+    transform 140ms ease;
+
+  &[data-accent="fire"] {
+    --node-accent: #ea580c;
+    --node-soft: #fffaf5;
+  }
+
+  &[data-accent="frost"] {
+    --node-accent: #0284c7;
+    --node-soft: #f7fcff;
+  }
+
+  &[data-accent="earth"] {
+    --node-accent: #16a34a;
+    --node-soft: #f7fef9;
+  }
+
+  &[data-column="0"],
+  &[data-column="1"] {
+    border-color: var(--node-accent);
+    border-width: 2px;
+  }
+
+  &[data-dimmed="true"] {
+    opacity: 0.34;
+  }
+
+  &[data-highlighted="true"],
+  &:hover,
+  &:focus-visible {
+    border-color: var(--node-accent);
+    box-shadow:
+      0 0 0 2px var(--node-accent),
+      0 8px 20px rgb(0 0 0 / 10%);
+    outline: none;
+    transform: translateY(-1px);
+    z-index: 3;
+  }
+}
+
+.graphNodeThumb {
+  align-items: center;
+  background: #fff;
+  border: 1px solid #e7e5e4;
+  border-radius: 10px;
+  display: flex;
+  height: 100%;
+  justify-content: center;
+  overflow: hidden;
+  padding: 3px;
+  width: 58px;
+}
+
+.graphNodeImg {
+  height: 100%;
+  object-fit: contain;
+  width: 100%;
+}
+
+.graphNodeCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.graphNodeTitle {
+  color: #18181b;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graphNodeMeta {
+  align-items: center;
+  color: #71717a;
+  display: flex;
+  font-size: 10.5px;
+  gap: 5px;
+}
+
+.graphNodeLevel {
+  background: #18181b;
+  border-radius: 999px;
+  color: #fef08a;
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+}
+
+.treeShell {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: 100%;
+}
+
+.rootTier {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rootStem {
+  background: #d6d3d1;
+  display: block;
+  height: 18px;
+  width: 2px;
+}
+
+.rootForkLabels {
+  color: #71717a;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.branchList {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.branchSection {
+  --branch-accent: #52525b;
+  --branch-soft: #f5f5f4;
+  --branch-line: #d6d3d1;
+
+  background: #fff;
+  border: 1.5px solid #e7e5e4;
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+
+  &[data-element="fire"] {
+    --branch-accent: #c2410c;
+    --branch-soft: #fff7ed;
+    --branch-line: #fdba74;
+  }
+
+  &[data-element="frost"] {
+    --branch-accent: #0369a1;
+    --branch-soft: #f0f9ff;
+    --branch-line: #7dd3fc;
+  }
+
+  &[data-element="earth"] {
+    --branch-accent: #15803d;
+    --branch-soft: #f0fdf4;
+    --branch-line: #86efac;
+  }
+}
+
+.branchHeader {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.branchBadge {
+  background: var(--branch-soft);
+  border: 1.5px solid var(--branch-accent);
+  border-radius: 999px;
+  color: var(--branch-accent);
+  font-size: 12px;
+  font-weight: 800;
+  padding: 3px 12px;
+}
+
+.branchSummary {
+  color: #71717a;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.branchGrid {
+  align-items: stretch;
+  display: grid;
+  grid-template-columns: 146px 18px minmax(0, 1fr);
+}
+
+.tier1Col {
+  align-items: center;
+  display: flex;
+  justify-content: center;
+}
+
+.tierConnectorCol {
+  align-items: center;
+  display: flex;
+  justify-content: center;
+  position: relative;
+}
+
+.branchRail {
+  background: var(--branch-line);
+  border-radius: 2px;
+  height: calc(100% - 88px);
+  width: 2.5px;
+}
+
+.tierRows {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.branchRow {
+  align-items: center;
+  display: grid;
+  gap: 0;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.tier2Wrap {
+  align-items: center;
+  display: flex;
+}
+
+.rowHorizLine {
+  background: var(--branch-line);
+  display: block;
+  flex-shrink: 0;
+  height: 2.5px;
+  width: 14px;
+}
+
+.tier3Group {
+  background: var(--branch-soft);
+  border: 1.5px solid var(--branch-line);
+  border-radius: 14px;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(3, minmax(112px, 1fr));
+  padding: 8px;
+}
+
+.nodeCard {
+  background: #fff;
+  border: 1.5px solid #e7e5e4;
+  border-radius: 14px;
+  color: #18181b;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  font: inherit;
+  overflow: hidden;
+  padding: 0 0 8px;
+  text-align: left;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    transform 140ms ease;
+  width: 100%;
+
+  &[data-variant="root"] {
+    border-color: #263349;
+    border-width: 2px;
+    max-width: 176px;
+  }
+
+  &[data-variant="tier1"] {
+    border-color: var(--branch-accent);
+    border-width: 2px;
+    max-width: 146px;
+  }
+
+  &[data-variant="tier2"] {
+    border-color: var(--branch-line);
+    border-width: 2px;
+    width: 136px;
+  }
+
+  &:hover {
+    border-color: var(--branch-accent, #18181b);
+    box-shadow: 0 8px 20px rgb(0 0 0 / 8%);
+    transform: translateY(-2px);
+  }
+}
+
+.nodeStage {
+  align-items: center;
+  background:
+    linear-gradient(45deg, rgb(24 24 27 / 3%) 25%, transparent 25%),
+    linear-gradient(-45deg, rgb(24 24 27 / 3%) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgb(24 24 27 / 3%) 75%),
+    linear-gradient(-45deg, transparent 75%, rgb(24 24 27 / 3%) 75%),
+    #fafaf9;
+  background-position:
+    0 0,
+    0 7px,
+    7px -7px,
+    -7px 0;
+  background-size: 14px 14px;
+  display: flex;
+  height: 98px;
+  justify-content: center;
+  padding: 6px;
+  position: relative;
+  width: 100%;
+}
+
+.nodeCard[data-variant="root"] .nodeStage,
+.nodeCard[data-variant="tier1"] .nodeStage {
+  height: 112px;
+}
+
+.nodePortrait {
+  height: 100%;
+  object-fit: contain;
+  width: 100%;
+}
+
+.nodeLevelBadge {
+  background: rgb(24 24 27 / 84%);
+  border-radius: 999px;
+  bottom: 5px;
+  color: #fef08a;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  position: absolute;
+  right: 5px;
+}
+
+.nodeMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px 0;
+}
+
+.nodeTitle {
+  color: #18181b;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.nodeSub {
+  color: #71717a;
+  font-size: 10.5px;
+}
+
+@media (width <= 920px) {
+  .branchGrid {
+    gap: 12px;
+    grid-template-columns: 1fr;
+  }
+
+  .tierConnectorCol,
+  .rowHorizLine {
+    display: none;
+  }
+
+  .branchRow {
+    gap: 10px;
+    grid-template-columns: 1fr;
+  }
+
+  .nodeCard[data-variant="tier2"] {
+    max-width: 180px;
+    width: 100%;
+  }
+
+  .tier3Group {
+    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  }
+}

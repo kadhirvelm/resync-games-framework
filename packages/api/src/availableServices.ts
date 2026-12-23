@@ -6,6 +6,8 @@ import {
   BattleBackgroundServiceDefinition,
   CardCharacterServiceApi,
   CardCharacterServiceDefinition,
+  CharacterAnimationServiceApi,
+  CharacterAnimationServiceDefinition,
   EnemyServiceApi,
   EnemyServiceDefinition,
   FrameInbetweenServiceApi,
@@ -18,6 +20,8 @@ import {
   SpriteSheetServiceDefinition,
   StaticImageServiceApi,
   StaticImageServiceDefinition,
+  WeaponAttackServiceApi,
+  WeaponAttackServiceDefinition,
 } from "./services/assetClasses";
 import {
   type ThreeDAssetServiceApi,
@@ -61,6 +65,7 @@ export type AvailableServices = {
   audio: AudioServiceApi;
   battleBackground: BattleBackgroundServiceApi;
   cardCharacter: CardCharacterServiceApi;
+  characterAnimation: CharacterAnimationServiceApi;
   dungeon: DungeonServiceApi;
   enemy: EnemyServiceApi;
   frameInbetween: FrameInbetweenServiceApi;
@@ -74,6 +79,7 @@ export type AvailableServices = {
   staticImage: StaticImageServiceApi;
   wanderersContent: WanderersContentServiceApi;
   wanderersProgression: WanderersProgressionServiceApi;
+  weaponAttack: WeaponAttackServiceApi;
 };
 
 export type AvailableServicesDefinition = {
@@ -84,6 +90,7 @@ export const AVAILABLE_SERVICES: AvailableServicesDefinition = {
   audio: AudioServiceDefinition,
   battleBackground: BattleBackgroundServiceDefinition,
   cardCharacter: CardCharacterServiceDefinition,
+  characterAnimation: CharacterAnimationServiceDefinition,
   dungeon: DungeonServiceDefinition,
   enemy: EnemyServiceDefinition,
   frameInbetween: FrameInbetweenServiceDefinition,
@@ -101,4 +108,5 @@ export const AVAILABLE_SERVICES: AvailableServicesDefinition = {
   threeDWorkshop: ThreeDWorkshopServiceDefinition,
   wanderersContent: WanderersContentServiceDefinition,
   wanderersProgression: WanderersProgressionServiceDefinition,
+  weaponAttack: WeaponAttackServiceDefinition,
 };

@@ -11,6 +11,7 @@ import {
   type GameRoomState,
   type GameRoomValue,
   type JoinGameRoomPayload,
+  normalizeGameRoomId,
   WANDERERS_GAME_ID,
 } from "@resync-game-framework/api";
 import { RedisService } from "../infra/redis/redis.service";
@@ -19,8 +20,146 @@ import { createInitialWanderersRoomState } from "./wanderers-combat.engine";
 const DEFAULT_MAX_PLAYERS = 4;
 const MAX_PLAYERS = 16;
 const MAX_GAME_STATE_BYTES = 64 * 1024;
-const ROOM_ID_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const ROOM_ID_LENGTH = 6;
+const ROOM_ID_ADJECTIVES = [
+  "AMBER",
+  "ANCIENT",
+  "ASHEN",
+  "AZURE",
+  "BOLD",
+  "BRAVE",
+  "BRIGHT",
+  "BRISK",
+  "BRONZE",
+  "CALM",
+  "CLEAR",
+  "CLEVER",
+  "COBALT",
+  "COPPER",
+  "CORAL",
+  "COSMIC",
+  "CRIMSON",
+  "CRISP",
+  "DARING",
+  "DUSK",
+  "EAGER",
+  "ELDER",
+  "EMBER",
+  "FIERCE",
+  "FLEET",
+  "FROST",
+  "GENTLE",
+  "GILDED",
+  "GLASS",
+  "GOLDEN",
+  "GRAND",
+  "HIDDEN",
+  "HOLLOW",
+  "IRON",
+  "IVORY",
+  "JADE",
+  "KEEN",
+  "KIND",
+  "LOFTY",
+  "LUNAR",
+  "MISTY",
+  "MOSSY",
+  "NIMBLE",
+  "NOBLE",
+  "OBSIDIAN",
+  "OCHRE",
+  "OPAL",
+  "PALE",
+  "PEARL",
+  "PINE",
+  "PLUCKY",
+  "PROUD",
+  "QUIET",
+  "RAPID",
+  "ROSY",
+  "ROYAL",
+  "RUSTY",
+  "SAGE",
+  "SCARLET",
+  "SHADOW",
+  "SILENT",
+  "SILVER",
+  "SOLAR",
+  "STEADY",
+  "STONE",
+  "STORM",
+  "SWIFT",
+  "VERDANT",
+] as const;
+const ROOM_ID_NOUNS = [
+  "ACORN",
+  "ALDER",
+  "ANCHOR",
+  "ANVIL",
+  "ARROW",
+  "BADGER",
+  "BEACON",
+  "BIRCH",
+  "BLADE",
+  "BLOSSOM",
+  "BRAMBLE",
+  "BROOK",
+  "CANYON",
+  "CEDAR",
+  "CHALICE",
+  "CLOVER",
+  "COMET",
+  "CRANE",
+  "CROW",
+  "DAGGER",
+  "DEER",
+  "DRAKE",
+  "DRUID",
+  "EAGLE",
+  "FALCON",
+  "FERN",
+  "FINCH",
+  "FLAME",
+  "FOX",
+  "GEYSER",
+  "GLADE",
+  "GROVE",
+  "HARBOR",
+  "HAWK",
+  "HEARTH",
+  "HERON",
+  "HOUND",
+  "ISLAND",
+  "KESTREL",
+  "LANTERN",
+  "LARK",
+  "LAUREL",
+  "LOTUS",
+  "LYNX",
+  "MAPLE",
+  "MEADOW",
+  "OTTER",
+  "OWL",
+  "PEBBLE",
+  "PHOENIX",
+  "PLUME",
+  "QUARRY",
+  "QUIVER",
+  "RAVEN",
+  "REED",
+  "RIDGE",
+  "RIVER",
+  "ROBIN",
+  "RUNE",
+  "SHIELD",
+  "SPARROW",
+  "SPIRE",
+  "STAG",
+  "THISTLE",
+  "THRUSH",
+  "TORCH",
+  "VALE",
+  "WOLF",
+] as const;
 const ROOM_TTL_SECONDS = 24 * 60 * 60;
 const RECONNECT_GRACE_SECONDS = 60;
 const ROOM_LOCK_DURATION_MS = 5_000;
@@ -28,6 +167,8 @@ const ROOM_LOCK_DURATION_MS = 5_000;
 interface StoredGameRoomPlayer extends GameRoomPlayer {
   /** Set while an active-match roster seat is reserved for reconnect. */
   disconnectedAt?: string;
+  /** Private secret proving a new socket belongs to the same client. */
+  resumeToken?: string;
   socketId: string;
 }
 
@@ -58,6 +199,7 @@ interface ValidatedCreateRoom {
   initialState: GameRoomValue;
   maxPlayers: number;
   player: GameRoomPlayerInput;
+  resumeToken?: string;
 }
 
 interface ValidationSuccess<T> {
@@ -125,6 +267,7 @@ export class GameRoomStore {
               {
                 ...validated.value.player,
                 joinedAt: now,
+                resumeToken: validated.value.resumeToken,
                 socketId,
               },
             ],
@@ -166,9 +309,10 @@ export class GameRoomStore {
         "Room and player details are required.",
       );
     }
-    const roomId = normalizeRoomId(payload.roomId);
+    const roomId = normalizeGameRoomId(payload.roomId);
     const player = validatePlayer(payload.player);
     const gameId = normalizeGameId(payload.gameId);
+    const resumeToken = normalizeResumeToken(payload.resumeToken);
     if (!roomId || !player.ok || !gameId) {
       return failure(
         "INVALID_REQUEST",
@@ -213,7 +357,8 @@ export class GameRoomStore {
         if (
           existingPlayer &&
           existingPlayer.socketId !== socketId &&
-          isConnectedRoomPlayer(existingPlayer)
+          isConnectedRoomPlayer(existingPlayer) &&
+          !canResumeSeat(existingPlayer, resumeToken)
         ) {
           return failure(
             "INVALID_REQUEST",
@@ -228,12 +373,14 @@ export class GameRoomStore {
           const previousSocketId = existingPlayer.socketId;
           existingPlayer.name = player.value.name;
           existingPlayer.socketId = socketId;
+          existingPlayer.resumeToken = resumeToken;
           delete existingPlayer.disconnectedAt;
           await this.removeSocketMembership(previousSocketId, roomId);
         } else {
           room.players.push({
             ...player.value,
             joinedAt: new Date().toISOString(),
+            resumeToken,
             socketId,
           });
         }
@@ -260,7 +407,7 @@ export class GameRoomStore {
     requestedRoomId: unknown,
     socketId: string,
   ): Promise<GameRoomCommandResult> {
-    const roomId = normalizeRoomId(requestedRoomId);
+    const roomId = normalizeGameRoomId(requestedRoomId);
     if (!roomId) {
       return failure("INVALID_REQUEST", "The room id is invalid.");
     }
@@ -361,7 +508,7 @@ export class GameRoomStore {
     expectedRevision: unknown,
     socketId: string,
   ): Promise<GameRoomCommandResult> {
-    const roomId = normalizeRoomId(requestedRoomId);
+    const roomId = normalizeGameRoomId(requestedRoomId);
     const serializedState = validateGameState(gameState);
     if (
       !roomId ||
@@ -453,7 +600,7 @@ export class GameRoomStore {
       members: readonly GameRoomServerMember[],
     ) => Promise<GameRoomServerDecision<T>>,
   ): Promise<GameRoomServerResult<T>> {
-    const roomId = normalizeRoomId(requestedRoomId);
+    const roomId = normalizeGameRoomId(requestedRoomId);
     if (!roomId) {
       return { result: failure("INVALID_REQUEST", "The room id is invalid.") };
     }
@@ -495,9 +642,7 @@ export class GameRoomStore {
 
         const members: GameRoomServerMember[] = room.players
           .filter(isConnectedRoomPlayer)
-          .map(({ disconnectedAt: _disconnectedAt, ...player }) => ({
-            ...player,
-          }));
+          .map(toServerMember);
         const decision = await apply(toPublicRoom(room), caller.id, members);
         if (!decision.ok) {
           return {
@@ -548,8 +693,12 @@ export class GameRoomStore {
     requestedRoomId: unknown,
     gameId: string,
     socketId: string,
-  ): Promise<{ member: GameRoomServerMember; roomId: string } | null> {
-    const roomId = normalizeRoomId(requestedRoomId);
+  ): Promise<{
+    hostPlayerId: string;
+    member: GameRoomServerMember;
+    roomId: string;
+  } | null> {
+    const roomId = normalizeGameRoomId(requestedRoomId);
     if (!roomId) {
       return null;
     }
@@ -563,7 +712,49 @@ export class GameRoomStore {
     if (!member) {
       return null;
     }
-    return { member: { ...member }, roomId };
+    return {
+      hostPlayerId: room.hostPlayerId,
+      member: toServerMember(member),
+      roomId,
+    };
+  }
+
+  /**
+   * Hands host ownership to the calling member when the expected host has
+   * stopped responding. A concurrent transfer wins and makes this a no-op.
+   * @param requestedRoomId - Human-entered room code
+   * @param gameId - Game expected to own the room
+   * @param expectedHostId - Host the caller believes has stalled
+   * @param socketId - Calling member's socket, which becomes host
+   * @returns Updated public room, or `null` when no transfer happened
+   */
+  public async transferHost(
+    requestedRoomId: unknown,
+    gameId: string,
+    expectedHostId: string,
+    socketId: string,
+  ): Promise<GameRoomState | null> {
+    const roomId = normalizeGameRoomId(requestedRoomId);
+    if (!roomId) return null;
+    return this.redisService.withLock(
+      [roomLockKey(roomId)],
+      ROOM_LOCK_DURATION_MS,
+      async () => {
+        const room = await this.readStoredRoom(roomId);
+        if (room?.gameId !== gameId || room.hostPlayerId !== expectedHostId) {
+          return null;
+        }
+        const caller = room.players.find(
+          (player) =>
+            player.socketId === socketId && isConnectedRoomPlayer(player),
+        );
+        if (!caller || caller.id === expectedHostId) return null;
+        room.hostPlayerId = caller.id;
+        touchRoom(room);
+        await this.saveRoom(room);
+        return toPublicRoom(room);
+      },
+    );
   }
 
   /**
@@ -577,7 +768,7 @@ export class GameRoomStore {
     requestedRoomId: unknown,
     gameId: string,
   ): Promise<boolean> {
-    const roomId = normalizeRoomId(requestedRoomId);
+    const roomId = normalizeGameRoomId(requestedRoomId);
     if (!roomId) return false;
     const room = await this.readStoredRoom(roomId);
     return room?.gameId === gameId;
@@ -593,7 +784,7 @@ export class GameRoomStore {
     requestedRoomId: unknown,
     gameId: string,
   ): Promise<boolean> {
-    const roomId = normalizeRoomId(requestedRoomId);
+    const roomId = normalizeGameRoomId(requestedRoomId);
     if (!roomId) return false;
     const room = await this.readStoredRoom(roomId);
     return room?.gameId === gameId && room.players.some(isConnectedRoomPlayer);
@@ -718,10 +909,53 @@ function toPublicRoom(room: StoredGameRoom): GameRoomState {
     players: room.players
       .filter(isConnectedRoomPlayer)
       .map(
-        ({ disconnectedAt: _disconnectedAt, socketId: _socketId, ...player }) =>
-          player,
+        ({
+          disconnectedAt: _disconnectedAt,
+          resumeToken: _resumeToken,
+          socketId: _socketId,
+          ...player
+        }) => player,
       ),
   };
+}
+
+/**
+ * Copies a stored member for server-side use without its reconnect secrets.
+ * @param stored - Internal room member
+ * @returns Member identity plus its socket id
+ */
+function toServerMember(stored: StoredGameRoomPlayer): GameRoomServerMember {
+  const {
+    disconnectedAt: _disconnectedAt,
+    resumeToken: _resumeToken,
+    ...member
+  } = stored;
+  return member;
+}
+
+/**
+ * Checks whether a joining client owns a seat whose old socket still looks live.
+ * After a network drop the server can take seconds to notice the dead socket,
+ * and after a restart it never does.
+ * @param player - Stored seat being reclaimed
+ * @param resumeToken - Secret supplied by the joining client
+ * @returns Whether the seat may move to the new socket
+ */
+function canResumeSeat(
+  player: StoredGameRoomPlayer,
+  resumeToken: string | undefined,
+): boolean {
+  return resumeToken !== undefined && player.resumeToken === resumeToken;
+}
+
+/**
+ * Validates an optional reconnect secret.
+ * @param token - Untrusted wire value
+ * @returns The token, or `undefined` when missing or malformed
+ */
+function normalizeResumeToken(token: unknown): string | undefined {
+  if (typeof token !== "string") return undefined;
+  return token.length >= 16 && token.length <= 128 ? token : undefined;
 }
 
 /**
@@ -857,6 +1091,7 @@ function validateCreateRoomPayload(
       initialState: resolvedInitialState,
       maxPlayers,
       player: player.value,
+      resumeToken: normalizeResumeToken(payload.resumeToken),
     },
   };
 }
@@ -925,30 +1160,14 @@ function normalizeGameId(gameId: unknown): string | null {
 }
 
 /**
- * Normalizes a human-entered room code.
- * @param roomId - Untrusted room code
- * @returns Uppercase room code, or `null` when invalid
- */
-function normalizeRoomId(roomId: unknown): string | null {
-  if (typeof roomId !== "string") {
-    return null;
-  }
-  const normalized = roomId.trim().toUpperCase();
-  return new RegExp(`^[A-Z2-9]{${ROOM_ID_LENGTH}}$`).test(normalized)
-    ? normalized
-    : null;
-}
-
-/**
- * Generates a short room code without visually ambiguous characters.
- * @returns Random six-character room code
+ * Generates a memorable shareable room code in `ADJECTIVE-NOUN-NN` format.
+ * @returns Memorable room code with a two-digit number from 10 through 99
  */
 function createRoomId(): string {
-  let roomId = "";
-  for (let index = 0; index < ROOM_ID_LENGTH; index += 1) {
-    roomId += ROOM_ID_ALPHABET[randomInt(ROOM_ID_ALPHABET.length)];
-  }
-  return roomId;
+  const adjective = ROOM_ID_ADJECTIVES[randomInt(ROOM_ID_ADJECTIVES.length)];
+  const noun = ROOM_ID_NOUNS[randomInt(ROOM_ID_NOUNS.length)];
+  const number = randomInt(10, 100);
+  return `${adjective}-${noun}-${number}`;
 }
 
 /**

@@ -12,6 +12,7 @@ import { RoomEventsDefinition } from "@resync-game-framework/api";
 import { io, type Socket } from "socket.io-client";
 
 const COMMAND_TIMEOUT_MS = 8_000;
+const RESUME_TOKEN_STORAGE_KEY = "resync:multiplayer-resume-token";
 
 interface RoomServerEvents {
   roomStateChanged: (room: GameRoomState) => void;
@@ -54,6 +55,41 @@ export type MultiplayerCommandResult<State> =
     };
 
 /**
+ * Generates a 128-bit random hex resume token.
+ * @returns Random hex string accepted by the room store
+ */
+function generateResumeToken(): string {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(
+    "",
+  );
+}
+
+/**
+ * Loads or creates the private secret that lets this tab reclaim its own seat
+ * after a network drop or page refresh, before the server notices the old
+ * socket is dead. Persists in `window.sessionStorage` with an in-memory
+ * fallback when storage is unavailable.
+ * @returns 128-bit random hex string
+ */
+function createResumeToken(): string {
+  try {
+    if (typeof window !== "undefined" && window.sessionStorage) {
+      const existing = window.sessionStorage.getItem(RESUME_TOKEN_STORAGE_KEY);
+      if (existing && existing.length >= 16 && existing.length <= 128) {
+        return existing;
+      }
+      const created = generateResumeToken();
+      window.sessionStorage.setItem(RESUME_TOKEN_STORAGE_KEY, created);
+      return created;
+    }
+  } catch {
+    // Fall back to an in-memory token when sessionStorage is unavailable.
+  }
+  return generateResumeToken();
+}
+
+/**
  * Typed Socket.IO client for the shared game-room gateway. Games normally use
  * `useMultiplayerRoom`; this class is available to non-React game runtimes.
  */
@@ -65,6 +101,8 @@ export class MultiplayerRoomClient<State> {
   private readonly roomListeners = new Set<
     (room: MultiplayerRoomState<State>) => void
   >();
+  /** Persisted per tab in sessionStorage so refreshes reclaim the seat. */
+  private readonly resumeToken = createResumeToken();
   private readonly socket: Socket<RoomServerEvents, RoomClientEvents>;
 
   /**
@@ -74,6 +112,7 @@ export class MultiplayerRoomClient<State> {
   public constructor(apiUrl = process.env.NEXT_PUBLIC_API_CLIENT_URL ?? "") {
     this.socket = io(apiUrl, {
       autoConnect: false,
+      transports: ["websocket", "polling"],
       withCredentials: true,
     });
     this.socket.on("connect", this.handleConnect);
@@ -208,6 +247,7 @@ export class MultiplayerRoomClient<State> {
     return this.sendCommand(RoomEventsDefinition.clientToServer.createRoom, {
       ...payload,
       initialState: payload.initialState as GameRoomValue,
+      resumeToken: this.resumeToken,
     });
   }
 
@@ -219,10 +259,10 @@ export class MultiplayerRoomClient<State> {
   public joinRoom(
     payload: JoinGameRoomPayload,
   ): Promise<MultiplayerCommandResult<State>> {
-    return this.sendCommand(
-      RoomEventsDefinition.clientToServer.joinRoom,
-      payload,
-    );
+    return this.sendCommand(RoomEventsDefinition.clientToServer.joinRoom, {
+      ...payload,
+      resumeToken: this.resumeToken,
+    });
   }
 
   /**

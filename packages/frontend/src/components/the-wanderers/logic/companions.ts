@@ -1087,6 +1087,7 @@ export function hydrateCompanionRelations(
  * @param slotIndex - Assigned formation slot index
  * @param totalCompanions - Total companions after adding this one
  * @param nextIdRef - Mutable id counter
+ * @param resolvePoint - Optional collision resolver snapping the spawn out of walls
  * @returns Initialized live companion instance
  */
 export function createCompanionInstance(
@@ -1096,14 +1097,16 @@ export function createCompanionInstance(
   slotIndex: number,
   totalCompanions: number,
   nextIdRef: { value: number },
+  resolvePoint?: (point: GridPoint) => GridPoint,
 ): CompanionInstance {
   const composed = composeCompanionConfig(archetype, modifiers);
-  const anchor = getCompanionFormationAnchor(
+  const rawAnchor = getCompanionFormationAnchor(
     playerPos,
     slotIndex,
     totalCompanions,
     archetype.combatRole,
   );
+  const anchor = resolvePoint ? resolvePoint(rawAnchor) : rawAnchor;
   const id = `comp-${archetype.id}-${nextIdRef.value}`;
   nextIdRef.value += 1;
 

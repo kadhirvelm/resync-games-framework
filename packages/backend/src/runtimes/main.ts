@@ -124,6 +124,7 @@ async function bootstrap() {
       "/three-d-props/ingest",
       "/three-d-environments/ingest",
       "/three-d-characters/ingest",
+      "/character-animations/generate",
       "/image-variations/generate",
       "/agent/assets/generations",
     ],

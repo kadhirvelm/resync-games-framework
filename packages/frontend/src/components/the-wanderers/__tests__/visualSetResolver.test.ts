@@ -149,8 +149,8 @@ describe("resolveMediaUrl", () => {
 });
 
 describe("VisualSetMediaCache", () => {
-  it("exposes a 32 MiB default singleton", () => {
-    expect(DEFAULT_MEDIA_CACHE_MAX_BYTES).toBe(32 * 1024 * 1024);
+  it("exposes a 96 MiB default singleton", () => {
+    expect(DEFAULT_MEDIA_CACHE_MAX_BYTES).toBe(96 * 1024 * 1024);
     expect(wanderersMediaCache.getStats().maxBytes).toBe(
       DEFAULT_MEDIA_CACHE_MAX_BYTES,
     );

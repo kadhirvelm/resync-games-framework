@@ -6,6 +6,7 @@ import {
   type GameRoomState,
   type JoinGameRoomPayload,
   type LeaveGameRoomPayload,
+  normalizeGameRoomId,
   RoomEventsDefinition,
   type RoomWebsocketEvents,
   type UpdateGameRoomStatePayload,
@@ -77,6 +78,7 @@ export class GameRoomGateway
     }
 
     await client.join(result.room.id);
+    this.wanderers?.handleMembershipChanged(result.room.id);
     this.broadcastRoom(result.room);
     return result;
   }
@@ -101,8 +103,14 @@ export class GameRoomGateway
       return result;
     }
 
-    await this.wanderers?.handleExplicitLeave(payload.roomId, client.id);
-    await client.leave(payload.roomId.trim().toUpperCase());
+    const roomId = normalizeGameRoomId(payload.roomId);
+    await this.wanderers?.handleExplicitLeave(
+      roomId ?? payload.roomId,
+      client.id,
+    );
+    if (roomId) {
+      await client.leave(roomId);
+    }
     if (result.room) {
       this.broadcastRoom(result.room);
     }
@@ -144,6 +152,7 @@ export class GameRoomGateway
     super.handleDisconnect(client);
     const changedRooms = await this.gameRoomStore.disconnect(client.id);
     for (const room of changedRooms) {
+      this.wanderers?.handleMemberDisconnect(room.id, client.id);
       this.broadcastRoom(room);
     }
   }

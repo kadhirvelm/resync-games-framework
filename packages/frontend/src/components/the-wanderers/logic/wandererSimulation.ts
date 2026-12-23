@@ -1,5 +1,5 @@
-/** Default bundled placeholder sprite until hand-drawn images are added. */
-export const DUMMY_CHARACTER_SRC = "/the-wanderers/dummy-character.svg";
+/** Default bundled hero portrait sprite used across HUD and preview modals. */
+export const DUMMY_CHARACTER_SRC = "/the-wanderers/hero/portrait.png";
 
 /** A coordinate on the 2D X-Y grid plane (+X right, +Y up). */
 export interface GridPoint {
@@ -104,10 +104,10 @@ export const DEFAULT_GRID_BOUNDS: GridBounds = {
 export const DEFAULT_WANDERER_CONFIG: WandererConfig = {
   bounds: DEFAULT_GRID_BOUNDS,
   dodgeBufferSeconds: 0.18,
-  dodgeCooldownSeconds: 1.15,
-  dodgeDistanceCells: 3.2,
-  dodgeDurationSeconds: 0.22,
-  dodgeManaCost: 25,
+  dodgeCooldownSeconds: 0.85,
+  dodgeDistanceCells: 3.0,
+  dodgeDurationSeconds: 0.2,
+  dodgeManaCost: 12,
   manaRegenPerSecond: 16,
   maxHealth: 100,
   maxMana: 100,
@@ -116,8 +116,8 @@ export const DEFAULT_WANDERER_CONFIG: WandererConfig = {
   minPauseSeconds: 0.55,
   speedCellsPerSecond: 2.35,
   turnAccelerationMultiplier: 2.25,
-  walkAcceleration: 56,
-  walkDeceleration: 50,
+  walkAcceleration: 62,
+  walkDeceleration: 56,
   walkSpeedCellsPerSecond: 4.8,
 };
 

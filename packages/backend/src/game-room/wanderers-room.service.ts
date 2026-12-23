@@ -3,13 +3,19 @@ import { Injectable, Logger, type OnModuleDestroy } from "@nestjs/common";
 import {
   type GameRoomState,
   type GameRoomValue,
+  normalizeGameRoomId,
   WANDERERS_GAME_ID,
   WANDERERS_MAX_PLAYERS,
   type WanderersAdminActionPayload,
   type WanderersCommandAck,
   type WanderersCompactSnapshot,
+  type WanderersCoopFrameBroadcast,
+  type WanderersCoopPlayerState,
+  type WanderersCoopSyncPayload,
+  type WanderersCoopWorldCheckpoint,
   type WanderersDeltaFrame,
   type WanderersRequestSyncPayload,
+  type WanderersRunMode,
   type WanderersServerRoomState,
   type WanderersStartRunPayload,
   type WanderersSubmitCommandPayload,
@@ -41,17 +47,40 @@ import {
 const TICK_INTERVAL_MS = Math.round(WANDERERS_FIXED_TICK_SECONDS * 1_000);
 const MEMBERSHIP_CHECK_MS = 5_000;
 const EMPTY_ROOM_CLEANUP_MS = 60_000;
+/** Co-op frames arrive ~70/s per full room, so membership reads are briefly cached. */
+const COOP_AUTH_CACHE_MS = 1_000;
+/** Sanity limit only; clients own collision with the actual world bounds. */
+const COOP_MAX_COORDINATE = 512;
+const COOP_CHECKPOINT_INTERVAL_MS = 2_000;
+/** A host silent for this long loses world authority to an active teammate. */
+const COOP_HOST_STALL_MS = 5_000;
+/** Older ticks inside this window are reordered packets; larger gaps are restarts. */
+const COOP_STALE_TICK_WINDOW = 64;
+
+type CoopFrameAuth = Awaited<ReturnType<GameRoomStore["findMember"]>>;
 
 /** Broadcast callbacks registered by `WanderersRoomGateway`. */
 export interface WanderersRoomBroadcaster {
+  emitCoopFrame?: (
+    roomId: string,
+    frame: WanderersCoopFrameBroadcast,
+    excludeSocketId?: string,
+  ) => void;
   emitDelta: (roomId: string, delta: WanderersDeltaFrame) => void;
   emitSnapshot: (roomId: string, snapshot: WanderersCompactSnapshot) => void;
 }
 
 interface ActiveWanderersRoom {
   checkingMembership: boolean;
+  checkpointInFlight: boolean;
   cleanupTimer: ReturnType<typeof setTimeout> | null;
+  coopPlayers: Map<string, WanderersCoopPlayerState>;
+  coopWorld: WanderersCoopWorldCheckpoint | null;
   emptySince: number | null;
+  hostTransferInFlight: boolean;
+  lastCheckpointAt: number;
+  lastPersistedPhase: WanderersServerRoomState["phase"];
+  lastWorldAt: number;
   nextMembershipCheckAt: number;
   roomId: string;
   socketToPlayerId: Map<string, string>;
@@ -69,6 +98,10 @@ interface ActiveWanderersRoom {
 export class WanderersRoomService implements OnModuleDestroy {
   private readonly logger = new Logger(WanderersRoomService.name);
   private readonly rooms = new Map<string, ActiveWanderersRoom>();
+  private readonly coopAuthCache = new Map<
+    string,
+    { auth: Promise<CoopFrameAuth>; expiresAt: number }
+  >();
   private autoTickEnabled = true;
   private broadcaster: WanderersRoomBroadcaster | null = null;
   private emptyRoomCleanupMs = EMPTY_ROOM_CLEANUP_MS;
@@ -117,6 +150,7 @@ export class WanderersRoomService implements OnModuleDestroy {
       this.clearCleanupTimer(entry);
     }
     this.rooms.clear();
+    this.coopAuthCache.clear();
   }
 
   /**
@@ -141,6 +175,8 @@ export class WanderersRoomService implements OnModuleDestroy {
         ? Math.floor(Math.abs(payload.seed)) >>> 0 || 1
         : randomBytes(4).readUInt32BE(0) || 1;
     const allowLabMutations = payload.allowLabMutations === true;
+    const mode: WanderersRunMode =
+      payload.mode === "coop-wilds" ? "coop-wilds" : "arena";
 
     const mutation = await this.gameRoomStore.mutateServerRoom<{
       snapshot: WanderersCompactSnapshot;
@@ -174,6 +210,7 @@ export class WanderersRoomService implements OnModuleDestroy {
         const nextState = createWanderersRunState({
           allowLabMutations,
           contentReleasePin: parsedPin.pin,
+          mode,
           players: members.map((member) => ({
             id: member.id,
             name: member.name,
@@ -504,10 +541,7 @@ export class WanderersRoomService implements OnModuleDestroy {
     this.clearCleanupTimer(entry);
     entry.socketToPlayerId.set(socketId, auth.member.id);
 
-    const admitted = ensureActorInRun(entry.state, {
-      id: auth.member.id,
-      name: auth.member.name,
-    });
+    const admitted = admitRoomMember(entry, auth.member);
     if (!admitted) {
       return failAck("ROOM_FULL", "The active Wanderers run roster is full.");
     }
@@ -518,12 +552,380 @@ export class WanderersRoomService implements OnModuleDestroy {
       this.stopRoomTimer(entry);
       this.scheduleCleanupTimer(entry);
     }
-    const snapshot = createCompactSnapshot(entry.state);
-    this.broadcaster?.emitSnapshot(entry.roomId, snapshot);
+    const snapshot = this.buildRecoverySnapshot(entry);
+    // Wilds peers already share live frames; replaying recovery state to the
+    // whole party would make everyone hitch whenever one player reconnects.
+    if (entry.state.roomState.mode !== "coop-wilds") {
+      this.broadcaster?.emitSnapshot(entry.roomId, snapshot);
+    }
     return {
       ok: true,
       snapshot,
     };
+  }
+
+  /**
+   * Validates and relays a full-Wilds co-op synchronization frame (`coop-wilds` mode).
+   * Enforces room membership, `runId` freshness, non-spoofed `player.id`, host-only
+   * `world` checkpoints, `< 64 KiB` payload limits, and authoritative party-wipe rules.
+   * @param payload - Local player state, optional events, and optional host world checkpoint
+   * @param socketId - Calling member's socket ID
+   * @returns Command ack (and broadcasts `wanderersCoopFrame` to peers)
+   */
+  public async syncCoopFrame(
+    payload: WanderersCoopSyncPayload,
+    socketId: string,
+  ): Promise<WanderersCommandAck> {
+    if (!payload || typeof payload !== "object" || !payload.player) {
+      return failAck("INVALID_REQUEST", "A co-op sync payload is required.");
+    }
+    if (measureSerializedBytes(payload) >= WANDERERS_MAX_SNAPSHOT_BYTES) {
+      return failAck(
+        "INVALID_REQUEST",
+        "Co-op sync payload exceeded the 64 KiB budget.",
+      );
+    }
+    const auth = await this.findCoopFrameMember(payload.roomId, socketId);
+    if (!auth) {
+      return failAck(
+        "NOT_A_MEMBER",
+        "Join the room before syncing co-op state.",
+      );
+    }
+
+    const entry = await this.ensureRoomEntry(auth.roomId, socketId);
+    if (!entry) {
+      return failAck(
+        "INVALID_REQUEST",
+        "No active Wanderers run exists for this room.",
+      );
+    }
+
+    entry.emptySince = null;
+    this.clearCleanupTimer(entry);
+    entry.socketToPlayerId.set(socketId, auth.member.id);
+
+    const activeRunId = entry.state.roomState.runId;
+    if (!activeRunId || payload.runId !== activeRunId) {
+      return failAck(
+        "REVISION_CONFLICT",
+        "Stale runId rejected. Request a sync snapshot to recover.",
+      );
+    }
+    if (payload.player.id !== auth.member.id) {
+      return failAck("INVALID_REQUEST", "Cannot spoof another player's state.");
+    }
+
+    const admitted = admitRoomMember(entry, auth.member);
+    if (!admitted) {
+      return failAck("ROOM_FULL", "The active Wanderers run roster is full.");
+    }
+
+    const clampedPos = {
+      x: clampCoordinate(payload.player.position?.x),
+      y: clampCoordinate(payload.player.position?.y),
+    };
+    const sanitizedPlayer: WanderersCoopPlayerState = {
+      ...payload.player,
+      facing: payload.player.facing === -1 ? -1 : 1,
+      health: Math.max(0, Number(payload.player.health) || 0),
+      id: auth.member.id,
+      level: Math.max(
+        1,
+        Math.min(99, Math.round(Number(payload.player.level) || 1)),
+      ),
+      mana: Math.max(0, Number(payload.player.mana) || 0),
+      maxHealth: Math.max(1, Number(payload.player.maxHealth) || 100),
+      maxMana: Math.max(1, Number(payload.player.maxMana) || 100),
+      name: auth.member.name,
+      position: clampedPos,
+      reviveProgress: Math.max(
+        0,
+        Math.min(1, Number(payload.player.reviveProgress) || 0),
+      ),
+      sentAtMs: Number.isFinite(payload.player.sentAtMs)
+        ? payload.player.sentAtMs
+        : undefined,
+      status: payload.player.status === "downed" ? "downed" : "alive",
+      velocity: {
+        x: Math.max(-40, Math.min(40, Number(payload.player.velocity?.x) || 0)),
+        y: Math.max(-40, Math.min(40, Number(payload.player.velocity?.y) || 0)),
+      },
+    };
+    entry.coopPlayers.set(auth.member.id, sanitizedPlayer);
+
+    const actor = entry.state.actors[auth.member.id];
+    if (actor) {
+      actor.connected = true;
+      actor.facing = sanitizedPlayer.facing;
+      actor.health = sanitizedPlayer.health;
+      actor.maxHealth = sanitizedPlayer.maxHealth;
+      actor.mana = sanitizedPlayer.mana;
+      actor.maxMana = sanitizedPlayer.maxMana;
+      actor.level = sanitizedPlayer.level;
+      actor.position = clampedPos;
+      actor.status = sanitizedPlayer.status;
+      actor.downedReviveProgress = sanitizedPlayer.reviveProgress;
+    }
+
+    const rawEvents = Array.isArray(payload.events)
+      ? payload.events.slice(0, 48)
+      : [];
+    const acceptedEvents: typeof rawEvents = [];
+    const callerActor = entry.state.actors[auth.member.id];
+    for (const ev of rawEvents) {
+      if (ev.kind === "player-revived") {
+        // Reject self-revives, revives while wiped, or revives sent by a downed player.
+        if (
+          entry.state.roomState.phase !== "playing" ||
+          ev.reviverId !== auth.member.id ||
+          ev.targetPlayerId === auth.member.id ||
+          callerActor?.status === "downed"
+        ) {
+          continue;
+        }
+        const revivedActor = entry.state.actors[ev.targetPlayerId];
+        if (!revivedActor || revivedActor.status !== "downed") {
+          continue;
+        }
+        revivedActor.status = "alive";
+        revivedActor.downedReviveProgress = 0;
+        revivedActor.health = Math.max(
+          revivedActor.health,
+          Math.round(revivedActor.maxHealth * 0.6),
+        );
+        const revivedCoop = entry.coopPlayers.get(ev.targetPlayerId);
+        if (revivedCoop) {
+          entry.coopPlayers.set(ev.targetPlayerId, {
+            ...revivedCoop,
+            health: Math.max(
+              revivedCoop.health,
+              Math.round(revivedCoop.maxHealth * 0.6),
+            ),
+            reviveProgress: 0,
+            status: "alive",
+          });
+        }
+      }
+      acceptedEvents.push(ev);
+    }
+
+    // Only accept authoritative world checkpoints from the current room host.
+    let acceptedWorld: WanderersCoopWorldCheckpoint | undefined;
+    const now = Date.now();
+    if (
+      payload.world &&
+      auth.hostPlayerId === auth.member.id &&
+      !isStaleCoopWorld(entry.coopWorld, payload.world, auth.member.id)
+    ) {
+      entry.lastWorldAt = now;
+      const sanitizedEncounterIds = Array.isArray(
+        payload.world.defeatedEncounterIds,
+      )
+        ? payload.world.defeatedEncounterIds
+            .filter(
+              (id): id is string => typeof id === "string" && id.length > 0,
+            )
+            .slice(-128)
+        : undefined;
+      acceptedWorld = {
+        ...payload.world,
+        collectedPickupIds: (payload.world.collectedPickupIds ?? []).slice(
+          -512,
+        ),
+        defeatedEncounterIds: sanitizedEncounterIds,
+        defeatedEnemyIds: (payload.world.defeatedEnemyIds ?? []).slice(-512),
+        droppedPickups: (payload.world.droppedPickups ?? []).slice(-128),
+        enemies: (payload.world.enemies ?? []).slice(0, 64),
+        enemyHazards: payload.world.enemyHazards?.slice(0, 64),
+        enemyProjectiles: (payload.world.enemyProjectiles ?? []).slice(0, 64),
+        hostId: auth.member.id,
+        spawnedEnemies: payload.world.spawnedEnemies?.slice(0, 32),
+      };
+      entry.coopWorld = mergeCoopWorld(entry.coopWorld, acceptedWorld);
+      entry.state.bossDefeated = Boolean(acceptedWorld.bossDefeated);
+      if (!acceptedWorld.partial) {
+        entry.state.defeatedEnemyIdSet = new Set(
+          acceptedWorld.defeatedEnemyIds,
+        );
+        entry.state.roomState.defeatedEnemyIds = [
+          ...acceptedWorld.defeatedEnemyIds,
+        ];
+      }
+      entry.state.roomState.tick = Math.max(
+        entry.state.roomState.tick,
+        acceptedWorld.tick,
+      );
+      if (
+        acceptedWorld.bossDefeated &&
+        entry.state.roomState.phase === "playing"
+      ) {
+        entry.state.roomState.phase = "victory";
+      }
+    }
+
+    // Party wipes ONLY when every connected actor in the run is downed.
+    const connectedActors = Object.values(entry.state.actors).filter(
+      (candidate) => candidate.connected,
+    );
+    if (
+      entry.state.roomState.phase === "playing" &&
+      connectedActors.length > 0 &&
+      connectedActors.every((candidate) => candidate.status === "downed")
+    ) {
+      entry.state.roomState.phase = "wiped";
+    }
+
+    // Relay before touching Redis: awaiting a checkpoint first would let later
+    // frames overtake this one and rewind teammates and enemies.
+    const broadcastFrame: WanderersCoopFrameBroadcast = {
+      events: acceptedEvents,
+      phase: entry.state.roomState.phase,
+      player: sanitizedPlayer,
+      roomId: entry.roomId,
+      runId: activeRunId,
+      world: acceptedWorld,
+    };
+    this.broadcaster?.emitCoopFrame?.(entry.roomId, broadcastFrame, socketId);
+
+    if (entry.state.roomState.phase !== entry.lastPersistedPhase) {
+      const previousPhase = entry.lastPersistedPhase;
+      entry.lastPersistedPhase = entry.state.roomState.phase;
+      entry.lastCheckpointAt = now;
+      const room = await this.persistCoopCheckpoint(entry, socketId);
+      if (!room) {
+        entry.lastPersistedPhase = previousPhase;
+      }
+      return { ok: true, room };
+    }
+
+    if (
+      auth.hostPlayerId !== auth.member.id &&
+      entry.state.roomState.phase === "playing" &&
+      now - entry.lastWorldAt >= COOP_HOST_STALL_MS
+    ) {
+      const room = await this.replaceStalledHost(
+        entry,
+        auth.hostPlayerId,
+        socketId,
+      );
+      return { ok: true, room };
+    }
+
+    if (now - entry.lastCheckpointAt >= COOP_CHECKPOINT_INTERVAL_MS) {
+      entry.lastCheckpointAt = now;
+      void this.persistCoopCheckpoint(entry, socketId);
+    }
+    return { ok: true };
+  }
+
+  /**
+   * Resolves the member behind a co-op frame, sharing one Redis read per socket
+   * per second instead of parsing the stored room for every frame.
+   * @param roomId - Untrusted room code
+   * @param socketId - Calling member's socket
+   * @returns Membership details, or `null` when the socket is not a member
+   */
+  private findCoopFrameMember(
+    roomId: unknown,
+    socketId: string,
+  ): Promise<CoopFrameAuth> {
+    const normalized = normalizeGameRoomId(roomId);
+    if (!normalized) {
+      return Promise.resolve(null);
+    }
+    const now = Date.now();
+    const key = `${normalized}:${socketId}`;
+    const cached = this.coopAuthCache.get(key);
+    if (cached && cached.expiresAt > now) {
+      return cached.auth;
+    }
+    const auth = this.gameRoomStore
+      .findMember(normalized, WANDERERS_GAME_ID, socketId)
+      .then(
+        (member) => {
+          if (!member) this.coopAuthCache.delete(key);
+          return member;
+        },
+        (error: unknown) => {
+          this.coopAuthCache.delete(key);
+          throw error;
+        },
+      );
+    this.coopAuthCache.set(key, { auth, expiresAt: now + COOP_AUTH_CACHE_MS });
+    return auth;
+  }
+
+  /**
+   * Drops cached membership after a room's roster or host changes.
+   * @param roomId - Normalized room code
+   */
+  private invalidateCoopAuth(roomId: string): void {
+    for (const key of this.coopAuthCache.keys()) {
+      if (key.startsWith(`${roomId}:`)) this.coopAuthCache.delete(key);
+    }
+  }
+
+  /**
+   * Saves one co-op checkpoint at a time; failures are logged and retried by a
+   * later frame instead of rejecting live gameplay.
+   * @param entry - Active room to save
+   * @param socketId - Connected member used to authorize the write
+   * @returns Saved room, or `undefined` when skipped or failed
+   */
+  private async persistCoopCheckpoint(
+    entry: ActiveWanderersRoom,
+    socketId: string,
+  ): Promise<GameRoomState<WanderersServerRoomState> | undefined> {
+    if (entry.checkpointInFlight) return undefined;
+    entry.checkpointInFlight = true;
+    try {
+      return await this.persistCheckpoint(entry, socketId);
+    } catch (error) {
+      this.logger.warn(
+        `Co-op checkpoint failed for room ${entry.roomId}: ${String(error)}`,
+      );
+      return undefined;
+    } finally {
+      entry.checkpointInFlight = false;
+    }
+  }
+
+  /**
+   * Moves world authority to an active teammate when the host stops simulating
+   * (suspended laptop, crashed tab), so enemies do not stay frozen.
+   * @param entry - Active room whose host went silent
+   * @param stalledHostId - Host being replaced
+   * @param socketId - Active member taking over
+   * @returns Updated room, or `undefined` when no transfer happened
+   */
+  private async replaceStalledHost(
+    entry: ActiveWanderersRoom,
+    stalledHostId: string,
+    socketId: string,
+  ): Promise<GameRoomState<WanderersServerRoomState> | undefined> {
+    if (entry.hostTransferInFlight) return undefined;
+    entry.hostTransferInFlight = true;
+    try {
+      const room = await this.gameRoomStore.transferHost(
+        entry.roomId,
+        WANDERERS_GAME_ID,
+        stalledHostId,
+        socketId,
+      );
+      entry.lastWorldAt = Date.now();
+      this.invalidateCoopAuth(entry.roomId);
+      return (room ?? undefined) as
+        | GameRoomState<WanderersServerRoomState>
+        | undefined;
+    } catch (error) {
+      this.logger.warn(
+        `Host transfer failed for room ${entry.roomId}: ${String(error)}`,
+      );
+      return undefined;
+    } finally {
+      entry.hostTransferInFlight = false;
+    }
   }
 
   /**
@@ -540,7 +942,7 @@ export class WanderersRoomService implements OnModuleDestroy {
     delta: WanderersDeltaFrame | null;
     snapshot: WanderersCompactSnapshot | null;
   } | null> {
-    const normalizedRoomId = normalizeRoomId(roomId);
+    const normalizedRoomId = normalizeGameRoomId(roomId);
     if (!normalizedRoomId) {
       return null;
     }
@@ -581,6 +983,7 @@ export class WanderersRoomService implements OnModuleDestroy {
         continue;
       }
       entry.socketToPlayerId.delete(socketId);
+      this.invalidateCoopAuth(roomId);
       const stillConnectedElsewhere = [
         ...entry.socketToPlayerId.values(),
       ].includes(playerId);
@@ -605,6 +1008,51 @@ export class WanderersRoomService implements OnModuleDestroy {
   }
 
   /**
+   * Drops cached co-op membership metadata (names, host, socket mapping) after
+   * a room roster mutation such as joining, renaming, or disconnecting.
+   * @param roomId - Room code whose membership changed
+   */
+  public handleMembershipChanged(roomId: string): void {
+    const normalizedRoomId = normalizeGameRoomId(roomId);
+    if (!normalizedRoomId) {
+      return;
+    }
+    this.invalidateCoopAuth(normalizedRoomId);
+  }
+
+  /**
+   * Marks a disconnected socket's actor offline immediately so co-op party-wipe
+   * detection does not wait for a living teammate that already dropped.
+   * @param roomId - Room code affected by the disconnect
+   * @param socketId - Disconnected socket ID
+   */
+  public handleMemberDisconnect(roomId: string, socketId: string): void {
+    const normalizedRoomId = normalizeGameRoomId(roomId);
+    if (!normalizedRoomId) {
+      return;
+    }
+    this.invalidateCoopAuth(normalizedRoomId);
+    const entry = this.rooms.get(normalizedRoomId);
+    if (!entry) {
+      return;
+    }
+    const playerId = entry.socketToPlayerId.get(socketId);
+    entry.socketToPlayerId.delete(socketId);
+    if (!playerId) {
+      return;
+    }
+    markActorDisconnected(entry.state, playerId);
+    // Keep the saved seat & coopPlayers record intact for reconnect grace.
+    const connected = Object.values(entry.state.actors).filter(
+      (candidate) => candidate.connected,
+    );
+    if (connected.length === 0) {
+      entry.emptySince = entry.emptySince ?? Date.now();
+      this.scheduleCleanupTimer(entry);
+    }
+  }
+
+  /**
    * Cleans up in-memory state immediately when the final member explicitly leaves
    * a room (or removes the socket mapping while keeping active allies playing).
    * @param roomId - Room code being left
@@ -614,10 +1062,11 @@ export class WanderersRoomService implements OnModuleDestroy {
     roomId: string,
     socketId: string,
   ): Promise<void> {
-    const normalizedRoomId = normalizeRoomId(roomId);
+    const normalizedRoomId = normalizeGameRoomId(roomId);
     if (!normalizedRoomId) {
       return;
     }
+    this.invalidateCoopAuth(normalizedRoomId);
     const entry = this.rooms.get(normalizedRoomId);
     if (!entry) {
       return;
@@ -626,6 +1075,10 @@ export class WanderersRoomService implements OnModuleDestroy {
     entry.socketToPlayerId.delete(socketId);
     if (playerId) {
       markActorDisconnected(entry.state, playerId);
+      if (entry.state.roomState.mode === "coop-wilds") {
+        delete entry.state.actors[playerId];
+        entry.coopPlayers.delete(playerId);
+      }
     }
 
     const hasMembers = await this.gameRoomStore.hasConnectedMembers(
@@ -646,7 +1099,7 @@ export class WanderersRoomService implements OnModuleDestroy {
    * @returns `true` if active in memory
    */
   public hasActiveRoom(roomId: string): boolean {
-    const normalized = normalizeRoomId(roomId);
+    const normalized = normalizeGameRoomId(roomId);
     return normalized ? this.rooms.has(normalized) : false;
   }
 
@@ -656,7 +1109,7 @@ export class WanderersRoomService implements OnModuleDestroy {
    * @returns Deep-copied credit ledger, or `null` if room is absent
    */
   public getCreditLedger(roomId: string): WanderersCreditLedger | null {
-    const normalized = normalizeRoomId(roomId);
+    const normalized = normalizeGameRoomId(roomId);
     if (!normalized) return null;
     const entry = this.rooms.get(normalized);
     if (!entry) return null;
@@ -671,11 +1124,29 @@ export class WanderersRoomService implements OnModuleDestroy {
    * @returns Recovery snapshot or `null` when absent
    */
   public getCompactSnapshot(roomId: string): WanderersCompactSnapshot | null {
-    const normalized = normalizeRoomId(roomId);
+    const normalized = normalizeGameRoomId(roomId);
     if (!normalized) return null;
     const entry = this.rooms.get(normalized);
     if (!entry) return null;
-    return createCompactSnapshot(entry.state);
+    return this.buildRecoverySnapshot(entry);
+  }
+
+  private buildRecoverySnapshot(
+    entry: ActiveWanderersRoom,
+  ): WanderersCompactSnapshot {
+    const base = createCompactSnapshot(entry.state);
+    if (entry.state.roomState.mode !== "coop-wilds") {
+      return base;
+    }
+    const coopPlayers: Record<string, WanderersCoopPlayerState> = {};
+    for (const [id, pState] of entry.coopPlayers.entries()) {
+      coopPlayers[id] = pState;
+    }
+    return {
+      ...base,
+      coopPlayers,
+      coopWorld: entry.coopWorld ?? undefined,
+    };
   }
 
   private registerActiveRoom(
@@ -692,10 +1163,18 @@ export class WanderersRoomService implements OnModuleDestroy {
     for (const member of members) {
       socketToPlayerId.set(member.socketId, member.id);
     }
+    this.invalidateCoopAuth(roomId);
     const entry: ActiveWanderersRoom = {
       checkingMembership: false,
+      checkpointInFlight: false,
       cleanupTimer: null,
+      coopPlayers: new Map(),
+      coopWorld: null,
       emptySince: null,
+      hostTransferInFlight: false,
+      lastCheckpointAt: 0,
+      lastPersistedPhase: state.roomState.phase,
+      lastWorldAt: Date.now(),
       nextMembershipCheckAt: Date.now() + MEMBERSHIP_CHECK_MS,
       roomId,
       socketToPlayerId,
@@ -787,11 +1266,19 @@ export class WanderersRoomService implements OnModuleDestroy {
     if (!this.autoTickEnabled || entry.timer !== null) {
       return;
     }
+    if (entry.state.roomState.mode === "coop-wilds") {
+      return;
+    }
     if (entry.state.roomState.phase !== "playing") {
       return;
     }
     entry.timer = setInterval(() => {
-      void this.onIntervalTick(entry);
+      this.onIntervalTick(entry).catch((error: unknown) => {
+        // A transient Redis failure must not become an unhandled rejection.
+        this.logger.warn(
+          `Tick failed for room ${entry.roomId}: ${String(error)}`,
+        );
+      });
     }, TICK_INTERVAL_MS);
   }
 
@@ -805,7 +1292,12 @@ export class WanderersRoomService implements OnModuleDestroy {
   private scheduleCleanupTimer(entry: ActiveWanderersRoom): void {
     this.clearCleanupTimer(entry);
     const timer = setTimeout(() => {
-      void this.cleanupExpiredRoom(entry);
+      this.cleanupExpiredRoom(entry).catch((error: unknown) => {
+        this.logger.warn(
+          `Cleanup failed for room ${entry.roomId}: ${String(error)}`,
+        );
+        this.scheduleCleanupTimer(entry);
+      });
     }, this.emptyRoomCleanupMs);
     timer.unref?.();
     entry.cleanupTimer = timer;
@@ -889,6 +1381,103 @@ export class WanderersRoomService implements OnModuleDestroy {
   }
 }
 
+/**
+ * Sanitizes one untrusted world coordinate.
+ * @param value - Wire value
+ * @returns Finite coordinate within the sanity limit
+ */
+function clampCoordinate(value: unknown): number {
+  return Math.max(
+    -COOP_MAX_COORDINATE,
+    Math.min(COOP_MAX_COORDINATE, Number(value) || 0),
+  );
+}
+
+/**
+ * Adds a verified room member to the run. Room membership already enforces
+ * capacity, so in the Wilds a full roster means an offline player's seat has
+ * expired and can be reused.
+ * @param entry - Active room
+ * @param member - Member verified by the room store
+ * @returns Whether the member is part of the run
+ */
+function admitRoomMember(
+  entry: ActiveWanderersRoom,
+  member: { id: string; name: string },
+): boolean {
+  const player = { id: member.id, name: member.name };
+  if (ensureActorInRun(entry.state, player)) return true;
+  if (entry.state.roomState.mode !== "coop-wilds") return false;
+  const offline = Object.values(entry.state.actors).find(
+    (actor) => !actor.connected,
+  );
+  if (!offline) return false;
+  delete entry.state.actors[offline.id];
+  entry.coopPlayers.delete(offline.id);
+  return ensureActorInRun(entry.state, player);
+}
+
+/**
+ * Detects a world checkpoint that arrived after a newer one from the same host.
+ * @param current - Latest stored world, if any
+ * @param incoming - Untrusted world from the current host
+ * @param hostId - Verified id of the current host
+ * @returns Whether the incoming world should be ignored
+ */
+function isStaleCoopWorld(
+  current: WanderersCoopWorldCheckpoint | null,
+  incoming: WanderersCoopWorldCheckpoint,
+  hostId: string,
+): boolean {
+  if (current?.hostId !== hostId) return false;
+  return (
+    incoming.tick <= current.tick &&
+    current.tick - incoming.tick < COOP_STALE_TICK_WINDOW
+  );
+}
+
+/**
+ * Folds a host checkpoint into the stored world used for recovery snapshots.
+ * @param current - Latest stored world, if any
+ * @param incoming - Accepted full or partial checkpoint
+ * @returns Complete world for joining and reconnecting players
+ */
+function mergeCoopWorld(
+  current: WanderersCoopWorldCheckpoint | null,
+  incoming: WanderersCoopWorldCheckpoint,
+): WanderersCoopWorldCheckpoint {
+  if (!incoming.partial || !current) return incoming;
+  const enemies = new Map(current.enemies.map((enemy) => [enemy.id, enemy]));
+  for (const enemy of incoming.enemies) enemies.set(enemy.id, enemy);
+  const spawned = new Map(
+    (current.spawnedEnemies ?? []).map((enemy) => [enemy.id, enemy]),
+  );
+  for (const enemy of incoming.spawnedEnemies ?? []) {
+    spawned.set(enemy.id, enemy);
+  }
+  const mergedDefeatedEncounterIds = Array.from(
+    new Set([
+      ...(current.defeatedEncounterIds ?? []),
+      ...(incoming.defeatedEncounterIds ?? []),
+    ]),
+  ).slice(-128);
+  return {
+    ...incoming,
+    collectedPickupIds: current.collectedPickupIds,
+    defeatedEncounterIds:
+      mergedDefeatedEncounterIds.length > 0
+        ? mergedDefeatedEncounterIds
+        : undefined,
+    defeatedEnemyIds: current.defeatedEnemyIds,
+    droppedPickups: current.droppedPickups,
+    enemies: [...enemies.values()].slice(0, 64),
+    enemyHazards: current.enemyHazards,
+    // A partial stored before any full checkpoint must stay partial.
+    partial: current.partial,
+    spawnedEnemies: [...spawned.values()].slice(-32),
+  };
+}
+
 function readRoomState(value: unknown): WanderersServerRoomState | null {
   if (!value || typeof value !== "object") {
     return null;
@@ -935,12 +1524,4 @@ function failAck(
     error: { code, message },
     ok: false,
   };
-}
-
-function normalizeRoomId(roomId: unknown): string | null {
-  if (typeof roomId !== "string") {
-    return null;
-  }
-  const normalized = roomId.trim().toUpperCase();
-  return /^[A-Z2-9]{6}$/.test(normalized) ? normalized : null;
 }

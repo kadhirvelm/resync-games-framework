@@ -5,6 +5,7 @@ import {
   type WanderersAdminActionPayload,
   WanderersCombatEventsDefinition,
   type WanderersCommandAck,
+  type WanderersCoopSyncPayload,
   type WanderersRequestSyncPayload,
   type WanderersStartRunPayload,
   type WanderersSubmitCommandPayload,
@@ -37,6 +38,35 @@ export class WanderersRoomGateway
   ) {
     super(WanderersCombatEventsDefinition);
     this.wanderersRoomService.setBroadcaster({
+      emitCoopFrame: (roomId, frame, excludeSocketId) => {
+        if (!this.isServerReady || !this.server) {
+          return;
+        }
+        const isEphemeralPositionOnly =
+          frame.events.length === 0 && frame.world === undefined;
+        if (excludeSocketId) {
+          const target = this.server.to(roomId).except(excludeSocketId);
+          const emitter =
+            isEphemeralPositionOnly && "volatile" in target
+              ? target.volatile
+              : target;
+          emitter.emit(
+            WanderersCombatEventsDefinition.serverToClient.wanderersCoopFrame,
+            frame,
+          );
+          return;
+        }
+        if (isEphemeralPositionOnly && "volatile" in this.server) {
+          this.server.volatile
+            .to(roomId)
+            .emit(
+              WanderersCombatEventsDefinition.serverToClient.wanderersCoopFrame,
+              frame,
+            );
+          return;
+        }
+        this.getServerEmitter(roomId).wanderersCoopFrame(frame);
+      },
       emitDelta: (roomId, delta) => {
         if (!this.isServerReady) {
           return;
@@ -91,6 +121,34 @@ export class WanderersRoomGateway
     @ConnectedSocket() client: TypedSocketClient,
   ): Promise<WanderersCommandAck> {
     return this.wanderersRoomService.submitCommand(payload, client.id);
+  }
+
+  /**
+   * Relays and validates a full-Wilds co-op frame (`coop-wilds` mode).
+   * @param payload - Player state, gameplay events, and optional host world checkpoint
+   * @param client - Issuing player's socket
+   * @returns Command ack (also broadcasts room state when phase changes)
+   */
+  @getSocketDecorator(
+    WanderersCombatEventsDefinition.clientToServer.wanderersSyncCoopFrame,
+  )
+  public async wanderersSyncCoopFrame(
+    @MessageBody() payload: WanderersCoopSyncPayload,
+    @ConnectedSocket() client: TypedSocketClient,
+  ): Promise<WanderersCommandAck> {
+    const result = await this.wanderersRoomService.syncCoopFrame(
+      payload,
+      client.id,
+    );
+    if (result.ok && result.room && this.isServerReady && this.server) {
+      this.server
+        .to(result.room.id)
+        .emit(
+          RoomEventsDefinition.serverToClient.roomStateChanged,
+          result.room,
+        );
+    }
+    return result;
   }
 
   /**

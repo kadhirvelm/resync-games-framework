@@ -5,6 +5,7 @@ import {
   Copy,
   Crown,
   Flame,
+  Link2,
   LogOut,
   Play,
   ShieldAlert,
@@ -32,7 +33,9 @@ interface CoopLobbyModalProps {
   onCreateRoom: () => Promise<void>;
   onJoinRoom: (roomCode: string) => Promise<void>;
   onLeaveRoom: () => Promise<void>;
+  onPlayerNameChange?: (name: string) => void;
   onStartRun: () => Promise<void>;
+  playerName?: string;
   room: MultiplayerRoomState<WanderersCoopState> | null;
   status: MultiplayerRoomStatus;
 }
@@ -217,12 +220,15 @@ export function CoopLobbyModal({
   onCreateRoom,
   onJoinRoom,
   onLeaveRoom,
+  onPlayerNameChange,
   onStartRun,
+  playerName,
   room,
   status,
 }: CoopLobbyModalProps) {
   const [joinCode, setJoinCode] = useState("");
   const [copied, setCopied] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const playerCount = room ? room.players.length : 1;
@@ -230,12 +236,30 @@ export function CoopLobbyModal({
   const hpMult = getCoopEnemyHealthMultiplier(playerCount);
   const seatPct = Math.min(100, (playerCount / maxPlayers) * 100);
 
+  /**
+   * Copies the active room code to the clipboard.
+   */
   const handleCopyCode = async () => {
     if (!room) return;
     try {
       await navigator.clipboard.writeText(room.id);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts
+    }
+  };
+
+  /**
+   * Copies a shareable URL containing the active room code query parameter.
+   */
+  const handleCopyInviteLink = async () => {
+    if (!room || typeof window === "undefined") return;
+    const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${room.id}`;
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 1800);
     } catch {
       // Clipboard may be unavailable in restricted contexts
     }
@@ -372,6 +396,26 @@ export function CoopLobbyModal({
 
           {!room ? (
             <div className={styles.createJoinWrap}>
+              {onPlayerNameChange ? (
+                <div className={styles.nameField}>
+                  <label
+                    className={styles.fieldLabel}
+                    htmlFor="wanderers-coop-player-name"
+                  >
+                    Your Wanderer Name
+                  </label>
+                  <input
+                    className={styles.nameInput}
+                    id="wanderers-coop-player-name"
+                    maxLength={40}
+                    onChange={(e) => onPlayerNameChange(e.target.value)}
+                    placeholder="e.g. Fernfoot"
+                    type="text"
+                    value={playerName ?? ""}
+                  />
+                </div>
+              ) : null}
+
               <button
                 className={styles.chunkyPrimaryBtn}
                 disabled={busy || status === "connecting"}
@@ -393,9 +437,9 @@ export function CoopLobbyModal({
                 <input
                   aria-label="Room code"
                   className={styles.codeInput}
-                  maxLength={12}
+                  maxLength={32}
                   onChange={(e) => setJoinCode(e.target.value)}
-                  placeholder="Enter room code..."
+                  placeholder="e.g. SUNNY-FOX-42"
                   type="text"
                   value={joinCode}
                 />
@@ -415,18 +459,32 @@ export function CoopLobbyModal({
                   <span className={styles.codeTicketLabel}>Room Code</span>
                   <strong className={styles.codeTicketValue}>{room.id}</strong>
                 </div>
-                <button
-                  className={styles.copyBtn}
-                  onClick={() => void handleCopyCode()}
-                  type="button"
-                >
-                  {copied ? (
-                    <Check aria-hidden="true" size={14} />
-                  ) : (
-                    <Copy aria-hidden="true" size={14} />
-                  )}
-                  {copied ? "Copied!" : "Copy Code"}
-                </button>
+                <div className={styles.copyActions}>
+                  <button
+                    className={styles.copyBtn}
+                    onClick={() => void handleCopyCode()}
+                    type="button"
+                  >
+                    {copied ? (
+                      <Check aria-hidden="true" size={14} />
+                    ) : (
+                      <Copy aria-hidden="true" size={14} />
+                    )}
+                    {copied ? "Copied!" : "Copy Code"}
+                  </button>
+                  <button
+                    className={styles.copyBtn}
+                    onClick={() => void handleCopyInviteLink()}
+                    type="button"
+                  >
+                    {copiedLink ? (
+                      <Check aria-hidden="true" size={14} />
+                    ) : (
+                      <Link2 aria-hidden="true" size={14} />
+                    )}
+                    {copiedLink ? "Copied!" : "Copy Invite Link"}
+                  </button>
+                </div>
               </div>
 
               <ul className={styles.rosterList}>

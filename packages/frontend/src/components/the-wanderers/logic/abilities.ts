@@ -301,6 +301,8 @@ export type AbilityEffect =
       /** Fires a custom ranged projectile cast using `rangedProjectiles.ts`. */
       kind: "ranged-cast";
       modifiers: readonly ProjectileModifier[];
+      /** Optional custom sprite visual set attached to every projectile spawned by this cast. */
+      projectileVisualSet?: VisualSetDefinition;
     }
   | {
       /** Fires a custom close-up strike using `meleeSkills.ts`. */

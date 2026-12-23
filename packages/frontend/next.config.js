@@ -46,6 +46,21 @@ const nextConfig = {
   },
   async headers() {
     return [
+      // Without this, browsers re-check every sprite over the network on each
+      // load. Development keeps the default so regenerated art shows at once.
+      ...(process.env.NODE_ENV === "production"
+        ? [
+            {
+              headers: [
+                {
+                  key: "Cache-Control",
+                  value: "public, max-age=3600, stale-while-revalidate=604800",
+                },
+              ],
+              source: "/the-wanderers/:path+",
+            },
+          ]
+        : []),
       {
         headers: [
           { key: "Content-Security-Policy", value: "frame-ancestors *" },

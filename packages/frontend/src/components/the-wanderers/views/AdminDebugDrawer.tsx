@@ -3,12 +3,14 @@
 import {
   Activity,
   ArrowLeft,
+  Backpack,
   BookOpen,
   Boxes,
   ChevronRight,
   Crosshair,
   Flame,
   Footprints,
+  Gem,
   Heart,
   ListTree,
   RotateCcw,
@@ -25,6 +27,7 @@ import {
 import type { MutableRefObject } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type EnemyArchetype } from "../data/regionContent";
+import { getWeaponIconSrc } from "../data/weaponVisualSet";
 import {
   PASSIVE_TRIGGER_CATALOG,
   type PassiveTriggerId,
@@ -52,6 +55,7 @@ import {
 } from "../logic/cooldownLoops";
 import {
   DEFAULT_PUNCH_ABILITY,
+  type GameplayAbilityUnlockPickup,
   type GameplayState,
   getEquippedAbilityInSlot,
   getEquippedMovementAbility,
@@ -61,6 +65,7 @@ import {
   setEquippedAbilityAtSlot,
   setEquippedMovementAbility,
 } from "../logic/gameplayLoop";
+import { addItemToBackpack, getBackpackState } from "../logic/inventory";
 import { liveCollision } from "../logic/livePower";
 import type { EnemyMarkKind } from "../logic/marks";
 import { MELEE_BEHAVIOR_CATALOG } from "../logic/meleeBehaviors";
@@ -131,15 +136,33 @@ import {
   STATUS_CATALOG,
 } from "../logic/statusReactions";
 import type { WandererState } from "../logic/wandererSimulation";
+import {
+  MAX_WEAPON_GEM_SOCKETS,
+  spawnWorldGemPickup,
+  spawnWorldWeaponPickup,
+  WEAPON_GEM_CATALOG,
+} from "../logic/weaponGems";
+import {
+  spawnRandomLootBundle,
+  spawnWorldLootPickup,
+} from "../logic/wildsLoot";
 import styles from "../TheWanderersExperience.module.scss";
 import { useLabPlayback } from "./arenaInspector";
 import { ArenaScenarioControls } from "./arenaInspector/ArenaScenarioControls";
 import { ComboWeaponControls } from "./ComboWeaponControls";
 import { FoundationsExplorer } from "./FoundationsExplorer";
+import { PowerLabLootPanel } from "./PowerLabLootPanel";
+import { PowerLabWeaponGemPanel } from "./PowerLabWeaponGemPanel";
 import { PowerStudy } from "./PowerStudy";
 import { addEffectNode, PowerRecipeEditorPanel } from "./powerEditor";
 
-type DrawerStep = "configure" | "foundations" | "loadout" | "recipe-editor";
+type DrawerStep =
+  | "configure"
+  | "foundations"
+  | "loadout"
+  | "loot-items"
+  | "recipe-editor"
+  | "weapons-gems";
 const branches = [
   ["ranged", "Ranged", Zap, "Projectiles, flight & payloads"],
   ["melee", "Melee", Swords, "Weapon swings & follow-ups"],
@@ -159,8 +182,12 @@ const HEADER_SUBTITLES: Record<DrawerStep, string> = {
   foundations:
     "Every character mechanic, status reaction, and field combo in the engine.",
   loadout: "Character hotbar, balance snapshot, and reset.",
+  "loot-items":
+    "Spawn Wilds treasures, supplies, and consumables inside Haven Town or the Wilds.",
   "recipe-editor":
     "Advanced character power editor — full effect tree, parameters, and diagnostics.",
+  "weapons-gems":
+    "Summon base weapons (Melee, Ranged, Beam) and installable gems separately.",
 };
 
 /** One-line purpose shown under each Build page title. */
@@ -429,8 +456,12 @@ interface AdminDebugDrawerProps {
   previewOnly?: boolean;
   gameplayRef: MutableRefObject<GameplayState>;
   onClose: () => void;
+  onOpenEvolution?: () => void;
+  onOpenPack?: () => void;
+  onOpenWeaponForge?: () => void;
   onSyncNow: () => void;
   stateRef: MutableRefObject<WandererState>;
+  zone?: "home" | "wilds";
 }
 
 /**
@@ -447,8 +478,12 @@ export function AdminDebugDrawer({
   world,
   gameplayRef,
   onClose,
+  onOpenEvolution,
+  onOpenPack,
+  onOpenWeaponForge,
   onSyncNow,
   stateRef,
+  zone = "wilds",
 }: AdminDebugDrawerProps) {
   const [step, setStep] = useState<DrawerStep>("configure");
   const [draft, setDraft] = useState<SandboxDraft>(() =>
@@ -727,12 +762,101 @@ export function AdminDebugDrawer({
     );
   };
 
-  const equipBuiltAbility = (slotIndex: HotbarSlotIndex) => {
+  /**
+   * Drops the currently configured Power Lab ability into the world in front of
+   * the player instead of directly equipping it, so pickups, icons, and the
+   * New Find flow are always visible.
+   */
+  const dropBuiltAbilityInWorld = () => {
+    const pos = stateRef.current.position;
+    const dropPoint = {
+      x: pos.x + stateRef.current.facing * 2.2,
+      y: pos.y + (Math.random() - 0.5) * 1.1,
+    };
+
+    if (
+      draft.abilityFamily === "melee" ||
+      draft.abilityFamily === "ranged" ||
+      draft.abilityFamily === "beam"
+    ) {
+      let baseId: string;
+      const candidateGemIds: string[] = [];
+      if (draft.abilityFamily === "melee") {
+        baseId = `melee:${draft.meleeWeapon}`;
+        for (const k of draft.meleeKeys) {
+          candidateGemIds.push(`gem:melee-preset:${k}`);
+        }
+        for (const k of draft.meleeBehaviorKeys) {
+          candidateGemIds.push(`gem:melee-behavior:${k}`);
+        }
+        for (const k of draft.meleeImpactStatuses) {
+          candidateGemIds.push(`gem:status:${k}`);
+        }
+      } else if (draft.abilityFamily === "ranged") {
+        baseId = `ranged:${draft.rangedWeapon}`;
+        for (const k of draft.rangedKeys) {
+          candidateGemIds.push(`gem:ranged-preset:${k}`);
+        }
+        for (const k of draft.projectileBehaviorKeys) {
+          candidateGemIds.push(`gem:proj-behavior:${k}`);
+        }
+        for (const k of draft.rangedImpactStatuses) {
+          candidateGemIds.push(`gem:status:${k}`);
+        }
+      } else {
+        baseId = "beam:prism-staff";
+        for (const k of draft.beamKeys) {
+          candidateGemIds.push(`gem:beam-preset:${k}`);
+        }
+        for (const k of draft.beamImpactStatuses) {
+          candidateGemIds.push(`gem:status:${k}`);
+        }
+      }
+
+      const preInstalledGemIds = Array.from(
+        new Set(
+          candidateGemIds.filter((id) => Boolean(WEAPON_GEM_CATALOG[id])),
+        ),
+      ).slice(0, MAX_WEAPON_GEM_SOCKETS);
+
+      mutate(
+        (cur) =>
+          spawnWorldWeaponPickup(
+            cur,
+            baseId,
+            dropPoint,
+            preInstalledGemIds.length > 0 ? preInstalledGemIds : undefined,
+          ),
+        `Dropped ${summary.title} in world`,
+      );
+      return;
+    }
+
     const ab = buildCustomAbilityFromDraft(draft, `${Date.now()}`);
-    setEditingSlot(slotIndex);
+    const pickup: GameplayAbilityUnlockPickup = {
+      hidden: false,
+      id: `lab-drop-${Date.now()}-${Math.round(Math.random() * 1000)}`,
+      item: {
+        attackBonus: 0,
+        color: ab.color,
+        description: ab.description,
+        flavor: "Summoned from Power Lab",
+        id: ab.id,
+        maxHealthBonus: 0,
+        moveSpeedBonus: 0,
+        name: ab.name,
+        rarity: "rare",
+        shortTag: ab.name,
+      },
+      point: dropPoint,
+      unlockAbility: ab,
+    };
     mutate(
-      (g) => setEquippedAbilityAtSlot(g, slotIndex, ab),
-      `Saved ${ab.name} to [${HOTBAR_SLOT_LABELS[slotIndex]}]`,
+      (cur) => ({
+        ...cur,
+        itemPickups: [...cur.itemPickups, pickup],
+      }),
+      `Dropped ${ab.name} in world`,
     );
   };
 
@@ -890,6 +1014,32 @@ export function AdminDebugDrawer({
         </div>
         <div className={styles.debugQuickActions}>
           <button
+            aria-pressed={step === "weapons-gems"}
+            className={styles.debugMiniBtn}
+            data-active={step === "weapons-gems"}
+            onClick={() => {
+              setSearchQuery("");
+              setStep(step === "weapons-gems" ? "configure" : "weapons-gems");
+            }}
+            title="Summon base weapons and gems separately"
+            type="button"
+          >
+            <Gem aria-hidden="true" size={13} /> Weapons &amp; Gems
+          </button>
+          <button
+            aria-pressed={step === "loot-items"}
+            className={styles.debugMiniBtn}
+            data-active={step === "loot-items"}
+            onClick={() => {
+              setSearchQuery("");
+              setStep(step === "loot-items" ? "configure" : "loot-items");
+            }}
+            title="Spawn random treasures, supplies, and consumables in Town or Wilds"
+            type="button"
+          >
+            <Backpack aria-hidden="true" size={13} /> Loot &amp; Supplies
+          </button>
+          <button
             aria-pressed={step === "foundations"}
             className={styles.debugMiniBtn}
             data-active={step === "foundations"}
@@ -924,6 +1074,19 @@ export function AdminDebugDrawer({
           >
             <Heart aria-hidden="true" size={13} /> Restore HP/MP
           </button>
+          {onOpenEvolution ? (
+            <button
+              className={styles.debugMiniBtn}
+              disabled={previewOnly}
+              onClick={() => {
+                onOpenEvolution();
+              }}
+              title="Open the Evolution picker immediately for testing"
+              type="button"
+            >
+              <Sparkles aria-hidden="true" size={13} /> Evolve
+            </button>
+          ) : null}
           <button
             aria-label="Close Power Lab"
             className={styles.debugCloseBtn}
@@ -2874,6 +3037,94 @@ export function AdminDebugDrawer({
             </>
           ) : null}
 
+          {!searchQuery && step === "loot-items" ? (
+            <PowerLabLootPanel
+              disabled={previewOnly}
+              onDropItemInWorld={(item, quantity) => {
+                const pos = stateRef.current.position;
+                const dropPoint = {
+                  x: pos.x + stateRef.current.facing * 2.0,
+                  y: pos.y + (Math.random() - 0.5) * 1.1,
+                };
+                mutate(
+                  (cur) => spawnWorldLootPickup(cur, item, dropPoint, quantity),
+                  `Dropped ${item.name} ×${quantity} ${zone === "home" ? "in Haven Town" : "nearby"}`,
+                );
+              }}
+              onGrantItemToPack={(item, quantity) => {
+                mutate((cur) => {
+                  const res = addItemToBackpack(
+                    getBackpackState(cur),
+                    item,
+                    quantity,
+                  );
+                  return {
+                    ...cur,
+                    backpack: res.backpack,
+                  };
+                }, `Added ${item.name} ×${quantity} to Pack`);
+              }}
+              onOpenPack={
+                onOpenPack
+                  ? () => {
+                      onClose();
+                      onOpenPack();
+                    }
+                  : undefined
+              }
+              onSpawnRandomBundle={(count, category) => {
+                const pos = stateRef.current.position;
+                mutate(
+                  (cur) => {
+                    const res = spawnRandomLootBundle(cur, pos, count, {
+                      category,
+                      radius: count > 1 ? 2.2 : 1.9,
+                    });
+                    return res.gameplay;
+                  },
+                  `Spawned ${count} random ${category ?? "loot"} ${count === 1 ? "item" : "items"} ${zone === "home" ? "in Haven Town" : "nearby"}`,
+                );
+              }}
+              zone={zone}
+            />
+          ) : null}
+
+          {!searchQuery && step === "weapons-gems" ? (
+            <PowerLabWeaponGemPanel
+              disabled={previewOnly}
+              onDropGemInWorld={(gem) => {
+                const pos = stateRef.current.position;
+                const dropPoint = {
+                  x: pos.x + stateRef.current.facing * 2.1,
+                  y: pos.y + (Math.random() - 0.5) * 1.1,
+                };
+                mutate(
+                  (cur) => spawnWorldGemPickup(cur, gem.id, dropPoint),
+                  `Dropped ${gem.name} in world`,
+                );
+              }}
+              onDropWeaponInWorld={(weapon) => {
+                const pos = stateRef.current.position;
+                const dropPoint = {
+                  x: pos.x + stateRef.current.facing * 2.2,
+                  y: pos.y + (Math.random() - 0.5) * 1.1,
+                };
+                mutate(
+                  (cur) => spawnWorldWeaponPickup(cur, weapon.id, dropPoint),
+                  `Dropped ${weapon.name} in world`,
+                );
+              }}
+              onOpenWeaponForge={
+                onOpenWeaponForge
+                  ? () => {
+                      onClose();
+                      onOpenWeaponForge();
+                    }
+                  : undefined
+              }
+            />
+          ) : null}
+
           {!searchQuery && step === "foundations" && (
             <FoundationsExplorer onSelectFeature={openFeature} />
           )}
@@ -3035,10 +3286,38 @@ export function AdminDebugDrawer({
       {!searchQuery && step === "configure" ? (
         <footer className={styles.debugFooter}>
           <div className={styles.debugSummaryRow}>
-            <span
-              className={styles.debugSummaryDot}
-              style={{ background: summary.color }}
-            />
+            {(() => {
+              let draftIconSrc: string | undefined;
+              if (draft.root === "ability") {
+                if (draft.abilityFamily === "melee") {
+                  draftIconSrc = getWeaponIconSrc(draft.meleeWeapon);
+                } else if (draft.abilityFamily === "ranged") {
+                  draftIconSrc = getWeaponIconSrc(draft.rangedWeapon);
+                } else if (draft.abilityFamily === "beam") {
+                  draftIconSrc = getWeaponIconSrc("prism-staff");
+                }
+              }
+              if (draftIconSrc) {
+                return (
+                  <span className={styles.debugSummaryIcon}>
+                    {/* biome-ignore lint/performance/noImgElement: static hand-drawn weapon icon under public/the-wanderers/weapons/ */}
+                    <img
+                      alt=""
+                      aria-hidden="true"
+                      height={28}
+                      src={draftIconSrc}
+                      width={28}
+                    />
+                  </span>
+                );
+              }
+              return (
+                <span
+                  className={styles.debugSummaryDot}
+                  style={{ background: summary.color }}
+                />
+              );
+            })()}
             <div className={styles.debugSummaryText}>
               <strong>{summary.title}</strong>
               <span>
@@ -3106,36 +3385,15 @@ export function AdminDebugDrawer({
 
           {draft.root === "ability" && draft.abilityFamily !== "movement" ? (
             <div className={styles.debugFooterActions}>
-              <fieldset className={styles.debugSlotGroup}>
-                <legend>Equip to hotbar</legend>
-                {HOTBAR_SLOT_INDICES.map((slotIdx) => {
-                  const slotAb = getEquippedAbilityInSlot(g, slotIdx);
-                  const slotLabel = HOTBAR_SLOT_LABELS[slotIdx];
-                  const isEditing = editingSlot === slotIdx;
-                  return (
-                    <button
-                      className={styles.debugPrimaryBtn}
-                      data-editing={isEditing}
-                      disabled={previewOnly || Boolean(locks.action)}
-                      key={slotIdx}
-                      onClick={() => equipBuiltAbility(slotIdx)}
-                      title={
-                        isEditing
-                          ? `Save changes back to ${slotLabel}`
-                          : slotAb
-                            ? `Replace ${slotAb.name} on ${slotLabel}`
-                            : `Equip directly to ${slotLabel}`
-                      }
-                      type="button"
-                    >
-                      <strong>
-                        {isEditing ? `Save ${slotLabel}` : slotLabel}
-                      </strong>
-                      <small>{slotAb?.name ?? "empty"}</small>
-                    </button>
-                  );
-                })}
-              </fieldset>
+              <button
+                className={styles.debugPrimaryBtn}
+                disabled={previewOnly || Boolean(locks.action)}
+                onClick={dropBuiltAbilityInWorld}
+                title={`Spawn ${summary.title} as a world pickup nearby`}
+                type="button"
+              >
+                Spawn
+              </button>
             </div>
           ) : null}
         </footer>

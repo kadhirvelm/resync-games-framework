@@ -1130,9 +1130,10 @@ export function stepEnemyConstructBehavior(
         tuning.abilityCooldownSeconds * cooldownMult;
       telegraphRemaining = 0;
       telegraphTarget = null;
-      // Eruption impact + trigger equipped Power Lab slot!
+      // Eruption impact + trigger equipped Power Lab slot locked onto the emergence indicator!
+      const eruptOrigin = { ...(runtime.phaseTargetPos ?? pos) };
       aoeBursts.push({
-        center: { ...pos },
+        center: eruptOrigin,
         color: blueprint.accentColor,
         damage: blueprint.stats.attackDamage,
         radius: 2.35,
@@ -1144,12 +1145,12 @@ export function stepEnemyConstructBehavior(
         durationSeconds: 0.4,
         id: `eerupt-${nextIdRef.value}`,
         kind: "nova",
-        origin: { ...pos },
+        origin: eruptOrigin,
         radius: 2.35,
         remainingSeconds: 0.4,
       });
       nextIdRef.value += 1;
-      fireCurrentPowerSlot(playerPos);
+      fireCurrentPowerSlot(eruptOrigin);
       attackCooldown = blueprint.stats.attackCooldownSeconds * cooldownMult;
     }
     return packResult();

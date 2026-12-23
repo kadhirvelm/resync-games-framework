@@ -1,18 +1,23 @@
 "use client";
 
 import { type AudioAsset, isServiceError } from "@resync-game-framework/api";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useClientServiceCallers } from "@/services/clientServiceCallers";
 import {
+  getMusicAudioIdForRegion,
   SURFACE_FOOTSTEP_AUDIO_ID,
+  shouldPlayMeadowAmbienceInRegion,
   THE_WANDERERS_AUDIO_IDS,
   THE_WANDERERS_AUDIO_SPECS,
+  THE_WANDERERS_MUSIC_IDS,
   type TheWanderersAudioId,
+  type TheWanderersMusicId,
   theWanderersAudioTag,
 } from "../data/audio";
 import type { GroundSurface } from "../logic/worldMap";
 import {
   AMBIENCE_NORMALIZATION_OPTIONS,
+  MUSIC_NORMALIZATION_OPTIONS,
   normalizeAudioBuffer,
   SFX_NORMALIZATION_OPTIONS,
 } from "./audioMix";
@@ -45,6 +50,8 @@ export interface TheWanderersAudioHandle {
   playEffect: (id: TheWanderersAudioId, options?: PlayEffectOptions) => void;
   /** Plays one surface-aware, animation-synced footstep without machine-gunning. */
   playFootstep: (context: FootstepContext) => void;
+  /** Smoothly crossfades biome background music & ambience for the active region. */
+  setMusicRegion: (regionName: string) => void;
   /** Toggles global audio mute for this game. */
   toggleMuted: () => void;
 }
@@ -184,8 +191,31 @@ const SYNTH_ONLY_IDS = new Set<TheWanderersAudioId>(
   Object.values(SURFACE_FOOTSTEP_AUDIO_ID),
 );
 
+/** UI, inventory, pickup, and progression cues routed through a warmth EQ bus to prevent harshness. */
+const UI_WARMTH_BUS_IDS = new Set<TheWanderersAudioId>([
+  THE_WANDERERS_AUDIO_IDS.dodgeReady,
+  THE_WANDERERS_AUDIO_IDS.gemSocket,
+  THE_WANDERERS_AUDIO_IDS.gemUnsocket,
+  THE_WANDERERS_AUDIO_IDS.itemPickup,
+  THE_WANDERERS_AUDIO_IDS.levelUp,
+  THE_WANDERERS_AUDIO_IDS.statAllocate,
+  THE_WANDERERS_AUDIO_IDS.waypoint,
+  THE_WANDERERS_AUDIO_IDS.weaponEquip,
+  THE_WANDERERS_AUDIO_IDS.weaponPickup,
+  THE_WANDERERS_AUDIO_IDS.weaponUnequip,
+]);
+
 /** Playback gain for the RMS-normalized looping meadow ambience buffer. */
-const NORMALIZED_AMBIENCE_VOLUME = 0.1;
+const NORMALIZED_AMBIENCE_VOLUME = 0.085;
+
+/** Playback gain for the RMS-normalized looping biome music beds. */
+const NORMALIZED_MUSIC_VOLUME = 0.22;
+
+/** Crossfade time constant (seconds) when walking between radial biome sections. */
+const MUSIC_CROSSFADE_TIME_CONSTANT = 0.55;
+
+/** Fast lookup set for looping biome/hub music tracks. */
+const MUSIC_TRACK_IDS = new Set<TheWanderersAudioId>(THE_WANDERERS_MUSIC_IDS);
 
 const MIN_STEP_INTERVAL_MS = 120;
 
@@ -542,7 +572,399 @@ function playEffectSynthFallback(
     noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
     noise.connect(filter).connect(noiseGain).connect(ctx.destination);
     noise.start(now, 0, 0.14);
+    return;
   }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.levelUp) {
+    // Warm ascending storybook major-9th arpeggio + sunlit chord finish
+    const arpNotes = [392.0, 493.88, 587.33, 783.99, 987.77]; // G4 B4 D5 G5 B5
+    arpNotes.forEach((freq, idx) => {
+      const t = now + idx * 0.068;
+      const isFinal = idx === arpNotes.length - 1;
+      playWarmHarmonicNote(
+        ctx,
+        freq * pitchMultiplier,
+        t,
+        isFinal ? 0.62 : 0.26,
+        (isFinal ? 0.16 : 0.12) * gainScale,
+        isFinal ? 4200 : 3000,
+      );
+    });
+    // Warm fifth support under the peak chord
+    playWarmHarmonicNote(
+      ctx,
+      587.33 * pitchMultiplier,
+      now + 0.272,
+      0.56,
+      0.11 * gainScale,
+      2600,
+    );
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now + 0.25,
+      0.34,
+      2800 * pitchMultiplier,
+      5200 * pitchMultiplier,
+      1.6,
+      0.045 * gainScale,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.weaponPickup) {
+    // Tactile leather/wood grip heft + subtle bright steel ring
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.075,
+      780 * pitchMultiplier,
+      360 * pitchMultiplier,
+      1.2,
+      0.18 * gainScale,
+    );
+    playWarmHarmonicNote(
+      ctx,
+      293.66 * pitchMultiplier,
+      now + 0.015,
+      0.16,
+      0.11 * gainScale,
+      1800,
+    );
+    playWarmHarmonicNote(
+      ctx,
+      880 * pitchMultiplier,
+      now + 0.045,
+      0.24,
+      0.08 * gainScale,
+      4200,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.weaponEquip) {
+    // Metallic draw slide + decisive lock-in click
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.14,
+      1400 * pitchMultiplier,
+      3900 * pitchMultiplier,
+      2.6,
+      0.15 * gainScale,
+    );
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now + 0.11,
+      0.055,
+      950 * pitchMultiplier,
+      420 * pitchMultiplier,
+      1.5,
+      0.2 * gainScale,
+    );
+    playWarmHarmonicNote(
+      ctx,
+      587.33 * pitchMultiplier,
+      now + 0.11,
+      0.2,
+      0.1 * gainScale,
+      3600,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.weaponUnequip) {
+    // Softer downward stow latch + brief leather brush
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.09,
+      1600 * pitchMultiplier,
+      620 * pitchMultiplier,
+      1.8,
+      0.12 * gainScale,
+    );
+    playWarmHarmonicNote(
+      ctx,
+      329.63 * pitchMultiplier,
+      now + 0.01,
+      0.11,
+      0.08 * gainScale,
+      1600,
+    );
+    playWarmHarmonicNote(
+      ctx,
+      246.94 * pitchMultiplier,
+      now + 0.065,
+      0.13,
+      0.07 * gainScale,
+      1300,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.gemSocket) {
+    // 3-stage crafting cue: stone-in-metal click -> crystalline resonance -> sparkle finish
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.04,
+      2400 * pitchMultiplier,
+      1100 * pitchMultiplier,
+      2.4,
+      0.16 * gainScale,
+    );
+    playWarmHarmonicNote(
+      ctx,
+      659.25 * pitchMultiplier,
+      now + 0.03,
+      0.26,
+      0.11 * gainScale,
+      4200,
+    );
+    playWarmHarmonicNote(
+      ctx,
+      987.77 * pitchMultiplier,
+      now + 0.095,
+      0.32,
+      0.12 * gainScale,
+      4800,
+    );
+    playWarmHarmonicNote(
+      ctx,
+      1318.5 * pitchMultiplier,
+      now + 0.16,
+      0.28,
+      0.08 * gainScale,
+      5400,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.gemUnsocket) {
+    // Clean downward crystal pop
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.04,
+      2100 * pitchMultiplier,
+      950 * pitchMultiplier,
+      2.0,
+      0.11 * gainScale,
+    );
+    playWarmHarmonicNote(
+      ctx,
+      783.99 * pitchMultiplier,
+      now + 0.015,
+      0.14,
+      0.085 * gainScale,
+      3600,
+    );
+    playWarmHarmonicNote(
+      ctx,
+      523.25 * pitchMultiplier,
+      now + 0.075,
+      0.17,
+      0.075 * gainScale,
+      2800,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.itemPickup) {
+    // Cozy warm pop + delicate single sparkle note (gentle on repetition)
+    playWarmHarmonicNote(
+      ctx,
+      523.25 * pitchMultiplier,
+      now,
+      0.12,
+      0.095 * gainScale,
+      2800,
+    );
+    playWarmHarmonicNote(
+      ctx,
+      783.99 * pitchMultiplier,
+      now + 0.045,
+      0.16,
+      0.08 * gainScale,
+      3400,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.statAllocate) {
+    // Crisp ascending plucked kalimba two-note confirmation
+    playWarmHarmonicNote(
+      ctx,
+      440 * pitchMultiplier,
+      now,
+      0.13,
+      0.1 * gainScale,
+      2600,
+    );
+    playWarmHarmonicNote(
+      ctx,
+      659.25 * pitchMultiplier,
+      now + 0.055,
+      0.19,
+      0.11 * gainScale,
+      3400,
+    );
+  }
+}
+
+/**
+ * Plays one warm plucked/marimba-like harmonic note (fundamental + soft octave overtone)
+ * shaped with a gentle attack and controlled exponential decay to avoid harsh synth beeps.
+ * @param ctx - Active Web Audio context
+ * @param freqHz - Fundamental frequency in Hz
+ * @param startTime - AudioContext start time in seconds
+ * @param duration - Note decay duration in seconds
+ * @param peakGain - Peak amplitude in `[0, 1]`
+ * @param brightnessHz - Low-pass cutoff frequency in Hz
+ */
+function playWarmHarmonicNote(
+  ctx: AudioContext,
+  freqHz: number,
+  startTime: number,
+  duration: number,
+  peakGain: number,
+  brightnessHz = 3200,
+): void {
+  const filter = ctx.createBiquadFilter();
+  filter.type = "lowpass";
+  filter.frequency.setValueAtTime(brightnessHz, startTime);
+  filter.frequency.exponentialRampToValueAtTime(
+    Math.max(420, brightnessHz * 0.42),
+    startTime + duration,
+  );
+
+  const fundamental = ctx.createOscillator();
+  fundamental.type = "triangle";
+  fundamental.frequency.setValueAtTime(freqHz, startTime);
+
+  const shimmer = ctx.createOscillator();
+  shimmer.type = "sine";
+  shimmer.frequency.setValueAtTime(freqHz * 2, startTime);
+
+  const fundGain = ctx.createGain();
+  fundGain.gain.setValueAtTime(0.0008, startTime);
+  fundGain.gain.exponentialRampToValueAtTime(peakGain, startTime + 0.008);
+  fundGain.gain.exponentialRampToValueAtTime(0.0008, startTime + duration);
+
+  const shimmerGain = ctx.createGain();
+  shimmerGain.gain.setValueAtTime(0.0008, startTime);
+  shimmerGain.gain.exponentialRampToValueAtTime(
+    peakGain * 0.32,
+    startTime + 0.006,
+  );
+  shimmerGain.gain.exponentialRampToValueAtTime(
+    0.0008,
+    startTime + duration * 0.65,
+  );
+
+  fundamental.connect(fundGain).connect(filter);
+  shimmer.connect(shimmerGain).connect(filter);
+  filter.connect(ctx.destination);
+
+  fundamental.start(startTime);
+  shimmer.start(startTime);
+  fundamental.stop(startTime + duration + 0.02);
+  shimmer.stop(startTime + duration + 0.02);
+}
+
+/**
+ * Plays a short filtered noise transient for tactile foley clicks, leather grips, and metallic slides.
+ * @param ctx - Active Web Audio context
+ * @param noiseBuffer - Reusable white-noise buffer
+ * @param startTime - AudioContext start time in seconds
+ * @param duration - Transient length in seconds
+ * @param freqStartHz - Initial bandpass center frequency
+ * @param freqEndHz - Ending bandpass center frequency
+ * @param q - Filter resonance Q
+ * @param peakGain - Peak amplitude
+ */
+function playFoleyNoiseBurst(
+  ctx: AudioContext,
+  noiseBuffer: AudioBuffer,
+  startTime: number,
+  duration: number,
+  freqStartHz: number,
+  freqEndHz: number,
+  q: number,
+  peakGain: number,
+): void {
+  const noise = ctx.createBufferSource();
+  noise.buffer = noiseBuffer;
+  const filter = ctx.createBiquadFilter();
+  filter.type = "bandpass";
+  filter.frequency.setValueAtTime(freqStartHz, startTime);
+  filter.frequency.exponentialRampToValueAtTime(
+    Math.max(120, freqEndHz),
+    startTime + duration,
+  );
+  filter.Q.setValueAtTime(q, startTime);
+
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.0008, startTime);
+  gain.gain.exponentialRampToValueAtTime(
+    peakGain,
+    startTime + Math.min(0.012, duration * 0.25),
+  );
+  gain.gain.exponentialRampToValueAtTime(0.0008, startTime + duration);
+
+  noise.connect(filter).connect(gain).connect(ctx.destination);
+  noise.start(startTime, Math.random() * 0.25, duration + 0.02);
+}
+
+/**
+ * Shared audio bus graph with a soft-ceiling master limiter and a dedicated
+ * warmth EQ bus for UI, inventory, pickup, and progression cues.
+ */
+interface WanderersAudioBuses {
+  masterInput: AudioNode;
+  uiWarmthInput: AudioNode;
+}
+
+/**
+ * Builds the master soft-limiter bus and warmth-filtered UI/pickup bus.
+ * @param ctx - Active Web Audio context
+ * @returns Master and UI warmth input nodes
+ */
+function createWanderersAudioBuses(ctx: AudioContext): WanderersAudioBuses {
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.setValueAtTime(-14, ctx.currentTime);
+  limiter.knee.setValueAtTime(10, ctx.currentTime);
+  limiter.ratio.setValueAtTime(6, ctx.currentTime);
+  limiter.attack.setValueAtTime(0.004, ctx.currentTime);
+  limiter.release.setValueAtTime(0.12, ctx.currentTime);
+
+  const masterGain = ctx.createGain();
+  masterGain.gain.setValueAtTime(0.78, ctx.currentTime);
+  limiter.connect(masterGain).connect(ctx.destination);
+
+  // Tame brittle/piercing 6-10 kHz highs on repeated UI, weapon, and chime cues
+  const highShelf = ctx.createBiquadFilter();
+  highShelf.type = "highshelf";
+  highShelf.frequency.setValueAtTime(5500, ctx.currentTime);
+  highShelf.gain.setValueAtTime(-4.5, ctx.currentTime);
+
+  const lowPass = ctx.createBiquadFilter();
+  lowPass.type = "lowpass";
+  lowPass.frequency.setValueAtTime(9500, ctx.currentTime);
+
+  highShelf.connect(lowPass).connect(limiter);
+
+  return {
+    masterInput: limiter,
+    uiWarmthInput: highShelf,
+  };
 }
 
 /**
@@ -553,13 +975,14 @@ function playDecodedAudioBuffer(
   buffer: AudioBuffer,
   volume: number,
   playbackRate: number,
+  destination: AudioNode = ctx.destination,
 ): void {
   const source = ctx.createBufferSource();
   source.buffer = buffer;
   source.playbackRate.setValueAtTime(playbackRate, ctx.currentTime);
   const gain = ctx.createGain();
   gain.gain.setValueAtTime(Math.min(1, Math.max(0, volume)), ctx.currentTime);
-  source.connect(gain).connect(ctx.destination);
+  source.connect(gain).connect(destination);
   source.start(ctx.currentTime);
 }
 
@@ -577,13 +1000,31 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
     Partial<Record<TheWanderersAudioId, AudioBuffer>>
   >({});
   const ambienceSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const ambienceGainRef = useRef<GainNode | null>(null);
+  const musicNodesRef = useRef<
+    Partial<
+      Record<
+        TheWanderersMusicId,
+        { gain: GainNode; source: AudioBufferSourceNode }
+      >
+    >
+  >({});
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const busesRef = useRef<WanderersAudioBuses | null>(null);
   const noiseBufferRef = useRef<AudioBuffer | null>(null);
   const stepBagRef = useRef<number[]>([]);
   const lastVariationRef = useRef<number>(-1);
   const lastStepTimeRef = useRef<number>(0);
+  const lastEffectTimeRef = useRef<
+    Partial<Record<TheWanderersAudioId, number>>
+  >({});
   const [loadedCount, setLoadedCount] = useState(0);
   const [ambienceReady, setAmbienceReady] = useState(false);
+  const [musicReadyVersion, setMusicReadyVersion] = useState(0);
+  const [activeRegionName, setActiveRegionName] =
+    useState<string>("Origin Clearing");
+  const activeRegionNameRef = useRef<string>("Origin Clearing");
+  activeRegionNameRef.current = activeRegionName;
   const [unlocked, setUnlocked] = useState(false);
   const [muted, setMuted] = useState(false);
 
@@ -624,6 +1065,7 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
       if (!audioCtxRef.current && typeof window.AudioContext !== "undefined") {
         const ctx = new window.AudioContext();
         audioCtxRef.current = ctx;
+        busesRef.current = createWanderersAudioBuses(ctx);
         noiseBufferRef.current = createNoiseBuffer(ctx, 1.0);
       }
       if (audioCtxRef.current?.state === "suspended") {
@@ -640,8 +1082,19 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
 
   useEffect(() => {
     return () => {
+      for (const entry of Object.values(musicNodesRef.current)) {
+        if (!entry) continue;
+        try {
+          entry.source.stop();
+        } catch {
+          // Node may already be stopped after context teardown.
+        }
+      }
+      musicNodesRef.current = {};
       void audioCtxRef.current?.close().catch(() => undefined);
       audioCtxRef.current = null;
+      busesRef.current = null;
+      ambienceGainRef.current = null;
       noiseBufferRef.current = null;
     };
   }, []);
@@ -660,10 +1113,12 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
       if (!clip || SYNTH_ONLY_IDS.has(id) || decodedBuffersRef.current[id]) {
         continue;
       }
-      const options =
-        id === THE_WANDERERS_AUDIO_IDS.ambience
-          ? AMBIENCE_NORMALIZATION_OPTIONS
-          : SFX_NORMALIZATION_OPTIONS;
+      let options = SFX_NORMALIZATION_OPTIONS;
+      if (id === THE_WANDERERS_AUDIO_IDS.ambience) {
+        options = AMBIENCE_NORMALIZATION_OPTIONS;
+      } else if (MUSIC_TRACK_IDS.has(id)) {
+        options = MUSIC_NORMALIZATION_OPTIONS;
+      }
       void fetch(clip.audioUrl)
         .then((res) => (res.ok ? res.arrayBuffer() : null))
         .then((buf) => (buf && !cancelled ? ctx.decodeAudioData(buf) : null))
@@ -674,6 +1129,8 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
           decodedBuffersRef.current[id] = normalized;
           if (id === THE_WANDERERS_AUDIO_IDS.ambience) {
             setAmbienceReady(true);
+          } else if (MUSIC_TRACK_IDS.has(id)) {
+            setMusicReadyVersion((v) => v + 1);
           }
         })
         .catch(() => {
@@ -711,10 +1168,17 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
     source.buffer = ambienceBuffer;
     source.loop = true;
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(NORMALIZED_AMBIENCE_VOLUME, ctx.currentTime);
-    source.connect(gain).connect(ctx.destination);
+    const initialAmbienceVolume = shouldPlayMeadowAmbienceInRegion(
+      activeRegionNameRef.current,
+    )
+      ? NORMALIZED_AMBIENCE_VOLUME
+      : 0;
+    gain.gain.setValueAtTime(initialAmbienceVolume, ctx.currentTime);
+    const dest = busesRef.current?.masterInput ?? ctx.destination;
+    source.connect(gain).connect(dest);
     source.start(ctx.currentTime);
     ambienceSourceRef.current = source;
+    ambienceGainRef.current = gain;
 
     return () => {
       try {
@@ -724,9 +1188,78 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
       }
       if (ambienceSourceRef.current === source) {
         ambienceSourceRef.current = null;
+        ambienceGainRef.current = null;
       }
     };
   }, [ambienceReady, muted, unlocked]);
+
+  // Smoothly crossfade per-region music beds & meadow ambience as the player moves between biomes.
+  useEffect(() => {
+    const ctx = audioCtxRef.current;
+    if (!unlocked || !ctx || musicReadyVersion < 0) return;
+
+    const now = ctx.currentTime;
+    const targetMusicId = getMusicAudioIdForRegion(activeRegionName);
+    const targetAmbience = shouldPlayMeadowAmbienceInRegion(activeRegionName)
+      ? NORMALIZED_AMBIENCE_VOLUME
+      : 0;
+
+    if (ambienceGainRef.current) {
+      ambienceGainRef.current.gain.cancelScheduledValues(now);
+      ambienceGainRef.current.gain.setTargetAtTime(
+        muted ? 0 : targetAmbience,
+        now,
+        MUSIC_CROSSFADE_TIME_CONSTANT,
+      );
+    }
+
+    if (muted) {
+      for (const entry of Object.values(musicNodesRef.current)) {
+        if (!entry) continue;
+        entry.gain.gain.cancelScheduledValues(now);
+        entry.gain.gain.setTargetAtTime(0, now, 0.15);
+      }
+      return;
+    }
+
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => undefined);
+    }
+
+    const dest = busesRef.current?.masterInput ?? ctx.destination;
+    for (const id of THE_WANDERERS_MUSIC_IDS) {
+      const buffer = decodedBuffersRef.current[id];
+      const existing = musicNodesRef.current[id];
+      const isTarget = id === targetMusicId;
+
+      if (buffer && !existing) {
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.loop = true;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0, now);
+        source.connect(gain).connect(dest);
+        source.start(now);
+        musicNodesRef.current[id] = { gain, source };
+        if (isTarget) {
+          gain.gain.setTargetAtTime(
+            NORMALIZED_MUSIC_VOLUME,
+            now,
+            MUSIC_CROSSFADE_TIME_CONSTANT,
+          );
+        }
+        continue;
+      }
+
+      if (!existing) continue;
+      existing.gain.gain.cancelScheduledValues(now);
+      existing.gain.gain.setTargetAtTime(
+        isTarget ? NORMALIZED_MUSIC_VOLUME : 0,
+        now,
+        MUSIC_CROSSFADE_TIME_CONSTANT,
+      );
+    }
+  }, [activeRegionName, musicReadyVersion, muted, unlocked]);
 
   const playFootstep = useCallback(
     (context: FootstepContext) => {
@@ -757,23 +1290,56 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
   const playEffect = useCallback(
     (id: TheWanderersAudioId, options?: PlayEffectOptions) => {
       if (!unlocked || muted) return;
+      const nowMs = performance.now();
+      const lastPlayed = lastEffectTimeRef.current[id] ?? 0;
+      if (nowMs - lastPlayed < 45) return;
+      lastEffectTimeRef.current[id] = nowMs;
+
       const jitter = options?.pitchJitter ?? 0;
       const pitchMultiplier =
         jitter > 0 ? 1 + (Math.random() * 2 - 1) * jitter : 1;
       const scale = options?.volumeScale ?? 1;
 
       const ctx = audioCtxRef.current;
+      // Gently duck ambience & active music by ~4 dB under major level-up fanfares
+      if (ctx && id === THE_WANDERERS_AUDIO_IDS.levelUp) {
+        const now = ctx.currentTime;
+        if (
+          ambienceGainRef.current &&
+          shouldPlayMeadowAmbienceInRegion(activeRegionNameRef.current)
+        ) {
+          const g = ambienceGainRef.current.gain;
+          g.cancelScheduledValues(now);
+          g.setTargetAtTime(NORMALIZED_AMBIENCE_VOLUME * 0.62, now, 0.04);
+          g.setTargetAtTime(NORMALIZED_AMBIENCE_VOLUME, now + 0.65, 0.25);
+        }
+        const activeMusicId = getMusicAudioIdForRegion(
+          activeRegionNameRef.current,
+        );
+        const musicEntry = musicNodesRef.current[activeMusicId];
+        if (musicEntry) {
+          const mg = musicEntry.gain.gain;
+          mg.cancelScheduledValues(now);
+          mg.setTargetAtTime(NORMALIZED_MUSIC_VOLUME * 0.55, now, 0.04);
+          mg.setTargetAtTime(NORMALIZED_MUSIC_VOLUME, now + 0.75, 0.35);
+        }
+      }
+
       const decoded = decodedBuffersRef.current[id];
       if (ctx && decoded) {
         if (ctx.state === "suspended") {
           void ctx.resume().catch(() => undefined);
         }
-        const baseVolume = VOLUME_BY_ID[id] ?? 0.35;
+        const baseVolume = VOLUME_BY_ID[id] ?? 0.2;
+        const destination = UI_WARMTH_BUS_IDS.has(id)
+          ? (busesRef.current?.uiWarmthInput ?? ctx.destination)
+          : (busesRef.current?.masterInput ?? ctx.destination);
         playDecodedAudioBuffer(
           ctx,
           decoded,
           baseVolume * scale,
           pitchMultiplier,
+          destination,
         );
         return;
       }
@@ -783,20 +1349,30 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
       if (ctx.state === "suspended") {
         void ctx.resume().catch(() => undefined);
       }
-      playEffectSynthFallback(ctx, noise, id, pitchMultiplier, scale);
+      playEffectSynthFallback(ctx, noise, id, pitchMultiplier, scale * 0.65);
     },
     [muted, unlocked],
   );
+
+  const setMusicRegion = useCallback((regionName: string) => {
+    setActiveRegionName((current) =>
+      current === regionName ? current : regionName,
+    );
+  }, []);
 
   const toggleMuted = useCallback(() => {
     setMuted((current) => !current);
   }, []);
 
-  return {
-    loadedCount,
-    muted,
-    playEffect,
-    playFootstep,
-    toggleMuted,
-  };
+  return useMemo(
+    () => ({
+      loadedCount,
+      muted,
+      playEffect,
+      playFootstep,
+      setMusicRegion,
+      toggleMuted,
+    }),
+    [loadedCount, muted, playEffect, playFootstep, setMusicRegion, toggleMuted],
+  );
 }

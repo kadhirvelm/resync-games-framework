@@ -16,17 +16,20 @@ import {
   AUDIO_CUES,
   AUDIO_ROLES,
   type AudioGenerationPayload,
+  type CharacterAnimationGeneratePayload,
   type FrameInbetweenGeneratePayload,
   type ImageVariationGeneratePayload,
   type StaticImageGeneratePayload,
   type ThreeDAssetKind,
   type ThreeDGenerationPayload,
+  type WeaponAttackGeneratePayload,
 } from "@resync-game-framework/api";
 import { GenerationQueueService } from "src/generation-queue/generationQueue.service";
 import { requireActiveProductNowSession } from "src/product-now-mcp/productNowSessionContext";
 import { AudioService } from "../audio/audio.service";
 import { BattleBackgroundService } from "../battle-background/battle-background.service";
 import { CardCharacterService } from "../card-character/card-character.service";
+import { CharacterAnimationService } from "../character-animation/character-animation.service";
 import { EnemyService } from "../enemy/enemy.service";
 import { FrameInbetweenService } from "../frame-inbetween/frame-inbetween.service";
 import { ImageVariationService } from "../image-variation/image-variation.service";
@@ -35,6 +38,7 @@ import { requireGenerationId } from "../shared/requireGenerationId";
 import { SpriteSheetService } from "../sprite-sheet/sprite-sheet.service";
 import { StaticImageService } from "../static-image/static-image.service";
 import { ThreeDService } from "../three-d/threeD.service";
+import { WeaponAttackService } from "../weapon-attack/weapon-attack.service";
 
 const STATUS_ROUTE = "/agent/assets/generations";
 
@@ -46,6 +50,7 @@ export class AgentAssetGenerationService {
     private readonly audio: AudioService,
     private readonly battleBackground: BattleBackgroundService,
     private readonly cardCharacter: CardCharacterService,
+    private readonly characterAnimation: CharacterAnimationService,
     private readonly enemy: EnemyService,
     private readonly frameInbetween: FrameInbetweenService,
     private readonly imageVariation: ImageVariationService,
@@ -53,6 +58,7 @@ export class AgentAssetGenerationService {
     private readonly spriteSheet: SpriteSheetService,
     private readonly staticImage: StaticImageService,
     private readonly threeD: ThreeDService,
+    private readonly weaponAttack: WeaponAttackService,
   ) {}
 
   /**
@@ -124,6 +130,12 @@ export class AgentAssetGenerationService {
       await this.audio.enqueue(payload as unknown as AudioGenerationPayload);
       return;
     }
+    if (assetClass === "character-animation") {
+      await this.characterAnimation.enqueue(
+        payload as unknown as CharacterAnimationGeneratePayload,
+      );
+      return;
+    }
     if (assetClass === "frame-inbetween") {
       await this.frameInbetween.enqueue(
         payload as unknown as FrameInbetweenGeneratePayload,
@@ -167,6 +179,12 @@ export class AgentAssetGenerationService {
       await this.spriteSheet.enqueue(promptPayload);
       return;
     }
+    if (assetClass === "weapon-attack") {
+      await this.weaponAttack.enqueue(
+        payload as unknown as WeaponAttackGeneratePayload,
+      );
+      return;
+    }
     await this.staticImage.enqueue(
       payload as unknown as StaticImageGeneratePayload,
     );
@@ -183,7 +201,11 @@ function validateRequestFields(
   input: Record<string, unknown>,
   assetClass: AgentAssetClass,
 ): void {
-  if (assetClass === "image-variation") {
+  if (
+    assetClass === "image-variation" ||
+    assetClass === "character-animation" ||
+    assetClass === "weapon-attack"
+  ) {
     if (input.prompt !== undefined && typeof input.prompt !== "string") {
       throw new BadRequestException("Generation prompt must be a string.");
     }

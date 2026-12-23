@@ -1,0 +1,465 @@
+import type { ActiveAbilityDefinition } from "../abilities";
+import {
+  getEquippedAbilityInSlot,
+  setEquippedAbilityAtSlot,
+} from "../gameplayLoop";
+import {
+  type GameplayState,
+  HOTBAR_SLOT_LABELS,
+  type HotbarSlotIndex,
+  isRunControllable,
+  isWeaponHotbarSlot,
+  WEAPON_HOTBAR_SLOT_INDICES,
+  type WorldItemPickup,
+} from "../gameplayTypes";
+import { validateEffectivePowerRecipe } from "../powerLab/validation";
+import type { GridPoint } from "../wandererSimulation";
+import { getWeaponBaseById, getWeaponGemById } from "./catalog";
+import {
+  checkGemCompatibilityForWeapon,
+  compileWeaponToRecipe,
+  equipWeaponToSlot,
+  getWeaponArsenal,
+  grantGemToPouch,
+  grantWeaponToArsenal,
+  installGemIntoWeapon,
+} from "./runtime";
+import {
+  WEAPON_GEM_SOCKET_INDICES,
+  type WeaponBaseDefinition,
+  type WeaponGemDefinition,
+  type WeaponGemSocketIndex,
+  type WeaponInstance,
+} from "./types";
+
+export type Find = { id: string; distance: number } & (
+  | { kind: "ability"; def: ActiveAbilityDefinition }
+  | { kind: "gem"; def: WeaponGemDefinition }
+  | { kind: "weapon"; def: WeaponBaseDefinition; gems?: readonly string[] }
+);
+export type LootAction =
+  | { kind: "keep" }
+  | { kind: "equip"; slot: HotbarSlotIndex }
+  | { kind: "install"; weaponId: string; socket: WeaponGemSocketIndex };
+
+/** Narrowing helper for world item pickups that carry a slotted `unlockAbility`. */
+function readUnlockAbility(
+  pickup: WorldItemPickup,
+): ActiveAbilityDefinition | undefined {
+  const candidate = pickup as WorldItemPickup & {
+    unlockAbility?: ActiveAbilityDefinition;
+  };
+  return candidate.unlockAbility;
+}
+
+/** Return reachable gear (weapons, gems, and spawned abilities) in stable distance order, without taking ownership. */
+export function nearbyGear(game: GameplayState, position: GridPoint): Find[] {
+  const finds: Find[] = [];
+  if (!isRunControllable(game.runStatus)) return finds;
+  for (const drop of [
+    ...(game.gemPickups ?? []),
+    ...(game.weaponPickups ?? []),
+  ]) {
+    const distance = Math.hypot(
+      drop.point.x - position.x,
+      drop.point.y - position.y,
+    );
+    if (!(distance <= 1.35)) continue;
+    const common = { distance, id: drop.id };
+    if ("gemId" in drop) {
+      const def = getWeaponGemById(drop.gemId);
+      if (def) finds.push({ ...common, def, kind: "gem" });
+    } else {
+      const def = getWeaponBaseById(drop.baseId);
+      if (def)
+        finds.push({
+          ...common,
+          def,
+          gems: drop.preInstalledGemIds,
+          kind: "weapon",
+        });
+    }
+  }
+  for (const pickup of game.itemPickups ?? []) {
+    const unlockAbility = readUnlockAbility(pickup);
+    if (!unlockAbility) continue;
+    const distance = Math.hypot(
+      pickup.point.x - position.x,
+      pickup.point.y - position.y,
+    );
+    if (!(distance <= 1.35)) continue;
+    finds.push({
+      def: unlockAbility,
+      distance,
+      id: pickup.id,
+      kind: "ability",
+    });
+  }
+  return finds.sort((a, b) => a.distance - b.distance);
+}
+
+/** Prefer an equipped compatible weapon and open socket, then valid weapon slots (LMB, Q, E). */
+export function suggestedTarget(game: GameplayState, find: Find) {
+  const weapons = getWeaponArsenal(game).weapons;
+  const equipped = WEAPON_HOTBAR_SLOT_INDICES.map((slot) =>
+    weapons.find((w) => w.equippedSlot === slot),
+  ).filter((w): w is WeaponInstance => !!w);
+  const slot =
+    WEAPON_HOTBAR_SLOT_INDICES.find(
+      (i) =>
+        !getEquippedAbilityInSlot(game, i) &&
+        !equipped.some((w) => w.equippedSlot === i),
+    ) ?? 0;
+  if (find.kind === "gem") {
+    for (const occupied of [false, true])
+      for (const weapon of equipped)
+        for (const socket of WEAPON_GEM_SOCKET_INDICES) {
+          if (
+            Boolean(weapon.sockets[socket]) === occupied &&
+            checkGemCompatibilityForWeapon(weapon, find.def, socket).allowed
+          )
+            return { slot, socket, weaponId: weapon.instanceId };
+        }
+  }
+  return {
+    slot,
+    socket: 0 as WeaponGemSocketIndex,
+    weaponId: equipped[0]?.instanceId ?? "",
+  };
+}
+
+/** Result summarizing which gems carry over vs. drop when swapping a weapon. */
+export interface GemCarryoverResult {
+  gameplay: GameplayState;
+  kept: WeaponGemDefinition[];
+  lost: WeaponGemDefinition[];
+  weapon: WeaponInstance;
+}
+
+/**
+ * Transfers as many legally compatible gems as possible from `sourceWeapon`
+ * into open sockets on `targetWeapon` using a multi-pass loop (so gems whose
+ * prerequisites are carried earlier also fit). Enforces all family, duplicate,
+ * conflict, prerequisite, and 3-socket rules via `installGemIntoWeapon`.
+ * @param gameplay - Working gameplay state holding `targetWeapon`
+ * @param sourceWeapon - Previous weapon being replaced and dropped
+ * @param targetWeapon - Newly picked up weapon receiving compatible gems
+ * @returns Updated gameplay state, final target weapon, and `kept`/`lost` gem lists
+ */
+export function carryOverGemsBetweenWeapons(
+  gameplay: GameplayState,
+  sourceWeapon: WeaponInstance,
+  targetWeapon: WeaponInstance,
+): GemCarryoverResult {
+  const sourceGems = WEAPON_GEM_SOCKET_INDICES.map((idx) => {
+    const sock = sourceWeapon.sockets[idx];
+    return sock ? getWeaponGemById(sock.gemId) : undefined;
+  }).filter((gem): gem is WeaponGemDefinition => Boolean(gem));
+
+  if (sourceGems.length === 0) {
+    return {
+      gameplay,
+      kept: [],
+      lost: [],
+      weapon: targetWeapon,
+    };
+  }
+
+  let working = gameplay;
+  let updatedTarget = targetWeapon;
+  let remaining = [...sourceGems];
+  const kept: WeaponGemDefinition[] = [];
+
+  // Multi-pass fixed-point loop so prerequisites installed earlier unblock later gems
+  let progressed = true;
+  while (progressed && remaining.length > 0) {
+    progressed = false;
+    const stillRemaining: WeaponGemDefinition[] = [];
+    for (const gemDef of remaining) {
+      const openIdx = WEAPON_GEM_SOCKET_INDICES.find(
+        (idx) => updatedTarget.sockets[idx] === null,
+      );
+      if (openIdx === undefined) {
+        stillRemaining.push(gemDef);
+        continue;
+      }
+      const grant = grantGemToPouch(working, gemDef.id);
+      if (!grant.gem) {
+        stillRemaining.push(gemDef);
+        continue;
+      }
+      const installed = installGemIntoWeapon(
+        grant.gameplay,
+        updatedTarget.instanceId,
+        grant.gem.instanceId,
+        openIdx,
+      );
+      if (installed.ok) {
+        working = installed.gameplay;
+        const found = getWeaponArsenal(working).weapons.find(
+          (w) => w.instanceId === updatedTarget.instanceId,
+        );
+        if (found) updatedTarget = found;
+        kept.push(gemDef);
+        progressed = true;
+      } else {
+        stillRemaining.push(gemDef);
+      }
+    }
+    remaining = stillRemaining;
+  }
+
+  // Clear temporary pouch grants created during carryover attempts
+  const finalArsenal = getWeaponArsenal(working);
+  return {
+    gameplay: {
+      ...working,
+      weaponArsenal: {
+        ...finalArsenal,
+        gemPouch: [],
+      },
+    },
+    kept,
+    lost: remaining,
+    weapon: updatedTarget,
+  };
+}
+
+/**
+ * Pure preview helper returning which gems would carry over vs. drop when
+ * equipping `find` over `sourceWeapon`.
+ * @param game - Current gameplay state
+ * @param sourceWeapon - Currently equipped weapon in the target slot
+ * @param find - Candidate ground weapon pickup
+ * @returns Lists of gems kept and gems lost
+ */
+export function previewGemCarryover(
+  game: GameplayState,
+  sourceWeapon: WeaponInstance,
+  find: Extract<Find, { kind: "weapon" }>,
+): { kept: WeaponGemDefinition[]; lost: WeaponGemDefinition[] } {
+  const grant = grantWeaponToArsenal(game, find.def.id, {
+    preInstalledGemIds: find.gems,
+  });
+  if (!grant.weapon) {
+    return { kept: [], lost: [] };
+  }
+  const res = carryOverGemsBetweenWeapons(
+    grant.gameplay,
+    sourceWeapon,
+    grant.weapon,
+  );
+  return { kept: res.kept, lost: res.lost };
+}
+
+/** Stage one named drop on a copy. Re-run at confirmation to reject stale, distant or incompatible choices atomically. */
+export function takeGear(
+  game: GameplayState,
+  position: GridPoint,
+  id: string,
+  action: LootAction,
+):
+  | { ok: false; message: string; gameplay: GameplayState }
+  | {
+      ok: true;
+      message: string;
+      gameplay: GameplayState;
+      keptGems?: WeaponGemDefinition[];
+      lostGems?: WeaponGemDefinition[];
+      weapon?: WeaponInstance;
+    } {
+  const fail = (message: string) => ({
+    gameplay: game,
+    message,
+    ok: false as const,
+  });
+  const find = nearbyGear(game, position).find((f) => f.id === id);
+  if (!find) return fail("That find is no longer in reach.");
+  let next: GameplayState;
+  let weapon: WeaponInstance | undefined;
+  let message: string;
+  let keptGems: WeaponGemDefinition[] = [];
+  let lostGems: WeaponGemDefinition[] = [];
+  if (find.kind === "gem") {
+    if (action.kind !== "install") return fail("Choose a weapon socket.");
+    const grant = grantGemToPouch(game, find.def.id);
+    if (!grant.gem) return fail("Choose a weapon socket.");
+    if (!WEAPON_GEM_SOCKET_INDICES.includes(action.socket))
+      return fail("Select a valid socket.");
+    const result = installGemIntoWeapon(
+      grant.gameplay,
+      action.weaponId,
+      grant.gem.instanceId,
+      action.socket,
+    );
+    if (!result.ok) return fail(result.message);
+    const updatedArsenal = getWeaponArsenal(result.gameplay);
+    // Equip-or-lose: any displaced gem is discarded rather than stashed in a pouch
+    next = {
+      ...result.gameplay,
+      gemPickups: game.gemPickups?.filter((g) => g.id !== id),
+      weaponArsenal: {
+        ...updatedArsenal,
+        gemPouch: [],
+      },
+    };
+    weapon = updatedArsenal.weapons.find(
+      (w) => w.instanceId === action.weaponId,
+    );
+    message = result.message;
+  } else if (find.kind === "ability") {
+    if (action.kind !== "equip") return fail("Choose a hotbar slot.");
+    if (!isWeaponHotbarSlot(action.slot))
+      return fail("RMB is reserved for your class ability.");
+    if (!WEAPON_HOTBAR_SLOT_INDICES.includes(action.slot))
+      return fail("Select a valid slot.");
+    const currentArsenal = getWeaponArsenal(game);
+    const cleanedArsenal = {
+      ...currentArsenal,
+      weapons: currentArsenal.weapons.filter(
+        (w) => w.equippedSlot !== action.slot,
+      ),
+    };
+    const slotted = setEquippedAbilityAtSlot(
+      {
+        ...game,
+        itemPickups: game.itemPickups.filter((p) => p.id !== id),
+        weaponArsenal: cleanedArsenal,
+      },
+      action.slot,
+      find.def,
+    );
+    next = slotted;
+    message = `Equipped on ${HOTBAR_SLOT_LABELS[action.slot]}.`;
+  } else {
+    if (action.kind !== "equip") return fail("Choose a hotbar slot.");
+    const grant = grantWeaponToArsenal(game, find.def.id, {
+      preInstalledGemIds: find.gems,
+    });
+    if (!grant.weapon) return fail("Choose a hotbar slot.");
+    if (!isWeaponHotbarSlot(action.slot))
+      return fail("RMB is reserved for your class ability.");
+    if (!WEAPON_HOTBAR_SLOT_INDICES.includes(action.slot))
+      return fail("Select a valid slot.");
+    weapon = grant.weapon;
+    const prevEquipped = getWeaponArsenal(game).weapons.find(
+      (w) => w.equippedSlot === action.slot,
+    );
+    let workingState = grant.gameplay;
+    if (prevEquipped) {
+      const carryover = carryOverGemsBetweenWeapons(
+        workingState,
+        prevEquipped,
+        weapon,
+      );
+      workingState = carryover.gameplay;
+      weapon = carryover.weapon;
+      keptGems = carryover.kept;
+      lostGems = carryover.lost;
+    }
+    const equippedState = equipWeaponToSlot(
+      workingState,
+      weapon.instanceId,
+      action.slot,
+    );
+    const updatedArsenal = getWeaponArsenal(equippedState);
+    // Equip-or-lose: any replaced weapon is discarded rather than stored
+    next = {
+      ...equippedState,
+      weaponArsenal: {
+        ...updatedArsenal,
+        gemPouch: [],
+        weapons: updatedArsenal.weapons.filter((w) => w.equippedSlot !== null),
+      },
+      weaponPickups: game.weaponPickups?.filter((w) => w.id !== id),
+    };
+    const parts = [`Equipped on ${HOTBAR_SLOT_LABELS[action.slot]}.`];
+    if (keptGems.length > 0) {
+      parts.push(`Kept ${keptGems.map((g) => g.name).join(", ")}.`);
+    }
+    if (lostGems.length > 0) {
+      parts.push(`Dropped ${lostGems.map((g) => g.name).join(", ")}.`);
+    }
+    message = parts.join(" ");
+  }
+  if (weapon) {
+    const issue = validateEffectivePowerRecipe(
+      compileWeaponToRecipe(weapon),
+      game,
+      { entryPath: "ui" },
+    ).blockingDiagnostics[0];
+    if (issue) return fail(issue.message);
+  }
+  return {
+    gameplay: {
+      ...next,
+      toast: {
+        accentColor: find.def.color,
+        body: message,
+        remainingSeconds: 3,
+        title: find.def.name,
+      },
+    },
+    keptGems,
+    lostGems,
+    message,
+    ok: true,
+    weapon,
+  };
+}
+
+/** A stable destination shared by pointer, keyboard and tap previews. */
+export interface Placement {
+  id: string;
+  action: Exclude<LootAction, { kind: "keep" }>;
+  label: string;
+  blocked?: string;
+  occupant?: string;
+  weapon?: WeaponInstance;
+}
+
+/** Resolve all visible targets through the real transaction, without changing ownership. */
+export function gearPlacements(
+  game: GameplayState,
+  position: GridPoint,
+  find: Find,
+): Placement[] {
+  const arsenal = getWeaponArsenal(game);
+  const targets: Placement[] = [];
+  if (find.kind === "weapon" || find.kind === "ability") {
+    for (const slot of WEAPON_HOTBAR_SLOT_INDICES) {
+      const weapon = arsenal.weapons.find((w) => w.equippedSlot === slot);
+      const occupant =
+        getEquippedAbilityInSlot(game, slot)?.name ?? weapon?.name;
+      targets.push({
+        action: { kind: "equip", slot },
+        id: `slot-${slot}`,
+        label: HOTBAR_SLOT_LABELS[slot],
+        occupant,
+        weapon,
+      });
+    }
+  } else {
+    const equippedWeapons = arsenal.weapons.filter(
+      (w) => w.equippedSlot !== null,
+    );
+    for (const weapon of equippedWeapons) {
+      for (const socket of WEAPON_GEM_SOCKET_INDICES) {
+        const installed = weapon.sockets[socket];
+        const occupant = installed && getWeaponGemById(installed.gemId)?.name;
+        targets.push({
+          action: { kind: "install", socket, weaponId: weapon.instanceId },
+          id: `${weapon.instanceId}-${socket}`,
+          label: `${weapon.name} · Socket ${socket + 1}`,
+          occupant: occupant || undefined,
+          weapon,
+        });
+      }
+    }
+  }
+  for (const target of targets) {
+    const result = takeGear(game, position, find.id, target.action);
+    if (!result.ok) target.blocked = result.message;
+  }
+  return targets;
+}

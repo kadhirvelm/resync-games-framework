@@ -123,7 +123,18 @@ export function buildEnemyTelegraphShape(
   const baseAngle = Math.atan2(dir.y, dir.x);
   const tuning = resolveMovementTuning(blueprint);
 
-  // 1. Airborne Leap Slam lands directly on phaseTargetPos with leapSlamRadius
+  // 1a. Emerging burrower erupts directly at phaseTargetPos with burrowEruptRadius
+  if (runtime?.phase === "emerging") {
+    return {
+      center: { ...(runtime.phaseTargetPos ?? targetPos) },
+      color: "#dc2626",
+      kind: "circle",
+      radius: ENEMY_ATTACK_GEOMETRY.burrowEruptRadius,
+      style: "danger",
+    };
+  }
+
+  // 1b. Airborne Leap Slam lands directly on phaseTargetPos with leapSlamRadius
   if (runtime?.phase === "leaping") {
     return {
       center: { ...(runtime.phaseTargetPos ?? targetPos) },
