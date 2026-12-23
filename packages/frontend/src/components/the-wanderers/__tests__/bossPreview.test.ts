@@ -62,6 +62,9 @@ describe("bossPreview", () => {
     if (!preset) return;
 
     const { gameplay, spawnPoint } = buildBossPreviewState(preset, world);
+    expect(gameplay.level).toBe(5);
+    expect(gameplay.evolutionTier).toBe(0);
+    expect(gameplay.affinityPath).toBeNull();
     const guardian = gameplay.enemies.find((e) => e.id === "sprite-3");
     expect(guardian).toBeDefined();
     expect(guardian?.isAlpha).toBe(true);

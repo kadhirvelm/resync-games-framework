@@ -2298,6 +2298,26 @@
   }
 }
 
+/* Top-right notification center & co-op party strip */
+.topRightCluster {
+  align-items: flex-end;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+  position: absolute;
+  right: 18px;
+  top: max(16px, env(safe-area-inset-top));
+  z-index: 12;
+}
+
+.topRightBar {
+  align-items: flex-start;
+  display: flex;
+  gap: 10px;
+  pointer-events: none;
+}
+
 /* 1–4 player Co-op HUD & Lobby Modal */
 .coopHudCluster {
   align-items: flex-end;
@@ -3753,16 +3773,18 @@
 
 .npcInteractPrompt {
   align-items: center;
-  background: rgb(255 250 240 / 96%);
-  border: 2px solid #263349;
+  background: #ffdb57;
+  border: 2.5px solid #263349;
   border-radius: 999px;
   bottom: 102px;
-  box-shadow: 0 3px 0 #263349;
+  box-shadow:
+    0 3px 0 #263349,
+    0 0 0 3px rgb(255 219 87 / 40%);
   color: #263349;
   cursor: pointer;
   display: inline-flex;
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 850;
   gap: 8px;
   left: 50%;
   padding: 7px 14px;
@@ -3772,7 +3794,7 @@
   z-index: 6;
 
   &:hover {
-    background: #fef9c3;
+    background: #ffe885;
   }
 
   kbd {

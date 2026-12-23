@@ -48,11 +48,12 @@ function buttonNamed(scope: ParentNode, label: string): HTMLButtonElement {
 }
 
 describe("DescentGameExperience", () => {
+  const initialHref = window.location.href;
   let mounted: MountedExperience | undefined;
 
   afterEach(async () => {
     window.localStorage.removeItem(saveSlotKey(AUTOSAVE_SLOT));
-    window.location.href = "https://localhost:3000/descent";
+    window.location.href = initialHref;
     if (!mounted) return;
     const current = mounted;
     mounted = undefined;

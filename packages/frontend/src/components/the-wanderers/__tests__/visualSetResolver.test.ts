@@ -1,9 +1,20 @@
 import { describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type {
   VisualFrameRect,
   VisualSetDefinition,
   VisualSlotBinding,
 } from "@resync-game-framework/api";
+import {
+  ensureBossVisualSetRegistered,
+  ensureEnemyVisualSetsRegistered,
+} from "../data/enemyVisualSet";
+import {
+  ensureBranchHeroVisualSetRegistered,
+  ensureHeroVisualSetRegistered,
+} from "../data/heroVisualSet";
+import { ensureWeaponVisualSetsRegistered } from "../data/weaponVisualSet";
 import {
   computeSpriteDrawGeometry,
   computeStillMotionTransform,
@@ -149,11 +160,89 @@ describe("resolveMediaUrl", () => {
 });
 
 describe("VisualSetMediaCache", () => {
-  it("exposes a 96 MiB default singleton", () => {
-    expect(DEFAULT_MEDIA_CACHE_MAX_BYTES).toBe(96 * 1024 * 1024);
+  it("exposes a 224 MiB default singleton that holds an active biome without evicting combat strips", () => {
+    expect(DEFAULT_MEDIA_CACHE_MAX_BYTES).toBe(224 * 1024 * 1024);
     expect(wanderersMediaCache.getStats().maxBytes).toBe(
       DEFAULT_MEDIA_CACHE_MAX_BYTES,
     );
+
+    const publicDir = join(import.meta.dir, "../../../../public");
+    const pendingLoads: Array<() => void> = [];
+    const cache = new VisualSetMediaCache({
+      createImage: () => {
+        let currentSrc = "";
+        const img: VisualMediaImageLike = {
+          crossOrigin: null,
+          naturalHeight: 0,
+          naturalWidth: 0,
+          onerror: null,
+          onload: null,
+          get src() {
+            return currentSrc;
+          },
+          set src(value: string) {
+            currentSrc = value;
+            pendingLoads.push(() => {
+              const pathname = value
+                .replace(/^https?:\/\/[^/]+/, "")
+                .split("?")[0];
+              if (!pathname) return;
+              const bytes = readFileSync(join(publicDir, pathname));
+              img.naturalWidth = bytes.readUInt32BE(16);
+              img.naturalHeight = bytes.readUInt32BE(20);
+              img.onload?.();
+            });
+          },
+        };
+        return img;
+      },
+    });
+
+    ensureHeroVisualSetRegistered(cache);
+    ensureWeaponVisualSetsRegistered(cache);
+    ensureEnemyVisualSetsRegistered(cache);
+    ensureBossVisualSetRegistered("alpha-bramble-sprite", cache);
+    ensureBossVisualSetRegistered("mossroot-golem", cache);
+    ensureBranchHeroVisualSetRegistered("ember-titan", cache);
+    ensureBranchHeroVisualSetRegistered("frost-monarch", cache);
+    ensureBranchHeroVisualSetRegistered("verdant-worldtree", cache);
+
+    const totalQueued = pendingLoads.length;
+    for (const finishLoad of pendingLoads) {
+      finishLoad();
+    }
+
+    const stats = cache.getStats();
+    expect(stats.entryCount).toBe(totalQueued);
+    expect(stats.estimatedBytes).toBeLessThanOrEqual(
+      DEFAULT_MEDIA_CACHE_MAX_BYTES,
+    );
+    // Combat-only strips stay resident while walking so hits never re-fetch/decode
+    const assetUrl = (assetPath: string) =>
+      typeof window !== "undefined" &&
+      window.location?.origin &&
+      window.location.origin !== "null"
+        ? `${window.location.origin}${assetPath}`
+        : assetPath;
+    expect(
+      cache.getImage(assetUrl("/the-wanderers/hero/hit-strip.png")),
+    ).not.toBeNull();
+    expect(
+      cache.getImage(
+        assetUrl("/the-wanderers/enemies/moss-slime/hit-strip.png"),
+      ),
+    ).not.toBeNull();
+    expect(
+      cache.getImage(
+        assetUrl("/the-wanderers/enemies/mossroot-golem/hit-strip.png"),
+      ),
+    ).not.toBeNull();
+    expect(
+      cache.getImage(assetUrl("/the-wanderers/weapons/punch/attack.png")),
+    ).not.toBeNull();
+    expect(
+      cache.getImage(assetUrl("/the-wanderers/weapons/punch/effect.png")),
+    ).not.toBeNull();
   });
 
   it("loads asynchronously with crossOrigin=anonymous and tracks stats", () => {

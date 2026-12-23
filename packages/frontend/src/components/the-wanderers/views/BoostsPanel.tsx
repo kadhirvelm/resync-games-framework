@@ -2,7 +2,7 @@
 
 import { Gem, Gift, Shield, Sparkles, X } from "lucide-react";
 import Image from "next/image";
-import { type CSSProperties, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import type { CoopPartyMember } from "../logic/coopMultiplayer";
 import type { GameplayState } from "../logic/gameplayLoop";
 import type { PassiveDefinition } from "../logic/passives";
@@ -92,8 +92,15 @@ function summarizeBoostPills(
   return pills;
 }
 
+export interface BoostFocusTarget {
+  customPassiveId?: string;
+  passiveId?: string;
+  relicId?: string;
+}
+
 interface BoostsPanelProps {
   allies: readonly CoopPartyMember[];
+  focusedTarget?: BoostFocusTarget | null;
   gameplay: GameplayState;
   onClose?: () => void;
   onDropPassive: (passiveId: string, ally?: CoopPartyMember) => void;
@@ -130,6 +137,41 @@ function BoostStageIcon({
   return <Sparkles aria-hidden="true" size={size} />;
 }
 
+/** Resolves the card selection key matching a notification focus target. */
+function resolveFocusedBoostKey(
+  target: BoostFocusTarget | null | undefined,
+  relics: GameplayState["collectedItems"],
+  standalonePassives: readonly PassiveDefinition[],
+  customPassives: NonNullable<GameplayState["activeCustomPassives"]>,
+): string | null {
+  if (!target) return null;
+  if (target.relicId) {
+    for (let i = relics.length - 1; i >= 0; i -= 1) {
+      if (relics[i]?.id === target.relicId) {
+        return `relic:${i}`;
+      }
+    }
+  }
+  if (target.passiveId) {
+    const standalone = standalonePassives.find(
+      (p) => p.id === target.passiveId,
+    );
+    if (standalone) return `passive:${standalone.id}`;
+    for (let i = relics.length - 1; i >= 0; i -= 1) {
+      if (relics[i]?.attachedPassiveIds?.includes(target.passiveId)) {
+        return `relic:${i}`;
+      }
+    }
+  }
+  if (target.customPassiveId) {
+    const cp = customPassives.find(
+      (entry) => entry.contentDefId === target.customPassiveId,
+    );
+    if (cp) return `custom:${cp.contentDefId}`;
+  }
+  return null;
+}
+
 /**
  * Storybook two-column Boosts tab matching `BackpackModal`,
  * `CharacterSheetModal`, and `WeaponForgeModal`:
@@ -141,14 +183,13 @@ function BoostStageIcon({
  */
 export function BoostsPanel({
   allies,
+  focusedTarget,
   gameplay,
   onClose,
   onDropPassive,
   onDropRelic,
   statusMessage,
 }: BoostsPanelProps) {
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
-
   const relics = gameplay.collectedItems;
   const relicPassiveIds = new Set(
     relics.flatMap((entry) => entry.attachedPassiveIds ?? []),
@@ -158,6 +199,44 @@ export function BoostsPanel({
   );
   const auras = gameplay.activeAuras;
   const customPassives = gameplay.activeCustomPassives ?? [];
+
+  const initialFocusKey = resolveFocusedBoostKey(
+    focusedTarget,
+    relics,
+    standalonePassives,
+    customPassives,
+  );
+  const [selectedKey, setSelectedKey] = useState<string | null>(
+    initialFocusKey,
+  );
+  const [focusedKey, setFocusedKey] = useState<string | null>(initialFocusKey);
+  const focusedCardRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!focusedTarget) {
+      setFocusedKey(null);
+      return;
+    }
+    const nextKey = resolveFocusedBoostKey(
+      focusedTarget,
+      relics,
+      standalonePassives,
+      customPassives,
+    );
+    setFocusedKey(nextKey);
+    if (nextKey) {
+      setSelectedKey(nextKey);
+    }
+  }, [focusedTarget, relics, standalonePassives, customPassives]);
+
+  useEffect(() => {
+    if (focusedKey) {
+      focusedCardRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+    }
+  }, [focusedKey]);
 
   const totalPills = summarizeBoostPills(relics, gameplay.passives);
 
@@ -343,24 +422,29 @@ export function BoostsPanel({
                   const linkedPassives = gameplay.passives.filter((p) =>
                     item.attachedPassiveIds?.includes(p.id),
                   );
+                  const isFocused = focusedKey === selectId;
                   return (
                     <article
                       className={styles.card}
+                      data-focused={isFocused ? "true" : undefined}
                       data-selected={selectedKey === selectId}
                       key={cardKey}
-                      onClick={() =>
+                      onClick={() => {
+                        setFocusedKey(null);
                         setSelectedKey((cur) =>
                           cur === selectId ? null : selectId,
-                        )
-                      }
+                        );
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
+                          setFocusedKey(null);
                           setSelectedKey((cur) =>
                             cur === selectId ? null : selectId,
                           );
                         }
                       }}
+                      ref={isFocused ? focusedCardRef : undefined}
                       style={{ "--boost-accent": item.color } as CSSProperties}
                     >
                       <div className={styles.cardTop}>
@@ -443,24 +527,29 @@ export function BoostsPanel({
 
               {standalonePassives.map((passive) => {
                 const selectId = `passive:${passive.id}`;
+                const isFocused = focusedKey === selectId;
                 return (
                   <article
                     className={styles.card}
+                    data-focused={isFocused ? "true" : undefined}
                     data-selected={selectedKey === selectId}
                     key={passive.id}
-                    onClick={() =>
+                    onClick={() => {
+                      setFocusedKey(null);
                       setSelectedKey((cur) =>
                         cur === selectId ? null : selectId,
-                      )
-                    }
+                      );
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
+                        setFocusedKey(null);
                         setSelectedKey((cur) =>
                           cur === selectId ? null : selectId,
                         );
                       }
                     }}
+                    ref={isFocused ? focusedCardRef : undefined}
                     style={{ "--boost-accent": passive.color } as CSSProperties}
                   >
                     <div className={styles.cardTop}>
@@ -554,24 +643,29 @@ export function BoostsPanel({
 
               {customPassives.map((cp) => {
                 const selectId = `custom:${cp.contentDefId}`;
+                const isFocused = focusedKey === selectId;
                 return (
                   <article
                     className={styles.card}
+                    data-focused={isFocused ? "true" : undefined}
                     data-selected={selectedKey === selectId}
                     key={cp.contentDefId}
-                    onClick={() =>
+                    onClick={() => {
+                      setFocusedKey(null);
                       setSelectedKey((cur) =>
                         cur === selectId ? null : selectId,
-                      )
-                    }
+                      );
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
+                        setFocusedKey(null);
                         setSelectedKey((cur) =>
                           cur === selectId ? null : selectId,
                         );
                       }
                     }}
+                    ref={isFocused ? focusedCardRef : undefined}
                     style={
                       {
                         "--boost-accent": cp.passive?.color ?? "#8b5cf6",

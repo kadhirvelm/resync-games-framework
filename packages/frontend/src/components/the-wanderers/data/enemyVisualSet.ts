@@ -22,7 +22,7 @@ const SLIME_PIVOT = {
   y: 236 / SLIME_FRAME_HEIGHT,
 } as const;
 
-/** Frame cell dimensions for hand-drawn boss strips (`512×512` for crisp detail within the 96 MiB LRU cache). */
+/** Frame cell dimensions for hand-drawn boss strips (`512×512` for crisp detail within the 224 MiB LRU cache). */
 const BOSS_FRAME_WIDTH = 512;
 const BOSS_FRAME_HEIGHT = 512;
 const BOSS_PIVOT = {
@@ -466,7 +466,7 @@ const registeredBossKeys = new WeakMap<
 
 /**
  * Registers and queues all clips for one boss or Alpha Relic Guardian visual set
- * on demand so startup memory stays lean and the 96 MiB LRU cache never thrashes.
+ * on demand so startup memory stays lean and the 224 MiB LRU cache never thrashes.
  * @param key - Boss or Alpha visual key (e.g. `"mossroot-golem"` or `"alpha-bramble-sprite"`)
  * @param cache - Target media cache (defaults to `wanderersMediaCache`)
  * @returns Number of renditions registered/queued

@@ -657,13 +657,19 @@ describe("Co-op Full Wilds 60fps Simulation & Synchronization Audit", () => {
     expect(allyGolemAfter?.health).toBe(hostGolemAfter?.health);
   });
 
-  test("7. Shared treasures, forage XP, simultaneous Lv. 10 evolution, and instanced world weapon/gem copies", () => {
+  test("7. Shared relics/treasures, instanced boss drops, single-copy scattered map gear scaling with party size, and simultaneous Lv. 10 evolution", () => {
     const sim = new CoopWildsSimulator([
       { id: "host-a", isHost: true, name: "Host" },
       { id: "ally-b", name: "Ally" },
     ]);
     const [host, ally] = sim.peers;
     if (!host || !ally) return;
+
+    // 0. Scattered single-copy weapons & gems scale up for 2-player co-op (15 each vs 9 solo)
+    expect(host.game.weaponPickups?.length).toBe(15);
+    expect(host.game.gemPickups?.length).toBe(15);
+    expect(ally.game.weaponPickups?.length).toBe(15);
+    expect(ally.game.gemPickups?.length).toBe(15);
 
     // 1. Ally walks over a world treasure pickup -> BOTH Host and Ally receive a copy in their Pack!
     const firstLoot = ally.game.lootPickups?.[0];
@@ -681,7 +687,7 @@ describe("Co-op Full Wilds 60fps Simulation & Synchronization Audit", () => {
     expect(allySlotCount).toBeGreaterThanOrEqual(1);
     expect(hostSlotCount).toBe(allySlotCount);
 
-    // 2. Host picks up a world-spawned Gem ("zone-gem-earth-stun") -> Ally STILL keeps their own copy on the ground!
+    // 2. Host picks up a scattered world Gem & Ability shrine -> ONLY ONE COPY (vanishes for Ally!)
     const worldGem = host.game.gemPickups?.[0];
     expect(worldGem).toBeDefined();
     if (worldGem) {
@@ -693,11 +699,68 @@ describe("Co-op Full Wilds 60fps Simulation & Synchronization Audit", () => {
       };
       sim.stepFrames(20);
       expect(ally.game.gemPickups?.some((g) => g.id === worldGem.id)).toBe(
-        true,
+        false,
       );
     }
 
-    // 3. Ally collects a forage spot near Lv. 10 -> BOTH Host and Ally cross Level 10 and unlock Evolution together!
+    const novaShrine = host.game.boostPickups.find(
+      (b) => b.boost.abilityId === "ink-nova",
+    );
+    expect(novaShrine).toBeDefined();
+    if (novaShrine) {
+      host.game = {
+        ...host.game,
+        boostPickups: host.game.boostPickups.filter(
+          (b) => b.id !== novaShrine.id,
+        ),
+        unlockedAbilities: [...host.game.unlockedAbilities, "ink-nova"],
+      };
+      sim.stepFrames(20);
+      expect(ally.game.boostPickups.some((b) => b.id === novaShrine.id)).toBe(
+        false,
+      );
+      expect(ally.game.unlockedAbilities).not.toContain("ink-nova");
+    }
+
+    // 3. Boss drops (`boss-wpn-*` / `boss-gem-*`) stay instanced per player: Host grabs theirs, Ally keeps theirs!
+    host.game = {
+      ...host.game,
+      weaponPickups: [
+        ...(host.game.weaponPickups ?? []),
+        {
+          baseId: "melee:katana",
+          id: "boss-wpn-boss-meadow-golem",
+          point: { x: -89, y: 0 },
+        },
+      ],
+    };
+    sim.stepFrames(20);
+    expect(
+      ally.game.weaponPickups?.some(
+        (w) => w.id === "boss-wpn-boss-meadow-golem",
+      ),
+    ).toBe(true);
+
+    // Host collects their copy -> Ally STILL keeps their own copy on the ground!
+    host.game = {
+      ...host.game,
+      weaponPickups: (host.game.weaponPickups ?? []).filter(
+        (w) => w.id !== "boss-wpn-boss-meadow-golem",
+      ),
+    };
+    sim.stepFrames(70);
+    expect(
+      host.game.weaponPickups?.some(
+        (w) => w.id === "boss-wpn-boss-meadow-golem",
+      ),
+    ).toBe(false);
+    expect(
+      ally.game.weaponPickups?.some(
+        (w) => w.id === "boss-wpn-boss-meadow-golem",
+      ),
+    ).toBe(true);
+
+    // 4. Ally collects a forage spot near Lv. 10 -> BOTH Host and Ally cross Level 10 and unlock Evolution together!
     host.game = { ...host.game, level: 9, xp: 450, xpToNextLevel: 500 };
     ally.game = { ...ally.game, level: 9, xp: 450, xpToNextLevel: 500 };
     host.session.lastObservedGameplay = host.game;

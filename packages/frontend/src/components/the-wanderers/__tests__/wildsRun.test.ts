@@ -132,8 +132,14 @@ test("seeded acts each offer three families, pre-forged weapons, reaction + modi
     expect(lootCats.has("ingredient")).toBe(true);
 
     const coop = createInitialGameplayState(undefined, 4, null, seed);
-    expect(coop.weaponPickups).toEqual(weapons);
-    expect(coop.gemPickups).toEqual(game.gemPickups);
+    const coopPeer = createInitialGameplayState(undefined, 4, null, seed);
+    // 4-player co-op preserves all 9 baseline slots + scales +6 single-copy weapons/gems per extra player (27 total)
+    expect(coop.weaponPickups?.slice(0, 9)).toEqual(weapons);
+    expect(coop.gemPickups?.slice(0, 9)).toEqual(game.gemPickups ?? []);
+    expect(coop.weaponPickups).toHaveLength(27);
+    expect(coop.gemPickups).toHaveLength(27);
+    expect(coop.weaponPickups).toEqual(coopPeer.weaponPickups);
+    expect(coop.gemPickups).toEqual(coopPeer.gemPickups);
     expect(coop.itemPickups).toEqual(game.itemPickups);
   }
   expect(openings.size).toBeGreaterThan(15);

@@ -9,11 +9,14 @@ import {
 } from "@resync-game-framework/api";
 
 /**
- * Default decoded RGBA byte budget for the shared Wanderers texture cache (96 MiB).
- * Startup art alone needs ~27 MiB and each evolved hero ~5 MiB more; a budget
- * below the working set evicts sprites mid-run and downloads them again.
+ * Default decoded RGBA byte budget for the shared Wanderers texture cache (224 MiB).
+ * Startup art (~45 MiB across heroes, slimes, VFX decals, and weapons) plus an
+ * active biome's Alpha Guardian (~36 MiB), multi-phase Boss + particles (~67 MiB),
+ * and up to 3 evolved co-op teammates (~16 MiB) totals ~164 MiB; a budget below
+ * the combat working set evicts `hit`/`attack`/`death` strips while walking and
+ * stalls frames when combat starts.
  */
-export const DEFAULT_MEDIA_CACHE_MAX_BYTES = 96 * 1024 * 1024;
+export const DEFAULT_MEDIA_CACHE_MAX_BYTES = 224 * 1024 * 1024;
 
 /** Supported animation playback modes for visual slot frames. */
 export type VisualLoopMode = "loop" | "once" | "ping-pong";
@@ -253,6 +256,37 @@ function estimateImageRgbaBytes(image: VisualMediaImageLike): number {
   return w * h * 4;
 }
 
+let gpuWarmupCtx: CanvasRenderingContext2D | null = null;
+
+/**
+ * Forces the browser 2D compositor to upload a decoded image texture to the GPU
+ * during background preload so the first `drawImage` on a `hit` or `attack`
+ * frame does not stall combat rendering.
+ * @param image - Decoded image candidate
+ */
+function warmGpuTextureUpload(image: VisualMediaImageLike): void {
+  if (
+    typeof document === "undefined" ||
+    typeof HTMLImageElement === "undefined" ||
+    !(image instanceof HTMLImageElement) ||
+    image.naturalWidth <= 0 ||
+    image.naturalHeight <= 0
+  ) {
+    return;
+  }
+  try {
+    if (!gpuWarmupCtx) {
+      const scratch = document.createElement("canvas");
+      scratch.width = 1;
+      scratch.height = 1;
+      gpuWarmupCtx = scratch.getContext("2d");
+    }
+    gpuWarmupCtx?.drawImage(image, 0, 0, 1, 1, 0, 0, 1, 1);
+  } catch {
+    // Ignore tainted/detached canvas environments.
+  }
+}
+
 /**
  * Creates a default browser `HTMLImageElement` when running in a DOM environment.
  * @returns New image instance, or `null` during SSR
@@ -409,6 +443,7 @@ export class VisualSetMediaCache {
       if (this.entries.get(resolvedUrl) !== entry) {
         return;
       }
+      warmGpuTextureUpload(image);
       const nextBytes = estimateImageRgbaBytes(image);
       this.estimatedBytes =
         this.estimatedBytes - entry.estimatedBytes + nextBytes;

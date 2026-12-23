@@ -16,7 +16,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { type CSSProperties, useMemo, useState } from "react";
+import { type CSSProperties, useEffect, useMemo, useState } from "react";
 import type { ActiveAbilityDefinition } from "../logic/abilities";
 import {
   ACTION_BUTTON_INDICES,
@@ -96,11 +96,19 @@ export interface PendingFindDropContext {
   targetSlot: HotbarSlotIndex;
 }
 
+export interface WeaponFocusTarget {
+  gemId?: string;
+  socketIndex?: WeaponGemSocketIndex;
+  weaponBaseId?: string;
+  weaponInstanceId?: string;
+}
+
 interface WeaponForgeModalProps {
   actionKeybinds?: ActionKeybindTuple;
   actionSlotOrder?: ActionSlotOrder;
   activeSocket?: WeaponGemSocketIndex | null;
   activeWeaponId?: string;
+  focusedTarget?: WeaponFocusTarget | null;
   gameplay: GameplayState;
   onClose: () => void;
   onDropWeapon?: (weaponInstanceId: string) => { message: string; ok: boolean };
@@ -649,11 +657,43 @@ function CardGemBadges({
  * @param props - Live gameplay state and weapon/gem mutation callbacks
  * @returns Accessible two-column weapon & hotbar dialog
  */
+/** Resolves the equipped weapon and optional socket matching a notification focus target. */
+function resolveFocusedWeaponTarget(
+  target: WeaponFocusTarget | null | undefined,
+  equippedWeapons: readonly WeaponInstance[],
+): {
+  socketIndex: WeaponGemSocketIndex | null;
+  weapon: WeaponInstance | undefined;
+} {
+  if (!target) return { socketIndex: null, weapon: undefined };
+  const matchedWeapon =
+    (target.weaponInstanceId
+      ? equippedWeapons.find((w) => w.instanceId === target.weaponInstanceId)
+      : undefined) ??
+    (target.weaponBaseId
+      ? equippedWeapons.find((w) => w.baseId === target.weaponBaseId)
+      : undefined);
+  if (!matchedWeapon) return { socketIndex: null, weapon: undefined };
+  let matchedSocket: WeaponGemSocketIndex | null = null;
+  if (target.socketIndex !== undefined) {
+    matchedSocket = target.socketIndex;
+  } else if (target.gemId) {
+    const idx = matchedWeapon.sockets.findIndex(
+      (s) => s?.gemId === target.gemId,
+    );
+    if (idx === 0 || idx === 1 || idx === 2) {
+      matchedSocket = idx;
+    }
+  }
+  return { socketIndex: matchedSocket, weapon: matchedWeapon };
+}
+
 export function WeaponForgeModal({
   actionKeybinds = DEFAULT_ACTION_KEYBINDS,
   actionSlotOrder = DEFAULT_ACTION_SLOT_ORDER,
   activeSocket,
   activeWeaponId,
+  focusedTarget,
   gameplay,
   onClose,
   onDropWeapon,
@@ -668,7 +708,13 @@ export function WeaponForgeModal({
   const equippedWeapons = arsenal.weapons.filter(
     (w) => w.equippedSlot !== null,
   );
+
+  const initialFocus = resolveFocusedWeaponTarget(
+    focusedTarget,
+    equippedWeapons,
+  );
   const initialWeapon =
+    initialFocus.weapon ??
     equippedWeapons.find((w) => w.instanceId === initialWeaponId) ??
     equippedWeapons[0];
 
@@ -679,7 +725,30 @@ export function WeaponForgeModal({
     initialWeapon?.instanceId ?? "",
   );
   const [internalSocket, setInternalSocket] =
-    useState<WeaponGemSocketIndex | null>(null);
+    useState<WeaponGemSocketIndex | null>(initialFocus.socketIndex);
+  const [focusedWeaponId, setFocusedWeaponId] = useState<string | null>(
+    initialFocus.weapon?.instanceId ?? null,
+  );
+  const [focusedSocketIndex, setFocusedSocketIndex] =
+    useState<WeaponGemSocketIndex | null>(initialFocus.socketIndex);
+
+  useEffect(() => {
+    if (!focusedTarget) {
+      setFocusedWeaponId(null);
+      setFocusedSocketIndex(null);
+      return;
+    }
+    const resolved = resolveFocusedWeaponTarget(focusedTarget, equippedWeapons);
+    setFocusedWeaponId(resolved.weapon?.instanceId ?? null);
+    setFocusedSocketIndex(resolved.socketIndex);
+    if (resolved.weapon) {
+      if (resolved.weapon.equippedSlot !== null) {
+        setSelectedSlot(resolved.weapon.equippedSlot);
+      }
+      setInternalWeaponId(resolved.weapon.instanceId);
+      setInternalSocket(resolved.socketIndex);
+    }
+  }, [focusedTarget, equippedWeapons]);
   const [draggingButton, setDraggingButton] =
     useState<ActionButtonIndex | null>(null);
   const [dragOverButton, setDragOverButton] =
@@ -1000,6 +1069,9 @@ export function WeaponForgeModal({
                       draggingGem.weaponId === weapon.instanceId &&
                       draggingGem.socketIndex !== idx &&
                       dragOverSocket === idx;
+                    const isFocusedOrb =
+                      focusedWeaponId === weapon.instanceId &&
+                      focusedSocketIndex === idx;
                     return (
                       <button
                         aria-label={`${weapon.name} socket ${idx + 1}: ${def?.name ?? "Open"}`}
@@ -1011,6 +1083,7 @@ export function WeaponForgeModal({
                           draggingGem.socketIndex === idx
                         }
                         data-filled={Boolean(def)}
+                        data-focused={isFocusedOrb ? "true" : undefined}
                         data-selected={isSelected}
                         draggable={Boolean(def && onMoveGem && !pendingFind)}
                         key={idx}
@@ -1019,6 +1092,7 @@ export function WeaponForgeModal({
                           !!pendingFind && (!dest || Boolean(dest.blocked))
                         }
                         onClick={() => {
+                          setFocusedSocketIndex(null);
                           if (dest && isGemPlacement) {
                             handleGemSocketClick(dest, "left");
                             return;
@@ -1669,10 +1743,17 @@ export function WeaponForgeModal({
                       data-drag-over={isDragOver}
                       data-dragging={draggingButton === btnIdx}
                       data-filled={isFilled}
+                      data-focused={
+                        cardWeapon && focusedWeaponId === cardWeapon.instanceId
+                          ? "true"
+                          : undefined
+                      }
                       data-gem-target={canAcceptDraggedGem}
                       data-selected={isSelectedSlot}
                       draggable={Boolean(isFilled && canSwap)}
                       onClick={() => {
+                        setFocusedWeaponId(null);
+                        setFocusedSocketIndex(null);
                         setSelectedSlot(slotContent);
                         if (cardWeapon) {
                           setInternalWeaponId(cardWeapon.instanceId);

@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import Image from "next/image";
-import { type CSSProperties, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import type { GameplayState } from "../logic/gameplayTypes";
 import {
   type BackpackItemCategory,
@@ -30,6 +30,7 @@ import styles from "./BackpackModal.module.scss";
 import { DropIconButton } from "./DropIconButton";
 
 interface BackpackModalProps {
+  focusedItemId?: string | null;
   gameplay: GameplayState;
   statusMessage?: string | null;
   onClose: () => void;
@@ -135,15 +136,62 @@ function BackpackVisualStage({
  * @returns Accessible two-column backpack dialog
  */
 export function BackpackModal({
+  focusedItemId,
   gameplay,
   onClose,
   onDropSlot,
   onUseSlot,
   statusMessage,
 }: BackpackModalProps) {
-  const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
-
   const backpack = getBackpackState(gameplay);
+
+  const resolveFocusedSlot = (
+    itemId: string | null | undefined,
+  ): number | null => {
+    if (!itemId) return null;
+    for (let i = backpack.slots.length - 1; i >= 0; i -= 1) {
+      if (backpack.slots[i]?.definition.id === itemId) {
+        return i;
+      }
+    }
+    return null;
+  };
+
+  const initialFocusSlot = resolveFocusedSlot(focusedItemId);
+  const [selectedSlot, setSelectedSlot] = useState<number | null>(
+    initialFocusSlot,
+  );
+  const [focusedSlot, setFocusedSlot] = useState<number | null>(
+    initialFocusSlot,
+  );
+  const focusedSlotRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!focusedItemId) {
+      setFocusedSlot(null);
+      return;
+    }
+    let matched: number | null = null;
+    for (let i = backpack.slots.length - 1; i >= 0; i -= 1) {
+      if (backpack.slots[i]?.definition.id === focusedItemId) {
+        matched = i;
+        break;
+      }
+    }
+    setFocusedSlot(matched);
+    if (matched !== null) {
+      setSelectedSlot(matched);
+    }
+  }, [focusedItemId, backpack.slots]);
+
+  useEffect(() => {
+    if (focusedSlot !== null) {
+      focusedSlotRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+    }
+  }, [focusedSlot]);
   const totalWeight = getBackpackTotalWeight(backpack);
   const weightPct =
     backpack.maxWeight && backpack.maxWeight > 0
@@ -323,14 +371,20 @@ export function BackpackModal({
                 stack.definition.color ??
                 ITEM_RARITY_COLORS[stack.definition.rarity ?? "common"];
               const isSelected = selectedSlot === slotIndex;
+              const isFocused = focusedSlot === slotIndex;
               return (
                 <button
                   aria-label={`${stack.definition.name} (${stack.quantity})`}
                   aria-pressed={isSelected}
                   className={styles.slotFilled}
+                  data-focused={isFocused ? "true" : undefined}
                   data-selected={isSelected}
                   key={`slot-${slotIndex}`}
-                  onClick={() => setSelectedSlot(isSelected ? null : slotIndex)}
+                  onClick={() => {
+                    setFocusedSlot(null);
+                    setSelectedSlot(isSelected ? null : slotIndex);
+                  }}
+                  ref={isFocused ? focusedSlotRef : undefined}
                   style={{ "--slot-accent": rarityColor } as CSSProperties}
                   type="button"
                 >

@@ -1,4 +1,9 @@
 import {
+  drawGroundGlow,
+  drawSoftContactShadow,
+} from "../../data/bossParticleSet";
+import { getSanctumTerrainImages } from "../../data/terrainVisualSet";
+import {
   DEFAULT_NPC_INTERACT_KEY_LABEL,
   getNpcPromptLabel,
   type NpcFallbackShape,
@@ -9,7 +14,62 @@ import {
   worldToScreen,
 } from "../../logic/wandererSimulation";
 import { drawWorldLabel } from "./canvasHelpers";
-import { drawVisualSetSlot } from "./visualSetResolver";
+import { drawVisualSetSlot, wanderersMediaCache } from "./visualSetResolver";
+
+const PORTAL_ARCH_FRAME_PATH = "/the-wanderers/ui/portal-arch-frame.png";
+
+/**
+ * Draws a transparent sprite with a crisp golden silhouette rim-glow when the
+ * player is within interaction range so interactables pop unmistakably even on
+ * bright sunlit grass (without any flat geometric ground oval).
+ */
+function drawInteractableSprite(
+  ctx: CanvasRenderingContext2D,
+  img: CanvasImageSource,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+  isHighlighted: boolean,
+  timeSeconds: number,
+): void {
+  if (!isHighlighted) {
+    ctx.drawImage(img, dx, dy, dw, dh);
+    return;
+  }
+  const pulse = 0.88 + Math.sin(timeSeconds * 5.2) * 0.12;
+  ctx.save();
+  ctx.shadowColor = "#d97706";
+  ctx.shadowBlur = 18 * pulse;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.drawImage(img, dx, dy, dw, dh);
+
+  ctx.shadowColor = "#fde047";
+  ctx.shadowBlur = 6 * pulse;
+  ctx.drawImage(img, dx, dy, dw, dh);
+  ctx.restore();
+
+  ctx.drawImage(img, dx, dy, dw, dh);
+}
+
+/**
+ * Resolves the hand-drawn stone block archway frame sprite from the shared LRU
+ * cache, returning `null` until decoded so procedural fallback stays seamless.
+ */
+function getPortalArchFrameImage(): CanvasImageSource | null {
+  const origin =
+    typeof window !== "undefined" &&
+    window.location?.origin &&
+    window.location.origin !== "null"
+      ? window.location.origin
+      : "";
+  const img = wanderersMediaCache.getImage(
+    `${origin}${PORTAL_ARCH_FRAME_PATH}`,
+  );
+  if (!img || img.naturalWidth <= 0 || img.naturalHeight <= 0) return null;
+  return img as unknown as CanvasImageSource;
+}
 
 /**
  * Resolves the fallback geometric silhouette for an NPC or interactable object.
@@ -39,6 +99,7 @@ function drawPortalArchway(
   s: number,
   accentColor: string,
   timeSeconds: number,
+  isHighlighted = false,
 ): void {
   const pulse = 0.85 + Math.sin(timeSeconds * 3.1) * 0.15;
   const halfW = s * 0.72;
@@ -63,20 +124,24 @@ function drawPortalArchway(
   ctx.ellipse(0, s * 0.08, s * 0.92, s * 0.36, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Stone threshold step
-  ctx.fillStyle = "#c8c0b4";
-  ctx.strokeStyle = "#263349";
-  ctx.lineWidth = 2.2;
-  ctx.beginPath();
-  ctx.roundRect(
-    -halfW - s * 0.06,
-    -s * 0.08,
-    (halfW + s * 0.06) * 2,
-    s * 0.2,
-    6,
-  );
-  ctx.fill();
-  ctx.stroke();
+  const portalArchFrame = getPortalArchFrameImage();
+
+  // Stone threshold step (only needed for the procedural vector fallback)
+  if (!portalArchFrame) {
+    ctx.fillStyle = "#c8c0b4";
+    ctx.strokeStyle = "#263349";
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.roundRect(
+      -halfW - s * 0.06,
+      -s * 0.08,
+      (halfW + s * 0.06) * 2,
+      s * 0.2,
+      6,
+    );
+    ctx.fill();
+    ctx.stroke();
+  }
 
   // 2. Swirling luminous portal curtain inside the archway
   ctx.save();
@@ -134,7 +199,23 @@ function drawPortalArchway(
   }
   ctx.restore();
 
-  // 3. Carved stone archway frame (outer vaulted arch + twin columns)
+  // 3. Hand-drawn stacked stone block archway frame layered over the live animated vortex
+  if (portalArchFrame) {
+    const frameSize = s * 1.72;
+    drawInteractableSprite(
+      ctx,
+      portalArchFrame,
+      -frameSize / 2,
+      -frameSize + s * 0.08,
+      frameSize,
+      frameSize,
+      isHighlighted,
+      timeSeconds,
+    );
+    return;
+  }
+
+  // Procedural fallback stone archway frame while the PNG decodes
   ctx.strokeStyle = "#263349";
   ctx.lineWidth = 2.5;
   ctx.fillStyle = "#dfd7c7";
@@ -211,13 +292,55 @@ function drawNpcFallbackShape(
   facing: -1 | 1,
   bobOffset: number,
   timeSeconds: number,
+  npcId?: string,
+  isHighlighted = false,
 ): void {
   const s = ppu * scale;
   ctx.save();
   ctx.translate(x, y);
 
   if (shape === "portal-arch") {
-    drawPortalArchway(ctx, s, accentColor, timeSeconds);
+    drawPortalArchway(ctx, s, accentColor, timeSeconds, isHighlighted);
+    ctx.restore();
+    return;
+  }
+
+  // Hand-drawn fuzzy-charcoal sprites for Haven Town's Storage Chest & Mayor Rowan
+  const sanctumArt = getSanctumTerrainImages();
+  if (shape === "chest" && sanctumArt.propChest) {
+    const img = sanctumArt.propChest;
+    const drawH = s * 0.92;
+    const drawW = drawH * (img.naturalWidth / Math.max(1, img.naturalHeight));
+    drawSoftContactShadow(ctx, 0, 4, drawW * 0.44, drawW * 0.18, 0.34);
+    drawInteractableSprite(
+      ctx,
+      img,
+      -drawW / 2,
+      -drawH + s * 0.1 + bobOffset * 0.15,
+      drawW,
+      drawH,
+      isHighlighted,
+      timeSeconds,
+    );
+    ctx.restore();
+    return;
+  }
+  if (npcId === "npc-mayor-rowan" && sanctumArt.npcMayorRowan) {
+    const img = sanctumArt.npcMayorRowan;
+    const drawH = s * 1.18;
+    const drawW = drawH * (img.naturalWidth / Math.max(1, img.naturalHeight));
+    drawSoftContactShadow(ctx, 0, 4, drawW * 0.42, drawW * 0.18, 0.34);
+    ctx.scale(facing, 1);
+    drawInteractableSprite(
+      ctx,
+      img,
+      -drawW / 2,
+      -drawH + s * 0.08 + bobOffset,
+      drawW,
+      drawH,
+      isHighlighted,
+      timeSeconds,
+    );
     ctx.restore();
     return;
   }
@@ -410,15 +533,43 @@ export function drawNpc(
     ? Math.sin(timeSeconds * 2.6 + npc.position.x * 1.3) * 2.4
     : 0;
 
-  if (isHighlighted) {
+  const npcShape = resolveNpcFallbackShape(npc);
+  const usesHudPromptOnly =
+    npcShape === "portal-arch" ||
+    npcShape === "chest" ||
+    npc.id === "npc-mayor-rowan";
+  if (isHighlighted && usesHudPromptOnly) {
+    // Soft warm golden highlight glow behind interactable Storage Chest, Mayor, and Portals
+    const glowPulse = 0.86 + Math.sin(timeSeconds * 4.5) * 0.14;
+    const isPortal = npcShape === "portal-arch";
+    const glowRadiusX = ppu * (isPortal ? 1.18 : 0.78) * scale * glowPulse;
+    const glowRadiusY = ppu * (isPortal ? 0.62 : 0.42) * scale * glowPulse;
+    drawGroundGlow(
+      ctx,
+      sp.x,
+      sp.y - ppu * (isPortal ? 0.42 : 0.25) * scale,
+      glowRadiusX,
+      glowRadiusY * 1.65,
+      "255, 219, 87",
+      0.44 * glowPulse,
+    );
+    drawGroundGlow(
+      ctx,
+      sp.x,
+      sp.y + 4,
+      glowRadiusX * 0.92,
+      glowRadiusY * 0.72,
+      "250, 204, 21",
+      0.32 * glowPulse,
+    );
+  } else if (isHighlighted && !usesHudPromptOnly) {
     const pulse = 1 + Math.sin(timeSeconds * 5) * 0.06;
-    const isPortal = resolveNpcFallbackShape(npc) === "portal-arch";
-    const ringRadiusX = isPortal ? ppu * 0.96 * scale : ppu * 0.62 * scale;
-    const ringRadiusY = isPortal ? ppu * 0.42 * scale : ppu * 0.28 * scale;
+    const ringRadiusX = ppu * 0.62 * scale;
+    const ringRadiusY = ppu * 0.28 * scale;
     ctx.save();
     ctx.fillStyle = `${accentColor}26`;
     ctx.strokeStyle = accentColor;
-    ctx.lineWidth = isPortal ? 2.8 : 2.2;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
     ctx.ellipse(
       sp.x,
@@ -463,6 +614,8 @@ export function drawNpc(
       npc.facing,
       bobOffset,
       timeSeconds,
+      npc.id,
+      isHighlighted,
     );
   }
 
@@ -476,6 +629,9 @@ export function drawNpc(
     labelOffset = ppu * scale * 0.92;
   }
   const labelY = sp.y - labelOffset + bobOffset * 0.5;
+
+  // Hand-drawn portals, Storage Chest, and Mayor Rowan use the bottom HUD `[G]` pill cleanly.
+  if (usesHudPromptOnly) return;
 
   if (isHighlighted) {
     drawWorldLabel(

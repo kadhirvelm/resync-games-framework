@@ -530,6 +530,14 @@
       0 3px #263349,
       0 0 0 2.5px var(--slot-accent, #f59e0b);
   }
+
+  &[data-focused="true"] {
+    box-shadow:
+      0 0 0 5px rgb(250 204 21 / 38%),
+      0 3px #263349;
+    outline: 3px solid #facc15;
+    outline-offset: 2px;
+  }
 }
 
 .slotIndex {

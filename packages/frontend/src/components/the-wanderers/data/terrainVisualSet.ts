@@ -9,7 +9,49 @@ export interface MossrootTerrainImages {
   wallTileVertical: HTMLImageElement | null;
 }
 
+/** Loaded runtime terrain artwork for Origin Clearing, Exit Sanctuary, and Haven Town. */
+export interface SanctumTerrainImages {
+  gatePillar: HTMLImageElement | null;
+  groundTile: HTMLImageElement | null;
+  npcMayorRowan: HTMLImageElement | null;
+  pathTile: HTMLImageElement | null;
+  plazaMedallion: HTMLImageElement | null;
+  pond: HTMLImageElement | null;
+  propBush: HTMLImageElement | null;
+  propChest: HTMLImageElement | null;
+  propRock: HTMLImageElement | null;
+  propSignpost: HTMLImageElement | null;
+  propTree: HTMLImageElement | null;
+  scatterDecals: readonly (HTMLImageElement | null)[];
+  wallTileHorizontal: HTMLImageElement | null;
+  wallTileVertical: HTMLImageElement | null;
+}
+
 const MOSSROOT_TERRAIN_ROOT = "/the-wanderers/terrain/mossroot";
+const SANCTUM_TERRAIN_ROOT = "/the-wanderers/terrain/sanctum";
+
+/** Public WebP asset URLs for Sanctum terrain layers, walls, props, NPCs, and floor decals. */
+export const SANCTUM_TERRAIN_PATHS = {
+  gatePillar: `${SANCTUM_TERRAIN_ROOT}/gate-pillar.webp`,
+  groundTile: `${SANCTUM_TERRAIN_ROOT}/ground-tile.webp?v=2`,
+  npcMayorRowan: `${SANCTUM_TERRAIN_ROOT}/npc-mayor-rowan.webp`,
+  pathTile: `${SANCTUM_TERRAIN_ROOT}/path-tile.webp?v=2`,
+  plazaMedallion: `${SANCTUM_TERRAIN_ROOT}/plaza-medallion.webp`,
+  pond: `${SANCTUM_TERRAIN_ROOT}/stillwater-pond.webp`,
+  propBush: `${SANCTUM_TERRAIN_ROOT}/prop-bush.webp`,
+  propChest: `${SANCTUM_TERRAIN_ROOT}/prop-chest.webp`,
+  propRock: `${SANCTUM_TERRAIN_ROOT}/prop-rock.webp`,
+  propSignpost: `${SANCTUM_TERRAIN_ROOT}/prop-signpost.webp`,
+  propTree: `${SANCTUM_TERRAIN_ROOT}/prop-tree.webp`,
+  scatterDecals: [
+    `${SANCTUM_TERRAIN_ROOT}/scatter-1-daisies.webp`,
+    `${SANCTUM_TERRAIN_ROOT}/scatter-2-pebbles.webp`,
+    `${SANCTUM_TERRAIN_ROOT}/scatter-3-clover.webp`,
+    `${SANCTUM_TERRAIN_ROOT}/scatter-4-wildflowers.webp`,
+  ],
+  wallTileHorizontal: `${SANCTUM_TERRAIN_ROOT}/wall-tile-horizontal.webp?v=2`,
+  wallTileVertical: `${SANCTUM_TERRAIN_ROOT}/wall-tile-vertical.webp?v=2`,
+} as const;
 
 /** Public WebP asset URLs for Mossroot Hollow terrain layers, walls, and floor decals. */
 export const MOSSROOT_TERRAIN_PATHS = {
@@ -180,8 +222,135 @@ export function getPrescaledMossrootArenaCanvas(
   return canvas;
 }
 
+let cachedSanctumImages: SanctumTerrainImages | null = null;
+let cachedSanctumSnapshot: SanctumTerrainImages | null = null;
+let cachedSanctumSnapshotVersion = -1;
+const sanctumWallPatternCache = new WeakMap<
+  CanvasRenderingContext2D,
+  { horizontal?: CanvasPattern | null; vertical?: CanvasPattern | null }
+>();
+
+const EMPTY_SANCTUM_TERRAIN_IMAGES: SanctumTerrainImages = {
+  gatePillar: null,
+  groundTile: null,
+  npcMayorRowan: null,
+  pathTile: null,
+  plazaMedallion: null,
+  pond: null,
+  propBush: null,
+  propChest: null,
+  propRock: null,
+  propSignpost: null,
+  propTree: null,
+  scatterDecals: [],
+  wallTileHorizontal: null,
+  wallTileVertical: null,
+};
+
 /**
- * Monotonic counter bumped whenever any Mossroot terrain image finishes loading
+ * Starts loading the hand-drawn Sanctum terrain artwork once in the browser
+ * and returns the current ready images (`null` while still decoding so
+ * procedural rendering stays active as a seamless fallback).
+ * @returns Loaded Sanctum terrain image slots
+ */
+export function getSanctumTerrainImages(): SanctumTerrainImages {
+  if (typeof Image === "undefined") {
+    return EMPTY_SANCTUM_TERRAIN_IMAGES;
+  }
+  if (!cachedSanctumImages) {
+    cachedSanctumImages = {
+      gatePillar: loadImage(SANCTUM_TERRAIN_PATHS.gatePillar),
+      groundTile: loadImage(SANCTUM_TERRAIN_PATHS.groundTile),
+      npcMayorRowan: loadImage(SANCTUM_TERRAIN_PATHS.npcMayorRowan),
+      pathTile: loadImage(SANCTUM_TERRAIN_PATHS.pathTile),
+      plazaMedallion: loadImage(SANCTUM_TERRAIN_PATHS.plazaMedallion),
+      pond: loadImage(SANCTUM_TERRAIN_PATHS.pond),
+      propBush: loadImage(SANCTUM_TERRAIN_PATHS.propBush),
+      propChest: loadImage(SANCTUM_TERRAIN_PATHS.propChest),
+      propRock: loadImage(SANCTUM_TERRAIN_PATHS.propRock),
+      propSignpost: loadImage(SANCTUM_TERRAIN_PATHS.propSignpost),
+      propTree: loadImage(SANCTUM_TERRAIN_PATHS.propTree),
+      scatterDecals: SANCTUM_TERRAIN_PATHS.scatterDecals.map(loadImage),
+      wallTileHorizontal: loadImage(SANCTUM_TERRAIN_PATHS.wallTileHorizontal),
+      wallTileVertical: loadImage(SANCTUM_TERRAIN_PATHS.wallTileVertical),
+    };
+  }
+  if (cachedSanctumSnapshot && cachedSanctumSnapshotVersion === loadedVersion) {
+    return cachedSanctumSnapshot;
+  }
+  cachedSanctumSnapshotVersion = loadedVersion;
+  cachedSanctumSnapshot = {
+    gatePillar: isReady(cachedSanctumImages.gatePillar)
+      ? cachedSanctumImages.gatePillar
+      : null,
+    groundTile: isReady(cachedSanctumImages.groundTile)
+      ? cachedSanctumImages.groundTile
+      : null,
+    npcMayorRowan: isReady(cachedSanctumImages.npcMayorRowan)
+      ? cachedSanctumImages.npcMayorRowan
+      : null,
+    pathTile: isReady(cachedSanctumImages.pathTile)
+      ? cachedSanctumImages.pathTile
+      : null,
+    plazaMedallion: isReady(cachedSanctumImages.plazaMedallion)
+      ? cachedSanctumImages.plazaMedallion
+      : null,
+    pond: isReady(cachedSanctumImages.pond) ? cachedSanctumImages.pond : null,
+    propBush: isReady(cachedSanctumImages.propBush)
+      ? cachedSanctumImages.propBush
+      : null,
+    propChest: isReady(cachedSanctumImages.propChest)
+      ? cachedSanctumImages.propChest
+      : null,
+    propRock: isReady(cachedSanctumImages.propRock)
+      ? cachedSanctumImages.propRock
+      : null,
+    propSignpost: isReady(cachedSanctumImages.propSignpost)
+      ? cachedSanctumImages.propSignpost
+      : null,
+    propTree: isReady(cachedSanctumImages.propTree)
+      ? cachedSanctumImages.propTree
+      : null,
+    scatterDecals: cachedSanctumImages.scatterDecals.filter(isReady),
+    wallTileHorizontal: isReady(cachedSanctumImages.wallTileHorizontal)
+      ? cachedSanctumImages.wallTileHorizontal
+      : null,
+    wallTileVertical: isReady(cachedSanctumImages.wallTileVertical)
+      ? cachedSanctumImages.wallTileVertical
+      : null,
+  };
+  return cachedSanctumSnapshot;
+}
+
+/**
+ * Returns a cached `CanvasPattern` for Sanctum limestone walls so the 60fps
+ * loop never calls `ctx.createPattern` repeatedly per wall segment.
+ * @param ctx - Active 2D rendering context
+ * @param isHorizontal - Whether the wall runs primarily along X
+ * @returns Cached repeating pattern, or `null` while still loading
+ */
+export function getSanctumWallPattern(
+  ctx: CanvasRenderingContext2D,
+  isHorizontal: boolean,
+): { image: HTMLImageElement; pattern: CanvasPattern } | null {
+  const art = getSanctumTerrainImages();
+  const img = isHorizontal ? art.wallTileHorizontal : art.wallTileVertical;
+  if (!img) return null;
+  let entry = sanctumWallPatternCache.get(ctx);
+  if (!entry) {
+    entry = {};
+    sanctumWallPatternCache.set(ctx, entry);
+  }
+  const key = isHorizontal ? "horizontal" : "vertical";
+  if (entry[key] === undefined) {
+    entry[key] = ctx.createPattern(img, "repeat");
+  }
+  const pattern = entry[key];
+  return pattern ? { image: img, pattern } : null;
+}
+
+/**
+ * Monotonic counter bumped whenever any Mossroot or Sanctum terrain image finishes loading
  * so the canvas renderer knows when to invalidate its static terrain cache.
  * @returns Current loaded-image version number
  */

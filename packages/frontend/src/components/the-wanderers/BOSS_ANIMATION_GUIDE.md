@@ -138,7 +138,7 @@ Every boss must include at least one **gap-closer** (`leap-slam`, `triple-dash-c
 ## 6. Memory Budget & Lazy Loading
 
 At `512×512` RGBA (`1 MiB/frame`), one full boss with ~40 total frames across all clips uses **`~40 MiB` decoded**.
-The shared cache (`DEFAULT_MEDIA_CACHE_MAX_BYTES`) is **`96 MiB`**.
+The shared cache (`DEFAULT_MEDIA_CACHE_MAX_BYTES`) is **`224 MiB`**.
 
 - **Do NOT eagerly preload all 4 bosses at mount.**
 - Preload a boss only when entering its biome / boss approach room (or lazily on first view in the **Enemy animations** tab) and let the LRU cache evict the previous act's boss when moving east.

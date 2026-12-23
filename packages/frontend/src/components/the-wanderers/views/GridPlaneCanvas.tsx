@@ -18,6 +18,8 @@ import {
   getMossrootTerrainVersion,
   getMossrootWallPattern,
   getPrescaledMossrootArenaCanvas,
+  getSanctumTerrainImages,
+  getSanctumWallPattern,
 } from "../data/terrainVisualSet";
 import { resolveAbilityWeaponIconUrl } from "../data/weaponVisualSet";
 import { getTempBuffBonuses } from "../logic/abilities";
@@ -778,8 +780,10 @@ function paintBiomeScatter(
       : getZoneTerrainTheme("earth");
     if (theme.scatterKind === "none") continue;
     if (
-      zone?.zoneStyle === "earth" &&
-      getMossrootTerrainImages().groundTile !== null
+      (zone?.zoneStyle === "earth" &&
+        getMossrootTerrainImages().groundTile !== null) ||
+      (zone?.zoneStyle === "origin" &&
+        getSanctumTerrainImages().groundTile !== null)
     ) {
       continue;
     }
@@ -912,6 +916,7 @@ function buildStaticTerrainCache(
   ctx.fillRect(0, 0, canvasW, canvasH);
 
   const mossrootArt = getMossrootTerrainImages();
+  const sanctumArt = getSanctumTerrainImages();
   const buildWorldLockedPattern = (
     img: HTMLImageElement,
     tileWorldUnits: number,
@@ -940,24 +945,32 @@ function buildStaticTerrainCache(
     const earthDirtPattern = mossrootArt.dirtPathTile
       ? buildWorldLockedPattern(mossrootArt.dirtPathTile, 4.4)
       : null;
+    const sanctumGroundPattern = sanctumArt.groundTile
+      ? buildWorldLockedPattern(sanctumArt.groundTile, 5.2)
+      : null;
+    const sanctumPathPattern = sanctumArt.pathTile
+      ? buildWorldLockedPattern(sanctumArt.pathTile, 3.6)
+      : null;
 
     // 1. Paint exact, non-overlapping zone fills, inner edge shading, and signature textures
     for (const cell of visibleCells) {
       if (cell.polygon.length < 3) continue;
       const theme = getZoneTerrainTheme(cell.landmark.zoneStyle);
       const isEarth = cell.landmark.zoneStyle === "earth";
+      const isSanctum = cell.landmark.zoneStyle === "origin";
+      let customGroundPattern: CanvasPattern | null = null;
+      if (isEarth) customGroundPattern = earthGroundPattern;
+      else if (isSanctum) customGroundPattern = sanctumGroundPattern;
       ctx.save();
       traceZonePolygon(ctx, cell.polygon, toPx);
       ctx.fillStyle =
-        isEarth && earthGroundPattern
-          ? earthGroundPattern
-          : (cell.landmark.fillColor ?? theme.baseFill);
+        customGroundPattern ?? cell.landmark.fillColor ?? theme.baseFill;
       ctx.fill();
 
       // Clip all washes, patches, and ground textures strictly to this region
       ctx.clip();
       ctx.save();
-      ctx.globalAlpha = isEarth && earthGroundPattern ? 0.18 : 0.55;
+      ctx.globalAlpha = customGroundPattern ? 0.16 : 0.55;
       for (const patch of world.meadowPatches) {
         const patchR = Math.max(patch.radiusX, patch.radiusY);
         if (
@@ -988,14 +1001,16 @@ function buildStaticTerrainCache(
       }
       ctx.restore();
 
-      if (isEarth && earthGroundPattern) {
-        // Scatter hand-drawn floor decals (grass, pebbles, mushrooms, wildflowers, ferns)
-        // deterministically across walkable Mossroot floor while keeping the boss sanctum clear.
-        const readyDecals = mossrootArt.scatterDecals.filter(
-          (img): img is HTMLImageElement => img !== null,
-        );
+      if (
+        (isEarth && earthGroundPattern) ||
+        (isSanctum && sanctumGroundPattern)
+      ) {
+        // Scatter hand-drawn floor decals deterministically across Mossroot & Sanctum floors
+        const readyDecals = (
+          isEarth ? mossrootArt.scatterDecals : sanctumArt.scatterDecals
+        ).filter((img): img is HTMLImageElement => img !== null);
         if (readyDecals.length > 0) {
-          const step = 2.8;
+          const step = isSanctum ? 3.1 : 2.8;
           const xStart = Math.floor(
             Math.max(minX, cell.landmark.minX ?? minX) / step,
           );
@@ -1007,13 +1022,14 @@ function buildStaticTerrainCache(
           for (let gx = xStart; gx <= xEnd; gx += 1) {
             for (let gy = yStart; gy <= yEnd; gy += 1) {
               const h1 = seededUnit(gx * 73856093 + gy * 19349663);
-              if (h1 > 0.34) continue;
+              if (h1 > (isSanctum ? 0.3 : 0.34)) continue;
               const jx = (seededUnit(gx * 131 + gy * 977) - 0.5) * step * 0.72;
               const jy = (seededUnit(gx * 313 + gy * 457) - 0.5) * step * 0.72;
               const wx = gx * step + jx;
               const wy = gy * step + jy;
               // Keep the Mossroot Golem arena floor clear so combat telegraphs pop.
               if (
+                isEarth &&
                 Math.hypot(
                   wx - BIOME_BOSS_CENTERS.earth.x,
                   wy - BIOME_BOSS_CENTERS.earth.y,
@@ -1071,18 +1087,32 @@ function buildStaticTerrainCache(
           if (idx === 0) ctx.moveTo(sp.x, sp.y);
           else ctx.lineTo(sp.x, sp.y);
         });
-        const useHandDrawnDirt =
-          cell.landmark.zoneStyle === "earth" && earthDirtPattern !== null;
-        if (!useHandDrawnDirt) {
-          ctx.strokeStyle = theme.trailEdgeColor;
-          ctx.lineWidth = path.width * cachePpu * 1.24;
-          ctx.stroke();
+        let customPathPattern: CanvasPattern | null = null;
+        if (cell.landmark.zoneStyle === "earth") {
+          customPathPattern = earthDirtPattern;
+        } else if (cell.landmark.zoneStyle === "origin") {
+          customPathPattern = sanctumPathPattern;
         }
-        ctx.strokeStyle = useHandDrawnDirt
-          ? earthDirtPattern
-          : theme.trailColor;
+        // Soft smudged watercolor edge wash underneath every path so it melts into the meadow
+        ctx.save();
+        ctx.strokeStyle =
+          cell.landmark.zoneStyle === "origin"
+            ? "rgba(216, 198, 152, 0.42)"
+            : theme.trailEdgeColor;
+        ctx.globalAlpha = 0.48;
+        ctx.lineWidth = path.width * cachePpu * 1.32;
+        ctx.stroke();
+        ctx.globalAlpha = 0.28;
+        ctx.lineWidth = path.width * cachePpu * 1.54;
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.save();
+        ctx.strokeStyle = customPathPattern ?? theme.trailColor;
+        ctx.globalAlpha = customPathPattern ? 0.88 : 0.92;
         ctx.lineWidth = path.width * cachePpu;
         ctx.stroke();
+        ctx.restore();
       }
       ctx.restore();
     }
@@ -1245,6 +1275,17 @@ function buildStaticTerrainCache(
       const cy = room.kind === "exit" ? 0 : (room.minY + room.maxY) * 0.5;
       const sp = toPx({ x: cx, y: cy });
       const radiusUnits = room.kind === "exit" ? 4.8 : 5.8;
+      if (room.kind === "exit" && sanctumArt.plazaMedallion) {
+        const size = radiusUnits * 2.05 * cachePpu;
+        ctx.drawImage(
+          sanctumArt.plazaMedallion,
+          sp.x - size / 2,
+          sp.y - size / 2,
+          size,
+          size,
+        );
+        continue;
+      }
       let fill = "rgba(209, 250, 229, 0.6)";
       let ring = "rgba(16, 185, 129, 0.55)";
       if (room.kind === "fountain") {
@@ -1287,112 +1328,204 @@ function buildStaticTerrainCache(
       ctx.restore();
     }
   } else {
-    const topLeft = toPx({
-      x: world.bounds.minX + 0.6,
-      y: world.bounds.maxY - 0.6,
-    });
-    const bottomRight = toPx({
-      x: world.bounds.maxX - 0.6,
-      y: world.bounds.minY + 0.6,
-    });
-    ctx.save();
-    ctx.strokeStyle = "rgba(120, 102, 74, 0.28)";
-    ctx.lineWidth = 3;
-    ctx.setLineDash([10, 8]);
-    ctx.beginPath();
-    ctx.roundRect(
-      topLeft.x,
-      topLeft.y,
-      bottomRight.x - topLeft.x,
-      bottomRight.y - topLeft.y,
-      28,
+    // Haven Town (home zone without zoneCells): paint full hand-drawn Sanctum meadow,
+    // cobblestone avenues, scatter decals, and subtle warm perimeter border.
+    const townGroundPattern = sanctumArt.groundTile
+      ? buildWorldLockedPattern(sanctumArt.groundTile, 5.2)
+      : null;
+    const townPathPattern = sanctumArt.pathTile
+      ? buildWorldLockedPattern(sanctumArt.pathTile, 3.6)
+      : null;
+
+    if (townGroundPattern) {
+      ctx.save();
+      ctx.fillStyle = townGroundPattern;
+      ctx.fillRect(0, 0, canvasW, canvasH);
+      ctx.restore();
+    }
+
+    const readyDecals = sanctumArt.scatterDecals.filter(
+      (img): img is HTMLImageElement => img !== null,
     );
-    ctx.stroke();
-    ctx.setLineDash([]);
+    if (townGroundPattern && readyDecals.length > 0) {
+      const step = 3.2;
+      const xStart = Math.floor(minX / step);
+      const xEnd = Math.ceil(maxX / step);
+      const yStart = Math.floor(minY / step);
+      const yEnd = Math.ceil(maxY / step);
+      for (let gx = xStart; gx <= xEnd; gx += 1) {
+        for (let gy = yStart; gy <= yEnd; gy += 1) {
+          const h1 = seededUnit(gx * 73856093 + gy * 19349663);
+          if (h1 > 0.34) continue;
+          const jx = (seededUnit(gx * 131 + gy * 977) - 0.5) * step * 0.72;
+          const jy = (seededUnit(gx * 313 + gy * 457) - 0.5) * step * 0.72;
+          const wx = gx * step + jx;
+          const wy = gy * step + jy;
+          // Keep central square plaza and Stillwater Pond clear
+          if (Math.hypot(wx, wy) < 3.4) continue;
+          if (
+            Math.hypot(wx - world.pond.center.x, wy - world.pond.center.y) <
+            world.pond.radiusX + 1.0
+          ) {
+            continue;
+          }
+          const decal =
+            readyDecals[
+              Math.floor(seededUnit(gx * 19 + gy * 83) * readyDecals.length) %
+                readyDecals.length
+            ];
+          if (!decal) continue;
+          const sizePx =
+            (0.62 + seededUnit(gx * 211 + gy * 389) * 0.38) * cachePpu;
+          const aspect = decal.naturalHeight / Math.max(1, decal.naturalWidth);
+          const p = toPx({ x: wx, y: wy });
+          ctx.drawImage(
+            decal,
+            p.x - sizePx * 0.5,
+            p.y - sizePx * aspect * 0.5,
+            sizePx,
+            sizePx * aspect,
+          );
+        }
+      }
+    }
+
+    // Haven Town cobblestone footpaths with soft smudged sandy edges
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (const path of world.paths) {
+      if (path.points.length < 2) continue;
+      ctx.beginPath();
+      path.points.forEach((pt, idx) => {
+        const sp = toPx(pt);
+        if (idx === 0) ctx.moveTo(sp.x, sp.y);
+        else ctx.lineTo(sp.x, sp.y);
+      });
+      ctx.save();
+      ctx.strokeStyle = "rgba(214, 192, 144, 0.46)";
+      ctx.lineWidth = path.width * cachePpu * 1.32;
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(214, 192, 144, 0.24)";
+      ctx.lineWidth = path.width * cachePpu * 1.56;
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.globalAlpha = townPathPattern ? 0.88 : 0.92;
+      ctx.strokeStyle = townPathPattern ?? "#e6d8ba";
+      ctx.lineWidth = path.width * cachePpu;
+      ctx.stroke();
+      ctx.restore();
+    }
     ctx.restore();
   }
 
   // Sanctum / Origin Clearing stone compass plaza
   const plazaCenter = world.corridorBounds ? { x: -170, y: 0 } : { x: 0, y: 0 };
   const origin = toPx(plazaCenter);
-  ctx.save();
-  ctx.fillStyle = "#e8e0cc";
-  ctx.strokeStyle = "rgba(104, 86, 56, 0.42)";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.ellipse(
-    origin.x,
-    origin.y,
-    2.9 * cachePpu,
-    2.3 * cachePpu,
-    0,
-    0,
-    Math.PI * 2,
-  );
-  ctx.fill();
-  ctx.stroke();
+  if (sanctumArt.plazaMedallion) {
+    const plazaW = 6.2 * cachePpu;
+    const plazaH = 5.4 * cachePpu;
+    ctx.drawImage(
+      sanctumArt.plazaMedallion,
+      origin.x - plazaW / 2,
+      origin.y - plazaH / 2,
+      plazaW,
+      plazaH,
+    );
+  } else {
+    ctx.save();
+    ctx.fillStyle = "#e8e0cc";
+    ctx.strokeStyle = "rgba(104, 86, 56, 0.42)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(
+      origin.x,
+      origin.y,
+      2.9 * cachePpu,
+      2.3 * cachePpu,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+    ctx.stroke();
 
-  ctx.strokeStyle = "rgba(104, 86, 56, 0.28)";
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.ellipse(
-    origin.x,
-    origin.y,
-    1.95 * cachePpu,
-    1.55 * cachePpu,
-    0,
-    0,
-    Math.PI * 2,
-  );
-  ctx.stroke();
-  ctx.restore();
+    ctx.strokeStyle = "rgba(104, 86, 56, 0.28)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(
+      origin.x,
+      origin.y,
+      1.95 * cachePpu,
+      1.55 * cachePpu,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.stroke();
+    ctx.restore();
+  }
 
-  // Glacial Mirror Lake (or Haven Town pond) shoreline & crystalline water
+  // Glacial Mirror Lake (or Haven Town Stillwater Pond) shoreline & crystalline water
   const pondPx = toPx(world.pond.center);
   const isFrostLake = Boolean(world.corridorBounds);
-  ctx.save();
-  ctx.fillStyle = isFrostLake ? "#eef7fc" : "#c9d4be";
-  ctx.beginPath();
-  ctx.ellipse(
-    pondPx.x,
-    pondPx.y,
-    (world.pond.radiusX + 0.42) * cachePpu,
-    (world.pond.radiusY + 0.42) * cachePpu,
-    0,
-    0,
-    Math.PI * 2,
-  );
-  ctx.fill();
+  if (!isFrostLake && sanctumArt.pond) {
+    const pw = (world.pond.radiusX + 1.05) * 2 * cachePpu;
+    const ph = (world.pond.radiusY + 0.95) * 2 * cachePpu;
+    ctx.drawImage(
+      sanctumArt.pond,
+      pondPx.x - pw / 2,
+      pondPx.y - ph / 2,
+      pw,
+      ph,
+    );
+  } else {
+    ctx.save();
+    ctx.fillStyle = isFrostLake ? "#eef7fc" : "#c9d4be";
+    ctx.beginPath();
+    ctx.ellipse(
+      pondPx.x,
+      pondPx.y,
+      (world.pond.radiusX + 0.42) * cachePpu,
+      (world.pond.radiusY + 0.42) * cachePpu,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
 
-  ctx.fillStyle = isFrostLake ? "#86c8e8" : "#8bc4df";
-  ctx.strokeStyle = isFrostLake ? "#2c79a6" : "#5a8fae";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.ellipse(
-    pondPx.x,
-    pondPx.y,
-    world.pond.radiusX * cachePpu,
-    world.pond.radiusY * cachePpu,
-    0,
-    0,
-    Math.PI * 2,
-  );
-  ctx.fill();
-  ctx.stroke();
+    ctx.fillStyle = isFrostLake ? "#86c8e8" : "#8bc4df";
+    ctx.strokeStyle = isFrostLake ? "#2c79a6" : "#5a8fae";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(
+      pondPx.x,
+      pondPx.y,
+      world.pond.radiusX * cachePpu,
+      world.pond.radiusY * cachePpu,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+    ctx.stroke();
 
-  ctx.fillStyle = isFrostLake ? "#67b2d9" : "#70b0d1";
-  ctx.beginPath();
-  ctx.ellipse(
-    pondPx.x + 0.35 * cachePpu,
-    pondPx.y + 0.18 * cachePpu,
-    world.pond.radiusX * 0.7 * cachePpu,
-    world.pond.radiusY * 0.66 * cachePpu,
-    0,
-    0,
-    Math.PI * 2,
-  );
-  ctx.fill();
-  ctx.restore();
+    ctx.fillStyle = isFrostLake ? "#67b2d9" : "#70b0d1";
+    ctx.beginPath();
+    ctx.ellipse(
+      pondPx.x + 0.35 * cachePpu,
+      pondPx.y + 0.18 * cachePpu,
+      world.pond.radiusX * 0.7 * cachePpu,
+      world.pond.radiusY * 0.66 * cachePpu,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+    ctx.restore();
+  }
 
   // Wooden footbridge crossing Glacial Mirror Lake
   const bridgeCenter = toPx(world.bridge);
@@ -1447,7 +1580,12 @@ function buildStaticTerrainCache(
  * Helper to draw a straight dressed-stone wall segment between two world coordinates
  * with dark-ink border, bevelled cap highlight, and masonry joints.
  */
-function drawStoneWallSegment(
+/**
+ * Renders one pass (`"shadow"`, `"outline"`, or `"fill"`) of a wall segment so
+ * `drawBiomeWallsAndArches` can merge all wall shadows and outer borders into
+ * one continuous structure with zero internal seam lines across corners or T-junctions.
+ */
+function drawStoneWallSegmentPass(
   ctx: CanvasRenderingContext2D,
   from: GridPoint,
   to: GridPoint,
@@ -1455,12 +1593,23 @@ function drawStoneWallSegment(
   camera: WorldCamera,
   width: number,
   height: number,
+  pass: "fill" | "outline" | "shadow",
 ): void {
   const len = Math.hypot(to.x - from.x, to.y - from.y);
   if (len < 0.1) return;
   const startPt = worldToScreen(from, camera, width, height);
   const endPt = worldToScreen(to, camera, width, height);
-  const margin = wallThickPx + 80;
+  const midX = (from.x + to.x) * 0.5;
+  const isSanctumWall = midX <= -224 || midX >= 264;
+  const isMossroot = !isSanctumWall && midX >= -226 && midX <= -74;
+  const isHorizontal = Math.abs(to.x - from.x) >= Math.abs(to.y - from.y);
+  const hasCustomArt = isSanctumWall || isMossroot;
+
+  // Use one unified thickness across horizontal & vertical segments so corners meet flush.
+  const thickness = hasCustomArt
+    ? Math.max(wallThickPx * 1.34, 52)
+    : wallThickPx;
+  const margin = thickness + 80;
   if (
     Math.max(startPt.x, endPt.x) < -margin ||
     Math.min(startPt.x, endPt.x) > width + margin ||
@@ -1470,25 +1619,57 @@ function drawStoneWallSegment(
     return;
   }
 
-  ctx.strokeStyle = "rgba(15, 23, 42, 0.24)";
-  ctx.lineWidth = wallThickPx + 8;
-  ctx.beginPath();
-  ctx.moveTo(startPt.x + 4, startPt.y + 7);
-  ctx.lineTo(endPt.x + 4, endPt.y + 7);
-  ctx.stroke();
+  ctx.save();
+  ctx.lineCap = "square";
+  ctx.lineJoin = "miter";
 
-  const midX = (from.x + to.x) * 0.5;
-  const isMossroot = midX >= -226 && midX <= -74;
-  const isHorizontal = Math.abs(to.x - from.x) >= Math.abs(to.y - from.y);
-  const wallEntry = isMossroot
-    ? getMossrootWallPattern(ctx, isHorizontal)
-    : null;
+  if (pass === "shadow") {
+    ctx.strokeStyle = "rgba(38, 44, 34, 0.09)";
+    ctx.lineWidth = thickness + 22;
+    ctx.beginPath();
+    ctx.moveTo(startPt.x + 4, startPt.y + 8);
+    ctx.lineTo(endPt.x + 4, endPt.y + 8);
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(38, 44, 34, 0.14)";
+    ctx.lineWidth = thickness + 10;
+    ctx.beginPath();
+    ctx.moveTo(startPt.x + 3, startPt.y + 6);
+    ctx.lineTo(endPt.x + 3, endPt.y + 6);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (pass === "outline") {
+    // Soft mossy outer smudge + gentler charcoal edge so walls blend into the terrain
+    ctx.strokeStyle = "rgba(74, 82, 62, 0.22)";
+    ctx.lineWidth = thickness + 10;
+    ctx.beginPath();
+    ctx.moveTo(startPt.x, startPt.y);
+    ctx.lineTo(endPt.x, endPt.y);
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(44, 52, 46, 0.56)";
+    ctx.lineWidth = thickness + 4;
+    ctx.beginPath();
+    ctx.moveTo(startPt.x, startPt.y);
+    ctx.lineTo(endPt.x, endPt.y);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  let wallEntry: { image: HTMLImageElement; pattern: CanvasPattern } | null =
+    null;
+  if (isSanctumWall) {
+    wallEntry = getSanctumWallPattern(ctx, isHorizontal);
+  } else if (isMossroot) {
+    wallEntry = getMossrootWallPattern(ctx, isHorizontal);
+  }
   if (wallEntry) {
     const { image: wallStrip, pattern } = wallEntry;
     const ppu = camera.pixelsPerUnit * camera.zoom;
-    const thickness = isHorizontal
-      ? Math.max(wallThickPx * 1.45, 58)
-      : Math.max(wallThickPx * 1.25, 48);
     const origin = worldToScreen({ x: 0, y: 0 }, camera, width, height);
     const crossScale = isHorizontal
       ? thickness / Math.max(1, wallStrip.height)
@@ -1503,15 +1684,6 @@ function drawStoneWallSegment(
     const ty = isHorizontal ? startPt.y - thickness * 0.5 : origin.y;
     pattern.setTransform({ a: scaleX, b: 0, c: 0, d: scaleY, e: tx, f: ty });
 
-    ctx.save();
-    ctx.lineCap = "round";
-    ctx.strokeStyle = "#263349";
-    ctx.lineWidth = thickness + 6;
-    ctx.beginPath();
-    ctx.moveTo(startPt.x, startPt.y);
-    ctx.lineTo(endPt.x, endPt.y);
-    ctx.stroke();
-
     ctx.strokeStyle = pattern;
     ctx.lineWidth = thickness;
     ctx.beginPath();
@@ -1522,22 +1694,16 @@ function drawStoneWallSegment(
     return;
   }
 
-  ctx.strokeStyle = "#1e293b";
-  ctx.lineWidth = wallThickPx + 5;
-  ctx.beginPath();
-  ctx.moveTo(startPt.x, startPt.y);
-  ctx.lineTo(endPt.x, endPt.y);
-  ctx.stroke();
-
+  // Fallback stone wall fill (outline already painted in Pass 2)
   ctx.strokeStyle = "#aba294";
-  ctx.lineWidth = wallThickPx;
+  ctx.lineWidth = thickness;
   ctx.beginPath();
   ctx.moveTo(startPt.x, startPt.y);
   ctx.lineTo(endPt.x, endPt.y);
   ctx.stroke();
 
   ctx.strokeStyle = "#d9d2c4";
-  ctx.lineWidth = Math.max(2, wallThickPx * 0.42);
+  ctx.lineWidth = Math.max(2, thickness * 0.42);
   ctx.beginPath();
   ctx.moveTo(startPt.x, startPt.y - 2);
   ctx.lineTo(endPt.x, endPt.y - 2);
@@ -1682,130 +1848,127 @@ function drawBiomeWallsAndArches(
   const pillarR = (WILDS_WALL_THICKNESS * 0.5 + 0.35) * ppu;
 
   ctx.save();
-  ctx.lineJoin = "round";
-  ctx.lineCap = "round";
+  ctx.lineJoin = "miter";
+  ctx.lineCap = "square";
+
+  // Collect all wall segments so shadows, outer outlines, and stone fills
+  // render in 3 clean global passes — outlines appear ONLY on true outer edges.
+  const wallSegments: Array<{ from: GridPoint; to: GridPoint }> = [];
 
   if (world.rooms && world.rooms.length > 0) {
     const firstRoom = world.rooms[0];
     const lastRoom = world.rooms[world.rooms.length - 1];
     for (const room of world.rooms) {
-      drawStoneWallSegment(
-        ctx,
-        { x: room.minX, y: room.maxY },
-        { x: room.maxX, y: room.maxY },
-        wallThickPx,
-        camera,
-        width,
-        height,
-      );
-      drawStoneWallSegment(
-        ctx,
-        { x: room.minX, y: room.minY },
-        { x: room.maxX, y: room.minY },
-        wallThickPx,
-        camera,
-        width,
-        height,
+      wallSegments.push(
+        {
+          from: { x: room.minX, y: room.maxY },
+          to: { x: room.maxX, y: room.maxY },
+        },
+        {
+          from: { x: room.minX, y: room.minY },
+          to: { x: room.maxX, y: room.minY },
+        },
       );
     }
     if (firstRoom) {
-      drawStoneWallSegment(
-        ctx,
-        { x: firstRoom.minX, y: firstRoom.minY },
-        { x: firstRoom.minX, y: firstRoom.maxY },
-        wallThickPx,
-        camera,
-        width,
-        height,
-      );
+      wallSegments.push({
+        from: { x: firstRoom.minX, y: firstRoom.minY },
+        to: { x: firstRoom.minX, y: firstRoom.maxY },
+      });
     }
     if (lastRoom) {
-      drawStoneWallSegment(
-        ctx,
-        { x: lastRoom.maxX, y: lastRoom.minY },
-        { x: lastRoom.maxX, y: lastRoom.maxY },
-        wallThickPx,
-        camera,
-        width,
-        height,
-      );
+      wallSegments.push({
+        from: { x: lastRoom.maxX, y: lastRoom.minY },
+        to: { x: lastRoom.maxX, y: lastRoom.maxY },
+      });
     }
   } else {
-    drawStoneWallSegment(
-      ctx,
-      { x: corr.minX, y: corr.maxY },
-      { x: corr.maxX, y: corr.maxY },
-      wallThickPx,
-      camera,
-      width,
-      height,
-    );
-    drawStoneWallSegment(
-      ctx,
-      { x: corr.minX, y: corr.minY },
-      { x: corr.maxX, y: corr.minY },
-      wallThickPx,
-      camera,
-      width,
-      height,
-    );
-    drawStoneWallSegment(
-      ctx,
-      { x: corr.minX, y: corr.minY },
-      { x: corr.minX, y: corr.maxY },
-      wallThickPx,
-      camera,
-      width,
-      height,
-    );
-    drawStoneWallSegment(
-      ctx,
-      { x: corr.maxX, y: corr.minY },
-      { x: corr.maxX, y: corr.maxY },
-      wallThickPx,
-      camera,
-      width,
-      height,
+    wallSegments.push(
+      {
+        from: { x: corr.minX, y: corr.maxY },
+        to: { x: corr.maxX, y: corr.maxY },
+      },
+      {
+        from: { x: corr.minX, y: corr.minY },
+        to: { x: corr.maxX, y: corr.minY },
+      },
+      {
+        from: { x: corr.minX, y: corr.minY },
+        to: { x: corr.minX, y: corr.maxY },
+      },
+      {
+        from: { x: corr.maxX, y: corr.minY },
+        to: { x: corr.maxX, y: corr.maxY },
+      },
     );
   }
 
   for (const wall of world.interiorWalls ?? []) {
-    drawStoneWallSegment(
-      ctx,
-      wall.from,
-      wall.to,
-      wallThickPx,
-      camera,
-      width,
-      height,
+    wallSegments.push({ from: wall.from, to: wall.to });
+  }
+
+  const visibleGates = WILDS_DIVIDER_GATES.filter((gate) => {
+    const gateScreenX = (gate.wallX - camera.x) * ppu + width * 0.5;
+    return gateScreenX >= -180 && gateScreenX <= width + 180;
+  });
+  for (const gate of visibleGates) {
+    const doorSouthY = gate.centerY - gate.halfWidth;
+    const doorNorthY = gate.centerY + gate.halfWidth;
+    wallSegments.push(
+      {
+        from: { x: gate.wallX, y: gate.minY },
+        to: { x: gate.wallX, y: doorSouthY },
+      },
+      {
+        from: { x: gate.wallX, y: doorNorthY },
+        to: { x: gate.wallX, y: gate.maxY },
+      },
     );
   }
 
-  for (const gate of WILDS_DIVIDER_GATES) {
-    const gateScreenX = (gate.wallX - camera.x) * ppu + width * 0.5;
-    if (gateScreenX < -180 || gateScreenX > width + 180) {
-      continue;
-    }
+  // Pass 1: merged ground drop shadows
+  for (const seg of wallSegments) {
+    drawStoneWallSegmentPass(
+      ctx,
+      seg.from,
+      seg.to,
+      wallThickPx,
+      camera,
+      width,
+      height,
+      "shadow",
+    );
+  }
+  // Pass 2: merged dark outer perimeter outline
+  for (const seg of wallSegments) {
+    drawStoneWallSegmentPass(
+      ctx,
+      seg.from,
+      seg.to,
+      wallThickPx,
+      camera,
+      width,
+      height,
+      "outline",
+    );
+  }
+  // Pass 3: continuous textured stone fill seamlessly erasing all interior seams
+  for (const seg of wallSegments) {
+    drawStoneWallSegmentPass(
+      ctx,
+      seg.from,
+      seg.to,
+      wallThickPx,
+      camera,
+      width,
+      height,
+      "fill",
+    );
+  }
+
+  for (const gate of visibleGates) {
     const doorSouthY = gate.centerY - gate.halfWidth;
     const doorNorthY = gate.centerY + gate.halfWidth;
-    drawStoneWallSegment(
-      ctx,
-      { x: gate.wallX, y: gate.minY },
-      { x: gate.wallX, y: doorSouthY },
-      wallThickPx,
-      camera,
-      width,
-      height,
-    );
-    drawStoneWallSegment(
-      ctx,
-      { x: gate.wallX, y: doorNorthY },
-      { x: gate.wallX, y: gate.maxY },
-      wallThickPx,
-      camera,
-      width,
-      height,
-    );
 
     const pSouth = worldToScreen(
       { x: gate.wallX, y: doorSouthY },
@@ -1820,10 +1983,12 @@ function drawBiomeWallsAndArches(
       height,
     );
     const unlocked = isDividerGateUnlocked(gate, defeatedEncounterIds);
-    const gatePillarArt =
-      gate.wallX >= -226 && gate.wallX <= -74
-        ? getMossrootTerrainImages().gatePillar
-        : null;
+    let gatePillarArt: HTMLImageElement | null = null;
+    if (gate.wallX <= -224 || gate.wallX >= 264) {
+      gatePillarArt = getSanctumTerrainImages().gatePillar;
+    } else if (gate.wallX >= -226 && gate.wallX <= -74) {
+      gatePillarArt = getMossrootTerrainImages().gatePillar;
+    }
 
     if (!unlocked) {
       const pulse = 0.78 + 0.22 * Math.sin(timeSeconds * 3.4);
@@ -2074,6 +2239,7 @@ function drawProp(
   camera: WorldCamera,
   width: number,
   height: number,
+  useSanctumSprites = false,
 ): void {
   const sp = worldToScreen(prop, camera, width, height);
   const ppu = camera.pixelsPerUnit * camera.zoom;
@@ -2081,6 +2247,86 @@ function drawProp(
 
   if (sp.x < -120 || sp.x > width + 120 || sp.y < -120 || sp.y > height + 140) {
     return;
+  }
+
+  // Hand-drawn fuzzy-charcoal Sanctum & Haven Town prop sprites (zero SVG-like shapes)
+  if (useSanctumSprites) {
+    const sanctumArt = getSanctumTerrainImages();
+    let sprite: HTMLImageElement | null = null;
+    let baseHeightPx = 64 * s;
+    let shadowRx = 22 * s;
+    let yOffset = 6 * s;
+    if (prop.kind === "tree" || prop.kind === "pine") {
+      sprite = sanctumArt.propTree;
+      baseHeightPx = 118 * s;
+      shadowRx = 34 * s;
+      yOffset = 8 * s;
+    } else if (prop.kind === "bush") {
+      sprite = sanctumArt.propBush;
+      baseHeightPx = 56 * s;
+      shadowRx = 24 * s;
+      yOffset = 6 * s;
+    } else if (prop.kind === "rock") {
+      sprite = sanctumArt.propRock;
+      baseHeightPx = 44 * s;
+      shadowRx = 22 * s;
+      yOffset = 6 * s;
+    } else if (prop.kind === "signpost") {
+      sprite = sanctumArt.propSignpost;
+      baseHeightPx = 74 * s;
+      shadowRx = 16 * s;
+      yOffset = 4 * s;
+    } else if (prop.kind === "pillar") {
+      sprite = sanctumArt.gatePillar;
+      baseHeightPx = 88 * s;
+      shadowRx = 20 * s;
+      yOffset = 6 * s;
+    } else if (prop.kind === "flower") {
+      const idx = Math.abs(Math.round(prop.x * 7 + prop.y * 13)) % 2;
+      sprite =
+        sanctumArt.scatterDecals[idx === 0 ? 0 : 3] ??
+        sanctumArt.scatterDecals[0] ??
+        null;
+      baseHeightPx = 30 * s;
+      shadowRx = 0;
+      yOffset = 10 * s;
+    }
+
+    if (sprite) {
+      const aspect = sprite.naturalWidth / Math.max(1, sprite.naturalHeight);
+      const drawW = baseHeightPx * aspect;
+      const drawH = baseHeightPx;
+      ctx.save();
+      if (shadowRx > 0) {
+        const grad = ctx.createRadialGradient(
+          sp.x,
+          sp.y + 3,
+          shadowRx * 0.12,
+          sp.x,
+          sp.y + 3,
+          shadowRx,
+        );
+        grad.addColorStop(0, "rgba(32, 42, 26, 0.3)");
+        grad.addColorStop(1, "rgba(32, 42, 26, 0)");
+        ctx.save();
+        ctx.translate(sp.x, sp.y + 3);
+        ctx.scale(1, 0.42);
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, shadowRx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.drawImage(
+        sprite,
+        sp.x - drawW / 2,
+        sp.y - drawH + yOffset,
+        drawW,
+        drawH,
+      );
+      ctx.restore();
+      return;
+    }
   }
 
   ctx.save();
@@ -3548,7 +3794,8 @@ export function GridPlaneCanvas({
       }
       const dtMs = Math.max(0, now - lastTime);
       const dtSeconds = dtMs / 1000;
-      const clampedDt = Math.min(0.1, Math.max(0, dtSeconds));
+      const maxStepSeconds = isBackground ? 0.1 : 0.05;
+      const clampedDt = Math.min(maxStepSeconds, Math.max(0, dtSeconds));
       lastTime = now;
 
       if (!isBackground && resolution.recordFrame(dtMs)) {
@@ -3632,6 +3879,15 @@ export function GridPlaneCanvas({
         menuOpenRef.current || isFrozen || isDowned || activeBossIntro !== null
           ? { x: 0, y: 0 }
           : readMoveInput(pressedKeysRef.current);
+      const room = network.current;
+      if (room && gameplayRef.current.hitStopSeconds > 0) {
+        // Keep online co-op clocks advancing continuously on hit/hurt so
+        // neither host enemies nor guest actors freeze and snap ahead.
+        gameplayRef.current = {
+          ...gameplayRef.current,
+          hitStopSeconds: 0,
+        };
+      }
       const inHitStop = !isFrozen && gameplayRef.current.hitStopSeconds > 0;
       const rawNextState =
         isFrozen ||
@@ -3652,7 +3908,7 @@ export function GridPlaneCanvas({
             : syncedState
           : stepWanderer(
               syncedState,
-              dtSeconds,
+              clampedDt,
               effectiveConfig,
               Math.random,
               moveInput,
@@ -3675,7 +3931,6 @@ export function GridPlaneCanvas({
           : rawNextState;
 
       // Smooth 60fps local simulation in both solo & co-op; synchronize co-op peers & world state cleanly.
-      const room = network.current;
       const coopSession = coopSessionRef?.current ?? null;
       if (room && !coopSession) {
         room.stepInterpolation(clampedDt);
@@ -3718,7 +3973,10 @@ export function GridPlaneCanvas({
               }
             : undefined,
         );
-        gameplayRef.current = stepResult.gameplay;
+        gameplayRef.current =
+          room && stepResult.gameplay.hitStopSeconds > 0
+            ? { ...stepResult.gameplay, hitStopSeconds: 0 }
+            : stepResult.gameplay;
         if (stepResult.playerPositionOverride) {
           const safeOverride = resolveWorldSegment(
             nextState.position,
@@ -4033,7 +4291,7 @@ export function GridPlaneCanvas({
         width,
         height,
         world.bounds,
-        dtSeconds,
+        clampedDt,
         lookaheadRef.current,
       );
       const nextCamera = activeBossIntro
@@ -4565,7 +4823,14 @@ export function GridPlaneCanvas({
           renderDynamic(dyn);
           dynIdx += 1;
         }
-        drawProp(ctx, prop, nextCamera, width, height);
+        drawProp(
+          ctx,
+          prop,
+          nextCamera,
+          width,
+          height,
+          !world.corridorBounds || prop.x <= -224 || prop.x >= 264,
+        );
       }
       while (dynIdx < dynamicDrawables.length) {
         const dyn = dynamicDrawables[dynIdx];
@@ -4853,14 +5118,10 @@ export function GridPlaneCanvas({
       const haulSummary = summarizeBackpackHaul(gameplay.backpack);
       const haulSig = `${haulSummary.stackCount}/${haulSummary.capacity}:${haulSummary.itemCount}:${haulSummary.totalValue}`;
       const discreteSlotsKey = equippedAbilitySlots
-        .map((s) =>
-          s
-            ? `${s.id}:${s.iconUrl ?? ""}:${s.charges ?? ""}:${s.cooldownRemaining > 0.01 ? 1 : 0}`
-            : "_",
-        )
+        .map((s) => (s ? `${s.id}:${s.iconUrl ?? ""}` : "_"))
         .join(",");
       const discreteMoveKey = equippedMovementSlot
-        ? `${equippedMovementSlot.id}:${equippedMovementSlot.charges ?? ""}:${equippedMovementSlot.cooldownRemaining > 0.01 ? 1 : 0}`
+        ? equippedMovementSlot.id
         : "_";
       const bossIntroHud = activeBossIntro;
       const bossIntroDiscreteSig = bossIntroHud
@@ -4874,10 +5135,6 @@ export function GridPlaneCanvas({
         discreteMoveKey,
         discreteSlotsKey,
         nextState.maxHealth,
-        ready,
-        dodgeBuffered,
-        dodgeReadyFlash,
-        playerHurtFlash,
         regionName,
         gameplay.level,
         gameplay.unspentStatPoints,
@@ -4895,18 +5152,21 @@ export function GridPlaneCanvas({
         gameplay.discoveredLoreIds.length,
         gameplay.unlockedAbilities.length,
         gameplay.runStatus,
+        gameplay.toast?.id ?? "",
         gameplay.toast?.title ?? "",
+        gameplay.toast?.body ?? "",
         haulSig,
-        formatStatusSignature(playerStatuses),
-        bossSnapshot
-          ? `${bossSnapshot.name}:${bossSnapshot.maxHealth}:${formatStatusSignature(bossStatuses)}`
-          : "",
+        bossSnapshot ? `${bossSnapshot.name}:${bossSnapshot.maxHealth}` : "",
         bossIntroDiscreteSig,
         nearestNpcMatch ? nearestNpcMatch.npc.id : "",
       ].join("|");
       const hudKey = [
         discreteHudKey,
         nextState.activity,
+        ready,
+        dodgeBuffered,
+        dodgeReadyFlash,
+        playerHurtFlash,
         cooldownDisplay,
         novaDisplay,
         movementKey,
@@ -4915,7 +5175,10 @@ export function GridPlaneCanvas({
         healthDisplay,
         exploredPercent,
         gameplay.xp,
-        bossSnapshot ? bossSnapshot.health : "",
+        formatStatusSignature(playerStatuses),
+        bossSnapshot
+          ? `${bossSnapshot.health}:${formatStatusSignature(bossStatuses)}`
+          : "",
         bossIntroHudSig,
       ].join("|");
       const discreteChanged = discreteHudKey !== lastDiscreteHudKey;

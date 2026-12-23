@@ -11,11 +11,11 @@ import {
   KeyRound,
   Leaf,
   Package,
-  RotateCcw,
   ScrollText,
   Sparkles,
   X,
 } from "lucide-react";
+import Image from "next/image";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import type { GameplayState } from "../logic/gameplayTypes";
 import {
@@ -38,67 +38,18 @@ interface ReturnHomeModalProps {
 }
 
 /**
- * Hand-drawn sketchbook Waystone Portal Archway SVG matching the Pack satchel
- * and Haven chest illustrations.
+ * Simple chunky hand-drawn Waystone Portal Archway matching the Egg Hero and Pack Satchel.
  */
 function WaystoneArchIllustration() {
   return (
-    <svg aria-hidden="true" className={styles.archSvg} viewBox="0 0 180 180">
-      {/* Glow sparkles */}
-      <path
-        d="M34 48l3 8 8 3-8 3-3 8-3-8-8-3 8-3ZM146 38l4 10 10 4-10 4-4 10-4-10-10-4 10-4Z"
-        fill="#fffdf3"
-        stroke="#263349"
-        strokeLinejoin="round"
-        strokeWidth="2"
-      />
-      {/* Swirling emerald portal core */}
-      <path
-        d="M52 146V94a38 38 0 0 1 76 0v52Z"
-        fill="#38c9a1"
-        stroke="#263349"
-        strokeWidth="3.5"
-      />
-      <ellipse cx="90" cy="100" fill="#a7f3d0" rx="22" ry="30" />
-      <ellipse cx="90" cy="100" fill="#fffaf0" rx="9" ry="14" />
-      {/* Carved stone archway frame */}
-      <path
-        d="M34 150V94a56 56 0 0 1 112 0v56h-20V94a36 36 0 0 0-72 0v56Z"
-        fill="#e5dcc8"
-        stroke="#263349"
-        strokeLinejoin="round"
-        strokeWidth="4"
-      />
-      {/* Plinth bases */}
-      <rect
-        fill="#c4baa6"
-        height="16"
-        rx="4"
-        stroke="#263349"
-        strokeWidth="3.5"
-        width="30"
-        x="29"
-        y="138"
-      />
-      <rect
-        fill="#c4baa6"
-        height="16"
-        rx="4"
-        stroke="#263349"
-        strokeWidth="3.5"
-        width="30"
-        x="121"
-        y="138"
-      />
-      {/* Crown keystone gem */}
-      <polygon
-        fill="#ffdb57"
-        points="90,26 101,42 90,56 79,42"
-        stroke="#263349"
-        strokeLinejoin="round"
-        strokeWidth="3.2"
-      />
-    </svg>
+    <Image
+      alt="Haven Waystone Portal"
+      className={styles.archSvg}
+      height={210}
+      src="/the-wanderers/ui/haven-portal.png?v=2"
+      unoptimized={true}
+      width={210}
+    />
   );
 }
 
@@ -220,57 +171,6 @@ export function ReturnHomeModal({
     );
   }
 
-  const resetChips: Array<{ id: string; label: string }> = [];
-  if (gameplay.level > 1) {
-    resetChips.push({
-      id: "level",
-      label: `Lv.${gameplay.level} → Lv.1`,
-    });
-  }
-  if (gameplay.affinityPath) {
-    resetChips.push({
-      id: "evolution",
-      label: `${gameplay.affinityPath} Evolution`,
-    });
-  }
-  if (gameplay.collectedItems.length > 0) {
-    resetChips.push({
-      id: "relics",
-      label: `${gameplay.collectedItems.length} Run ${gameplay.collectedItems.length === 1 ? "Relic" : "Relics"}`,
-    });
-  }
-  const extraWeaponCount = (gameplay.weaponArsenal?.weapons ?? []).filter(
-    (w) => w.baseId !== "melee:punch",
-  ).length;
-  const gemCount =
-    (gameplay.weaponArsenal?.gemPouch.length ?? 0) +
-    (gameplay.weaponArsenal?.weapons ?? []).reduce(
-      (sum, w) => sum + w.sockets.filter(Boolean).length,
-      0,
-    );
-  if (extraWeaponCount > 0) {
-    resetChips.push({
-      id: "weapons",
-      label: `${extraWeaponCount} ${extraWeaponCount === 1 ? "Weapon" : "Weapons"}`,
-    });
-  }
-  if (gemCount > 0) {
-    resetChips.push({
-      id: "gems",
-      label: `${gemCount} ${gemCount === 1 ? "Gem" : "Gems"}`,
-    });
-  }
-
-  const packPct =
-    haul.capacity > 0
-      ? Math.min(100, (haul.stackCount / haul.capacity) * 100)
-      : 0;
-
-  const confirmLabel =
-    haul.itemCount > 0
-      ? `Bring Home ${haul.itemCount} ${haul.itemCount === 1 ? "Item" : "Items"}`
-      : "Return to Haven";
-
   return (
     <div className={styles.backdrop}>
       <button
@@ -281,24 +181,13 @@ export function ReturnHomeModal({
         type="button"
       />
       <div
-        aria-labelledby="return-home-title"
+        aria-label="Return home"
         aria-modal="true"
         className={styles.modal}
         role="dialog"
       >
-        {/* LEFT PANE — Illustrated Haven Portal stage & summary footer */}
+        {/* LEFT PANE — Illustrated Haven Portal stage & Haul Value footer */}
         <aside className={styles.leftPane}>
-          <div className={styles.identity}>
-            <span className={styles.rolePill}>Haven Portal</span>
-            <h2 className={styles.title} id="return-home-title">
-              Return Home?
-            </h2>
-            <span className={styles.sub}>
-              Only your Pack &amp; Coins come back to Haven — Weapons, Gems,
-              Level &amp; Boosts reset. Town
-            </span>
-          </div>
-
           <div className={styles.stageFigureWrap}>
             <div className={styles.stageSprite}>
               <WaystoneArchIllustration />
@@ -306,38 +195,7 @@ export function ReturnHomeModal({
             <div aria-hidden="true" className={styles.stageFloorPad} />
           </div>
 
-          <div className={styles.resetCard}>
-            <div className={styles.resetLabel}>
-              <RotateCcw aria-hidden="true" size={13} />
-              <span>Run power resets on return</span>
-            </div>
-            {resetChips.length === 0 ? (
-              <p className={styles.resetNote}>Fresh Lv.1 run — nothing lost.</p>
-            ) : (
-              <div className={styles.resetChips}>
-                {resetChips.map((chip) => (
-                  <span className={styles.resetChip} key={chip.id}>
-                    {chip.label}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-
           <div className={styles.footerBar}>
-            <div className={styles.miniBarRow}>
-              <Backpack aria-hidden="true" color="#ffe494" size={15} />
-              <b>Pack</b>
-              <div className={styles.miniTrack}>
-                <div
-                  className={styles.miniFill}
-                  style={{ width: `${packPct}%` }}
-                />
-              </div>
-              <span>
-                {haul.stackCount}/{haul.capacity}
-              </span>
-            </div>
             <div className={styles.footerValueRow}>
               <Coins aria-hidden="true" color="#ffdb57" size={15} />
               <b>Haul Value</b>
@@ -349,7 +207,7 @@ export function ReturnHomeModal({
         {/* RIGHT PANE — Haul grid matching BackpackModal slots */}
         <div className={styles.rightPane}>
           <div className={styles.topBar}>
-            <h3>Bringing Home</h3>
+            <h3>Go Home</h3>
             {onOpenPack ? (
               <button
                 className={styles.packPill}
@@ -433,7 +291,7 @@ export function ReturnHomeModal({
               type="button"
             >
               <Home aria-hidden="true" size={16} />
-              {confirmLabel}
+              Return Home
             </button>
           </div>
         </div>
