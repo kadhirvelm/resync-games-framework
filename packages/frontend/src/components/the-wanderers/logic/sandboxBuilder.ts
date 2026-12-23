@@ -38,9 +38,11 @@ import {
 } from "./meleeBehaviors";
 import {
   MELEE_MODIFIER_PRESETS,
+  MELEE_PRESET_LABELS,
   MELEE_WEAPON_CATALOG,
   MELEE_WEAPON_ORDER,
   type MeleeModifier,
+  type MeleePresetKey,
   type MeleeStatusEffectId,
   type MeleeWeaponKind,
 } from "./meleeSkills";
@@ -71,8 +73,10 @@ import {
 import {
   type ProjectileModifier,
   RANGED_MODIFIER_PRESETS,
+  RANGED_PRESET_LABELS,
   RANGED_WEAPON_CATALOG,
   RANGED_WEAPON_ORDER,
+  type RangedPresetKey,
   type RangedWeaponKind,
 } from "./rangedProjectiles";
 import {
@@ -152,11 +156,12 @@ export type DefenseMode =
 export type CompanionSkillMode =
   "buff" | "command" | "fuse" | "possess" | "rally" | "sacrifice" | "summon";
 
-/** Canonical ranged preset keys pulled directly from `RANGED_MODIFIER_PRESETS`. */
-export type RangedPresetKey = keyof typeof RANGED_MODIFIER_PRESETS;
-
-/** Canonical melee preset keys pulled directly from `MELEE_MODIFIER_PRESETS`. */
-export type MeleePresetKey = keyof typeof MELEE_MODIFIER_PRESETS;
+export {
+  MELEE_PRESET_LABELS,
+  type MeleePresetKey,
+  RANGED_PRESET_LABELS,
+  type RangedPresetKey,
+};
 
 /** Canonical companion modifier preset keys. */
 export type CompanionModPresetKey = keyof typeof COMPANION_MODIFIER_PRESETS;
@@ -360,42 +365,6 @@ export function toggleDraftKey<T extends string>(
     ? list.filter((entry) => entry !== key)
     : [...list, key];
 }
-
-/** Friendly display metadata for ranged projectile modifiers. */
-export const RANGED_PRESET_LABELS: Record<
-  RangedPresetKey,
-  { hint: string; label: string }
-> = {
-  boomerang: { hint: "Flies out & returns", label: "Boomerang" },
-  chainLightning: { hint: "Bounces between foes", label: "Chain" },
-  coneTriple: { hint: "3-shot fan cone", label: "Cone ×3" },
-  farRange: { hint: "+55% travel distance", label: "Far Range" },
-  fastBolt: { hint: "+45% flight speed", label: "Fast Bolt" },
-  homing: { hint: "Steers toward enemies", label: "Homing" },
-  orbitGuard: { hint: "Orbits around player", label: "Orbit" },
-  pierceTwo: { hint: "Pierces +2 targets", label: "Pierce +2" },
-  recallBlade: { hint: "Recast pulls back", label: "Recall" },
-  ringBurst: { hint: "6-shot 360° ring", label: "Ring ×6" },
-  splitShards: { hint: "Splits on hit", label: "Split" },
-  staggeredBurst: { hint: "Sequential 3-shot", label: "Burst ×3" },
-};
-
-/** Friendly display metadata for close-up melee modifiers. */
-export const MELEE_PRESET_LABELS: Record<
-  MeleePresetKey,
-  { hint: string; label: string }
-> = {
-  bleedEdge: { hint: "Bleed DoT on hit", label: "Bleed" },
-  critEdge: { hint: "+25% crit, +40% mult", label: "Crit Edge" },
-  crossSlash: { hint: "Double X-slash", label: "Cross ×2" },
-  daggerFlurry: { hint: "Rapid 3-hit flurry", label: "Flurry ×3" },
-  fastSwings: { hint: "+35% swing speed", label: "Fast Swings" },
-  greatswordPower: { hint: "+45% dmg & +4 flat", label: "Heavy Power" },
-  heavyKnockback: { hint: "+85% knockback", label: "Knockback" },
-  ringWhirlwind: { hint: "360° spin cleave", label: "Whirlwind" },
-  stunSlam: { hint: "Stuns & cancels", label: "Stun" },
-  wideCleave: { hint: "+45% reach & arc", label: "Wide Cleave" },
-};
 
 /** Friendly display metadata for companion modifier presets. */
 export const COMPANION_MOD_LABELS: Record<

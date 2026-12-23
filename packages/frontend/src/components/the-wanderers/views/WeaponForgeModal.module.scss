@@ -5,19 +5,45 @@
 }
 
 .forgeLeft {
+  background: #fbf4e6;
   display: flex;
   flex-direction: column;
   max-height: min(88vh, 720px);
-  overflow-y: auto;
+  min-width: 0;
+  overflow: hidden auto;
 }
 
 .forgeRight {
   max-height: min(88vh, 720px);
-  overflow-y: auto;
+  min-width: 0;
+  overflow: hidden auto;
+}
+
+.leftTitleRow {
+  align-items: center;
+  display: inline-flex;
+  gap: 8px;
+  justify-content: center;
+}
+
+.leftTitleIcon {
+  align-items: center;
+  background: #fffdf8;
+  border: 2px solid #263349;
+  border-radius: 10px;
+  box-shadow: 0 2px #263349;
+  display: inline-flex;
+  height: 32px;
+  justify-content: center;
+  width: 32px;
 }
 
 .weaponStage {
   align-items: center;
+  background:
+    url("/the-wanderers/ui/weapon-stage-bg.webp") bottom center / 100% auto
+      no-repeat,
+    #fbf4e6;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -70,6 +96,71 @@
   padding: 0;
   position: relative;
   z-index: 3;
+}
+
+.socketPopover {
+  background: #fffdf8;
+  border: 2px solid #263349;
+  border-radius: 12px;
+  bottom: calc(100% + 10px);
+  box-shadow:
+    0 4px 0 #263349,
+    0 12px 24px rgb(24 33 50 / 22%);
+  color: #263349;
+  display: grid;
+  gap: 4px;
+  left: 50%;
+  padding: 8px 10px;
+  pointer-events: none;
+  position: absolute;
+  transform: translateX(-50%);
+  width: 224px;
+  z-index: 12;
+
+  &::after {
+    background: #fffdf8;
+    border-bottom: 2px solid #263349;
+    border-right: 2px solid #263349;
+    bottom: -6px;
+    content: "";
+    height: 10px;
+    left: var(--caret-left, 50%);
+    position: absolute;
+    transform: translateX(-50%) rotate(45deg);
+    width: 10px;
+  }
+
+  /* Match exact 52px orb + 12px gap spacing on either side of the center orb. */
+  &[data-socket="0"] {
+    --caret-left: calc(50% - 64px);
+  }
+
+  &[data-socket="1"] {
+    --caret-left: 50%;
+  }
+
+  &[data-socket="2"] {
+    --caret-left: calc(50% + 64px);
+  }
+
+  p {
+    color: #4b586d;
+    font-size: 11px;
+    font-weight: 650;
+    line-height: 1.35;
+    margin: 0;
+  }
+}
+
+.socketPopoverHead {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+
+  strong {
+    font-size: 12px;
+    font-weight: 900;
+  }
 }
 
 .socketOrb {
@@ -126,6 +217,15 @@
     border-style: solid;
     box-shadow:
       0 0 0 4px rgb(16 185 129 / 45%),
+      0 4px 0 #263349;
+    transform: translateY(-3px) scale(1.1);
+  }
+
+  &[data-drag-over="true"] {
+    border-color: #d97706;
+    border-style: solid;
+    box-shadow:
+      0 0 0 4px rgb(245 158 11 / 42%),
       0 4px 0 #263349;
     transform: translateY(-3px) scale(1.1);
   }
@@ -285,6 +385,7 @@
   font-size: 10px;
   font-weight: 800;
   line-height: 1.2;
+  margin-left: auto;
   padding: 2px 6px;
   transition:
     background 120ms ease,
@@ -419,30 +520,147 @@
 }
 
 .hotbarRow {
+  align-content: start;
   display: grid;
-  gap: 9px;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .hotbarSlotWrap {
   display: grid;
   min-width: 0;
+  position: relative;
+
+  &[data-span-full="true"] {
+    grid-column: 1 / -1;
+  }
+}
+
+.cardGemRow {
+  bottom: 10px;
+  display: inline-flex;
+  gap: 6px;
+  left: 12px;
+  position: absolute;
+  z-index: 5;
+}
+
+.cardGemPopover {
+  background: #1e293b;
+  border: 1.5px solid #ffe494;
+  border-radius: 10px;
+  bottom: calc(100% + 8px);
+  box-shadow: 0 8px 22px rgb(24 33 50 / 38%);
+  color: #fffaf0;
+  display: grid;
+  gap: 2px;
+  left: 0;
+  max-width: 220px;
+  opacity: 0;
+  padding: 8px 10px;
+  pointer-events: none;
+  position: absolute;
+  text-align: left;
+  transform: translate(0, 4px);
+  transition:
+    opacity 140ms ease,
+    transform 140ms ease;
+  width: max-content;
+  z-index: 50;
+
+  strong {
+    color: #ffe494;
+    font-size: 11.5px;
+    font-weight: 850;
+    line-height: 1.2;
+  }
+
+  span {
+    color: #f1f5f9;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: normal;
+  }
+}
+
+.cardGemOrb {
+  align-items: center;
+  background: rgb(245 237 220 / 90%);
+  border: 2px dashed #a89a82;
+  border-radius: 50%;
+  display: inline-flex;
+  height: 22px;
+  justify-content: center;
+  position: relative;
+  transition: transform 120ms ease;
+  width: 22px;
+
+  &[data-filled="true"] {
+    background: #fffdf8;
+    border: 2px solid var(--gem-accent, #263349);
+    box-shadow: 0 2px 0 rgb(38 51 73 / 35%);
+  }
+
+  &[draggable="true"] {
+    cursor: grab;
+
+    &:active {
+      cursor: grabbing;
+    }
+  }
+
+  &[data-dragging="true"] {
+    opacity: 0.42;
+  }
+
+  &[data-drop-ready="true"] {
+    box-shadow: 0 0 0 2px rgb(16 185 129 / 45%);
+  }
+
+  &[data-drag-over="true"] {
+    border-color: #d97706;
+    border-style: solid;
+    box-shadow:
+      0 0 0 3px rgb(245 158 11 / 55%),
+      0 2px 0 #263349;
+    transform: translateY(-2px) scale(1.16);
+    z-index: 35;
+  }
+
+  &:hover {
+    transform: translateY(-2px) scale(1.1);
+    z-index: 30;
+  }
+
+  &:hover .cardGemPopover {
+    opacity: 1;
+    transform: translate(0, 0);
+  }
+}
+
+.hotbarCardDrop {
+  bottom: 10px;
+  position: absolute;
+  right: 10px;
+  z-index: 4;
 }
 
 .hotbarCard {
-  align-content: center;
+  align-items: start;
   background: #f7efe0;
   border: 2px dashed #b9ab92;
-  border-radius: 14px;
+  border-radius: 16px;
   color: #263349;
   cursor: pointer;
   display: grid;
   font: inherit;
-  gap: 5px;
-  justify-items: center;
-  min-height: 116px;
-  padding: 10px 6px;
+  gap: 12px;
+  grid-template-columns: 60px minmax(0, 1fr);
+  min-height: 142px;
+  padding: 14px 14px 44px;
   position: relative;
+  text-align: left;
   transition:
     transform 120ms ease,
     background 120ms ease,
@@ -450,21 +668,7 @@
 
   &:hover {
     background: #fff4ce;
-    transform: translateY(-1px);
-  }
-
-  svg {
-    height: 40px;
-    width: 40px;
-  }
-
-  strong {
-    font-size: 12px;
-    font-weight: 850;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    transform: translateY(-2px);
   }
 
   &[data-filled="true"] {
@@ -526,6 +730,193 @@
   }
 }
 
+.hotbarCardArt {
+  background: #f5eedc;
+  border: 2px solid rgb(38 51 73 / 16%);
+  border-radius: 14px;
+  display: grid;
+  height: 60px;
+  overflow: hidden;
+  place-items: center;
+  width: 60px;
+
+  img,
+  svg,
+  .weaponIllustration {
+    height: 44px;
+    object-fit: contain;
+    width: 44px;
+  }
+}
+
+.hotbarCardBody {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.hotbarCardTop {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hotbarCardTitle {
+  font-size: 14px;
+  font-weight: 900;
+  line-height: 1.15;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hotbarTypeTag {
+  background: rgb(38 51 73 / 8%);
+  border-radius: 999px;
+  color: #4b586d;
+  font-size: 9.5px;
+  font-weight: 850;
+  letter-spacing: 0.04em;
+  padding: 2px 7px;
+  text-transform: uppercase;
+}
+
+.requiredLockBadge {
+  align-items: center;
+  background: rgb(38 51 73 / 10%);
+  border-radius: 999px;
+  color: #4b586d;
+  display: inline-flex;
+  height: 18px;
+  justify-content: center;
+  position: relative;
+  width: 18px;
+
+  &::after {
+    background: #1e293b;
+    border: 1.5px solid #ffe494;
+    border-radius: 10px;
+    bottom: calc(100% + 7px);
+    box-shadow: 0 6px 18px rgb(24 33 50 / 35%);
+    color: #fffaf0;
+    content: attr(data-tooltip);
+    font-size: 11px;
+    font-weight: 700;
+    left: 50%;
+    letter-spacing: 0;
+    line-height: 1.3;
+    max-width: 220px;
+    opacity: 0;
+    padding: 7px 10px;
+    pointer-events: none;
+    position: absolute;
+    text-align: left;
+    text-transform: none;
+    transform: translate(-50%, 4px);
+    transition:
+      opacity 150ms ease 0ms,
+      transform 150ms ease 0ms;
+    white-space: normal;
+    width: max-content;
+    z-index: 40;
+  }
+
+  &:hover::after {
+    opacity: 1;
+    transform: translate(-50%, 0);
+    transition-delay: 420ms;
+  }
+}
+
+.rebindRow {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.rebindBtn {
+  background: #fffaf0;
+  border: 2px solid #263349;
+  border-radius: 999px;
+  box-shadow: 0 2px #263349;
+  color: #263349;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 850;
+  padding: 4px 11px;
+
+  &:hover {
+    background: #fff0b8;
+  }
+
+  &[data-listening="true"] {
+    background: #ffdb57;
+  }
+}
+
+.rebindResetBtn {
+  background: transparent;
+  border: 2px solid #263349;
+  border-radius: 999px;
+  color: #4b586d;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 850;
+  padding: 4px 11px;
+
+  &:hover {
+    background: #fff0b8;
+  }
+}
+
+.hotbarCardRebind {
+  background: #fffaf0;
+  border: 2px solid #263349;
+  border-radius: 999px;
+  box-shadow: 0 2px #263349;
+  color: #263349;
+  cursor: pointer;
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 850;
+  padding: 3px 10px;
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  z-index: 3;
+
+  &:hover {
+    background: #fff0b8;
+  }
+
+  &[data-listening="true"] {
+    background: #ffdb57;
+  }
+}
+
+.hotbarCardBottom {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.hotbarCardStats {
+  color: #4b586d;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 750;
+  gap: 8px;
+}
+
 .hotbarActionVerb {
   color: #086244;
   font-size: 11px;
@@ -548,6 +939,7 @@
   font-size: 11.5px;
   font-weight: 750;
   gap: 3px;
+  margin: auto 0;
   place-items: center;
 
   svg {

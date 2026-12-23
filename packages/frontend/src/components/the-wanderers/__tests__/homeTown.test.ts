@@ -106,7 +106,7 @@ describe("Home Town & Moonlighter Loop", () => {
     expect(exitInteract.npc?.definition.visual?.shape).toBe("portal-arch");
   });
 
-  test("preserves Pack items, equipped weapons, and socketed weapon gems when returning home and re-entering the Wilds", () => {
+  test("preserves Pack items and Coins while resetting equipped weapons, socketed gems, and hotbar slots when returning home", () => {
     let wilds = createWildsGameplayState();
     const spearGrant = grantWeaponToArsenal(wilds, "melee:spear", {
       equipSlot: 2,
@@ -129,14 +129,14 @@ describe("Home Town & Moonlighter Loop", () => {
       1,
       DEFAULT_WANDERER_CONFIG,
       wilds.backpack,
-      wilds.weaponArsenal,
     );
-    const townSpear = getWeaponArsenal(town).weapons.find(
-      (w) => w.baseId === "melee:spear",
-    );
-    expect(townSpear).toBeDefined();
-    expect(townSpear?.sockets[0]?.gemId).toBe("gem:status:burn");
-    expect(getEquippedAbilityInSlot(town, 2)?.name).toContain("Burn");
+    expect(
+      getWeaponArsenal(town).weapons.some((w) => w.baseId === "melee:spear"),
+    ).toBe(false);
+    expect(getWeaponArsenal(town).gemPouch).toEqual([]);
+    expect(getEquippedAbilityInSlot(town, 2)).toBeUndefined();
+    expect(town.wallet?.coins).toBe(80);
+    expect(town.backpack).toEqual(wilds.backpack);
 
     const nextWilds = createWildsGameplayState(
       2,
@@ -146,13 +146,13 @@ describe("Home Town & Moonlighter Loop", () => {
       DEFAULT_WANDERER_CONFIG,
       town.backpack,
       42,
-      town.weaponArsenal,
     );
-    const nextSpear = getWeaponArsenal(nextWilds).weapons.find(
-      (w) => w.baseId === "melee:spear",
-    );
-    expect(nextSpear?.sockets[0]?.gemId).toBe("gem:status:burn");
-    expect(getEquippedAbilityInSlot(nextWilds, 2)?.name).toContain("Burn");
+    expect(
+      getWeaponArsenal(nextWilds).weapons.some(
+        (w) => w.baseId === "melee:spear",
+      ),
+    ).toBe(false);
+    expect(getEquippedAbilityInSlot(nextWilds, 2)).toBeUndefined();
   });
 
   test("returning home resets all abilities, items, level, and stats to zero while preserving meta flags", () => {

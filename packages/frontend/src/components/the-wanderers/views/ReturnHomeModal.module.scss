@@ -36,7 +36,9 @@
 
 /* LEFT PANE — Illustrated Haven Portal stage */
 .leftPane {
-  background: linear-gradient(#d1fae5, #f0fdf4 42%, #b89563 78%);
+  background:
+    url("/the-wanderers/ui/portal-stage-bg.webp") center 58% / cover no-repeat,
+    #f8f4e6;
   border-radius: 21px 0 0 21px;
   border-right: 3px solid #263349;
   display: flex;
@@ -62,10 +64,11 @@
 }
 
 .title {
-  font-size: clamp(20px, 2.5vw, 26px);
-  font-weight: 900;
-  letter-spacing: -0.04em;
-  line-height: 1.15;
+  font-family: var(--font-display), Georgia, "Times New Roman", serif;
+  font-size: clamp(24px, 2.8vw, 30px);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.12;
   margin: 8px 0 2px;
 }
 

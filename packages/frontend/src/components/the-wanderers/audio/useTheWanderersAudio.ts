@@ -40,6 +40,48 @@ export interface FootstepContext {
   surface: GroundSurface;
 }
 
+/** localStorage key persisting the player's mute toggle across refreshes. */
+export const WANDERERS_MUTED_STORAGE_KEY = "the-wanderers:audio-muted";
+
+/**
+ * Reads the persisted mute preference from `storage` (defaults to `false` when unavailable).
+ * @param storage - Optional storage implementation (defaults to `window.localStorage`)
+ * @returns Saved muted boolean
+ */
+export function readSavedWanderersMuted(
+  storage: Pick<Storage, "getItem"> | null | undefined = typeof window !==
+  "undefined"
+    ? window.localStorage
+    : undefined,
+): boolean {
+  if (!storage) return false;
+  try {
+    return storage.getItem(WANDERERS_MUTED_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Persists the mute preference to `storage`, ignoring quota or privacy-mode errors.
+ * @param muted - Whether audio should stay muted on future visits
+ * @param storage - Optional storage implementation (defaults to `window.localStorage`)
+ */
+export function writeSavedWanderersMuted(
+  muted: boolean,
+  storage: Pick<Storage, "setItem"> | null | undefined = typeof window !==
+  "undefined"
+    ? window.localStorage
+    : undefined,
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(WANDERERS_MUTED_STORAGE_KEY, muted ? "true" : "false");
+  } catch {
+    // Ignore storage errors (private browsing / quota limits).
+  }
+}
+
 /** Public handle returned by {@link useTheWanderersAudio}. */
 export interface TheWanderersAudioHandle {
   /** Number of canonical ElevenLabs clips loaded from the Blueprint Workshop. */
@@ -1028,6 +1070,13 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
   const [unlocked, setUnlocked] = useState(false);
   const [muted, setMuted] = useState(false);
 
+  // Restore saved mute preference after mount so SSR and initial hydration always match.
+  useEffect(() => {
+    if (readSavedWanderersMuted()) {
+      setMuted(true);
+    }
+  }, []);
+
   // Load generated audio clips matching canonical [the-wanderers:audio:*] tags.
   useEffect(() => {
     let cancelled = false;
@@ -1361,7 +1410,11 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
   }, []);
 
   const toggleMuted = useCallback(() => {
-    setMuted((current) => !current);
+    setMuted((current) => {
+      const next = !current;
+      writeSavedWanderersMuted(next);
+      return next;
+    });
   }, []);
 
   return useMemo(

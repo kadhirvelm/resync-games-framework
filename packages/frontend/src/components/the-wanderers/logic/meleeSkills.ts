@@ -135,22 +135,23 @@ export const MELEE_WEAPON_CATALOG: Record<
   },
   katana: {
     color: "#e11d48",
-    critChanceBonus: 0.18,
+    critChanceBonus: 0.22,
     critMultiplierBonus: 0.35,
-    damageMultiplier: 1.16,
+    damageMultiplier: 1.08,
     description:
-      "Fast dashing blade that cuts in a clean line and bleeds targets on crits.",
-    hint: "Dash cut · high crits",
+      "Lightning-fast dashing blade with snappy rapid slashes that bleed targets on crits.",
+    hint: "Snappy · rapid dash cuts",
     hitboxShape: "corridor",
     id: "katana",
     knockbackMultiplier: 0.75,
     label: "Katana",
     lungeDistance: 0.68,
-    rangeMultiplier: 1.36,
-    signatureLabel: "Draw Cut: swift 0.68u forward lunge · crits inflict bleed",
+    rangeMultiplier: 1.38,
+    signatureLabel:
+      "Draw Cut: snappy 0.68u forward lunge · crits inflict bleed",
     signatureTrait: "iaido-dash",
-    speedMultiplier: 1.16,
-    widthMultiplier: 0.86,
+    speedMultiplier: 2.1,
+    widthMultiplier: 0.94,
   },
   nunchucks: {
     color: "#f59e0b",
@@ -522,17 +523,9 @@ const MAX_RANGE_MULTIPLIER = 3.2;
 const MAX_SPEED_MULTIPLIER = 3.0;
 const MAX_KNOCKBACK_MULTIPLIER = 4.0;
 
-/** Baseline close-up melee spec (supports hold-to-charge cleave out of the box). */
+/** Baseline close-up melee spec (instant strike by default; slot Charge Strike gem for hold-to-charge). */
 export const BASE_MELEE_SKILL_SPEC: MeleeSkillSpec = {
-  charge: {
-    bonusCritChanceAtFull: 0.35,
-    damageMultiplierMax: 2.35,
-    knockbackMultiplierMax: 2.0,
-    maxChargeSeconds: 0.72,
-    minChargeSeconds: 0.14,
-    rangeMultiplierMax: 1.55,
-    whirlwindAtFull: true,
-  },
+  charge: null,
   critChance: 0.08,
   critMultiplier: 1.75,
   damageMultiplier: 1,
@@ -557,6 +550,16 @@ export const MELEE_MODIFIER_PRESETS = {
   bleedEdge: {
     effect: { durationSeconds: 3, kind: "bleed", magnitude: 6 },
     kind: "status",
+  },
+  chargeStrike: {
+    bonusCritChanceAtFull: 0.35,
+    damageMultiplierMax: 2.35,
+    kind: "charge",
+    knockbackMultiplierMax: 2.0,
+    maxChargeSeconds: 0.72,
+    minChargeSeconds: 0.14,
+    rangeMultiplierMax: 1.55,
+    whirlwindAtFull: false,
   },
   critEdge: {
     bonusChance: 0.25,
@@ -602,6 +605,30 @@ export const MELEE_MODIFIER_PRESETS = {
     multiplier: 1.45,
   },
 } satisfies Record<string, MeleeModifier>;
+
+/** Canonical melee preset keys pulled directly from `MELEE_MODIFIER_PRESETS`. */
+export type MeleePresetKey = keyof typeof MELEE_MODIFIER_PRESETS;
+
+/** Friendly display metadata for close-up melee modifiers. */
+export const MELEE_PRESET_LABELS: Record<
+  MeleePresetKey,
+  { hint: string; label: string }
+> = {
+  bleedEdge: { hint: "Bleed DoT on hit", label: "Bleed" },
+  chargeStrike: {
+    hint: "Hold to charge up to 2.35× dmg & +35% crit",
+    label: "Charge Strike",
+  },
+  critEdge: { hint: "+25% crit, +40% mult", label: "Crit Edge" },
+  crossSlash: { hint: "Double X-slash", label: "Cross ×2" },
+  daggerFlurry: { hint: "Rapid 3-hit flurry", label: "Flurry ×3" },
+  fastSwings: { hint: "+35% swing speed", label: "Fast Swings" },
+  greatswordPower: { hint: "+45% dmg & +4 flat", label: "Heavy Power" },
+  heavyKnockback: { hint: "+85% knockback", label: "Knockback" },
+  ringWhirlwind: { hint: "360° spin cleave", label: "Whirlwind" },
+  stunSlam: { hint: "Stuns & cancels", label: "Stun" },
+  wideCleave: { hint: "+45% reach & arc", label: "Wide Cleave" },
+};
 
 /**
  * Composes an ordered list of melee modifiers onto a base close-up skill spec.

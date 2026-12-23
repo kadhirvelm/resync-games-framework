@@ -1,4 +1,11 @@
 import {
+  drawGroundGlow,
+  drawPaintedLaneDecal,
+  drawPaintedRingDecal,
+  drawTimingSweepRing,
+  getBossParticleImage,
+} from "../data/bossParticleSet";
+import {
   BOSS_ATTACK_GEOMETRY,
   type BossActiveMechanic,
   type BossColossalShape,
@@ -655,6 +662,7 @@ export function drawBossEncounterOverlays(
   height: number,
   timeSeconds: number,
   bossTraits?: readonly string[],
+  bossVisualKey?: string,
 ): void {
   const ppu = camera.pixelsPerUnit * camera.zoom;
 
@@ -662,30 +670,52 @@ export function drawBossEncounterOverlays(
     const radius = BOSS_ATTACK_GEOMETRY.roarShockwaveRadius * ppu;
     const progress = 1 - Math.min(1, bossRuntime.invulnerableTransitionSeconds);
     ctx.save();
-    ctx.beginPath();
-    ctx.arc(bossScreenPos.x, bossScreenPos.y, radius, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(220,38,38,0.21)";
-    ctx.fill();
-    ctx.strokeStyle = "#b91c1c";
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(
+    drawGroundGlow(
+      ctx,
       bossScreenPos.x,
       bossScreenPos.y,
-      radius * progress,
-      0,
-      Math.PI * 2,
+      radius * 1.05,
+      radius * 1.05,
+      "220, 38, 38",
+      0.14 + progress * 0.16,
     );
-    ctx.strokeStyle = "#fff4cc";
-    ctx.stroke();
-    ctx.fillStyle = "#801d1d";
-    ctx.textAlign = "center";
-    ctx.font = "900 12px sans-serif";
-    ctx.fillText(
-      "SHOCKWAVE · MOVE OUT",
+    const roarRingImg = getBossParticleImage(bossVisualKey, "shockwave-ring");
+    const drewPaintedOuter = drawPaintedRingDecal(
+      ctx,
       bossScreenPos.x,
-      bossScreenPos.y - radius - 7,
+      bossScreenPos.y,
+      radius,
+      "telegraph-ring",
+      0.56 + progress * 0.34,
+      timeSeconds * 0.2,
+    );
+    if (!drewPaintedOuter) {
+      ctx.beginPath();
+      ctx.arc(bossScreenPos.x, bossScreenPos.y, radius, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(185, 28, 28, 0.14)";
+      ctx.fill();
+    }
+    if (roarRingImg) {
+      // Match 1:1 true circular collision math so outer/top/bottom edges never lie
+      const size = radius * 2.06 * Math.max(0.24, progress);
+      ctx.save();
+      ctx.globalAlpha = Math.max(0.28, 0.9 - progress * 0.35);
+      ctx.drawImage(
+        roarRingImg,
+        bossScreenPos.x - size / 2,
+        bossScreenPos.y - size / 2,
+        size,
+        size,
+      );
+      ctx.restore();
+    }
+    drawTimingSweepRing(
+      ctx,
+      bossScreenPos.x,
+      bossScreenPos.y,
+      radius,
+      progress,
+      "#fef08a",
     );
     ctx.restore();
   }
@@ -744,35 +774,42 @@ export function drawBossEncounterOverlays(
     ctx.restore();
   }
 
-  // 2. Vulnerable Punish Window (+35% bonus damage!)
+  // 2. Vulnerable Punish Window (+35% bonus damage!) — glowing golden watercolor halo
   if (bossRuntime.vulnerableRemainingSeconds > 0) {
     ctx.save();
-    const pulse = 1 + Math.sin(timeSeconds * 12) * 0.08;
-    ctx.strokeStyle = "#facc15";
-    ctx.lineWidth = 3;
-    ctx.setLineDash([6, 4]);
-    ctx.beginPath();
-    ctx.arc(
+    const pulse = 1 + Math.sin(timeSeconds * 7.5) * 0.05;
+    drawGroundGlow(
+      ctx,
       bossScreenPos.x,
       bossScreenPos.y,
-      bossRadiusPx * 1.35 * pulse,
-      0,
-      Math.PI * 2,
+      bossRadiusPx * 1.65 * pulse,
+      bossRadiusPx * 1.3 * pulse,
+      "251, 191, 36",
+      0.34 + Math.sin(timeSeconds * 9) * 0.08,
     );
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = bossTraits?.includes("exposed-heart-cycle")
-      ? "#e11d48"
-      : "#ca8a04";
-    ctx.font = "900 11px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText(
-      bossTraits?.includes("exposed-heart-cycle")
-        ? "EXPOSED HEART 2.0×!"
-        : "VULNERABLE +35%",
+    const drewHalo = drawPaintedRingDecal(
+      ctx,
       bossScreenPos.x,
-      bossScreenPos.y - bossRadiusPx * 1.55,
+      bossScreenPos.y - bossRadiusPx * 0.06,
+      bossRadiusPx * 1.38 * pulse,
+      "vulnerable-ring",
+      0.96,
+      timeSeconds * 0.45,
+      1,
     );
+    if (!drewHalo) {
+      ctx.strokeStyle = "#eab308";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(
+        bossScreenPos.x,
+        bossScreenPos.y,
+        bossRadiusPx * 1.32 * pulse,
+        0,
+        Math.PI * 2,
+      );
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -813,14 +850,36 @@ export function drawBossEncounterOverlays(
   } else if (mech.kind === "shockwave-rings") {
     const cPx = worldToScreen(mech.center, camera, width, height);
     const elapsed = mech.durationSeconds - Math.max(0, mech.remainingSeconds);
+    const ringSprite = getBossParticleImage(bossVisualKey, "shockwave-ring");
     for (const delay of [0, 0.36]) {
       const waveAge = elapsed - delay;
       if (waveAge <= 0) continue;
-      const waveR =
-        Math.min(
-          mech.maxRadius,
-          (waveAge / (mech.durationSeconds - 0.36)) * mech.maxRadius,
-        ) * ppu;
+      const waveProgress = Math.min(
+        1,
+        waveAge / Math.max(0.05, mech.durationSeconds - 0.36),
+      );
+      const waveR = waveProgress * mech.maxRadius * ppu;
+      if (ringSprite) {
+        // True 1:1 circular size matching `Math.hypot` hit detection + crisp warm rim edge
+        const size = waveR * 2.08;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.32, 1 - waveProgress * 0.42);
+        ctx.drawImage(
+          ringSprite,
+          cPx.x - size / 2,
+          cPx.y - size / 2,
+          size,
+          size,
+        );
+        ctx.globalAlpha = Math.max(0.35, 0.95 - waveProgress * 0.45);
+        ctx.strokeStyle = "#fef3c7";
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(cPx.x, cPx.y, Math.max(2, waveR), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
       ctx.strokeStyle = accentColor;
       ctx.lineWidth = Math.max(
         8,
@@ -847,31 +906,67 @@ export function drawBossEncounterOverlays(
       1 -
       Math.max(0, mech.remainingSeconds) / Math.max(0.05, mech.durationSeconds);
 
-    // Outer crimson arena wipe zone
-    ctx.fillStyle = `rgba(220, 38, 38, ${0.12 + progress * 0.24})`;
-    ctx.strokeStyle = "rgba(220, 38, 38, 0.9)";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(cPx.x, cPx.y, arenaR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    // Outer painted crimson danger zone + crisp hairline sweep + bright sunlit safe sanctuary
+    const drewOuter = drawPaintedRingDecal(
+      ctx,
+      cPx.x,
+      cPx.y,
+      arenaR,
+      "telegraph-ring",
+      0.48 + progress * 0.42,
+      timeSeconds * 0.16,
+    );
+    if (!drewOuter) {
+      ctx.fillStyle = `rgba(185, 28, 28, ${0.12 + progress * 0.2})`;
+      ctx.beginPath();
+      ctx.arc(cPx.x, cPx.y, arenaR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    drawTimingSweepRing(ctx, cPx.x, cPx.y, arenaR, progress, "#fef08a");
 
-    ctx.beginPath();
-    ctx.arc(cPx.x, cPx.y, arenaR * progress, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Glowing emerald SAFE sanctuary pocket!
-    ctx.fillStyle = "rgba(34, 197, 94, 0.28)";
-    ctx.strokeStyle = "#16a34a";
-    ctx.lineWidth = 3.5;
-    ctx.beginPath();
-    ctx.arc(safePx.x, safePx.y, safeR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = "#14532d";
-    ctx.font = "900 11px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("SAFE", safePx.x, safePx.y + 4);
+    drawGroundGlow(
+      ctx,
+      safePx.x,
+      safePx.y,
+      safeR * 1.15,
+      safeR * 1.15,
+      "236, 253, 245",
+      0.34 + Math.sin(timeSeconds * 8) * 0.08,
+    );
+    const drewSafe = drawPaintedRingDecal(
+      ctx,
+      safePx.x,
+      safePx.y,
+      safeR,
+      "safe-ring",
+      0.96,
+      -timeSeconds * 0.22,
+    );
+    if (!drewSafe) {
+      ctx.fillStyle = "rgba(34, 197, 94, 0.24)";
+      ctx.strokeStyle = "#16a34a";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(safePx.x, safePx.y, safeR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else if (
+    mech.kind === "triple-dash-chain" &&
+    mech.passPhase === "dashing"
+  ) {
+    const streakImg = getBossParticleImage(bossVisualKey, "dash-dust-streak");
+    if (streakImg) {
+      const dashAngle = Math.atan2(-mech.dashDir.y, mech.dashDir.x);
+      const streakW = Math.max(110, bossRadiusPx * 3.4);
+      const streakH = streakW * 0.45;
+      ctx.save();
+      ctx.translate(bossScreenPos.x, bossScreenPos.y - bossRadiusPx * 0.1);
+      ctx.rotate(dashAngle);
+      ctx.globalAlpha = 0.85;
+      ctx.drawImage(streakImg, -streakW * 0.82, -streakH / 2, streakW, streakH);
+      ctx.restore();
+    }
   } else if (mech.kind === "triple-dash-chain" && mech.passPhase === "windup") {
     const toPx = worldToScreen(
       {
@@ -882,13 +977,25 @@ export function drawBossEncounterOverlays(
       width,
       height,
     );
-    ctx.strokeStyle = "rgba(220, 38, 38, 0.45)";
-    ctx.lineWidth = BOSS_ATTACK_GEOMETRY.dashWidth * ppu;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(bossScreenPos.x, bossScreenPos.y);
-    ctx.lineTo(toPx.x, toPx.y);
-    ctx.stroke();
+    if (
+      !drawPaintedLaneDecal(
+        ctx,
+        bossScreenPos.x,
+        bossScreenPos.y,
+        toPx.x,
+        toPx.y,
+        BOSS_ATTACK_GEOMETRY.dashWidth * ppu,
+        0.84,
+      )
+    ) {
+      ctx.strokeStyle = "rgba(185, 28, 28, 0.4)";
+      ctx.lineWidth = BOSS_ATTACK_GEOMETRY.dashWidth * ppu;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(bossScreenPos.x, bossScreenPos.y);
+      ctx.lineTo(toPx.x, toPx.y);
+      ctx.stroke();
+    }
   } else if (mech.kind === "gravity-singularity") {
     const cPx = worldToScreen(mech.center, camera, width, height);
     if (mech.phase === "pull") {
@@ -1068,27 +1175,65 @@ export function drawBossEncounterOverlays(
     const prog =
       1 -
       Math.max(0, mech.remainingSeconds) / Math.max(0.05, mech.durationSeconds);
-    // Annulus danger ring using even-odd fill
-    ctx.fillStyle = `rgba(220, 38, 38, ${0.18 + prog * 0.26})`;
-    ctx.beginPath();
-    ctx.arc(cPx.x, cPx.y, outerR, 0, Math.PI * 2);
-    ctx.arc(cPx.x, cPx.y, innerR, 0, Math.PI * 2, true);
-    ctx.fill("evenodd");
-    ctx.strokeStyle = "#dc2626";
-    ctx.lineWidth = 2.8;
-    ctx.beginPath();
-    ctx.arc(cPx.x, cPx.y, outerR, 0, Math.PI * 2);
-    ctx.stroke();
-    // Safe inner green sanctuary ring
-    ctx.strokeStyle = "#16a34a";
-    ctx.lineWidth = 3.2;
-    ctx.beginPath();
-    ctx.arc(cPx.x, cPx.y, innerR, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = "#14532d";
-    ctx.font = "900 10px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("IN SAFE", cPx.x, cPx.y + innerR - 8);
+    // Donut ring — 1:1 true circular hitboxes + crisp timing sweep + glowing safe center
+    const donutRingImg = getBossParticleImage(bossVisualKey, "shockwave-ring");
+    const drewDonutTelegraph = drawPaintedRingDecal(
+      ctx,
+      cPx.x,
+      cPx.y,
+      outerR,
+      "telegraph-ring",
+      0.42 + prog * 0.42,
+      timeSeconds * 0.14,
+      1,
+    );
+    if (!drewDonutTelegraph && !donutRingImg) {
+      ctx.fillStyle = `rgba(185, 28, 28, ${0.14 + prog * 0.22})`;
+      ctx.beginPath();
+      ctx.arc(cPx.x, cPx.y, outerR, 0, Math.PI * 2);
+      ctx.arc(cPx.x, cPx.y, innerR, 0, Math.PI * 2, true);
+      ctx.fill("evenodd");
+    }
+    if (donutRingImg) {
+      ctx.save();
+      ctx.globalAlpha = 0.28 + prog * 0.68;
+      const dSize = outerR * 2.08;
+      ctx.drawImage(
+        donutRingImg,
+        cPx.x - dSize / 2,
+        cPx.y - dSize / 2,
+        dSize,
+        dSize,
+      );
+      ctx.restore();
+    }
+    drawTimingSweepRing(ctx, cPx.x, cPx.y, outerR, prog, "#fef08a", innerR);
+    drawGroundGlow(
+      ctx,
+      cPx.x,
+      cPx.y,
+      innerR * 1.12,
+      innerR * 1.12,
+      "236, 253, 245",
+      0.34 + Math.sin(timeSeconds * 8) * 0.08,
+    );
+    const drewSafeCenter = drawPaintedRingDecal(
+      ctx,
+      cPx.x,
+      cPx.y,
+      innerR,
+      "safe-ring",
+      0.95,
+      -timeSeconds * 0.2,
+      1,
+    );
+    if (!drewSafeCenter) {
+      ctx.strokeStyle = "#16a34a";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(cPx.x, cPx.y, innerR, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   } else if (mech.kind === "pie-sweep") {
     const elapsed = mech.durationSeconds - Math.max(0, mech.remainingSeconds);
     const stepDur = mech.durationSeconds / mech.wedgeCount;
@@ -1154,11 +1299,18 @@ export function drawBossEncounterOverlays(
   } else if (mech.kind === "fissure-lines") {
     const dir = { x: Math.cos(mech.angleRad), y: Math.sin(mech.angleRad) };
     const perp = { x: -dir.y, y: dir.x };
+    const elapsed = mech.durationSeconds - Math.max(0, mech.remainingSeconds);
+    const fissureImg = getBossParticleImage(bossVisualKey, "fissure-crack");
     for (const lane of [0, -1, 1]) {
       const isActive =
         (lane === 0 && !mech.detonatedBatches.includes(0)) ||
         (lane !== 0 && !mech.detonatedBatches.includes(1));
       if (!isActive) continue;
+      // Match exact runtime detonation timing (center at 0.42s, sides at 0.82s)
+      const laneProg = Math.max(
+        0,
+        Math.min(1, elapsed / (lane === 0 ? 0.42 : 0.82)),
+      );
       const start = {
         x:
           mech.origin.x +
@@ -1173,6 +1325,52 @@ export function drawBossEncounterOverlays(
       };
       const sPx = worldToScreen(start, camera, width, height);
       const ePx = worldToScreen(end, camera, width, height);
+      if (fissureImg) {
+        const dx = ePx.x - sPx.x;
+        const dy = ePx.y - sPx.y;
+        const lenPx = Math.hypot(dx, dy);
+        const hPx = Math.max(44, mech.width * ppu * 2.1);
+        const imminent = laneProg >= 0.72;
+        ctx.save();
+        ctx.translate((sPx.x + ePx.x) / 2, (sPx.y + ePx.y) / 2);
+        ctx.rotate(Math.atan2(dy, dx));
+        // Ember warning glow underneath so the lane pops loudly off the grass
+        drawGroundGlow(
+          ctx,
+          0,
+          0,
+          lenPx * 0.54,
+          Math.max(16, mech.width * ppu * 0.92),
+          imminent ? "251, 191, 36" : "220, 38, 38",
+          0.24 + laneProg * 0.32,
+        );
+        ctx.globalAlpha = 0.45 + laneProg * 0.55;
+        ctx.drawImage(fissureImg, -lenPx / 2, -hPx / 2, lenPx, hPx);
+        // Crisp charging ember core line filling left-to-right up to detonation
+        ctx.strokeStyle = imminent ? "#fef9c3" : "#fb923c";
+        ctx.globalAlpha = imminent ? 0.96 : 0.72;
+        ctx.lineWidth = imminent ? 4 : 2.2;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(-lenPx / 2, 0);
+        ctx.lineTo(-lenPx / 2 + lenPx * laneProg, 0);
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
+      if (
+        drawPaintedLaneDecal(
+          ctx,
+          sPx.x,
+          sPx.y,
+          ePx.x,
+          ePx.y,
+          mech.width * ppu,
+          lane === 0 ? 0.8 : 0.56,
+        )
+      ) {
+        continue;
+      }
       ctx.strokeStyle =
         lane === 0 ? "rgba(220, 38, 38, 0.55)" : "rgba(234, 88, 12, 0.36)";
       ctx.lineWidth = Math.max(8, mech.width * ppu);
@@ -1182,6 +1380,9 @@ export function drawBossEncounterOverlays(
       ctx.lineTo(ePx.x, ePx.y);
       ctx.stroke();
     }
+  } else if (mech.kind === "leap-slam") {
+    // Grounded looming shadow + painted impact rim is rendered beneath the boss in actorsRenderer.ts
+    // so the boss visibly drops onto its own shadow instead of under a floating red circle.
   } else if (mech.kind === "minefield-bombs") {
     const elapsed = mech.durationSeconds - Math.max(0, mech.remainingSeconds);
     mech.bombs.forEach((bomb, idx) => {

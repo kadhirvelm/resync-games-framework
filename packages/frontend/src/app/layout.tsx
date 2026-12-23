@@ -42,6 +42,7 @@ export default function RootLayout({
         className={clsx(
           styles.body,
           font.className,
+          font.variable,
           display.variable,
           descent.variable,
         )}

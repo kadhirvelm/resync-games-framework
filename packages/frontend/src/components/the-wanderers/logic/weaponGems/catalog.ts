@@ -4,8 +4,10 @@ import {
   MELEE_BEHAVIOR_CATALOG,
 } from "../meleeBehaviors";
 import {
+  MELEE_PRESET_LABELS,
   MELEE_WEAPON_CATALOG,
   MELEE_WEAPON_ORDER,
+  type MeleePresetKey,
   type MeleeWeaponKind,
 } from "../meleeSkills";
 import {
@@ -13,16 +15,12 @@ import {
   PROJECTILE_BEHAVIOR_CATALOG,
 } from "../projectileBehaviors";
 import {
+  RANGED_PRESET_LABELS,
   RANGED_WEAPON_CATALOG,
   RANGED_WEAPON_ORDER,
+  type RangedPresetKey,
   type RangedWeaponKind,
 } from "../rangedProjectiles";
-import {
-  MELEE_PRESET_LABELS,
-  type MeleePresetKey,
-  RANGED_PRESET_LABELS,
-  type RangedPresetKey,
-} from "../sandboxBuilder";
 import { type ExtendedStatusId, STATUS_CATALOG } from "../statusReactions";
 import type {
   BeamWeaponKind,
@@ -191,7 +189,7 @@ function buildWeaponBaseCatalog(): Record<string, WeaponBaseDefinition> {
     const id = `melee:${key}`;
     catalog[id] = {
       baseCooldown: Number(
-        Math.max(0.35, 0.55 / spec.speedMultiplier).toFixed(2),
+        Math.max(0.22, 0.55 / spec.speedMultiplier).toFixed(2),
       ),
       baseManaCost: 0,
       color: spec.color,

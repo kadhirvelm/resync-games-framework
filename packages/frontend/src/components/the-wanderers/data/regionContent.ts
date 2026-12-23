@@ -136,6 +136,12 @@ export interface WorldEnemySpawn {
   point: GridPoint;
   /** Policy governing whether defeating this boss ends the run or unseals progression. */
   victoryPolicy?: "encounter-reward" | "region-victory";
+  /** Optional hand-drawn enemy visual set key bound on spawn. */
+  visualSetKey?:
+    | "moss-slime"
+    | "frost-slime"
+    | "ember-slime"
+    | "alpha-bramble-sprite";
 }
 
 /** Placement of a curated Enemy Lab construct preset in an outer zone. */
@@ -156,6 +162,12 @@ export interface WorldConstructEnemySpawn {
   ring: 1 | 2 | 3;
   /** Optional biome-themed visual scale override. */
   scaleOverride?: number;
+  /** Optional hand-drawn enemy visual set key overriding the procedural body shape. */
+  visualSetKey?:
+    | "moss-slime"
+    | "frost-slime"
+    | "ember-slime"
+    | "alpha-bramble-sprite";
   /** Optional explicit base XP reward override (doubled automatically when `isAlpha` is true). */
   xpRewardOverride?: number;
 }
@@ -181,6 +193,8 @@ export interface WorldConstructBossSpawn {
   subtitleOverride?: string;
   /** Policy governing whether defeating this boss ends the run or unseals progression. */
   victoryPolicy?: "encounter-reward" | "region-victory";
+  /** Optional hand-drawn boss visual set key overriding the colossal fallback shape. */
+  visualSetKey?: "mossroot-golem";
   /** Optional explicit XP reward override for region boss parity. */
   xpRewardOverride?: number;
 }
@@ -520,12 +534,13 @@ export const REGION_ENEMY_SPAWNS: readonly WorldEnemySpawn[] = [
   { id: "slime-1", kind: "slime", point: { x: -217, y: -6.5 } },
   { id: "slime-2", kind: "slime", point: { x: -209, y: 12.0 } },
   { id: "slime-3", kind: "slime", point: { x: -203, y: 6.5 } },
-  // Room 1E · Hollow Ambush (-128..-102, y ∈ [-22..20]) — Alpha elite
+  // Room 1E · Hollow Ambush (-128..-102, y ∈ [-22..20]) — Act 1 Relic Guardian Alpha elite
   {
     id: "sprite-3",
     isAlpha: true,
     kind: "sprite",
     point: { x: -108, y: 12.5 },
+    visualSetKey: "alpha-bramble-sprite",
   },
 ];
 
@@ -550,10 +565,11 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       damageScale: 4.65,
       healthScale: 30.0,
       id: "fire-impling-2",
-      nameOverride: "Ember Impling",
+      nameOverride: "Ember Slime",
       point: { x: 85, y: -13.5 },
       presetId: "preset-fuse-bomber",
       ring: 1,
+      visualSetKey: "ember-slime",
       xpRewardOverride: 730,
     },
     {
@@ -606,10 +622,11 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       damageScale: 5.1,
       healthScale: 34.3,
       id: "fire-impling-3",
-      nameOverride: "Ember Impling",
+      nameOverride: "Ember Slime",
       point: { x: 145, y: -9.5 },
       presetId: "preset-fuse-bomber",
       ring: 2,
+      visualSetKey: "ember-slime",
       xpRewardOverride: 810,
     },
     // Room 3E · Brimstone Crucible (172..200, y ∈ [-22..22])
@@ -689,10 +706,11 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       damageScale: 4.6,
       healthScale: 8.2,
       id: "frost-wing-2",
-      nameOverride: "Rime Wing",
+      nameOverride: "Frost Slime",
       point: { x: -61, y: -13.0 },
       presetId: "preset-blink-assassin",
       ring: 1,
+      visualSetKey: "frost-slime",
       xpRewardOverride: 420,
     },
     {
@@ -745,10 +763,11 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       damageScale: 5.4,
       healthScale: 10.45,
       id: "frost-wing-3",
-      nameOverride: "Rime Wing",
+      nameOverride: "Frost Slime",
       point: { x: -7, y: -10.5 },
       presetId: "preset-blink-assassin",
       ring: 2,
+      visualSetKey: "frost-slime",
       xpRewardOverride: 490,
     },
     // Room 2E · Permafrost Bastion (22..46, y ∈ [-22..20])
@@ -914,11 +933,12 @@ export const REGION_CONSTRUCT_BOSS_SPAWNS: readonly WorldConstructBossSpawn[] =
       healthScale: 9,
       id: "boss-meadow-golem",
       nameOverride: "Mossroot Golem",
-      point: { x: -84, y: 0 },
+      point: { x: -89, y: 0 },
       presetId: "boss-preset-krabken",
       rewardId: "Frostspire Gate Unsealed",
       subtitleOverride: "Lv. 10 Ancient Root Titan",
       victoryPolicy: "encounter-reward",
+      visualSetKey: "mossroot-golem",
       xpRewardOverride: 500,
     },
     {
@@ -929,7 +949,7 @@ export const REGION_CONSTRUCT_BOSS_SPAWNS: readonly WorldConstructBossSpawn[] =
       healthScale: 9.5,
       id: "zone-boss-frost-colossus",
       nameOverride: "Frostbound Monolith",
-      point: { x: 64, y: 0 },
+      point: { x: 59, y: 0 },
       presetId: "boss-preset-erma",
       rewardId: "Ember Caldera Gate Unsealed",
       subtitleOverride: "Lv. 20 Glacial Sentinel",
@@ -944,7 +964,7 @@ export const REGION_CONSTRUCT_BOSS_SPAWNS: readonly WorldConstructBossSpawn[] =
       healthScale: 19.5,
       id: "zone-boss-ember-wyrm",
       nameOverride: "Cinder Wyrm",
-      point: { x: 220, y: 0 },
+      point: { x: 214, y: 0 },
       presetId: "boss-preset-elder-wyrm",
       rewardId: "Astral Threshold Unsealed",
       subtitleOverride: "Lv. 30 Caldera Sovereign",
@@ -959,7 +979,7 @@ export const REGION_CONSTRUCT_BOSS_SPAWNS: readonly WorldConstructBossSpawn[] =
       healthScale: 17,
       id: "zone-boss-final-archon",
       nameOverride: "Astral Archon",
-      point: { x: 252, y: 0 },
+      point: { x: 247, y: 0 },
       presetId: "boss-preset-radiance",
       rewardId: "Haven Return Gate Unsealed",
       subtitleOverride: "Lv. 30 Sovereign of the Ink",

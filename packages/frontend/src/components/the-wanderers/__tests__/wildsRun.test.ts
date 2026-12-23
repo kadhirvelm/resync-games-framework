@@ -159,7 +159,13 @@ test("static kills alone earn each evolution before its boss without skipping a 
     }
   }
   expect(checkpoints).toEqual([10, 20, 30, 30]);
-  expect(damageAfterArmor(100, 999)).toBe(40);
+  // Hyperbolic armor curve (K = 50, capped at 75% DR, symmetric negative shred)
+  expect(damageAfterArmor(100, 0)).toBe(100);
+  expect(damageAfterArmor(100, 25)).toBe(67);
+  expect(damageAfterArmor(100, 50)).toBe(50);
+  expect(damageAfterArmor(100, 100)).toBe(33);
+  expect(damageAfterArmor(100, 999)).toBe(25);
+  expect(damageAfterArmor(100, -50)).toBe(150);
 });
 
 test("forge respects dormant bosses, wards, intermediate gates and final rebirth", () => {

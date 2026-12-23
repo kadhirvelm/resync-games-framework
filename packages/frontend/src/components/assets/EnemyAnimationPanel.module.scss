@@ -1,0 +1,310 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+}
+
+.headerRow {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+.summary {
+  color: #52525b;
+  font-size: 13px;
+  margin: 0;
+}
+
+.filterRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.filterPill {
+  background: #fff;
+  border: 1px solid #d4d4d8;
+  border-radius: 999px;
+  color: #3f3f46;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+
+  &:hover {
+    border-color: #18181b;
+  }
+
+  &[data-active="true"] {
+    background: #18181b;
+    border-color: #18181b;
+    color: #fff;
+  }
+}
+
+.sectionHeading {
+  align-items: baseline;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  margin: 0;
+
+  h3 {
+    color: #18181b;
+    font-size: 14px;
+    font-weight: 700;
+    margin: 0;
+  }
+
+  span {
+    color: #71717a;
+    font-size: 12px;
+  }
+}
+
+.cardGrid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+}
+
+.card {
+  background: #fff;
+  border: 1px solid #e4e4e7;
+  border-radius: 16px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  text-align: left;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    transform 150ms ease;
+
+  &:hover {
+    border-color: #18181b;
+    box-shadow: 0 10px 24px rgb(24 24 27 / 8%);
+    transform: translateY(-2px);
+  }
+}
+
+.stage {
+  align-items: center;
+  background: linear-gradient(180deg, #f4f7ee 0%, #dce8c8 68%, #b9c99b 100%);
+  display: flex;
+  height: 184px;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+  width: 100%;
+
+  &[data-biome="frost"] {
+    background: linear-gradient(180deg, #f0f9ff 0%, #d3ebfb 68%, #a7d4f2 100%);
+  }
+
+  &[data-biome="fire"] {
+    background: linear-gradient(180deg, #fff5eb 0%, #f6d5b8 68%, #dda483 100%);
+  }
+
+  &[data-backdrop="checker"] {
+    background:
+      linear-gradient(45deg, rgb(24 24 27 / 6%) 25%, transparent 25%),
+      linear-gradient(-45deg, rgb(24 24 27 / 6%) 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, rgb(24 24 27 / 6%) 75%),
+      linear-gradient(-45deg, transparent 75%, rgb(24 24 27 / 6%) 75%),
+      #f4f4f5;
+    background-position:
+      0 0,
+      0 10px,
+      10px -10px,
+      -10px 0;
+    background-size: 20px 20px;
+  }
+
+  &[data-backdrop="dark"] {
+    background: radial-gradient(circle at 50% 45%, #334155 0%, #0f172a 100%);
+  }
+}
+
+.spriteFrame {
+  background-repeat: no-repeat;
+  flex-shrink: 0;
+  image-rendering: auto;
+}
+
+.biomeBadge {
+  background: rgb(24 24 27 / 82%);
+  border-radius: 999px;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  left: 10px;
+  letter-spacing: 0.04em;
+  padding: 3px 8px;
+  position: absolute;
+  text-transform: uppercase;
+  top: 10px;
+}
+
+.clipBadge {
+  background: rgb(255 255 255 / 88%);
+  border: 1px solid rgb(24 24 27 / 12%);
+  border-radius: 999px;
+  color: #18181b;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 8px;
+  position: absolute;
+  right: 10px;
+  top: 10px;
+}
+
+.cardMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px 14px;
+}
+
+.cardTitle {
+  color: #18181b;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.cardSub {
+  color: #71717a;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.pendingGrid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+}
+
+.pendingCard {
+  background: #fafaf9;
+  border: 1px dashed #d6d3d1;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+}
+
+.pendingTop {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+  justify-content: space-between;
+}
+
+.pendingName {
+  color: #18181b;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pendingTag {
+  background: #e4e4e7;
+  border-radius: 999px;
+  color: #3f3f46;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  text-transform: uppercase;
+
+  &[data-kind="boss"] {
+    background: #fef3c7;
+    color: #92400e;
+  }
+
+  &[data-kind="alpha"] {
+    background: #fee2e2;
+    color: #991b1b;
+  }
+}
+
+.pendingRooms {
+  color: #71717a;
+  font-size: 11px;
+}
+
+.playerStage {
+  align-items: center;
+  border: 1px solid #e4e4e7;
+  border-radius: 16px;
+  display: flex;
+  height: 300px;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+  width: 100%;
+}
+
+.controlsRow {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: space-between;
+}
+
+.stripPreview {
+  background: #f4f4f5;
+  border: 1px solid #e4e4e7;
+  border-radius: 12px;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 10px;
+}
+
+.stripCell {
+  background: #fff;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  flex-shrink: 0;
+  height: 64px;
+  overflow: hidden;
+  padding: 0;
+  position: relative;
+  width: 64px;
+
+  &[data-active="true"] {
+    border-color: #18181b;
+  }
+}
+
+.stripCellIndex {
+  background: rgb(24 24 27 / 72%);
+  border-radius: 4px;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  left: 3px;
+  padding: 1px 4px;
+  position: absolute;
+  top: 3px;
+}
+
+.metaBar {
+  color: #52525b;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 12px;
+  gap: 12px;
+}

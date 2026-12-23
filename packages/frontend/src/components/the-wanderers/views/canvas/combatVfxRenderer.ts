@@ -1,3 +1,7 @@
+import {
+  drawGroundGlow,
+  getBossParticleImage,
+} from "../../data/bossParticleSet";
 import { getWeaponVisualImage } from "../../data/weaponVisualSet";
 import type { GroundHazard } from "../../logic/abilities";
 import type { AuraInstance } from "../../logic/auras";
@@ -14,6 +18,11 @@ import {
   type WorldCamera,
   worldToScreen,
 } from "../../logic/wandererSimulation";
+import {
+  drawGroundTrailRibbon,
+  type GroundTrailStyle,
+  groupGroundHazardsForRender,
+} from "./groundTrailRenderer";
 import { drawVisualSetSlot } from "./visualSetResolver";
 
 /**
@@ -35,8 +44,26 @@ export function drawGroundHazards(
   timeSeconds: number,
 ): void {
   const ppu = camera.pixelsPerUnit * camera.zoom;
+  const { standalone, trails } = groupGroundHazardsForRender(hazards);
 
-  for (const hazard of hazards) {
+  // Render continuous sprouting ribbons for grouped slide/dash trails first
+  for (const chain of trails) {
+    const first = chain[0];
+    if (!first) continue;
+    const style: GroundTrailStyle =
+      first.trailStyle ?? (first.kind === "poison" ? "poison" : "fire");
+    const stampImage = getBossParticleImage(
+      first.visualSourceKey,
+      first.visualParticleSlot,
+    );
+    drawGroundTrailRibbon(ctx, chain, camera, width, height, {
+      stampImage,
+      style,
+      timeSeconds,
+    });
+  }
+
+  for (const hazard of standalone) {
     const sp = worldToScreen(hazard.position, camera, width, height);
     const fade = Math.min(1, hazard.remainingSeconds / 0.6);
     const pulse = 1 + Math.sin(timeSeconds * 4.5 + hazard.position.x) * 0.04;
@@ -53,6 +80,31 @@ export function drawGroundHazards(
 
     ctx.save();
     ctx.globalAlpha = fade * 0.85;
+    const hazardSprite = getBossParticleImage(
+      hazard.visualSourceKey,
+      hazard.visualParticleSlot ??
+        (hazard.kind === "web" ? "bramble-web-zone" : undefined),
+    );
+    if (hazardSprite) {
+      const slot = hazard.visualParticleSlot;
+      if (slot === "perimeter-hazard" || slot === "dash-trail-patch") {
+        // Gentle breathing ember glow underneath so active damaging earth reads immediately off the meadow
+        const pulse =
+          0.72 + Math.sin(timeSeconds * 6 + hazard.position.x) * 0.28;
+        drawGroundGlow(
+          ctx,
+          sp.x,
+          sp.y,
+          rx * 1.18,
+          ry * 1.18,
+          "249, 115, 22",
+          (slot === "perimeter-hazard" ? 0.36 : 0.24) * pulse,
+        );
+      }
+      ctx.drawImage(hazardSprite, sp.x - rx, sp.y - ry, rx * 2, ry * 2);
+      ctx.restore();
+      continue;
+    }
     if (hazard.kind === "web") {
       ctx.fillStyle = "rgba(226, 232, 240, 0.32)";
       ctx.strokeStyle = "rgba(100, 116, 139, 0.68)";
@@ -362,11 +414,42 @@ function drawNonPunchWeaponSlash(
       getWeaponVisualImage("spear", "held");
     const customWake = getWeaponVisualImage("spear", "effect");
     if (customSpear) {
+      const isChargedSpear = effect.variant === "finisher";
       const snap = Math.min(1, progress / 0.28);
       const recoil = progress > 0.34 ? (progress - 0.34) * 0.12 : 0;
       const thrustShift = reachPx * (0.28 + snap * 0.56 - recoil);
-      const drawW = Math.max(88, reachPx * 1.15);
+      const drawW = Math.max(
+        isChargedSpear ? 132 : 88,
+        reachPx * (isChargedSpear ? 1.42 : 1.15),
+      );
       const drawH = drawW * 0.5;
+      if (isChargedSpear) {
+        ctx.save();
+        const aura = ctx.createRadialGradient(
+          thrustShift + drawW * 0.15,
+          0,
+          drawH * 0.08,
+          thrustShift + drawW * 0.15,
+          0,
+          drawW * 0.56,
+        );
+        aura.addColorStop(0, "rgba(250, 204, 21, 0.58)");
+        aura.addColorStop(0.55, "rgba(251, 146, 60, 0.24)");
+        aura.addColorStop(1, "rgba(250, 204, 21, 0)");
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.ellipse(
+          thrustShift + drawW * 0.1,
+          0,
+          drawW * 0.58,
+          drawH * 0.52,
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+        ctx.restore();
+      }
       if (customWake && progress > 0.12) {
         ctx.save();
         ctx.globalAlpha = Math.max(0, 1 - progress) * 0.8;
@@ -1218,6 +1301,65 @@ export function drawAttackEffects(
         ctx.restore();
       }
     } else {
+      const effectSprite = getBossParticleImage(
+        effect.visualSourceKey,
+        effect.visualParticleSlot,
+      );
+      if (effectSprite) {
+        const isStaticDecal =
+          effect.visualParticleSlot === "slam-impact-crater";
+        const drawR =
+          effect.radius * ppu * (isStaticDecal ? 1.15 : 0.45 + progress * 0.8);
+        const w = drawR * 2;
+        const h = w * 0.78;
+        ctx.drawImage(effectSprite, sp.x - w / 2, sp.y - h / 2, w, h);
+        // Radial dust/leaf shockwave burst on boss leap-slam touchdown
+        if (effect.id.startsWith("bleap-")) {
+          const puffImg = getBossParticleImage(
+            effect.visualSourceKey,
+            "moss-leaf-puff",
+          );
+          if (puffImg) {
+            const puffCount = 5;
+            const burstR = drawR * (0.35 + progress * 0.78);
+            const puffSize = Math.max(24, drawR * (0.48 - progress * 0.16));
+            for (let i = 0; i < puffCount; i += 1) {
+              const a = (i / puffCount) * Math.PI * 2 + 0.35;
+              const px = sp.x + Math.cos(a) * burstR;
+              const py = sp.y + Math.sin(a) * burstR * 0.72 - progress * 14;
+              ctx.drawImage(
+                puffImg,
+                px - puffSize / 2,
+                py - puffSize / 2,
+                puffSize,
+                puffSize,
+              );
+            }
+          }
+        }
+        // Plunge the mossy boulder sprite into the crater during the opening meteor frame
+        if (effect.id.startsWith("bmeteor-") && progress < 0.42) {
+          const boulderImg = getBossParticleImage(
+            effect.visualSourceKey,
+            "falling-boulder",
+          );
+          if (boulderImg) {
+            const dropT = progress / 0.42;
+            const boulderSize = Math.max(54, effect.radius * ppu * 1.45);
+            const offsetX = -(1 - dropT) * boulderSize * 0.75;
+            const offsetY = -(1 - dropT) * boulderSize * 1.65;
+            ctx.drawImage(
+              boulderImg,
+              sp.x + offsetX - boulderSize / 2,
+              sp.y + offsetY - boulderSize / 2,
+              boulderSize,
+              boulderSize,
+            );
+          }
+        }
+        ctx.restore();
+        continue;
+      }
       const currentR = effect.radius * ppu * (0.25 + progress * 0.8);
       ctx.fillStyle = `${effect.color}28`;
       ctx.strokeStyle = effect.color;
@@ -1249,6 +1391,20 @@ export function drawEnemyProjectiles(
       continue;
     }
     ctx.save();
+    const projSprite = getBossParticleImage(
+      proj.visualSourceKey,
+      proj.visualParticleSlot ??
+        (proj.spawnWebOnHit ? "bramble-web-projectile" : undefined),
+    );
+    if (projSprite) {
+      const size = Math.max(24, proj.radius * ppu * 2.75);
+      const screenAngle = Math.atan2(-proj.velocity.y, proj.velocity.x);
+      ctx.translate(sp.x, sp.y - 6);
+      ctx.rotate(screenAngle);
+      ctx.drawImage(projSprite, -size / 2, -size / 2, size, size);
+      ctx.restore();
+      continue;
+    }
     ctx.fillStyle = proj.color;
     ctx.strokeStyle = "#263349";
     ctx.lineWidth = 2;
@@ -1795,9 +1951,9 @@ export function drawFloatingTexts(
     const progress = Math.min(1, elapsed / duration);
     const isNumber = /^[+-]?\d/.test(entry.text.trim());
 
-    let baseFontPx = isNumber ? 24 : 18;
-    if (entry.emphasis === "heavy") baseFontPx = isNumber ? 30 : 22;
-    if (entry.emphasis === "player-hurt") baseFontPx = isNumber ? 32 : 24;
+    let baseFontPx = isNumber ? 34 : 24;
+    if (entry.emphasis === "heavy") baseFontPx = isNumber ? 42 : 30;
+    if (entry.emphasis === "player-hurt") baseFontPx = isNumber ? 44 : 32;
 
     let peakScale = 1.28;
     if (entry.emphasis === "heavy") peakScale = 1.42;
@@ -1821,7 +1977,7 @@ export function drawFloatingTexts(
     ctx.translate(sp.x, sp.y - progress * 14);
     ctx.scale(scale, scale);
     ctx.font = `900 ${baseFontPx}px var(--font-inter), system-ui, sans-serif`;
-    ctx.lineWidth = entry.emphasis === "normal" ? 5 : 6;
+    ctx.lineWidth = entry.emphasis === "normal" ? 6.5 : 8;
     ctx.lineJoin = "round";
     ctx.strokeStyle = entry.emphasis === "player-hurt" ? "#450a0a" : "#1e293b";
     ctx.strokeText(entry.text, 0, 0);

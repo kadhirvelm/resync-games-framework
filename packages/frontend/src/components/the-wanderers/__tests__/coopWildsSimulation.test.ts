@@ -592,8 +592,12 @@ describe("Co-op Full Wilds 60fps Simulation & Synchronization Audit", () => {
     const startBossHp = initialGolem?.health ?? 0;
     expect(startBossHp).toBeGreaterThan(400);
 
-    // Non-host Ally steps into Mossroot Golem's arena at (-84, 0) while Host stays in Sanctum
-    ally.actor = { ...ally.actor, position: { x: -85.5, y: 0 } };
+    // Non-host Ally steps into Mossroot Golem's arena while Host stays in Sanctum
+    const golemCenter = initialGolem?.homePoint ?? { x: -89, y: 0 };
+    ally.actor = {
+      ...ally.actor,
+      position: { x: golemCenter.x - 1.5, y: golemCenter.y },
+    };
     sim.stepFrames(25);
 
     // Boss awakens on BOTH Host and Ally!
@@ -606,8 +610,14 @@ describe("Co-op Full Wilds 60fps Simulation & Synchronization Audit", () => {
         ?.bossActivated,
     ).toBe(true);
 
+    // Wait for the boss intro cutscene to finish before players deal damage
+    sim.stepFrames(180);
+
     // Host teleports in to join the fight; BOTH players strike the boss simultaneously
-    host.actor = { ...host.actor, position: { x: -85.4, y: 0.5 } };
+    host.actor = {
+      ...host.actor,
+      position: { x: golemCenter.x - 1.4, y: golemCenter.y + 0.5 },
+    };
     const hostHit = requestBasicAttack(
       { ...host.game, attackCooldownSeconds: 0 },
       host.actor.position,
@@ -637,7 +647,12 @@ describe("Co-op Full Wilds 60fps Simulation & Synchronization Audit", () => {
     const allyGolemAfter = ally.game.enemies.find(
       (e) => e.id === "boss-meadow-golem",
     );
-    expect(hostGolemAfter?.health).toBeLessThan(startBossHp - 35);
+    const hostDamage =
+      startBossHp -
+      (hostHit.gameplay.enemies.find((e) => e.id === "boss-meadow-golem")
+        ?.health ?? startBossHp);
+    expect(hostDamage).toBeGreaterThan(0);
+    expect(hostGolemAfter?.health).toBeLessThan(startBossHp - hostDamage);
     // Both peers agree on the exact authoritative boss HP!
     expect(allyGolemAfter?.health).toBe(hostGolemAfter?.health);
   });

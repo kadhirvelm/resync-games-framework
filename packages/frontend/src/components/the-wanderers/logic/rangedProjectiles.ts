@@ -870,6 +870,28 @@ export const RANGED_MODIFIER_PRESETS = {
   },
 } satisfies Record<string, ProjectileModifier>;
 
+/** Canonical ranged preset keys pulled directly from `RANGED_MODIFIER_PRESETS`. */
+export type RangedPresetKey = keyof typeof RANGED_MODIFIER_PRESETS;
+
+/** Friendly display metadata for ranged projectile modifiers. */
+export const RANGED_PRESET_LABELS: Record<
+  RangedPresetKey,
+  { hint: string; label: string }
+> = {
+  boomerang: { hint: "Flies out & returns", label: "Boomerang" },
+  chainLightning: { hint: "Bounces between foes", label: "Chain" },
+  coneTriple: { hint: "3-shot fan cone", label: "Cone ×3" },
+  farRange: { hint: "+55% travel distance", label: "Far Range" },
+  fastBolt: { hint: "+45% flight speed", label: "Fast Bolt" },
+  homing: { hint: "Steers toward enemies", label: "Homing" },
+  orbitGuard: { hint: "Orbits around player", label: "Orbit" },
+  pierceTwo: { hint: "Pierces +2 targets", label: "Pierce +2" },
+  recallBlade: { hint: "Recast pulls back", label: "Recall" },
+  ringBurst: { hint: "6-shot 360° ring", label: "Ring ×6" },
+  splitShards: { hint: "Splits on hit", label: "Split" },
+  staggeredBurst: { hint: "Sequential 3-shot", label: "Burst ×3" },
+};
+
 /**
  * Wraps an angular delta into `[-PI, PI]`.
  */

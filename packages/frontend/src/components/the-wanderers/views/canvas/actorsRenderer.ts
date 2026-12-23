@@ -1,8 +1,24 @@
+import {
+  drawPaintedLaneDecal,
+  drawPaintedRingDecal,
+  drawSoftContactShadow,
+  drawTimingSweepRing,
+  extractBossVisualKey,
+  getBossParticleImage,
+} from "../../data/bossParticleSet";
+import {
+  type AlphaVisualKey,
+  type BossVisualKey,
+  ensureBossVisualSetRegistered,
+  LAZY_ENEMY_VISUAL_KEYS,
+} from "../../data/enemyVisualSet";
 import { getHeroVisualSetForAffinity } from "../../data/heroVisualSet";
 import { ENEMY_ARCHETYPES } from "../../data/regionContent";
+import { computeBossIntroCutsceneState } from "../../logic/bossIntroCutscene";
 import {
   type BossColossalShape,
   buildBossTelegraphShape,
+  getActiveBossAttackSlot,
   isBossColossalShape,
 } from "../../logic/bossLab";
 import type { CompanionInstance } from "../../logic/companions";
@@ -566,8 +582,10 @@ function drawEnemyStatusVfx(
 }
 
 /**
- * Draws a crisp red ground indicator ring beneath a living enemy so threats
+ * Draws a crisp ground indicator ring beneath a living enemy so threats
  * read immediately against the sunlit sketchbook terrain.
+ * Alphas get an ornate rotating double golden-amber crown ring so they
+ * read unmistakably as elite Relic Guardians.
  */
 function drawEnemyRedCircle(
   ctx: CanvasRenderingContext2D,
@@ -576,10 +594,59 @@ function drawEnemyRedCircle(
   isBoss: boolean,
   timeSeconds: number,
   phaseOffset: number,
+  isAlpha = false,
 ): void {
   const pulse = 1 + Math.sin(timeSeconds * 4.2 + phaseOffset) * 0.045;
-  const rx = r * (isBoss ? 1.18 : 1.14) * pulse;
-  const ry = r * (isBoss ? 0.56 : 0.52) * pulse;
+  const rx = r * (isBoss ? 1.18 : isAlpha ? 1.24 : 1.14) * pulse;
+  const ry = r * (isBoss ? 0.56 : isAlpha ? 0.58 : 0.52) * pulse;
+
+  if (isAlpha && !isBoss) {
+    // Outer rotating dashed gold aura ring
+    ctx.save();
+    ctx.strokeStyle = "rgba(250, 204, 21, 0.85)";
+    ctx.lineWidth = 2.6;
+    ctx.setLineDash([10, 7]);
+    ctx.lineDashOffset = -timeSeconds * 28;
+    ctx.beginPath();
+    ctx.ellipse(sp.x, sp.y + 3, rx * 1.18, ry * 1.18, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Inner amber threat fill + crisp gold-ink border
+    ctx.fillStyle = "rgba(245, 158, 11, 0.24)";
+    ctx.strokeStyle = "#b45309";
+    ctx.lineWidth = 4.2;
+    ctx.beginPath();
+    ctx.ellipse(sp.x, sp.y + 3, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.strokeStyle = "#facc15";
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(sp.x, sp.y + 3, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 4 cardinal diamond ticks anchoring the elite ring
+    for (let i = 0; i < 4; i += 1) {
+      const a = (i * Math.PI) / 2 + timeSeconds * 0.45;
+      const tx = sp.x + Math.cos(a) * rx * 1.09;
+      const ty = sp.y + 3 + Math.sin(a) * ry * 1.09;
+      ctx.fillStyle = "#fde047";
+      ctx.strokeStyle = "#263349";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty - 4.5);
+      ctx.lineTo(tx + 4.5, ty);
+      ctx.lineTo(tx, ty + 4.5);
+      ctx.lineTo(tx - 4.5, ty);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
 
   ctx.fillStyle = isBoss ? "rgba(220, 38, 38, 0.24)" : "rgba(239, 68, 68, 0.2)";
   ctx.strokeStyle = "#dc2626";
@@ -634,39 +701,55 @@ export function drawEnemy(
       ? resolveEnemyBodyShape(construct)
       : undefined;
     ctx.save();
-    // Dark contact shadow seating the boss cleanly onto the sanctum pedestal
-    ctx.fillStyle = "rgba(15, 23, 42, 0.34)";
-    ctx.strokeStyle = "rgba(15, 23, 42, 0.55)";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.ellipse(
+    // Soft feathered contact shadow seating the boss naturally onto the sanctum floor
+    drawSoftContactShadow(
+      ctx,
       sp.x,
       sp.y + 6,
-      dormantR * 0.96,
-      dormantR * 0.38,
-      0,
-      0,
-      Math.PI * 2,
+      dormantR * 1.04,
+      dormantR * 0.42,
+      0.42,
     );
-    ctx.fill();
-    ctx.stroke();
 
     ctx.globalAlpha = 0.92;
-    drawEnemyBody(
-      ctx,
-      enemy.kind,
-      enemy.facing,
-      sp,
-      dormantR,
-      slumberBreath,
+    const bossKeyFromSet = extractBossVisualKey(enemy.visualSet) ?? "";
+    if (
+      LAZY_ENEMY_VISUAL_KEYS.has(
+        bossKeyFromSet as BossVisualKey | AlphaVisualKey,
+      )
+    ) {
+      ensureBossVisualSetRegistered(
+        bossKeyFromSet as BossVisualKey | AlphaVisualKey,
+      );
+    }
+    const drewDormantCustom = drawVisualSetSlot(ctx, enemy.visualSet, "idle", {
+      defaultSlot: "idle",
+      elapsedMs: timeSeconds * 1000,
+      facingDirX: enemy.facing,
+      motionState: "idle",
+      ppu,
+      scaleWorldUnits: (dormantR / Math.max(1, ppu)) * 2.1,
+      screenX: sp.x,
+      screenY: sp.y,
       timeSeconds,
-      dormantFill,
-      true,
-      false,
-      dormantShape,
-      false,
-      bossColossal,
-    );
+    });
+    if (!drewDormantCustom) {
+      drawEnemyBody(
+        ctx,
+        enemy.kind,
+        enemy.facing,
+        sp,
+        dormantR,
+        slumberBreath,
+        timeSeconds,
+        dormantFill,
+        true,
+        false,
+        dormantShape,
+        false,
+        bossColossal,
+      );
+    }
     ctx.restore();
     return;
   }
@@ -678,10 +761,15 @@ export function drawEnemy(
           1 - Math.min(1, revealLeft / BOSS_REVEAL_DURATION_SECONDS),
         )
       : 1;
+  const alphaGuardianScale =
+    enemy.visualSet?.id === "the-wanderers-enemy-alpha-bramble-sprite"
+      ? 1.62
+      : 1;
   const r =
     arch.radius *
     ppu *
-    (enemy.isAlpha ? 1.28 : 1) *
+    (enemy.isAlpha ? 1.38 : 1) *
+    alphaGuardianScale *
     (construct ? construct.scale : 1) *
     (0.55 + 0.45 * revealProgress);
   const bounce = Math.abs(Math.sin(timeSeconds * 5 + enemy.position.x)) * 4;
@@ -824,11 +912,12 @@ export function drawEnemy(
   // Draw attack telegraph zone first so it sits under the enemy
   if (enemy.telegraphRemainingSeconds > 0 && enemy.telegraphTarget) {
     const totalTelegraph =
-      bState?.phase === "leaping"
+      enemy.telegraphDurationSeconds ??
+      (bState?.phase === "leaping"
         ? bState.phaseDurationSeconds
         : construct
           ? construct.stats.telegraphSeconds
-          : arch.telegraphSeconds;
+          : arch.telegraphSeconds);
     const progress = Math.max(
       0,
       Math.min(
@@ -859,25 +948,26 @@ export function drawEnemy(
           const fromPx = worldToScreen(line.from, camera, width, height);
           const toPx = worldToScreen(line.to, camera, width, height);
           if (shape.style === "beam" || shape.style === "dash") {
-            const widthPx = Math.max(10, line.width * ppu);
-            ctx.strokeStyle =
-              shape.style === "dash"
-                ? `rgba(220, 38, 38, ${0.18 + progress * 0.28})`
-                : `rgba(220, 38, 38, ${0.16 + progress * 0.24})`;
-            ctx.lineWidth = widthPx;
-            ctx.lineCap = "round";
-            ctx.beginPath();
-            ctx.moveTo(fromPx.x, fromPx.y);
-            ctx.lineTo(toPx.x, toPx.y);
-            ctx.stroke();
-
-            // Centerline timing pulse showing when the beam/dash fires
-            ctx.strokeStyle = "rgba(239, 68, 68, 0.9)";
-            ctx.lineWidth = Math.max(2, widthPx * progress * 0.55);
-            ctx.beginPath();
-            ctx.moveTo(fromPx.x, fromPx.y);
-            ctx.lineTo(toPx.x, toPx.y);
-            ctx.stroke();
+            const widthPx = Math.max(16, line.width * ppu);
+            if (
+              !drawPaintedLaneDecal(
+                ctx,
+                fromPx.x,
+                fromPx.y,
+                toPx.x,
+                toPx.y,
+                widthPx,
+                0.42 + progress * 0.5,
+              )
+            ) {
+              ctx.strokeStyle = `rgba(185, 28, 28, ${0.16 + progress * 0.24})`;
+              ctx.lineWidth = widthPx;
+              ctx.lineCap = "round";
+              ctx.beginPath();
+              ctx.moveTo(fromPx.x, fromPx.y);
+              ctx.lineTo(toPx.x, toPx.y);
+              ctx.stroke();
+            }
           } else {
             ctx.strokeStyle = `rgba(220, 38, 38, ${0.42 + progress * 0.48})`;
             ctx.lineWidth = 2.5;
@@ -893,48 +983,135 @@ export function drawEnemy(
         for (const circle of shape.circles) {
           const cPx = worldToScreen(circle.center, camera, width, height);
           const cR = circle.radius * ppu;
-          ctx.fillStyle = `rgba(220, 38, 38, ${0.12 + progress * 0.22})`;
-          ctx.strokeStyle = "rgba(220, 38, 38, 0.82)";
-          ctx.lineWidth = 2.2;
-          ctx.beginPath();
-          ctx.arc(cPx.x, cPx.y, cR, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.strokeStyle = "rgba(239, 68, 68, 0.92)";
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(cPx.x, cPx.y, cR * progress, 0, Math.PI * 2);
-          ctx.stroke();
+          const drewOuter = drawPaintedRingDecal(
+            ctx,
+            cPx.x,
+            cPx.y,
+            cR,
+            "telegraph-ring",
+            0.38 + progress * 0.48,
+            progress * 0.4,
+          );
+          if (!drewOuter) {
+            ctx.fillStyle = `rgba(185, 28, 28, ${0.12 + progress * 0.2})`;
+            ctx.beginPath();
+            ctx.arc(cPx.x, cPx.y, cR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          drawTimingSweepRing(ctx, cPx.x, cPx.y, cR, progress, "#fef08a");
         }
       } else {
         const centerPx = worldToScreen(shape.center, camera, width, height);
         const zoneR = shape.radius * ppu;
-        const rgb =
+        const decalSlot =
           shape.style === "shield"
-            ? "14, 165, 233"
+            ? "safe-ring"
             : shape.style === "summon"
-              ? "126, 34, 206"
-              : "220, 38, 38";
-        ctx.fillStyle = `rgba(${rgb}, ${0.12 + progress * 0.22})`;
-        ctx.strokeStyle = `rgba(${rgb}, 0.82)`;
-        ctx.lineWidth = 2.5;
-        if (shape.style === "summon" || shape.style === "shield") {
-          ctx.setLineDash([6, 5]);
+              ? "vulnerable-ring"
+              : "telegraph-ring";
+        const drewZone = drawPaintedRingDecal(
+          ctx,
+          centerPx.x,
+          centerPx.y,
+          zoneR,
+          decalSlot,
+          0.46 + progress * 0.44,
+          progress * 0.28,
+        );
+        if (drewZone) {
+          drawTimingSweepRing(
+            ctx,
+            centerPx.x,
+            centerPx.y,
+            zoneR,
+            progress,
+            shape.style === "shield" ? "#d1fae5" : "#fef08a",
+          );
+        } else {
+          const rgb =
+            shape.style === "shield"
+              ? "14, 165, 233"
+              : shape.style === "summon"
+                ? "126, 34, 206"
+                : "185, 28, 28";
+          ctx.fillStyle = `rgba(${rgb}, ${0.12 + progress * 0.2})`;
+          ctx.strokeStyle = `rgba(${rgb}, 0.72)`;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(centerPx.x, centerPx.y, zoneR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
         }
-        ctx.beginPath();
-        ctx.arc(centerPx.x, centerPx.y, zoneR, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        // Inner expanding timing ring showing exact activation moment
-        ctx.strokeStyle = `rgba(${rgb}, 0.95)`;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(centerPx.x, centerPx.y, zoneR * progress, 0, Math.PI * 2);
-        ctx.stroke();
       }
+    } else if (enemy.telegraphKind === "ember-volley") {
+      const dx = enemy.telegraphTarget.x - enemy.position.x;
+      const dy = enemy.telegraphTarget.y - enemy.position.y;
+      const baseAngle = Math.atan2(dy, dx);
+      const fanLength = 5.6;
+      for (const offset of [-0.26, 0, 0.26]) {
+        const endWorld = {
+          x: enemy.position.x + Math.cos(baseAngle + offset) * fanLength,
+          y: enemy.position.y + Math.sin(baseAngle + offset) * fanLength,
+        };
+        const endPx = worldToScreen(endWorld, camera, width, height);
+        ctx.save();
+        ctx.strokeStyle = `rgba(234, 88, 12, ${0.42 + progress * 0.48})`;
+        ctx.lineWidth = offset === 0 ? 4.5 : 3;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        ctx.moveTo(sp.x, sp.y - r * 0.45);
+        ctx.lineTo(endPx.x, endPx.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+    } else if (enemy.telegraphKind === "bramble-snare") {
+      const centerPx = worldToScreen(
+        enemy.telegraphTarget,
+        camera,
+        width,
+        height,
+      );
+      const snareR = (enemy.telegraphRadius ?? 2.2) * ppu;
+      ctx.save();
+      ctx.fillStyle = `rgba(101, 163, 13, ${0.14 + progress * 0.22})`;
+      ctx.strokeStyle = `rgba(77, 124, 15, ${0.65 + progress * 0.3})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(centerPx.x, centerPx.y, snareR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(245, 158, 11, ${0.5 + progress * 0.45})`;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(centerPx.x, centerPx.y, snareR * progress, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    } else if (enemy.telegraphKind === "thorn-lunge") {
+      const dx = enemy.telegraphTarget.x - enemy.position.x;
+      const dy = enemy.telegraphTarget.y - enemy.position.y;
+      const dist = Math.max(0.01, Math.hypot(dx, dy));
+      const dashDist = Math.min(3.6, Math.max(1.8, dist * 0.92));
+      const endWorld = {
+        x: enemy.position.x + (dx / dist) * dashDist,
+        y: enemy.position.y + (dy / dist) * dashDist,
+      };
+      const endPx = worldToScreen(endWorld, camera, width, height);
+      ctx.save();
+      ctx.strokeStyle = `rgba(220, 38, 38, ${0.32 + progress * 0.36})`;
+      ctx.lineWidth = Math.max(22, r * 1.35);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(sp.x, sp.y - r * 0.2);
+      ctx.lineTo(endPx.x, endPx.y);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(250, 204, 21, ${0.65 + progress * 0.3})`;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.moveTo(sp.x, sp.y - r * 0.2);
+      ctx.lineTo(endPx.x, endPx.y);
+      ctx.stroke();
+      ctx.restore();
     } else if (arch.projectileSpeed > 0) {
       const targetPx = worldToScreen(
         enemy.telegraphTarget,
@@ -942,63 +1119,131 @@ export function drawEnemy(
         width,
         height,
       );
-      ctx.strokeStyle = "rgba(220, 38, 38, 0.55)";
-      ctx.lineWidth = 2.5;
-      ctx.setLineDash([6, 6]);
-      ctx.beginPath();
-      ctx.moveTo(sp.x, sp.y - r * 0.4);
-      ctx.lineTo(targetPx.x, targetPx.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      if (
+        !drawPaintedLaneDecal(
+          ctx,
+          sp.x,
+          sp.y - r * 0.4,
+          targetPx.x,
+          targetPx.y,
+          22,
+          0.36 + progress * 0.44,
+        )
+      ) {
+        ctx.strokeStyle = "rgba(185, 28, 28, 0.5)";
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.moveTo(sp.x, sp.y - r * 0.4);
+        ctx.lineTo(targetPx.x, targetPx.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
     } else {
       const centerPx = enemy.isBoss
         ? sp
         : worldToScreen(enemy.telegraphTarget, camera, width, height);
       const slamR = arch.slamRadius * ppu;
-      ctx.fillStyle = `rgba(220, 38, 38, ${0.12 + progress * 0.22})`;
-      ctx.strokeStyle = "rgba(220, 38, 38, 0.78)";
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(centerPx.x, centerPx.y, slamR, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // Inner expanding fill ring showing exact slam timing
-      ctx.strokeStyle = "rgba(239, 68, 68, 0.9)";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(centerPx.x, centerPx.y, slamR * progress, 0, Math.PI * 2);
-      ctx.stroke();
+      const drewSlam = drawPaintedRingDecal(
+        ctx,
+        centerPx.x,
+        centerPx.y,
+        slamR,
+        "telegraph-ring",
+        0.38 + progress * 0.5,
+        progress * 0.4,
+      );
+      if (drewSlam) {
+        drawTimingSweepRing(ctx, centerPx.x, centerPx.y, slamR, progress);
+      } else {
+        ctx.fillStyle = `rgba(185, 28, 28, ${0.12 + progress * 0.2})`;
+        ctx.beginPath();
+        ctx.arc(centerPx.x, centerPx.y, slamR, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     ctx.restore();
   }
 
-  // Compute airborne elevation when leaping
+  // Compute airborne elevation when leaping (Enemy Lab leap or Boss Lab leap-slam)
   let leapOffsetY = 0;
+  let bossLeapMech: Extract<
+    NonNullable<NonNullable<EnemyInstance["bossRuntime"]>["activeMechanic"]>,
+    { kind: "leap-slam" }
+  > | null = null;
+  let bossLeapProgress = 0;
   if (bState && bState.phase === "leaping") {
     const t =
       1 -
       Math.max(0, bState.phaseRemainingSeconds) /
         Math.max(0.05, bState.phaseDurationSeconds);
     leapOffsetY = Math.sin(t * Math.PI) * r * 2.4;
+  } else if (enemy.bossRuntime?.activeMechanic?.kind === "leap-slam") {
+    bossLeapMech = enemy.bossRuntime.activeMechanic;
+    bossLeapProgress = Math.max(
+      0,
+      Math.min(
+        1,
+        1 -
+          Math.max(0, bossLeapMech.remainingSeconds) /
+            Math.max(0.05, bossLeapMech.durationSeconds),
+      ),
+    );
+    leapOffsetY = Math.sin(bossLeapProgress * Math.PI) * r * 3.15;
   }
 
   ctx.save();
-  // Ground shadow
+  // Grounded looming landing shadow for boss leap-slam (drawn UNDER the boss so he lands onto it)
+  if (bossLeapMech) {
+    const targetPx = worldToScreen(
+      bossLeapMech.targetPos,
+      camera,
+      width,
+      height,
+    );
+    const landR = bossLeapMech.landingRadius * ppu;
+    const easeIn = bossLeapProgress * bossLeapProgress;
+    // Looming dark drop shadow that swells and darkens as the boss plummets toward impact
+    const shadowScale = 0.36 + easeIn * 0.64;
+    drawSoftContactShadow(
+      ctx,
+      targetPx.x,
+      targetPx.y + 4,
+      landR * 0.92 * shadowScale,
+      landR * 0.52 * shadowScale,
+      0.24 + easeIn * 0.5,
+    );
+    // Faint outer painted rim framing the exact circular blast radius + crisp touchdown sweep
+    drawPaintedRingDecal(
+      ctx,
+      targetPx.x,
+      targetPx.y,
+      landR,
+      "telegraph-ring",
+      0.24 + bossLeapProgress * 0.44,
+      bossLeapProgress * 0.25,
+    );
+    drawTimingSweepRing(
+      ctx,
+      targetPx.x,
+      targetPx.y,
+      landR,
+      bossLeapProgress,
+      "#fef08a",
+    );
+  }
+
+  // Soft feathered ground contact shadow beneath the actor
   const shadowScale =
-    leapOffsetY > 0 ? Math.max(0.45, 1 - leapOffsetY / (r * 4)) : 1;
-  ctx.fillStyle = "rgba(38, 51, 73, 0.2)";
-  ctx.beginPath();
-  ctx.ellipse(
+    leapOffsetY > 0 ? Math.max(0.28, 1 - leapOffsetY / (r * 3.6)) : 1;
+  drawSoftContactShadow(
+    ctx,
     sp.x,
     sp.y + 4,
-    r * 0.85 * shadowScale,
-    r * 0.34 * shadowScale,
-    0,
-    0,
-    Math.PI * 2,
+    r * 0.96 * shadowScale,
+    r * 0.4 * shadowScale,
+    (enemy.isBoss ? 0.4 : 0.3) * (bossLeapMech ? 0.45 : 1),
   );
-  ctx.fill();
 
   // Warding Tether aura ring
   if (construct?.interactionTraits.includes("tether-aura")) {
@@ -1025,15 +1270,18 @@ export function drawEnemy(
     ctx.stroke();
   }
 
-  // Prominent red circle underneath every enemy for instant combat readability
-  drawEnemyRedCircle(
-    ctx,
-    sp,
-    r,
-    enemy.isBoss,
-    timeSeconds,
-    enemy.homePoint.x + enemy.homePoint.y,
-  );
+  // Prominent ground indicator ring underneath grounded enemies (hidden while airborne in a leap)
+  if (leapOffsetY <= 1) {
+    drawEnemyRedCircle(
+      ctx,
+      sp,
+      r,
+      enemy.isBoss,
+      timeSeconds,
+      enemy.homePoint.x + enemy.homePoint.y,
+      enemy.isAlpha,
+    );
+  }
 
   // Orbiting dizzy golden stars above stunned enemies
   if (enemy.stunRemainingSeconds > 0) {
@@ -1052,13 +1300,118 @@ export function drawEnemy(
     }
   }
 
+  const bossKeyActive = extractBossVisualKey(enemy.visualSet) ?? "";
+  if (
+    LAZY_ENEMY_VISUAL_KEYS.has(bossKeyActive as BossVisualKey | AlphaVisualKey)
+  ) {
+    ensureBossVisualSetRegistered(
+      bossKeyActive as BossVisualKey | AlphaVisualKey,
+    );
+  }
+
   const isFlashing = enemy.hitFlashSeconds > 0;
   const isMoving = Math.hypot(enemy.velocity.x, enemy.velocity.y) > 0.12;
   let enemySlotName = "idle";
   let enemyMotionState: VisualMotionState = "idle";
-  if (isFlashing) {
+  let enemyElapsedMs = timeSeconds * 1000;
+  let enemyLoopMode: "loop" | "once" = "loop";
+
+  if (enemy.isBoss && revealLeft > 0) {
+    enemySlotName = "intro";
+    enemyMotionState = "attack";
+    enemyLoopMode = "once";
+    enemyElapsedMs = computeBossIntroCutsceneState(
+      enemy,
+      BOSS_REVEAL_DURATION_SECONDS,
+    ).roarElapsedMs;
+  } else if (
+    enemy.bossRuntime?.chargingRoar ||
+    (enemy.bossRuntime?.invulnerableTransitionSeconds ?? 0) > 0
+  ) {
+    enemySlotName = "roar";
+    enemyMotionState = "attack";
+    enemyLoopMode = "once";
+  } else if (enemy.bossConstruct && enemy.bossRuntime) {
+    const activeMechKind = enemy.bossRuntime.activeMechanic?.kind;
+    const activeSlot = getActiveBossAttackSlot(
+      enemy.bossConstruct,
+      enemy.bossRuntime,
+    );
+    let moveSlug: string | null = null;
+    if (activeMechKind) {
+      moveSlug = `attack-${activeMechKind}`;
+    } else if (enemy.telegraphRemainingSeconds > 0 && activeSlot) {
+      const raw =
+        activeSlot.bossSignature ??
+        (activeSlot.label.toLowerCase().includes("root slam")
+          ? "root-slam"
+          : activeSlot.label
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/^-|-$/g, ""));
+      moveSlug = `attack-${raw}`;
+    }
+    const hasMoveClip =
+      moveSlug !== null &&
+      Boolean(enemy.visualSet?.slots.some((slot) => slot.slotId === moveSlug));
+    if (hasMoveClip && moveSlug) {
+      enemySlotName = moveSlug;
+      enemyMotionState = "attack";
+      enemyLoopMode = "once";
+    } else if (isFlashing) {
+      enemySlotName = "hit";
+      enemyMotionState = "hit";
+      enemyLoopMode = "once";
+      const hitFlashRatio = Math.min(
+        1,
+        enemy.hitFlashSeconds / Math.max(0.01, ENEMY_HIT_FLASH_SECONDS),
+      );
+      enemyElapsedMs = (1 - hitFlashRatio) * ENEMY_HIT_FLASH_SECONDS * 1000;
+    } else if (enemy.telegraphRemainingSeconds > 0) {
+      enemySlotName = "attack";
+      enemyMotionState = "attack";
+      enemyLoopMode = "once";
+    } else if (isMoving) {
+      enemySlotName = "walk";
+      enemyMotionState = "walk";
+    }
+  } else if (
+    isFlashing &&
+    enemy.visualSet?.slots.some((slot) => slot.slotId === "hit")
+  ) {
+    // Always start the hand-drawn hit recoil strip cleanly at frame 0 and play 0 -> 1 -> 2
     enemySlotName = "hit";
     enemyMotionState = "hit";
+    enemyLoopMode = "once";
+    const hitFlashRatio = Math.min(
+      1,
+      enemy.hitFlashSeconds / Math.max(0.01, ENEMY_HIT_FLASH_SECONDS),
+    );
+    enemyElapsedMs = (1 - hitFlashRatio) * ENEMY_HIT_FLASH_SECONDS * 1000;
+  } else if (
+    enemy.attackAnimSlot &&
+    (enemy.telegraphRemainingSeconds > 0 ||
+      (enemy.attackAnimRemainingSeconds ?? 0) > 0) &&
+    enemy.visualSet?.slots.some((slot) => slot.slotId === enemy.attackAnimSlot)
+  ) {
+    enemySlotName = enemy.attackAnimSlot;
+    enemyMotionState = "attack";
+    enemyLoopMode = "once";
+    const totalAnim = (enemy.telegraphDurationSeconds ?? 0.56) + 0.28;
+    const remAnim = Math.max(
+      0,
+      enemy.attackAnimRemainingSeconds ?? enemy.telegraphRemainingSeconds,
+    );
+    enemyElapsedMs = Math.max(0, totalAnim - remAnim) * 1000;
+  } else if (isFlashing) {
+    enemySlotName = "hit";
+    enemyMotionState = "hit";
+    enemyLoopMode = "once";
+    const hitFlashRatio = Math.min(
+      1,
+      enemy.hitFlashSeconds / Math.max(0.01, ENEMY_HIT_FLASH_SECONDS),
+    );
+    enemyElapsedMs = (1 - hitFlashRatio) * ENEMY_HIT_FLASH_SECONDS * 1000;
   } else if (enemy.telegraphRemainingSeconds > 0) {
     enemySlotName = "attack";
     enemyMotionState = "attack";
@@ -1068,16 +1421,59 @@ export function drawEnemy(
   }
   const enemyWorldScale = (r / Math.max(1, ppu)) * 2.1;
 
+  // Expanding roar shockwave synced to the boss intro cutscene's roar beat.
+  // The bold title card is rendered as a full-screen HUD overlay instead of a tiny world tag.
+  if (enemy.isBoss && revealLeft > 0) {
+    const cutscene = computeBossIntroCutsceneState(
+      enemy,
+      BOSS_REVEAL_DURATION_SECONDS,
+    );
+    if (cutscene.isRoaring) {
+      const progress = cutscene.roarShockwaveProgress;
+      const waveR = r * (0.95 + progress * 2.65);
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - progress * 0.82) * 0.88;
+      const introRingImg = getBossParticleImage(
+        bossKeyActive,
+        "shockwave-ring",
+      );
+      if (introRingImg) {
+        const ringW = waveR * 2.2;
+        const ringH = ringW * 0.56;
+        ctx.drawImage(
+          introRingImg,
+          sp.x - ringW / 2,
+          sp.y + 4 - ringH / 2,
+          ringW,
+          ringH,
+        );
+      }
+      ctx.strokeStyle = cutscene.accentColor;
+      ctx.lineWidth = Math.max(2.5, 7.5 * (1 - progress));
+      ctx.beginPath();
+      ctx.ellipse(sp.x, sp.y + 4, waveR, waveR * 0.42, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   if (isFlashing) {
     const flashRatio = Math.min(
       1,
       enemy.hitFlashSeconds / Math.max(0.01, ENEMY_HIT_FLASH_SECONDS),
     );
+    const hasHitClip =
+      enemySlotName === "hit" &&
+      Boolean(enemy.visualSet?.slots.some((slot) => slot.slotId === "hit"));
     const jitter = Math.sin(enemy.hitFlashSeconds * 110) * 4 * flashRatio;
-    const joltX = enemy.hitRecoilDir.x * 7 * flashRatio + jitter;
+    const joltX =
+      enemy.hitRecoilDir.x * (hasHitClip ? 9 : 7) * flashRatio + jitter;
     const joltY = -enemy.hitRecoilDir.y * 5 * flashRatio;
-    const squashX = 1 + 0.28 * flashRatio;
-    const squashY = Math.max(0.68, 1 - 0.26 * flashRatio);
+    // Keep hand-drawn hit recoil poses crisp instead of heavily squashing them flat
+    const squashX = 1 + (hasHitClip ? 0.1 : 0.28) * flashRatio;
+    const squashY = hasHitClip
+      ? 1 - 0.08 * flashRatio
+      : Math.max(0.68, 1 - 0.26 * flashRatio);
 
     // Bright red impact halo around the struck enemy
     ctx.save();
@@ -1106,8 +1502,9 @@ export function drawEnemy(
       enemySlotName,
       {
         defaultSlot: "idle",
-        elapsedMs: timeSeconds * 1000,
+        elapsedMs: enemyElapsedMs,
         facingDirX: enemy.facing,
+        loopMode: enemyLoopMode,
         motionState: enemyMotionState,
         ppu,
         scaleWorldUnits: enemyWorldScale,
@@ -1137,8 +1534,9 @@ export function drawEnemy(
   } else {
     const drewCustom = drawVisualSetSlot(ctx, enemy.visualSet, enemySlotName, {
       defaultSlot: "idle",
-      elapsedMs: timeSeconds * 1000,
+      elapsedMs: enemyElapsedMs,
       facingDirX: enemy.facing,
+      loopMode: enemyLoopMode,
       motionState: enemyMotionState,
       ppu,
       scaleWorldUnits: enemyWorldScale,
@@ -1186,6 +1584,7 @@ export function drawEnemy(
       height,
       timeSeconds,
       enemy.bossConstruct.bossTraits,
+      bossKeyActive || undefined,
     );
   }
 
@@ -1274,61 +1673,108 @@ export function drawEnemy(
   // Layered diegetic status VFX (flames, frost shards, bleed droplets, mark rune)
   drawEnemyStatusVfx(ctx, enemy, sp, r, timeSeconds);
 
-  // Golden Alpha predator horn crest & badge
-  if (enemy.isAlpha) {
-    const crestY = sp.y - r * 1.55 - bounce * 0.5;
-    ctx.fillStyle = "#facc15";
-    ctx.strokeStyle = "#263349";
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.moveTo(sp.x, crestY - 9);
-    ctx.lineTo(sp.x + 8, crestY);
-    ctx.lineTo(sp.x, crestY + 5);
-    ctx.lineTo(sp.x - 8, crestY);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  }
-
   if (hideHud) {
     ctx.restore();
     return;
   }
-  // Compact overhead HP bar for damaged non-boss enemies + overhead status badges
+  // Overhead HP bar for damaged non-boss enemies (plus bold mini-boss banner for Alphas)
   const statusBadges = collectEnemyStatusBadges(enemy);
   const showHpBar =
     !enemy.isBoss &&
     (enemy.health < enemy.maxHealth ||
       enemy.isAlpha ||
       statusBadges.length > 0);
-  const hpBarY = sp.y - r * 1.75 - (enemy.isAlpha ? 22 : 12);
+  const hpBarY = enemy.isAlpha ? sp.y - r * 1.88 - 18 : sp.y - r * 1.75 - 12;
 
-  if (showHpBar) {
-    const barW = enemy.isAlpha ? 52 : 42;
-    const barH = 6;
-    const bx = sp.x - barW / 2;
-    ctx.fillStyle = "#fffaf0";
+  // Golden Alpha 3-point predator crown crest + dark-ink ★ ALPHA badge
+  if (enemy.isAlpha && !enemy.isBoss) {
+    const pillW = 62;
+    const pillH = 16;
+    const pillX = sp.x - pillW / 2;
+    const pillY = hpBarY - pillH - 4;
+    const crownBaseY = pillY - 2;
+
+    ctx.save();
+    // Crown crest above the badge
+    ctx.fillStyle = "#facc15";
     ctx.strokeStyle = "#263349";
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.9;
+    ctx.lineJoin = "round";
     ctx.beginPath();
-    ctx.roundRect(bx, hpBarY, barW, barH, 3);
+    ctx.moveTo(sp.x - 12, crownBaseY);
+    ctx.lineTo(sp.x - 14, crownBaseY - 10);
+    ctx.lineTo(sp.x - 5, crownBaseY - 5);
+    ctx.lineTo(sp.x, crownBaseY - 14);
+    ctx.lineTo(sp.x + 5, crownBaseY - 5);
+    ctx.lineTo(sp.x + 14, crownBaseY - 10);
+    ctx.lineTo(sp.x + 12, crownBaseY);
+    ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = enemy.isAlpha ? "#f59e0b" : "#ef4444";
+    // Glowing jewel pip in the center crown peak
+    ctx.fillStyle = "#ea580c";
     ctx.beginPath();
-    ctx.roundRect(
-      bx + 1,
-      hpBarY + 1,
-      Math.max(0, (barW - 2) * (enemy.health / enemy.maxHealth)),
-      barH - 2,
-      2,
-    );
+    ctx.arc(sp.x, crownBaseY - 4.5, 2.2, 0, Math.PI * 2);
     ctx.fill();
+
+    // Dark-ink ★ ALPHA nameplate pill matching Storybook HUD tokens
+    ctx.fillStyle = "#263349";
+    ctx.strokeStyle = "#f59e0b";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, pillH, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#ffe494";
+    ctx.font = "900 9.5px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("★ ALPHA", sp.x, pillY + pillH / 2 + 0.5);
+    ctx.restore();
+  }
+
+  if (showHpBar) {
+    const barW = enemy.isAlpha ? 82 : 42;
+    const barH = enemy.isAlpha ? 10 : 6;
+    const bx = sp.x - barW / 2;
+    ctx.fillStyle = "#fffaf0";
+    ctx.strokeStyle = "#263349";
+    ctx.lineWidth = enemy.isAlpha ? 2.1 : 1.5;
+    ctx.beginPath();
+    ctx.roundRect(bx, hpBarY, barW, barH, enemy.isAlpha ? 5 : 3);
+    ctx.fill();
+    ctx.stroke();
+
+    const fillRatio = Math.max(0, Math.min(1, enemy.health / enemy.maxHealth));
+    const fillW = Math.max(0, (barW - (enemy.isAlpha ? 3 : 2)) * fillRatio);
+    if (enemy.isAlpha) {
+      const grad = ctx.createLinearGradient(bx, hpBarY, bx + barW, hpBarY);
+      grad.addColorStop(0, "#fbbf24");
+      grad.addColorStop(1, "#ea580c");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.roundRect(bx + 1.5, hpBarY + 1.5, fillW, barH - 3, 3.5);
+      ctx.fill();
+      if (fillW > 8) {
+        ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
+        ctx.fillRect(bx + 3, hpBarY + 2.5, fillW - 3, 2);
+      }
+    } else {
+      ctx.fillStyle = "#ef4444";
+      ctx.beginPath();
+      ctx.roundRect(bx + 1, hpBarY + 1, fillW, barH - 2, 2);
+      ctx.fill();
+    }
   }
 
   if (statusBadges.length > 0) {
-    const badgeRowY = showHpBar ? hpBarY - 14 : sp.y - r * 1.85 - 12;
+    const badgeRowY = enemy.isAlpha
+      ? hpBarY - 46
+      : showHpBar
+        ? hpBarY - 14
+        : sp.y - r * 1.85 - 12;
     drawOverheadStatusRow(
       ctx,
       statusBadges,
@@ -1363,7 +1809,13 @@ export function drawDyingEnemy(
   const sp = worldToScreen(dying.position, camera, width, height);
   const ppu = camera.pixelsPerUnit * camera.zoom;
   const arch = ENEMY_ARCHETYPES[dying.kind];
-  const r = arch.radius * ppu;
+  const isAlphaGuardian = Boolean(dying.isAlpha && !dying.isBoss);
+  const alphaGuardianScale =
+    dying.visualSet?.id === "the-wanderers-enemy-alpha-bramble-sprite"
+      ? 1.62
+      : 1;
+  const r =
+    arch.radius * ppu * (isAlphaGuardian ? 1.38 : 1) * alphaGuardianScale;
   const progress = Math.min(
     1,
     Math.max(
@@ -1372,17 +1824,23 @@ export function drawDyingEnemy(
     ),
   );
   const isBoss = dying.isBoss;
+  const hasCustomDeathStrip = Boolean(
+    dying.visualSet?.slots.some((slot) => slot.slotId === "death"),
+  );
 
   ctx.save();
 
-  // Collapsing/expanding red circle ripple shows immediately that the enemy is cleared
-  const ringExpand = 1 + progress * (isBoss ? 1.1 : 0.9);
-  const ringAlpha = Math.max(0, (1 - progress * 1.45) * 0.72);
+  // Collapsing/expanding circle ripple shows immediately that the enemy is cleared
+  const ringExpand = 1 + progress * (isBoss || isAlphaGuardian ? 1.15 : 0.9);
+  const ringAlpha = Math.max(0, (1 - progress * 1.25) * 0.72);
   if (ringAlpha > 0.01) {
     ctx.save();
     ctx.globalAlpha = ringAlpha;
-    ctx.strokeStyle = "#dc2626";
-    ctx.lineWidth = Math.max(1.5, (isBoss ? 4.5 : 3.2) * (1 - progress));
+    ctx.strokeStyle = isAlphaGuardian ? "#f59e0b" : "#dc2626";
+    ctx.lineWidth = Math.max(
+      1.5,
+      (isBoss || isAlphaGuardian ? 4.2 : 3.2) * (1 - progress),
+    );
     ctx.beginPath();
     ctx.ellipse(
       sp.x,
@@ -1397,37 +1855,79 @@ export function drawDyingEnemy(
     ctx.restore();
   }
 
-  // Body phase (0%–62%): white flash pop -> knockback squash/tilt -> shrink & fade
-  if (progress < 0.62) {
-    const bodyT = progress / 0.62;
+  // Hand-drawn death strip path: full upright scale -> collapse frames -> lingering hold -> smooth fade
+  if (hasCustomDeathStrip) {
+    const fadeStart = 0.74;
+    const bodyAlpha =
+      progress < fadeStart
+        ? 1
+        : Math.max(0, 1 - (progress - fadeStart) / (1 - fadeStart));
+    drawSoftContactShadow(
+      ctx,
+      sp.x,
+      sp.y + 4,
+      r * 0.98,
+      r * 0.4,
+      0.34 * bodyAlpha,
+    );
+    if (bodyAlpha > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = bodyAlpha;
+      drawVisualSetSlot(ctx, dying.visualSet, "death", {
+        defaultSlot: "idle",
+        elapsedMs: progress * dying.durationSeconds * 1000,
+        facingDirX: dying.facing,
+        loopMode: "once",
+        motionState: "death",
+        ppu,
+        scaleWorldUnits: (r / Math.max(1, ppu)) * 2.1,
+        screenX: sp.x,
+        screenY: sp.y,
+        timeSeconds,
+      });
+      ctx.restore();
+    }
+  } else if (progress < 0.72) {
+    // Procedural/sprite body phase (0%–72%): recoil pop -> knockback tilt -> fade out
+    const bodyT = progress / 0.72;
     const isWhiteFlash = progress < 0.22;
     const popScale =
-      progress < 0.14 ? 1 + progress * 1.65 : 1.23 * (1 - bodyT * 0.72);
-    const squashX = progress < 0.2 ? 1.26 : 1 + bodyT * 0.42;
-    const squashY = progress < 0.2 ? 0.74 : Math.max(0.18, 1 - bodyT * 0.85);
+      progress < 0.14 ? 1 + progress * 1.65 : 1.23 * (1 - bodyT * 0.65);
+    const squashX = progress < 0.2 ? 1.24 : 1 + bodyT * 0.36;
+    const squashY = progress < 0.2 ? 0.76 : Math.max(0.26, 1 - bodyT * 0.74);
     const hopOffset = Math.sin(bodyT * Math.PI) * (isBoss ? 18 : 22);
-    const tilt = dying.knockbackDir.x * bodyT * 0.95;
+    const tilt = dying.knockbackDir.x * bodyT * 0.85;
     const bodyAlpha =
-      progress < 0.22 ? 1 : Math.max(0, 1 - (bodyT - 0.22) / 0.78);
+      progress < 0.28 ? 1 : Math.max(0, 1 - (bodyT - 0.28) / 0.72);
+    const fallbackSlot = dying.visualSet?.slots.some(
+      (slot) => slot.slotId === "hit",
+    )
+      ? "hit"
+      : "idle";
 
     ctx.save();
     ctx.globalAlpha = bodyAlpha;
     ctx.translate(sp.x, sp.y - hopOffset);
     ctx.rotate(tilt);
     ctx.scale(popScale * squashX, popScale * squashY);
-    const drewCustomDeath = drawVisualSetSlot(ctx, dying.visualSet, "death", {
-      defaultSlot: "idle",
-      elapsedMs: progress * dying.durationSeconds * 1000,
-      facingDirX: dying.facing,
-      loopMode: "once",
-      motionState: "death",
-      ppu,
-      scaleWorldUnits: (r / Math.max(1, ppu)) * 2.1,
-      screenX: 0,
-      screenY: 0,
-      timeSeconds,
-    });
-    if (!drewCustomDeath) {
+    const drewCustomFallback = drawVisualSetSlot(
+      ctx,
+      dying.visualSet,
+      fallbackSlot,
+      {
+        defaultSlot: "idle",
+        elapsedMs: progress * dying.durationSeconds * 1000,
+        facingDirX: dying.facing,
+        loopMode: "once",
+        motionState: "death",
+        ppu,
+        scaleWorldUnits: (r / Math.max(1, ppu)) * 2.1,
+        screenX: 0,
+        screenY: 0,
+        timeSeconds,
+      },
+    );
+    if (!drewCustomFallback) {
       const dyingColor = isWhiteFlash
         ? "#ffffff"
         : (dying.accentColor ?? arch.bodyColor);
@@ -1449,6 +1949,13 @@ export function drawDyingEnemy(
   }
 
   // Outward ink-outlined splatter & spark burst with gravity (starts at impact frame)
+  const dyingBossKey = extractBossVisualKey(dying.visualSet);
+  const debrisSprite = isBoss
+    ? getBossParticleImage(dyingBossKey, "rock-debris")
+    : null;
+  const puffSprite = isBoss
+    ? getBossParticleImage(dyingBossKey, "moss-leaf-puff")
+    : null;
   const particleCount = isBoss ? 18 : 11;
   const burstProgress = Math.min(1, progress / 0.88);
   const burstAlpha = Math.max(0, 1 - burstProgress * burstProgress);
@@ -1477,6 +1984,20 @@ export function drawDyingEnemy(
 
       ctx.save();
       ctx.globalAlpha = burstAlpha;
+      if (debrisSprite && i % 2 === 0) {
+        const spriteSize = size * 3.4;
+        ctx.translate(px, py);
+        ctx.rotate(angle + burstProgress * 3.2);
+        ctx.drawImage(
+          debrisSprite,
+          -spriteSize / 2,
+          -spriteSize / 2,
+          spriteSize,
+          spriteSize,
+        );
+        ctx.restore();
+        continue;
+      }
       const isSpark = i % 3 === 0;
       ctx.fillStyle = isSpark ? "#fffaf0" : arch.bodyColor;
       if (isBoss && i % 4 === 1) {
@@ -1515,6 +2036,18 @@ export function drawDyingEnemy(
 
       ctx.save();
       ctx.globalAlpha = poofAlpha;
+      if (puffSprite) {
+        const puffSize = Math.max(12, puffR * 3.1);
+        ctx.drawImage(
+          puffSprite,
+          px - puffSize / 2,
+          py - puffSize / 2,
+          puffSize,
+          puffSize,
+        );
+        ctx.restore();
+        continue;
+      }
       ctx.fillStyle = i % 2 === 0 ? "#fffaf0" : "#e5dfd0";
       ctx.strokeStyle = "rgba(38, 51, 73, 0.55)";
       ctx.lineWidth = 1.5;

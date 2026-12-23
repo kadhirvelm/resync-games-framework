@@ -6,6 +6,7 @@ import {
 } from "../conditionalTriggers";
 import {
   type ActiveAttackEffect,
+  ALPHA_DEATH_DURATION_SECONDS,
   BOSS_DEATH_DURATION_SECONDS,
   type DerivedCharacterStats,
   type DyingEnemy,
@@ -244,7 +245,16 @@ export function resolveAuthoritativeEnemyHit(
   const idx = arena.enemies.findIndex((e) => e.id === req.targetEnemyId);
   if (idx === -1) return;
   const target = arena.enemies[idx];
-  if (!target || target.health <= 0 || isBossDormant(target)) return;
+  if (
+    !target ||
+    target.health <= 0 ||
+    isBossDormant(target) ||
+    (target.isBoss &&
+      target.bossActivated &&
+      (target.bossRevealSeconds ?? 0) > 0)
+  ) {
+    return;
+  }
   const guard =
     target.bossConstruct && target.bossRuntime
       ? evaluateBossIncomingHit(
@@ -634,13 +644,26 @@ export function resolveAuthoritativeEnemyHit(
       }
       arena.legacyEvents.push("enemy-killed");
 
-      const deathDuration = target.isBoss
-        ? BOSS_DEATH_DURATION_SECONDS
-        : ENEMY_DEATH_DURATION_SECONDS;
+      const hasCustomDeathStrip = Boolean(
+        target.visualSet?.slots.some((slot) => slot.slotId === "death"),
+      );
+      const deferDropUntilComplete =
+        target.isAlpha && !target.isBoss && hasCustomDeathStrip;
+      let deathDuration = ENEMY_DEATH_DURATION_SECONDS;
+      if (target.isBoss) {
+        deathDuration = BOSS_DEATH_DURATION_SECONDS;
+      } else if (deferDropUntilComplete) {
+        deathDuration = ALPHA_DEATH_DURATION_SECONDS;
+      }
       arena.dyingEnemies.push({
+        accentColor: target.construct?.accentColor,
+        bodyShape: target.construct?.bodyShape,
+        deferDropUntilComplete,
         durationSeconds: deathDuration,
+        enemyId: target.id,
         facing: target.facing,
         id: `dying-${target.id}`,
+        isAlpha: target.isAlpha,
         isBoss: target.isBoss,
         kind: target.kind,
         knockbackDir: { ...req.knockbackDir },
@@ -648,6 +671,19 @@ export function resolveAuthoritativeEnemyHit(
         position: { ...target.position },
         remainingSeconds: deathDuration,
         seed: arena.nextEffectIdRef.value,
+        visualSet: target.visualSet,
+      });
+      const arch = ENEMY_ARCHETYPES[target.kind];
+      arena.activeEffects.push({
+        affinity: null,
+        angle: Math.atan2(req.knockbackDir.y, req.knockbackDir.x),
+        color: target.construct?.accentColor ?? arch.bodyColor,
+        durationSeconds: target.isBoss ? 0.62 : 0.36,
+        id: `death-fx-${arena.nextEffectIdRef.value++}`,
+        kind: "death",
+        origin: { ...target.position },
+        radius: target.isBoss ? arch.radius * 3.1 : arch.radius * 2.6,
+        remainingSeconds: target.isBoss ? 0.62 : 0.36,
       });
 
       emitDomainEvent(arena.eventBuffer, {

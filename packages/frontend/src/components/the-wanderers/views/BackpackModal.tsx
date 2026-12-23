@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  ArrowDownWideNarrow,
   Coins,
   FlaskConical,
   Gem,
@@ -12,6 +11,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import Image from "next/image";
 import { type CSSProperties, useState } from "react";
 import type { GameplayState } from "../logic/gameplayTypes";
 import {
@@ -19,7 +19,6 @@ import {
   type BackpackStack,
   getBackpackState,
   getBackpackTotalWeight,
-  getBackpackUsedSlots,
   getItemSellPrice,
   ITEM_CATEGORY_LABELS,
   ITEM_RARITY_COLORS,
@@ -28,25 +27,14 @@ import {
 } from "../logic/inventory";
 import { DEFAULT_CURRENCY_ID, getCurrencyBalance } from "../logic/npc";
 import styles from "./BackpackModal.module.scss";
-
-type FilterCategory = "all" | BackpackItemCategory;
-
-const FILTER_ORDER: readonly FilterCategory[] = [
-  "all",
-  "valuable",
-  "ingredient",
-  "consumable",
-  "quest",
-  "key",
-  "misc",
-];
+import { DropIconButton } from "./DropIconButton";
 
 interface BackpackModalProps {
   gameplay: GameplayState;
   statusMessage?: string | null;
   onClose: () => void;
   onDropSlot: (slotIndex: number, quantity: number) => void;
-  onSort: () => void;
+  onSort?: () => void;
   onUseSlot: (slotIndex: number) => void;
 }
 
@@ -77,140 +65,19 @@ function CategoryIcon({
 }
 
 /**
- * Hand-drawn sketchbook leather satchel SVG shown on the left stage when no
+ * Hand-drawn watercolor explorer satchel shown on the left stage when no
  * specific backpack slot is selected.
  */
 function SatchelIllustration() {
   return (
-    <svg aria-hidden="true" className={styles.satchelSvg} viewBox="0 0 180 180">
-      {/* Rolled parchment map peeking out */}
-      <g transform="rotate(-12 118 52)">
-        <rect
-          fill="#fffaf0"
-          height="54"
-          rx="9"
-          stroke="#263349"
-          strokeWidth="3.5"
-          width="24"
-          x="108"
-          y="26"
-        />
-        <ellipse
-          cx="120"
-          cy="34"
-          fill="#efe4cc"
-          rx="10"
-          ry="4.5"
-          stroke="#263349"
-          strokeWidth="2.5"
-        />
-      </g>
-      {/* Carry handle */}
-      <path
-        d="M66 64Q90 30 114 64"
-        fill="none"
-        stroke="#7f5539"
-        strokeLinecap="round"
-        strokeWidth="9"
-      />
-      <path
-        d="M66 64Q90 30 114 64"
-        fill="none"
-        stroke="#263349"
-        strokeLinecap="round"
-        strokeWidth="3.5"
-      />
-      {/* Main satchel body */}
-      <rect
-        fill="#b08968"
-        height="92"
-        rx="20"
-        stroke="#263349"
-        strokeWidth="4"
-        width="116"
-        x="32"
-        y="62"
-      />
-      {/* Side pocket */}
-      <rect
-        fill="#9c6644"
-        height="46"
-        rx="10"
-        stroke="#263349"
-        strokeWidth="3.5"
-        width="18"
-        x="22"
-        y="94"
-      />
-      <rect
-        fill="#9c6644"
-        height="46"
-        rx="10"
-        stroke="#263349"
-        strokeWidth="3.5"
-        width="18"
-        x="140"
-        y="94"
-      />
-      {/* Top flap */}
-      <path
-        d="M32 82q0-20 20-20h76q20 0 20 20v16q-58 14-116 0Z"
-        fill="#c89f7c"
-        stroke="#263349"
-        strokeLinejoin="round"
-        strokeWidth="4"
-      />
-      {/* Twin leather straps */}
-      <rect
-        fill="#7f5539"
-        height="58"
-        rx="4"
-        stroke="#263349"
-        strokeWidth="3"
-        width="12"
-        x="56"
-        y="78"
-      />
-      <rect
-        fill="#7f5539"
-        height="58"
-        rx="4"
-        stroke="#263349"
-        strokeWidth="3"
-        width="12"
-        x="112"
-        y="78"
-      />
-      {/* Brass buckles */}
-      <rect
-        fill="#ffdb57"
-        height="16"
-        rx="4"
-        stroke="#263349"
-        strokeWidth="3"
-        width="18"
-        x="53"
-        y="96"
-      />
-      <rect
-        fill="#ffdb57"
-        height="16"
-        rx="4"
-        stroke="#263349"
-        strokeWidth="3"
-        width="18"
-        x="109"
-        y="96"
-      />
-      {/* Sparkle charm */}
-      <path
-        d="M150 48l3 8 8 3-8 3-3 8-3-8-8-3 8-3Z"
-        fill="#fffdf3"
-        stroke="#263349"
-        strokeLinejoin="round"
-        strokeWidth="2"
-      />
-    </svg>
+    <Image
+      alt="Explorer satchel"
+      className={styles.satchelSvg}
+      height={180}
+      src="/the-wanderers/ui/pack-satchel.png?v=2"
+      unoptimized={true}
+      width={180}
+    />
   );
 }
 
@@ -230,34 +97,6 @@ function BackpackVisualStage({
 
   return (
     <div className={styles.stageFigureWrap}>
-      <svg
-        aria-hidden="true"
-        className={styles.landscape}
-        preserveAspectRatio="none"
-        viewBox="0 0 300 240"
-      >
-        <circle cx="150" cy="112" fill="#fed7aa" r="94" />
-        <circle
-          cx="150"
-          cy="112"
-          fill="none"
-          r="104"
-          stroke="#d4944c"
-          strokeDasharray="3 7"
-        />
-        <path
-          d="M0 164 45 96 87 150 124 120 193 154 249 84 300 144V240H0Z"
-          fill="#bda48e"
-        />
-        <path d="M0 142Q182 224 300 134V240H0Z" fill="#7c6b5e" />
-        <path d="M0 178Q90 162 173 182T300 168V240H0Z" fill="#d9bd8b" />
-        <path d="M0 198Q110 222 300 184V240H0Z" fill="#b89563" />
-        <path
-          d="M53 42l3 9 9 3-9 3-3 9-3-9-9-3 9-3ZM246 32l4 11 11 4-11 4-4 11-4-11-11-4 11-4Z"
-          fill="#fffdf3"
-        />
-      </svg>
-
       {activeStack ? (
         <div
           className={styles.itemShowcase}
@@ -299,15 +138,12 @@ export function BackpackModal({
   gameplay,
   onClose,
   onDropSlot,
-  onSort,
   onUseSlot,
   statusMessage,
 }: BackpackModalProps) {
-  const [filter, setFilter] = useState<FilterCategory>("all");
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
 
   const backpack = getBackpackState(gameplay);
-  const usedSlots = getBackpackUsedSlots(backpack);
   const totalWeight = getBackpackTotalWeight(backpack);
   const weightPct =
     backpack.maxWeight && backpack.maxWeight > 0
@@ -325,10 +161,6 @@ export function BackpackModal({
   const activeStack =
     selectedSlot !== null ? (backpack.slots[selectedSlot] ?? null) : null;
   const visibleSlots = backpack.slots.map((stack, slotIndex) => ({
-    hidden:
-      stack !== null &&
-      filter !== "all" &&
-      stack.definition.category !== filter,
     slotIndex,
     stack,
   }));
@@ -351,19 +183,20 @@ export function BackpackModal({
       {/* LEFT PANE — Illustrated satchel or selected item inspector */}
       <aside className={styles.packLeft}>
         <div className={styles.packIdentity}>
-          <span className={styles.rolePill}>
-            {activeStack
-              ? ITEM_CATEGORY_LABELS[activeStack.definition.category]
-              : "Backpack"}
-          </span>
-          <h2 className={styles.packName} id="wanderers-backpack-title">
-            {activeStack ? activeStack.definition.name : "Wanderer's Pack"}
-          </h2>
-          {!activeStack ? (
-            <span className={styles.packSub}>
-              {usedSlots} of {backpack.capacity} slots filled
-            </span>
-          ) : null}
+          {activeStack ? (
+            <>
+              <span className={styles.rolePill}>
+                {ITEM_CATEGORY_LABELS[activeStack.definition.category]}
+              </span>
+              <h2 className={styles.packName} id="wanderers-backpack-title">
+                {activeStack.definition.name}
+              </h2>
+            </>
+          ) : (
+            <h2 className={styles.packName} id="wanderers-backpack-title">
+              Pack
+            </h2>
+          )}
         </div>
 
         <BackpackVisualStage activeStack={activeStack} />
@@ -402,15 +235,11 @@ export function BackpackModal({
                 ))}
               </div>
               {canDropSelected ? (
-                <button
-                  aria-label={`Drop 1 ${activeStack.definition.name}`}
-                  className={styles.tinyDropBtn}
+                <DropIconButton
+                  ariaLabel={`Drop 1 ${activeStack.definition.name}`}
                   onClick={() => onDropSlot(activeStack.slotIndex, 1)}
-                  title="Drop 1 onto the ground"
-                  type="button"
-                >
-                  Drop
-                </button>
+                  tooltip={`Drop ${activeStack.definition.name}`}
+                />
               ) : null}
             </div>
             {canUseSelected ? (
@@ -449,16 +278,6 @@ export function BackpackModal({
       {/* RIGHT PANE — Category filters, sort control & sketchbook slot grid */}
       <div className={styles.packRight}>
         <div className={styles.packTopBar}>
-          <h3>Inventory</h3>
-          <button
-            className={styles.sortPill}
-            onClick={onSort}
-            title="Sort items by category"
-            type="button"
-          >
-            <ArrowDownWideNarrow aria-hidden="true" size={14} />
-            Sort
-          </button>
           <div className={styles.topWallet}>
             {displayWallet.map(([currencyId, amount]) => (
               <span
@@ -481,22 +300,6 @@ export function BackpackModal({
           </button>
         </div>
 
-        <div className={styles.filterRow} role="tablist">
-          {FILTER_ORDER.map((category) => (
-            <button
-              aria-selected={filter === category}
-              className={styles.filterPill}
-              data-active={filter === category}
-              key={category}
-              onClick={() => setFilter(category)}
-              role="tab"
-              type="button"
-            >
-              {category === "all" ? "All" : ITEM_CATEGORY_LABELS[category]}
-            </button>
-          ))}
-        </div>
-
         <div className={styles.scrollBody}>
           {statusMessage ? (
             <p className={styles.statusNote} role="status">
@@ -506,8 +309,8 @@ export function BackpackModal({
           ) : null}
 
           <div className={styles.grid}>
-            {visibleSlots.map(({ hidden, slotIndex, stack }) => {
-              if (!stack || hidden) {
+            {visibleSlots.map(({ slotIndex, stack }) => {
+              if (!stack) {
                 return (
                   <div className={styles.slotEmpty} key={`empty-${slotIndex}`}>
                     <span aria-hidden="true" className={styles.slotIndex}>
@@ -550,17 +353,6 @@ export function BackpackModal({
               );
             })}
           </div>
-
-          {usedSlots === 0 ? (
-            <p className={styles.emptyHint}>
-              Your satchel is empty. Valuables, ingredients, consumables, keys,
-              and quest items you gather on expeditions will appear here.
-            </p>
-          ) : !activeStack ? (
-            <p className={styles.selectHint}>
-              Click any item slot to inspect, use, or drop it.
-            </p>
-          ) : null}
         </div>
       </div>
     </div>

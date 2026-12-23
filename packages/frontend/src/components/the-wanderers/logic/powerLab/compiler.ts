@@ -746,7 +746,7 @@ export function draftToPowerRecipe(
       mode: activationMode,
     },
     costs: {
-      cooldownSeconds: Math.max(0.25, draft.abilityCooldown),
+      cooldownSeconds: Math.max(0.2, draft.abilityCooldown),
       manaCost: Math.max(0, draft.abilityManaCost),
       maxCharges: Math.max(1, Math.floor(draft.abilityMaxCharges)),
     },

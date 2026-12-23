@@ -8,6 +8,7 @@ import type { GameplayState } from "./gameplayLoop";
 import { BASIC_ATTACK_COOLDOWN_SECONDS } from "./gameplayLoop";
 import { computePassiveEvasionChance, evaluatePassiveHit } from "./passives";
 import { DEFAULT_WANDERER_CONFIG } from "./wandererSimulation";
+import { armorDamageMultiplier } from "./wildsRun";
 
 /** Balance health status for an item or ability against its tier target. */
 export type BalanceVerdict = "balanced" | "over-budget" | "under-budget";
@@ -252,10 +253,9 @@ export function computeBuildBalanceSnapshot(
     ).toFixed(1),
   );
 
-  // eHP factoring Defense against a reference 16-DMG Sprite hit + passive evasion
-  const refHit = 16;
-  const mitigatedHit = Math.max(2, refHit - gameplay.stats.defense);
-  const defenseMult = refHit / mitigatedHit;
+  // eHP factoring hyperbolic Defense multiplier + passive evasion
+  const defenseMult =
+    1 / Math.max(0.25, armorDamageMultiplier(gameplay.stats.defense));
   const evasion = computePassiveEvasionChance(gameplay.passives);
   const effectiveHp = Math.round(
     (gameplay.stats.maxHealth * defenseMult) / Math.max(0.25, 1 - evasion),

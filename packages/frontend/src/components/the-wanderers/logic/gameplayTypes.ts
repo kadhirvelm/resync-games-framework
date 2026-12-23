@@ -78,20 +78,50 @@ export const HOTBAR_SLOT_LABELS: Record<HotbarSlotIndex, string> = {
   3: "E",
 };
 
-/** Hotbar slot index reserved for the current evolution class's main ability (RMB). */
+/** Default hotbar slot index where the evolution class ability lands on first unlock (`RMB`). */
 export const CLASS_ABILITY_SLOT_INDEX: HotbarSlotIndex = 1;
 
-/** Hotbar slot indices where looted/forged weapons can be equipped (LMB, Q, E). */
-export const WEAPON_HOTBAR_SLOT_INDICES: readonly HotbarSlotIndex[] = [0, 2, 3];
+/** Hotbar slot indices where looted/forged weapons and the class ability can be equipped (LMB, RMB, Q, E). */
+export const WEAPON_HOTBAR_SLOT_INDICES: readonly HotbarSlotIndex[] = [
+  0, 1, 2, 3,
+];
 
 /**
- * Returns `true` when `slot` is an equippable weapon slot (`LMB`, `Q`, or `E`)
- * rather than the class-reserved `RMB` ability slot.
+ * Returns `true` when `slot` is an equippable hotbar slot (`LMB`, `RMB`, `Q`, or `E`).
  * @param slot - Hotbar slot index to test
- * @returns `true` if weapons may be equipped into `slot`
+ * @returns `true` if weapons/abilities may be equipped into `slot`
  */
 export function isWeaponHotbarSlot(slot: HotbarSlotIndex): boolean {
-  return slot !== CLASS_ABILITY_SLOT_INDEX;
+  return WEAPON_HOTBAR_SLOT_INDICES.includes(slot);
+}
+
+/**
+ * Returns `true` when `ability` is an evolution class ability (`evo-class-*`)
+ * that must stay equipped on the hotbar and cannot be dropped.
+ * @param ability - Ability descriptor to test
+ * @returns `true` if `ability` is an evolution class ability
+ */
+export function isClassAbility(
+  ability: { id: string } | null | undefined,
+): boolean {
+  return Boolean(ability?.id.startsWith("evo-class-"));
+}
+
+/**
+ * Finds whichever hotbar slot (`0..3`) currently holds the player's evolution
+ * class ability, or `null` if the player has not evolved yet.
+ * @param gameplay - Gameplay state exposing `equippedAbilitySlotMap`
+ * @returns Slot index holding the class ability, or `null`
+ */
+export function findClassAbilitySlot(
+  gameplay: Pick<GameplayState, "equippedAbilitySlotMap">,
+): HotbarSlotIndex | null {
+  for (const slot of HOTBAR_SLOT_INDICES) {
+    if (isClassAbility(gameplay.equippedAbilitySlotMap?.[slot])) {
+      return slot;
+    }
+  }
+  return null;
 }
 
 /** Maximum reachable character level in a Wilds run. */
@@ -170,7 +200,13 @@ export interface EnemyInstance {
   arenaCenter?: GridPoint;
   /** Optional boss encounter arena radius in world tiles. */
   arenaRadius?: number;
+  /** Remaining follow-through duration for an active one-shot attack strip. */
+  attackAnimRemainingSeconds?: number;
+  /** Active one-shot attack clip slot name (e.g. `"attack-ember-volley"`). */
+  attackAnimSlot?: string;
   attackCooldownSeconds: number;
+  /** Cycling attack pattern counter for multi-pattern Alpha guardians. */
+  attackPatternIndex?: number;
   behaviorState?: EnemyBehaviorRuntime;
   bleedDamagePerSecond: number;
   bleedRemainingSeconds: number;
@@ -228,6 +264,12 @@ export interface EnemyInstance {
   resistances?: Record<string, number>;
   ring: 1 | 2 | 3;
   stunRemainingSeconds: number;
+  /** Total duration of the current telegraph wind-up (for smooth progress UI). */
+  telegraphDurationSeconds?: number;
+  /** Active multi-pattern Alpha guardian attack kind being telegraphed. */
+  telegraphKind?: "ember-volley" | "bramble-snare" | "thorn-lunge";
+  /** Radius of a telegraphed AoE ring attack (e.g. Bramble Snare). */
+  telegraphRadius?: number;
   telegraphRemainingSeconds: number;
   telegraphTarget: GridPoint | null;
   /** Optional boss encounter trigger radius in world tiles. */
@@ -255,6 +297,8 @@ export interface ItemPickupEffects {
 
 /** Runtime item definition extending `ItemDefinition` with optional studio metadata. */
 export interface CollectedItemDefinition extends ItemDefinition {
+  /** IDs of `PASSIVE_CATALOG` passives granted by this relic so dropping removes & transfers them cleanly. */
+  attachedPassiveIds?: readonly string[];
   contentDefId?: string;
   iconUrl?: string;
   itemKind?: "consumable" | "equipment" | "quest" | "relic";
@@ -508,7 +552,13 @@ export interface WorldBoostPickup {
 
 /** Short-lived visual record of a defeated enemy playing its death animation. */
 export interface DyingEnemy {
-  /** Cleared on the first simulation tick after a credited kill. */
+  /** Original live enemy ID so guarded relics can wait for the death fade. */
+  enemyId?: string;
+  /** When true, holds spoils/relic unlock until the full death animation fades out. */
+  deferDropUntilComplete?: boolean;
+  /** Whether the defeated enemy was an Alpha Relic Guardian. */
+  isAlpha?: boolean;
+  /** Cleared once spoils and weapon/gem drops are spawned. */
   pendingDrop?: { enemyId: string; isAlpha: boolean };
   /** Preserved Enemy Lab accent color for consistent death visuals. */
   accentColor?: string;
@@ -540,6 +590,10 @@ export interface ActiveAttackEffect {
   remainingSeconds: number;
   sweepDirection?: -1 | 1;
   variant?: "combo-1" | "combo-2" | "dash-strike" | "finisher";
+  /** Optional boss particle slot override (e.g. `"shockwave-ring"`). */
+  visualParticleSlot?: string;
+  /** Optional boss visual key owning custom particle art (e.g. `"mossroot-golem"`). */
+  visualSourceKey?: string;
   weaponKind?: MeleeWeaponKind;
 }
 
@@ -564,6 +618,10 @@ export interface EnemyProjectile {
   /** Optional sticky slow fraction (`0`..`0.75`) applied to the player on hit. */
   slowRatio?: number;
   velocity: GridPoint;
+  /** Optional boss particle slot override (e.g. `"bramble-web-projectile"`). */
+  visualParticleSlot?: string;
+  /** Optional boss visual key owning custom particle art (e.g. `"mossroot-golem"`). */
+  visualSourceKey?: string;
 }
 
 /** Energy shard knocked off enemies in combat; magnetically pulled into the player to fuel abilities. */
@@ -814,6 +872,7 @@ export const ENEMY_HIT_FLASH_SECONDS = 0.24;
 export const PLAYER_HURT_FLASH_SECONDS = 0.42;
 export const PLAYER_HURT_HITSTOP_SECONDS = 0.045;
 export const ENEMY_DEATH_DURATION_SECONDS = 0.68;
+export const ALPHA_DEATH_DURATION_SECONDS = 1.85;
 export const BOSS_DEATH_DURATION_SECONDS = 1.2;
 export const ENEMY_DEATH_HITSTOP_SECONDS = 0.055;
 export const BOSS_DEATH_HITSTOP_SECONDS = 0.13;

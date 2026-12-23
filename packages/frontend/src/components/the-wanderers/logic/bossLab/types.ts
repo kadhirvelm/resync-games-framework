@@ -33,6 +33,7 @@ export type BossSignatureAttackId =
   | "echo-afterimage"
   | "fissure-lines"
   | "gravity-singularity"
+  | "leap-slam"
   | "meteor-cataclysm"
   | "minefield-bombs"
   | "mirror-clones"
@@ -148,6 +149,8 @@ export interface BossEncounterRuntime {
   elapsedFightSeconds: number;
   /** Remaining seconds of brief transition roar invulnerability. */
   invulnerableTransitionSeconds: number;
+  /** Last observed HP used to detect ranged hits and trigger reactive gap-closers. */
+  lastKnownHealth?: number;
   /** Next slot index within the current phase's `attackSlots`. */
   nextSlotIndex: number;
   /** Monotonic pattern counter for rotating curtains & alternating volleys. */
@@ -158,6 +161,10 @@ export interface BossEncounterRuntime {
   postureMeter: number;
   /** IDs of currently living Tethered Ward Pylons protecting this boss. */
   pylonEnemyIds: string[];
+  /** Accumulated ranged-kiting pressure that prompts bosses to jump/dash onto distant players. */
+  rangedPressure?: number;
+  /** Short internal cooldown (seconds) between reactive gap-closer overrides. */
+  reactiveCloserCooldownSeconds?: number;
   /** Whether a `rebirth-bar` second health bar has already triggered. */
   rebirthTriggered: boolean;
   /** Phase indices (`1`, `2`) whose entry transition has already fired. */
@@ -203,9 +210,11 @@ export type BossActiveMechanic =
       damage: number;
       dashDir: GridPoint;
       kind: "triple-dash-chain";
+      lastTrailPos?: GridPoint;
       passPhase: "dashing" | "windup";
       passRemainingSeconds: number;
       totalPasses: number;
+      trailGroupId?: string;
     }
   | {
       center: GridPoint;
@@ -334,6 +343,16 @@ export type BossActiveMechanic =
       orbs: GridPoint[];
       remainingSeconds: number;
       tickCooldownSeconds: number;
+    }
+  | {
+      damage: number;
+      detonated: boolean;
+      durationSeconds: number;
+      kind: "leap-slam";
+      landingRadius: number;
+      remainingSeconds: number;
+      startPos: GridPoint;
+      targetPos: GridPoint;
     }
   | {
       center: GridPoint;

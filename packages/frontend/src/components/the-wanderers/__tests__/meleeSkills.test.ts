@@ -19,30 +19,32 @@ import {
 } from "../logic/meleeSkills";
 
 describe("meleeSkills", () => {
-  test("1. hold-to-charge scales damage, reach, knockback, crit, and enables 360° whirlwind at full charge", () => {
-    const start = beginMeleeCharge(BASE_MELEE_SKILL_SPEC, { x: 1, y: 0 });
+  test("1. hold-to-charge is opt-in via Charge Strike modifier and scales damage, reach, knockback, and crit", () => {
+    expect(BASE_MELEE_SKILL_SPEC.charge).toBeNull();
+    const chargeableSpec = composeMeleeSpec(BASE_MELEE_SKILL_SPEC, [
+      MELEE_MODIFIER_PRESETS.chargeStrike,
+    ]);
+    const start = beginMeleeCharge(chargeableSpec, { x: 1, y: 0 });
     expect(getMeleeChargeRatio(start)).toBe(0);
 
     const full = advanceMeleeCharge(start, 1.0, { x: 1, y: 0 });
     expect(getMeleeChargeRatio(full)).toBe(1);
 
     const charged = applyChargeToMeleeSpec(
-      BASE_MELEE_SKILL_SPEC,
+      chargeableSpec,
       getMeleeChargeRatio(full),
     );
     expect(charged.damageMultiplier).toBeGreaterThan(
-      BASE_MELEE_SKILL_SPEC.damageMultiplier,
+      chargeableSpec.damageMultiplier,
     );
     expect(charged.rangeMultiplier).toBeGreaterThan(
-      BASE_MELEE_SKILL_SPEC.rangeMultiplier,
+      chargeableSpec.rangeMultiplier,
     );
     expect(charged.knockbackMultiplier).toBeGreaterThan(
-      BASE_MELEE_SKILL_SPEC.knockbackMultiplier,
+      chargeableSpec.knockbackMultiplier,
     );
-    expect(charged.critChance).toBeGreaterThan(
-      BASE_MELEE_SKILL_SPEC.critChance,
-    );
-    expect(charged.fullCircle).toBe(true);
+    expect(charged.critChance).toBeGreaterThan(chargeableSpec.critChance);
+    expect(charged.fullCircle).toBe(false);
   });
 
   test("2. multi-strike supports cone, cross, ring, and staggered flurry patterns", () => {

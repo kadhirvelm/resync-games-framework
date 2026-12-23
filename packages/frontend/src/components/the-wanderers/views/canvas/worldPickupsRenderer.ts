@@ -919,11 +919,9 @@ export function drawBoostPickup(
   ctx.restore();
 
   if (dist < 11.5) {
-    let label = `BOOST · ${pickup.boost.name} (${pickup.boost.shortTag})`;
+    let label = pickup.boost.name;
     if (isLocked) {
-      label = `${pickup.boost.name} (Path Locked)`;
-    } else if (pickup.boost.kind === "evolution" && pickup.boost.affinity) {
-      label = `EVOLUTION GEM · ${pickup.boost.name}`;
+      label = `${pickup.boost.name} (Locked)`;
     }
     drawWorldLabel(
       ctx,
@@ -1066,15 +1064,11 @@ export function drawWeaponPickup(
   ctx.restore();
 
   if (dist < 8.5) {
-    const socketTag =
-      preGems.length > 0
-        ? `[${preGems.map((g) => g.name.replace(/ Gem$/, "")).join(" + ")}]`
-        : "(3 Sockets)";
     drawWorldLabel(
       ctx,
       sp.x,
       sp.y - ppu * 1.48 + bob,
-      `WEAPON · ${baseDef.name} ${socketTag}`,
+      baseDef.name,
       "#fffaf0",
       baseDef.color,
     );
@@ -1105,32 +1099,72 @@ export function drawGemPickup(
   if (!gemDef) return;
   const sp = worldToScreen(pickup.point, camera, width, height);
   const ppu = camera.pixelsPerUnit * camera.zoom;
-  const bob = Math.sin(timeSeconds * 3.8 + pickup.point.y * 1.7) * 4;
-  const pulse = 1 + Math.sin(timeSeconds * 3.9 + pickup.point.x) * 0.1;
   const dist = Math.hypot(
     pickup.point.x - playerPos.x,
     pickup.point.y - playerPos.y,
   );
-  const cy = sp.y - ppu * 0.8 + bob;
+  const isReachable = dist <= 1.35;
+  const bob = Math.sin(timeSeconds * 3.8 + pickup.point.y * 1.7) * 4;
+  const pulse = 1 + Math.sin(timeSeconds * 3.9 + pickup.point.x) * 0.1;
+  const cy = sp.y - ppu * (isReachable ? 0.86 : 0.8) + bob;
 
   ctx.save();
+  if (isReachable) {
+    // Active / selectable golden spotlight ring around the pedestal base when in [G] range
+    const activePulse = 1 + Math.sin(timeSeconds * 6.5) * 0.045;
+    const rx = ppu * 0.72 * activePulse;
+    const ry = ppu * 0.36 * activePulse;
+    ctx.fillStyle = "rgba(255, 228, 148, 0.34)";
+    ctx.beginPath();
+    ctx.ellipse(
+      sp.x,
+      sp.y + ppu * 0.06,
+      rx * 1.12,
+      ry * 1.12,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+
+    ctx.strokeStyle = "#263349";
+    ctx.lineWidth = 5.5;
+    ctx.beginPath();
+    ctx.ellipse(sp.x, sp.y + ppu * 0.06, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = "#ffe494";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(sp.x, sp.y + ppu * 0.06, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
   drawSteppedPedestal(ctx, sp.x, sp.y, ppu, gemDef.color, {
-    beamHeightUnits: 1.75,
-    beamWidthUnits: 0.34,
+    beamHeightUnits: isReachable ? 2.05 : 1.75,
+    beamWidthUnits: isReachable ? 0.42 : 0.34,
     bodyColor: "#d1c9ba",
-    capColor: "#faf6ec",
-    haloScale: 0.54,
+    capColor: isReachable ? "#fff8d6" : "#faf6ec",
+    haloScale: isReachable ? 0.62 : 0.54,
     plinthScale: 0.72,
     pulse,
     ringStyle: "gem",
     topHeightUnits: 0.44,
   });
 
-  // High-contrast double-rim crystal backing
+  // High-contrast double-rim crystal backing (pops & glows gold when selectable)
   ctx.translate(sp.x, cy);
-  ctx.fillStyle = "#fffdf3";
+  if (isReachable) {
+    const hoverScale = 1.13 + Math.sin(timeSeconds * 6.5) * 0.03;
+    ctx.scale(hoverScale, hoverScale);
+    ctx.fillStyle = "rgba(255, 228, 148, 0.45)";
+    ctx.beginPath();
+    ctx.arc(0, 0, 23, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = isReachable ? "#ffe494" : "#fffdf3";
   ctx.strokeStyle = "#1e293b";
-  ctx.lineWidth = 3;
+  ctx.lineWidth = isReachable ? 3.5 : 3;
   ctx.lineJoin = "round";
   ctx.beginPath();
   ctx.moveTo(0, -17);
@@ -1176,17 +1210,6 @@ export function drawGemPickup(
   ctx.fill();
   ctx.stroke();
   ctx.restore();
-
-  if (dist < 8.0) {
-    drawWorldLabel(
-      ctx,
-      sp.x,
-      sp.y - ppu * 1.32 + bob,
-      `GEM · ${gemDef.name}`,
-      "#fffaf0",
-      gemDef.color,
-    );
-  }
 }
 
 /**
@@ -1205,168 +1228,23 @@ function hexToRgba(hex: string, alpha: number): string {
 }
 
 /**
- * Draws sacred boss arena circles for zone-sealed bosses. Dormant arenas show
- * a rotating rune circle and central sanctum sigil so bosses never appear
- * randomly; active arenas retain a clean perimeter ring during the fight.
- * @param ctx - Active 2D canvas context
- * @param gameplay - Current gameplay state containing living bosses
- * @param playerPos - Current wanderer world coordinate
- * @param camera - Active world camera
- * @param width - Viewport width in CSS pixels
- * @param height - Viewport height in CSS pixels
- * @param timeSeconds - Elapsed animation time in seconds
+ * Boss arena activation zones are intentionally invisible so bosses awaken
+ * seamlessly when players enter range. Kept as a no-op for barrel compatibility.
  */
 export function drawBossArenaZones(
-  ctx: CanvasRenderingContext2D,
-  gameplay: GameplayState,
-  playerPos: GridPoint,
-  camera: WorldCamera,
-  width: number,
-  height: number,
-  timeSeconds: number,
+  _ctx: CanvasRenderingContext2D,
+  _gameplay: GameplayState,
+  _playerPos: GridPoint,
+  _camera: WorldCamera,
+  _width: number,
+  _height: number,
+  _timeSeconds: number,
 ): void {
-  const ppu = camera.pixelsPerUnit * camera.zoom;
-
-  for (const enemy of gameplay.enemies) {
-    if (!enemy.isBoss || !enemy.bossZoneRadius || enemy.bossZoneRadius <= 0) {
-      continue;
-    }
-
-    const radius = enemy.bossZoneRadius;
-    const radiusPx = radius * ppu;
-    const center = worldToScreen(enemy.homePoint, camera, width, height);
-
-    // Cull off-screen arena rings cheaply
-    if (
-      center.x + radiusPx < -120 ||
-      center.x - radiusPx > width + 120 ||
-      center.y + radiusPx < -120 ||
-      center.y - radiusPx > height + 120
-    ) {
-      continue;
-    }
-
-    const accent =
-      enemy.bossConstruct?.accentColor ??
-      ENEMY_ARCHETYPES[enemy.kind].bodyColor;
-    const dormant = isBossDormant(enemy);
-    const dist = Math.hypot(
-      playerPos.x - enemy.homePoint.x,
-      playerPos.y - enemy.homePoint.y,
-    );
-    const pulse = 0.5 + 0.5 * Math.sin(timeSeconds * 2.6 + enemy.homePoint.x);
-
-    ctx.save();
-    ctx.translate(center.x, center.y);
-
-    if (dormant) {
-      // Soft tinted sanctum floor inside the trigger zone
-      ctx.fillStyle = hexToRgba(accent, 0.08 + pulse * 0.04);
-      ctx.beginPath();
-      ctx.arc(0, 0, radiusPx, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Solid inner ink border + rotating outer dashed rune circle
-      ctx.strokeStyle = hexToRgba(accent, 0.55);
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.arc(0, 0, radiusPx * 0.96, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.save();
-      ctx.rotate(timeSeconds * 0.14);
-      ctx.strokeStyle = "#263349";
-      ctx.globalAlpha = 0.42;
-      ctx.lineWidth = 2;
-      ctx.setLineDash([12, 10]);
-      ctx.beginPath();
-      ctx.arc(0, 0, radiusPx, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.restore();
-
-      // Cardinal diamond runes anchoring the arena edge
-      for (let i = 0; i < 4; i += 1) {
-        const angle = (i * Math.PI) / 2;
-        const rx = Math.cos(angle) * radiusPx;
-        const ry = Math.sin(angle) * radiusPx;
-        ctx.save();
-        ctx.translate(rx, ry);
-        ctx.rotate(Math.PI / 4);
-        ctx.fillStyle = accent;
-        ctx.strokeStyle = "#263349";
-        ctx.lineWidth = 1.6;
-        ctx.fillRect(-5.5, -5.5, 11, 11);
-        ctx.strokeRect(-5.5, -5.5, 11, 11);
-        ctx.restore();
-      }
-
-      // Central boss summoning altar pedestal beneath the visible dormant boss
-      ctx.fillStyle = "#e8e0cc";
-      ctx.strokeStyle = "#1e293b";
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.ellipse(0, 6, ppu * 1.15, ppu * 0.56, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.strokeStyle = hexToRgba(accent, 0.7 + pulse * 0.25);
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.ellipse(0, 6, ppu * 0.8, ppu * 0.39, 0, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // Signpost label when approaching the arena (raised clear of boss silhouette)
-      if (dist <= radius + 11.5) {
-        drawWorldLabel(
-          ctx,
-          0,
-          -ppu * 2.25,
-          `BOSS · ${enemy.name.toUpperCase()}`,
-          "#fffaf0",
-          "#1e293b",
-        );
-        drawWorldLabel(
-          ctx,
-          0,
-          ppu * 0.98,
-          "Enter circle to awaken",
-          "#fffaf0",
-          accent,
-        );
-      }
-    } else {
-      // Awakened fight arena boundary ring
-      const revealLeft = enemy.bossRevealSeconds ?? 0;
-      const revealRatio =
-        revealLeft > 0
-          ? 1 - Math.min(1, revealLeft / BOSS_REVEAL_DURATION_SECONDS)
-          : 1;
-
-      ctx.fillStyle = hexToRgba(accent, 0.045);
-      ctx.beginPath();
-      ctx.arc(0, 0, radiusPx, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = hexToRgba(accent, 0.42);
-      ctx.lineWidth = 2.6;
-      ctx.setLineDash([14, 9]);
-      ctx.beginPath();
-      ctx.arc(0, 0, radiusPx, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      if (revealLeft > 0) {
-        ctx.strokeStyle = hexToRgba(accent, 0.85 * (1 - revealRatio * 0.6));
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.arc(0, 0, radiusPx * Math.max(0.15, revealRatio), 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
-
-    ctx.restore();
-  }
+  // Activation trigger radius stays active in `stepGameplayLoop` without visual rings or labels.
+  void ENEMY_ARCHETYPES;
+  void isBossDormant;
+  void BOSS_REVEAL_DURATION_SECONDS;
+  void hexToRgba;
 }
 
 /**

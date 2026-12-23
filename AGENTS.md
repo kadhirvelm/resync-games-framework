@@ -21,6 +21,7 @@ Import shared contracts from `@resync-game-framework/api` — never by relative 
 ```bash
 ./scripts/bootstrap.sh          # first-time setup (Bun, Docker, mkcert, .env, build)
 bun run dev                     # start Postgres, Redis, backend (8080), frontend (3000) over HTTPS
+bun run play                    # share an optimized production build for multiplayer via ngrok
 bun run build                   # build all packages
 bun run check                   # typecheck all packages
 bun run test                    # run tests across packages
@@ -57,6 +58,7 @@ Read the nearest `AGENTS.md` before editing files in that area:
 
 - **Game isolation**: Games must not import from one another. Shared game-shell code lives in `packages/frontend/src/components/game-experiences/`, multiplayer rooms live in `packages/backend/src/game-room/` and `packages/frontend/src/services/multiplayer/`, and shared contracts live in `packages/api/`.
 - **Blueprint Workshop for agents**: Never add game-specific asset-generation scripts. Discover supported classes via `GET https://localhost:8080/agent/assets/generations`, submit jobs via `POST /agent/assets/generations`, and poll `statusUrl` (`--cacert .certs/localhost.pem`). See `packages/backend/src/asset-classes/AGENTS.md`.
+- **Drawing inspiration belongs in the Workshop**: Whenever you generate concept/inspiration sketches (e.g. via `generate_image`), always publish each image into Blueprint Workshop's **Inspiration** tab by writing `packages/backend/src/public/static-images/inspiration-<game>-<slug>/image.webp` and `manifest.json` (with `prompt` prefixed by `[inspiration]` and naming the game for `assetGameTags.ts` badging). Never leave inspiration sketches only in `~/.pi/agent/generated-images/`. See `packages/backend/src/asset-classes/AGENTS.md`.
 - **Never commit generated artifacts**: Do not commit `dist`, `.next`, `.turbo`, generated Prisma clients, credentials, or runtime-generated GLBs, images, or audio under `packages/backend/src/public/`.
 - **Service errors**: Shared service callers return `ServiceError` values rather than throwing; check `isServiceError(result)` before using a response.
 - **Database migrations**: Never hand-edit an existing migration. Generate migrations via `bun run resync database db:create-migration`.

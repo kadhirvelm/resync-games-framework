@@ -59,9 +59,10 @@
   }
 
   h2 {
-    font-size: 28px;
-    font-weight: 900;
-    letter-spacing: -0.04em;
+    font-family: var(--font-display), Georgia, "Times New Roman", serif;
+    font-size: 32px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
   }
 
   h3 {
@@ -198,9 +199,130 @@
   padding: 14px;
 }
 
+.bossPreview {
+  border-top: 2px dashed #26334926;
+  display: grid;
+  gap: 7px;
+  margin-top: 2px;
+  padding-top: 10px;
+}
+
+.bossPreviewHeading {
+  color: #47566a;
+  font-size: 11px;
+  font-weight: 850;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.bossPreviewGrid {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.card .bossPreviewBtn {
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 8px;
+
+  small {
+    background: #263349;
+    border-radius: 6px;
+    color: #ffe494;
+    font-size: 10px;
+    padding: 1px 5px;
+  }
+}
+
+.bossDot {
+  border: 1.5px solid #263349;
+  border-radius: 999px;
+  flex-shrink: 0;
+  height: 9px;
+  width: 9px;
+}
+
+.bossPreviewLabel {
+  font-size: 12px;
+  line-height: 1.1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .hints {
   gap: 12px;
   padding: 10px;
+}
+
+.keybindPanel {
+  display: grid;
+  gap: 10px;
+  padding: 8px 6px 4px;
+}
+
+.keybindHint {
+  color: #47566a;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.keybindList {
+  display: grid;
+  gap: 6px;
+}
+
+.keybindRow {
+  align-items: center;
+  background: #fffdf8;
+  border: 2px solid #26334926;
+  border-radius: 12px;
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 10px;
+}
+
+.keybindLabel {
+  display: grid;
+  gap: 1px;
+}
+
+.keybindSub {
+  color: #47566a;
+  font-size: 12px;
+}
+
+.card .keybindBtn {
+  background: #263349;
+  color: #ffe494;
+  justify-content: center;
+  min-height: 32px;
+  min-width: 78px;
+  padding: 4px 10px;
+
+  &:hover {
+    background: #364766;
+  }
+
+  &[data-listening="true"] {
+    background: #ffda71;
+    color: #263349;
+  }
+}
+
+.keybindError {
+  color: #962319;
+  font-size: 12px;
+}
+
+.card .keybindReset {
+  background: transparent;
+  box-shadow: none;
+  color: #47566a;
+  font-size: 12px;
+  justify-content: center;
+  min-height: 34px;
 }
 
 .confirm {

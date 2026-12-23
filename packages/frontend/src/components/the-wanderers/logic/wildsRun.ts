@@ -299,6 +299,7 @@ export function dealWildsRewards(
         item: passive
           ? {
               ...item,
+              attachedPassiveIds: [passive.id],
               description: `${item.description} · ${passive.name}: ${passive.description}`,
               shortTag: `${item.shortTag} · ${passive.name}`,
             }
@@ -444,23 +445,30 @@ export function tuneWildsBoss(boss: BossConstructBlueprint, id: string): void {
   const [first, second, last] = boss.phases;
   if (!first || !second || !last) return;
   boss.warnBeforeRoar = true;
-  const openingSlam = first.attackSlots[0];
+  const openingSlam = first.attackSlots.find((slot) => !slot.bossSignature);
   let decks: BossSignatureAttackId[][];
   switch (id) {
     case "boss-meadow-golem":
-      boss.bossTraits = ["unstoppable", "baitable-dash-stun"];
-      boss.interactionTraits = [];
+      boss.bossTraits = ["unstoppable", "arena-ring-hazards"];
+      boss.interactionTraits = ["enrage-low-hp"];
       boss.tagline =
-        "Dodge the slam, then step inside the ring. Strike after two attacks.";
-      boss.stats.attacksBeforeRecovery = 2;
-      boss.stats.recoveryWindowSeconds = 2.25;
-      first.movementBehavior = "chase";
+        "Learn the cycle: Leap → Slam → Ring, then Leap → Fissures → Ring, then Triple Charge → Fissures → Ring.";
+      boss.stats.attackCooldownSeconds = 0.72;
+      boss.stats.attackRange = 11.5;
+      boss.stats.attacksBeforeRecovery = 0;
+      boss.stats.moveSpeed = 4.45;
+      boss.stats.recoveryWindowSeconds = 0;
+      boss.stats.telegraphSeconds = 0.46;
+      first.movementBehavior = "lunge-dash";
+      first.paceMultiplier = 1.12;
+      second.paceMultiplier = 1.28;
+      last.paceMultiplier = 1.44;
       last.transition = "roar-shockwave";
       last.title = "Phase 3 · Splintered Heart";
       decks = [
-        ["donut-ring"],
-        ["fissure-lines", "donut-ring"],
-        ["triple-dash-chain", "donut-ring", "fissure-lines"],
+        ["leap-slam", "donut-ring"],
+        ["triple-dash-chain", "fissure-lines", "donut-ring"],
+        ["triple-dash-chain", "fissure-lines", "donut-ring"],
       ];
       break;
     case "boss-frost-colossus":
@@ -472,9 +480,9 @@ export function tuneWildsBoss(boss: BossConstructBlueprint, id: string): void {
       boss.stats.recoveryWindowSeconds = 2;
       last.transition = "roar-shockwave";
       decks = [
-        ["sniper-lockon", "sweeping-lasers"],
-        ["sweeping-lasers", "arena-wall-sweep", "sniper-lockon"],
-        ["arena-wall-sweep", "rotating-cross-laser", "sniper-lockon"],
+        ["sniper-lockon", "sweeping-lasers", "leap-slam"],
+        ["sweeping-lasers", "arena-wall-sweep", "leap-slam"],
+        ["arena-wall-sweep", "rotating-cross-laser", "leap-slam"],
       ];
       break;
     case "boss-ember-wyrm":
@@ -524,12 +532,53 @@ export function tuneWildsBoss(boss: BossConstructBlueprint, id: string): void {
         createBossSignatureSlot(signature),
       );
   }
-  if (id === "boss-meadow-golem" && openingSlam)
-    first.attackSlots.unshift(openingSlam);
-  boss.stats.telegraphSeconds = Math.max(0.76, boss.stats.telegraphSeconds);
+  if (id === "boss-meadow-golem" && openingSlam) {
+    // Keep Leap Slam first so ranged kiters are immediately pressured, followed by Slam -> Ring.
+    first.attackSlots.splice(1, 0, openingSlam);
+  }
+  boss.stats.telegraphSeconds = Math.max(0.44, boss.stats.telegraphSeconds);
 }
 
-/** Bound flat armor mitigation so a defense build still needs to dodge big hits. */
+/** Defense value that halves incoming hit damage (`50%` DR, `+100%` effective HP). */
+export const ARMOR_HALF_DAMAGE_DEFENSE = 50;
+
+/** Upper cap on Defense damage reduction (`75%` DR) so extreme buff stacks still respect boss telegraphs. */
+export const MAX_ARMOR_DAMAGE_REDUCTION = 0.75;
+
+/**
+ * Computes the incoming-damage multiplier for a target's Defense using the
+ * industry-standard hyperbolic armor curve (`K / (K + defense)` for positive
+ * defense, symmetric `2 - K / (K - defense)` for negative armor shred).
+ * @param defense - Effective defense rating after buffs/shred
+ * @returns Damage taken multiplier (`0.25` to `< 2.0`)
+ */
+export function armorDamageMultiplier(defense: number): number {
+  const k = ARMOR_HALF_DAMAGE_DEFENSE;
+  if (defense >= 0) {
+    return Math.max(1 - MAX_ARMOR_DAMAGE_REDUCTION, k / (k + defense));
+  }
+  return 2 - k / (k - defense);
+}
+
+/**
+ * Returns the signed damage-reduction ratio for a given Defense value
+ * (`0.5` at `50` DEF, capped at `0.75` at `150+` DEF; negative when shredded).
+ * @param defense - Effective defense rating
+ * @returns Reduction ratio (`-1` to `0.75`)
+ */
+export function armorDamageReductionRatio(defense: number): number {
+  return 1 - armorDamageMultiplier(defense);
+}
+
+/**
+ * Applies hyperbolic armor mitigation (`amount * K / (K + defense)`) so every
+ * point of Defense adds linear effective HP (`+2%` eHP per point up to the 75%
+ * cap) without creating flat-subtraction cliffs or wasting stat points.
+ * @param amount - Raw incoming hit damage
+ * @param defense - Effective defense rating
+ * @returns Mitigated hit damage (minimum `1` for positive hits)
+ */
 export function damageAfterArmor(amount: number, defense: number): number {
-  return Math.max(2, Math.round(amount * 0.4), amount - defense);
+  if (amount <= 0) return 0;
+  return Math.max(1, Math.round(amount * armorDamageMultiplier(defense)));
 }

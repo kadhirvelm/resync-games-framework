@@ -24,6 +24,7 @@
     "knip": "knip --workspace packages/api --workspace packages/backend --workspace packages/frontend --workspace resync-cli --include files,dependencies,unlisted --no-config-hints",
     "lint": "turbo run lint",
     "lint:fix": "biome check --fix && turbo run lint:fix",
+    "play": "bun install && bun run resync play",
     "test": "bun run resync run-tests all"
   },
   "trustedDependencies": [

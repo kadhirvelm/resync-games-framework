@@ -9,11 +9,15 @@ import {
   createInitialGameplayState,
   DEFAULT_PUNCH_ABILITY,
   requestBasicAttack,
+  setEquippedAbilityAtSlot,
 } from "../logic/gameplayLoop";
+import { castLivePower } from "../logic/livePower";
+import { createInitialWandererState } from "../logic/wandererSimulation";
 import {
   compileWeaponToAbility,
   type WeaponInstance,
 } from "../logic/weaponGems";
+import { generateSketchWorld } from "../logic/worldMap";
 import { VisualSetMediaCache } from "../views/canvas/visualSetResolver";
 
 describe("weaponVisualSet", () => {
@@ -72,7 +76,15 @@ describe("weaponVisualSet", () => {
   });
 
   it("keeps a full-charge punch directional instead of turning into a whirlwind nova", () => {
-    const start = createInitialGameplayState();
+    const start = {
+      ...createInitialGameplayState(),
+      meleeModifiers: [
+        {
+          kind: "charge" as const,
+          whirlwindAtFull: false,
+        },
+      ],
+    };
     const res = requestBasicAttack(
       start,
       { x: 0, y: 0 },
@@ -88,6 +100,45 @@ describe("weaponVisualSet", () => {
     expect(hasNova).toBe(false);
     expect(punchSlash).toBeDefined();
     expect(punchSlash?.variant).toBe("finisher");
+  });
+
+  it("keeps a full-charge spear thrust directional when Charge Strike gem is socketed", () => {
+    const start = createInitialGameplayState();
+    const spear: WeaponInstance = {
+      baseId: "melee:spear",
+      color: "#14b8a6",
+      equippedSlot: 0,
+      family: "melee",
+      instanceId: "spear-charge-test",
+      name: "Spear",
+      sockets: [
+        {
+          gemId: "gem:melee-preset:chargeStrike",
+          instanceId: "gem-charge-1",
+        },
+        null,
+        null,
+      ],
+      weaponKey: "spear",
+    };
+    const compiledSpear = compileWeaponToAbility(spear);
+    const equipped = setEquippedAbilityAtSlot(start, 0, compiledSpear);
+
+    const cast = castLivePower(
+      equipped,
+      createInitialWandererState(),
+      0,
+      { x: 1, y: 0 },
+      generateSketchWorld(),
+      { chargeRatio: 1 },
+    );
+    const hasNova = cast.gameplay.activeEffects.some((e) => e.kind === "nova");
+    const spearSlash = cast.gameplay.activeEffects.find(
+      (e) => e.kind === "slash" && e.weaponKind === "spear",
+    );
+    expect(hasNova).toBe(false);
+    expect(spearSlash).toBeDefined();
+    expect(spearSlash?.variant).toBe("finisher");
   });
 
   it("resolves weapon icons for compiled spear, recipe-only spear, melee-cast modifiers, and default punch", () => {

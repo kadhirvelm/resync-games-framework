@@ -255,25 +255,27 @@ describe("gameplayLoop", () => {
 
   test("dodge i-frames negate incoming enemy slam damage", () => {
     const initial = createInitialGameplayState();
-    const boss = initial.enemies.find((e) => e.isBoss);
-    expect(boss).toBeDefined();
-    if (!boss) return;
+    const slime = initial.enemies.find((e) => e.kind === "slime");
+    expect(slime).toBeDefined();
+    if (!slime) return;
 
-    const primedBoss = {
-      ...boss,
+    const primedSlime = {
+      ...slime,
       telegraphRemainingSeconds: 0.02,
-      telegraphTarget: { ...boss.position },
+      telegraphTarget: { ...slime.position },
     };
     const primedState = {
       ...initial,
-      enemies: initial.enemies.map((e) => (e.id === boss.id ? primedBoss : e)),
+      enemies: initial.enemies.map((e) =>
+        e.id === slime.id ? primedSlime : e,
+      ),
     };
 
-    const dodged = stepGameplayLoop(primedState, boss.position, true, 0.05);
+    const dodged = stepGameplayLoop(primedState, slime.position, true, 0.05);
     expect(dodged.playerDamageTaken).toBe(0);
     expect(dodged.events).toContain("player-dodged");
 
-    const hit = stepGameplayLoop(primedState, boss.position, false, 0.05);
+    const hit = stepGameplayLoop(primedState, slime.position, false, 0.05);
     expect(hit.playerDamageTaken).toBeGreaterThan(0);
     expect(hit.events).toContain("player-hurt");
   });
@@ -715,14 +717,14 @@ describe("gameplayLoop", () => {
 
   test("Perfect Dodge refunds mana, empowers the next melee strike (+35%), and consumes empower on hit", () => {
     const initial = createInitialGameplayState();
-    const golem = initial.enemies.find((e) => e.isBoss);
-    expect(golem).toBeDefined();
-    if (!golem) return;
+    const slime = initial.enemies.find((e) => e.kind === "slime");
+    expect(slime).toBeDefined();
+    if (!slime) return;
 
     const aboutToSlam = {
       ...initial,
       enemies: initial.enemies.map((e) =>
-        e.id === golem.id
+        e.id === slime.id
           ? {
               ...e,
               telegraphRemainingSeconds: 0.05,
@@ -734,7 +736,7 @@ describe("gameplayLoop", () => {
 
     const dodged = stepGameplayLoop(
       aboutToSlam,
-      { x: golem.position.x + 1, y: golem.position.y },
+      { x: slime.position.x + 0.8, y: slime.position.y },
       true,
       0.1,
     );
@@ -746,9 +748,6 @@ describe("gameplayLoop", () => {
     expect(dodged.gameplay.perfectDodgeEmpowerSeconds ?? 0).toBeGreaterThan(0);
 
     // Compare empowered strike damage vs normal strike damage
-    const slime = initial.enemies.find((e) => e.kind === "slime");
-    expect(slime).toBeDefined();
-    if (!slime) return;
     const targetPos = { x: slime.position.x - 1, y: slime.position.y };
 
     const normalHit = triggerBasicAttack(

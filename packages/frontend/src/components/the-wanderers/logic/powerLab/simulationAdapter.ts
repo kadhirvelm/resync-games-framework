@@ -836,12 +836,23 @@ export function executeRecipeCast(
     };
   }
   const channel = compiled.meleeBehaviors.find((b) => b.kind === "channeling");
-  if (channel)
+  if (channel) {
+    const weaponNode = recipe.nodes.find((n) =>
+      n.featureId.startsWith("melee-weapon:"),
+    );
+    const channelWeaponKind = weaponNode
+      ? (weaponNode.featureId.slice("melee-weapon:".length) as MeleeWeaponKind)
+      : "punch";
     workingRuntime = {
       ...workingRuntime,
+      channelAimDir: { ...normalizedAim },
+      channelColor: recipe.presentation.accentColor,
       channelConfig: channel,
       channelDamage: effectiveCastDamage,
+      channelReach: Math.max(1.8, compiled.effectiveRange),
+      channelWeaponKind,
     };
+  }
   // Register any recipe-authored B8 conditional rules (deduped by rule id)
   if (compiled.triggerRules.length > 0) {
     const existingIds = new Set(
@@ -1524,17 +1535,16 @@ export function executeRecipeCast(
       composeMeleeSpec(baseSpec, []),
       chargeRatio,
     );
-    // Keep charged Punch strictly directional (same punch, bigger & stronger)
-    // unless a modifier explicitly enabled fullCircle.
-    const effectiveSpec =
-      rawChargedSpec.weaponKind === "punch" && !baseSpec.fullCircle
-        ? {
-            ...rawChargedSpec,
-            fullCircle: false,
-            widthMultiplier:
-              rawChargedSpec.widthMultiplier * (1 + chargeRatio * 0.55),
-          }
-        : rawChargedSpec;
+    // Keep charged melee weapons strictly directional (same weapon, bigger & stronger along aim)
+    // unless a gem/modifier explicitly enabled fullCircle.
+    const effectiveSpec = !baseSpec.fullCircle
+      ? {
+          ...rawChargedSpec,
+          fullCircle: false,
+          widthMultiplier:
+            rawChargedSpec.widthMultiplier * (1 + chargeRatio * 0.55),
+        }
+      : rawChargedSpec;
     const chargeDamageScale =
       chargeRatio > 0 && baseSpec.damageMultiplier > 0
         ? effectiveSpec.damageMultiplier / baseSpec.damageMultiplier

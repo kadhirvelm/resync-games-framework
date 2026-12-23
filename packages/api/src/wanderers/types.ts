@@ -524,8 +524,23 @@ export interface WanderersCoopDroppedPickup {
   baseId?: string;
   gemId?: string;
   itemId?: string;
+  /** Serialized relic/passive metadata for dropped `item` pickups so allies receive the full boost. */
+  itemPayload?: {
+    color: string;
+    description: string;
+    flavor: string;
+    id: string;
+    attackBonus: number;
+    maxHealthBonus: number;
+    moveSpeedBonus: number;
+    name: string;
+    passiveIds?: string[];
+    rarity: string;
+    shortTag: string;
+    wildsTrait?: string;
+  };
   pickupId: string;
-  pickupKind: "gem" | "loot" | "weapon";
+  pickupKind: "gem" | "item" | "loot" | "weapon";
   point: WanderersPoint;
   preInstalledGemIds?: string[];
   quantity?: number;

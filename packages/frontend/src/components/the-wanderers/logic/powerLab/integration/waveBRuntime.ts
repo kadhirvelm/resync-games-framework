@@ -633,15 +633,52 @@ export function stepExtendedMeleeForTick(
     );
     meleeRt = chanRes.meleeRuntime;
     manaSpent = chanRes.manaSpent;
-    if (chanRes.tickFired)
+    if (chanRes.tickFired) {
+      const rawAim = runtime.channelAimDir ?? { x: 1, y: 0 };
+      const aimLen = Math.hypot(rawAim.x, rawAim.y) || 1;
+      const aimX = rawAim.x / aimLen;
+      const aimY = rawAim.y / aimLen;
+      const aimAngle = Math.atan2(aimY, aimX);
+      const reach = Math.max(1.8, runtime.channelReach ?? 2.5);
+
+      arena.activeEffects.push({
+        affinity: null,
+        angle: aimAngle,
+        color: runtime.channelColor ?? "#f59e0b",
+        durationSeconds: Math.min(
+          0.22,
+          Math.max(0.14, runtime.channelConfig.tickIntervalSeconds * 0.9),
+        ),
+        id: `channel-slash-${arena.nextEffectIdRef.value++}`,
+        kind: "slash",
+        origin: { ...playerPos },
+        radius: reach,
+        remainingSeconds: Math.min(
+          0.22,
+          Math.max(0.14, runtime.channelConfig.tickIntervalSeconds * 0.9),
+        ),
+        sweepDirection:
+          Math.floor(
+            meleeRt.channeling.elapsedSeconds /
+              Math.max(0.08, runtime.channelConfig.tickIntervalSeconds),
+          ) %
+            2 ===
+          0
+            ? 1
+            : -1,
+        weaponKind: runtime.channelWeaponKind ?? "punch",
+      });
+
       for (const enemy of [...arena.enemies]) {
-        if (
-          Math.hypot(
-            enemy.position.x - playerPos.x,
-            enemy.position.y - playerPos.y,
-          ) > 2.5
-        )
-          continue;
+        const dx = enemy.position.x - playerPos.x;
+        const dy = enemy.position.y - playerPos.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > reach + 0.55) continue;
+        // Directional check along aimed vector (still hits enemies overlapping player).
+        if (dist > 1.15) {
+          const forwardDot = (dx * aimX + dy * aimY) / dist;
+          if (forwardDot < 0.2) continue;
+        }
         resolveAuthoritativeEnemyHit(arena, {
           actorId: "player",
           castId: "channel-tick",
@@ -649,8 +686,8 @@ export function stepExtendedMeleeForTick(
           critMultiplier: 1,
           depth: 0,
           impactStatuses: [],
-          knockbackDir: { x: 0, y: 0 },
-          knockbackDist: 0,
+          knockbackDir: { x: aimX, y: aimY },
+          knockbackDist: 0.2,
           origin: playerPos,
           originEntityKind: "player",
           rawDamage: runtime.channelDamage ?? 1,
@@ -661,6 +698,7 @@ export function stepExtendedMeleeForTick(
           team: "player",
         });
       }
+    }
   }
   const stepped = stepExtendedMeleeRuntime(
     arena,
