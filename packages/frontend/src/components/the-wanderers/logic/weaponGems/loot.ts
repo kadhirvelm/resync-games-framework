@@ -7,12 +7,17 @@ import {
   type GameplayState,
   HOTBAR_SLOT_LABELS,
   type HotbarSlotIndex,
+  INK_NOVA_COOLDOWN_SECONDS,
+  INK_NOVA_MANA_COST,
+  INK_NOVA_RADIUS,
   isClassAbility,
   isRunControllable,
   isWeaponHotbarSlot,
   WEAPON_HOTBAR_SLOT_INDICES,
+  type WorldBoostPickup,
   type WorldItemPickup,
 } from "../gameplayTypes";
+import { ITEM_RARITY_COLORS } from "../inventory";
 import { validateEffectivePowerRecipe } from "../powerLab/validation";
 import type { GridPoint } from "../wandererSimulation";
 import { getWeaponBaseById, getWeaponGemById } from "./catalog";
@@ -48,6 +53,37 @@ export type LootAction =
   | { kind: "equip"; slot: HotbarSlotIndex }
   | { kind: "install"; weaponId: string; socket: WeaponGemSocketIndex };
 
+/** Builds the standard slotted `ActiveAbilityDefinition` for a boost-shrine ability (e.g. Ink Nova). */
+function buildBoostAbilityDefinition(
+  game: GameplayState,
+  pickup: WorldBoostPickup,
+): ActiveAbilityDefinition | undefined {
+  if (
+    pickup.boost.kind !== "ability" ||
+    pickup.boost.abilityId !== "ink-nova"
+  ) {
+    return undefined;
+  }
+  return {
+    color: pickup.boost.color,
+    cooldownSeconds: INK_NOVA_COOLDOWN_SECONDS,
+    description:
+      "Unleashes a radial burst of sketchbook ink around you, damaging every nearby enemy.",
+    effect: {
+      color: pickup.boost.color,
+      damageScale: Math.max(
+        1,
+        game.stats.inkNovaDamage / Math.max(1, game.stats.attackDamage),
+      ),
+      kind: "aoe-burst",
+      radius: INK_NOVA_RADIUS,
+    },
+    id: "ink-nova",
+    manaCost: INK_NOVA_MANA_COST,
+    name: pickup.boost.name,
+  };
+}
+
 /** Narrowing helper for world item pickups that carry a slotted `unlockAbility`. */
 function readUnlockAbility(
   pickup: WorldItemPickup,
@@ -56,6 +92,21 @@ function readUnlockAbility(
     unlockAbility?: ActiveAbilityDefinition;
   };
   return candidate.unlockAbility;
+}
+
+/** Reach radius (world units) for inspecting and selecting weapons, gems, and unlocked abilities with `[G]`. */
+export const GEAR_INTERACT_RADIUS = 1.35;
+
+/** Preview/selection radius (world units) for highlighting treasures, supplies, relics, boosts, and forage spots. */
+export const WORLD_PICKUP_PREVIEW_RADIUS = 2.6;
+
+/** Unified bottom-HUD prompt descriptor for non-gear world pickups. */
+export interface WorldPickupPrompt {
+  accentColor: string;
+  distance: number;
+  id: string;
+  kind: "boost" | "forage" | "item" | "loot";
+  label: string;
 }
 
 /** Return reachable gear (weapons, gems, and spawned abilities) in stable distance order, without taking ownership. */
@@ -70,7 +121,7 @@ export function nearbyGear(game: GameplayState, position: GridPoint): Find[] {
       drop.point.x - position.x,
       drop.point.y - position.y,
     );
-    if (!(distance <= 1.35)) continue;
+    if (!(distance <= GEAR_INTERACT_RADIUS)) continue;
     const common = { distance, id: drop.id };
     if ("gemId" in drop) {
       const def = getWeaponGemById(drop.gemId);
@@ -93,7 +144,7 @@ export function nearbyGear(game: GameplayState, position: GridPoint): Find[] {
       pickup.point.x - position.x,
       pickup.point.y - position.y,
     );
-    if (!(distance <= 1.35)) continue;
+    if (!(distance <= GEAR_INTERACT_RADIUS)) continue;
     finds.push({
       def: unlockAbility,
       distance,
@@ -101,7 +152,131 @@ export function nearbyGear(game: GameplayState, position: GridPoint): Find[] {
       kind: "ability",
     });
   }
+  for (const pickup of game.boostPickups ?? []) {
+    const boostAbility = buildBoostAbilityDefinition(game, pickup);
+    if (!boostAbility) continue;
+    const distance = Math.hypot(
+      pickup.point.x - position.x,
+      pickup.point.y - position.y,
+    );
+    if (!(distance <= GEAR_INTERACT_RADIUS)) continue;
+    finds.push({
+      def: boostAbility,
+      distance,
+      id: pickup.id,
+      kind: "ability",
+    });
+  }
   return finds.sort((a, b) => a.distance - b.distance);
+}
+
+/**
+ * Returns the nearest non-gear world pickup (treasure, supply, consumable, relic,
+ * boost shrine, or forage/fountain) within `WORLD_PICKUP_PREVIEW_RADIUS` so its
+ * title renders strictly in the bottom `[G]` bar matching the gem UX.
+ * @param game - Active gameplay state
+ * @param position - Current player world position
+ * @returns Nearest prompt descriptor, or `null` when nothing is in range
+ */
+export function findNearestWorldPrompt(
+  game: GameplayState,
+  position: GridPoint,
+): WorldPickupPrompt | null {
+  if (!isRunControllable(game.runStatus)) return null;
+  let best: WorldPickupPrompt | null = null;
+  const consider = (candidate: WorldPickupPrompt) => {
+    if (!best || candidate.distance < best.distance) best = candidate;
+  };
+
+  for (const pickup of game.lootPickups ?? []) {
+    const distance = Math.hypot(
+      pickup.point.x - position.x,
+      pickup.point.y - position.y,
+    );
+    if (distance > WORLD_PICKUP_PREVIEW_RADIUS) continue;
+    const qtyText = pickup.quantity > 1 ? ` ×${pickup.quantity}` : "";
+    consider({
+      accentColor:
+        pickup.definition.color ??
+        ITEM_RARITY_COLORS[pickup.definition.rarity ?? "common"],
+      distance,
+      id: pickup.id,
+      kind: "loot",
+      label: `${pickup.definition.name}${qtyText}`,
+    });
+  }
+
+  for (const pickup of game.itemPickups ?? []) {
+    if (readUnlockAbility(pickup)) continue;
+    const distance = Math.hypot(
+      pickup.point.x - position.x,
+      pickup.point.y - position.y,
+    );
+    if (distance > WORLD_PICKUP_PREVIEW_RADIUS) continue;
+    const guardian = pickup.guardianId
+      ? game.enemies.find((e) => e.id === pickup.guardianId)
+      : undefined;
+    const deferDying =
+      !guardian &&
+      pickup.guardianId &&
+      game.dyingEnemies.some(
+        (d) => d.enemyId === pickup.guardianId && d.deferDropUntilComplete,
+      );
+    let label = `${pickup.item.name} (${pickup.item.shortTag})`;
+    if (guardian) {
+      label = `Defeat ${guardian.name} · ${pickup.item.name}`;
+    } else if (deferDying) {
+      label = `Guardian fading · ${pickup.item.name}`;
+    }
+    consider({
+      accentColor: pickup.item.color,
+      distance,
+      id: pickup.id,
+      kind: "item",
+      label,
+    });
+  }
+
+  for (const pickup of game.boostPickups ?? []) {
+    // Ability boosts (e.g. Ink Nova) flow through `nearbyGear` -> [G] drag-to-slot.
+    if (pickup.boost.kind === "ability") continue;
+    const distance = Math.hypot(
+      pickup.point.x - position.x,
+      pickup.point.y - position.y,
+    );
+    if (distance > WORLD_PICKUP_PREVIEW_RADIUS) continue;
+    const isLocked =
+      pickup.boost.kind === "evolution" &&
+      game.affinityPath !== null &&
+      pickup.boost.affinity !== game.affinityPath;
+    consider({
+      accentColor: pickup.boost.color,
+      distance,
+      id: pickup.id,
+      kind: "boost",
+      label: isLocked ? `${pickup.boost.name} (Locked)` : pickup.boost.name,
+    });
+  }
+
+  for (const spot of game.foragePickups ?? []) {
+    const distance = Math.hypot(
+      spot.point.x - position.x,
+      spot.point.y - position.y,
+    );
+    if (distance > WORLD_PICKUP_PREVIEW_RADIUS) continue;
+    const isFountain = spot.name.toLowerCase().includes("fountain");
+    consider({
+      accentColor: isFountain ? "#38bdf8" : "#22c55e",
+      distance,
+      id: spot.id,
+      kind: "forage",
+      label: isFountain
+        ? "Healing Fountain · Full HP & MP"
+        : `${spot.name} (+${spot.healAmount} HP)`,
+    });
+  }
+
+  return best;
 }
 
 /** Prefer an equipped compatible weapon and open socket, then valid weapon slots (LMB, Q, E). */
@@ -338,17 +513,25 @@ export function takeGear(
       (w) => w.equippedSlot === action.slot,
     );
     const pickupPoint =
-      game.itemPickups.find((p) => p.id === id)?.point ?? position;
+      game.itemPickups.find((p) => p.id === id)?.point ??
+      game.boostPickups.find((b) => b.id === id)?.point ??
+      position;
     const cleanedArsenal = {
       ...currentArsenal,
       weapons: currentArsenal.weapons.filter(
         (w) => w.equippedSlot !== action.slot,
       ),
     };
+    const nextUnlocked =
+      find.def.id === "ink-nova" && !game.unlockedAbilities.includes("ink-nova")
+        ? [...game.unlockedAbilities, "ink-nova" as const]
+        : game.unlockedAbilities;
     let slotted = setEquippedAbilityAtSlot(
       {
         ...game,
+        boostPickups: game.boostPickups.filter((b) => b.id !== id),
         itemPickups: game.itemPickups.filter((p) => p.id !== id),
+        unlockedAbilities: nextUnlocked,
         weaponArsenal: cleanedArsenal,
       },
       action.slot,
@@ -455,7 +638,23 @@ export function takeGear(
       toast: {
         accentColor: find.def.color,
         body: message,
+        id: `gear:${find.kind}:${find.id}:${weapon?.instanceId ?? "none"}`,
         remainingSeconds: 3,
+        target:
+          find.kind === "weapon"
+            ? {
+                page: "Weapons",
+                weaponBaseId: find.def.id,
+                weaponInstanceId: weapon?.instanceId,
+              }
+            : {
+                gemId: find.def.id,
+                page: "Weapons",
+                socketIndex:
+                  action.kind === "install" ? action.socket : undefined,
+                weaponBaseId: weapon?.baseId,
+                weaponInstanceId: weapon?.instanceId,
+              },
         title: find.def.name,
       },
     },

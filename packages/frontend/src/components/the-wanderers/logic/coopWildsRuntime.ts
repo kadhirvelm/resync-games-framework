@@ -132,6 +132,8 @@ export interface CoopWildsSession {
   locallyKilledEnemies: Map<string, EnemyInstance>;
   nextEventNum: number;
   nextSeq: number;
+  /** Boss-dropped weapon/gem IDs already collected by THIS local player (instanced per player). */
+  locallyCollectedBossDropIds: Set<string>;
   /** Buffered motion of each remote player. */
   peerTracks: Map<string, MotionTrack>;
   /** Playback clock of each remote sender. */
@@ -203,6 +205,7 @@ export function createCoopWildsSession(
     lastWorldAtMs: Number.NEGATIVE_INFINITY,
     lastWorldHostId: null,
     lastWorldTick: 0,
+    locallyCollectedBossDropIds: new Set(),
     locallyKilledEnemies: new Map(),
     localPlayerId,
     localPlayerName,
@@ -971,6 +974,14 @@ export function captureCoopGameplayDiff(
   }
 }
 
+/**
+ * Returns true for boss-dropped weapons and gems (`boss-wpn-*` / `boss-gem-*`)
+ * which stay instanced per player so every party member receives their own drop.
+ */
+function isPerPlayerBossDrop(pickupId: string): boolean {
+  return pickupId.startsWith("boss-wpn-") || pickupId.startsWith("boss-gem-");
+}
+
 function diffCollectedPickups(
   session: CoopWildsSession,
   prevList: ReadonlyArray<{
@@ -988,14 +999,11 @@ function diffCollectedPickups(
     if (nextIds.has(entry.id) || session.collectedPickupIds.has(entry.id)) {
       continue;
     }
-    // World-seeded gems, weapons, and slotted abilities stay instanced per player
-    // so every teammate gets their own copy to inspect & slot into their loadout!
-    const isWorldGearCopy =
-      (pickupKind === "gem" ||
-        pickupKind === "weapon" ||
-        (pickupKind === "item" && Boolean(entry.unlockAbility))) &&
-      !session.droppedPickups.has(entry.id);
-    if (isWorldGearCopy) {
+    // Boss-dropped weapons & gems stay instanced per player so every teammate
+    // gets their own boss reward; normal scattered map weapons, gems, and
+    // abilities are single-copy and broadcast `pickup-collected` to the party.
+    if (isPerPlayerBossDrop(entry.id)) {
+      session.locallyCollectedBossDropIds.add(entry.id);
       continue;
     }
 
@@ -2031,7 +2039,10 @@ function applySingleCoopEvent(
   }
 
   if (ev.kind === "pickup-dropped") {
-    if (session.collectedPickupIds.has(ev.drop.pickupId)) {
+    if (
+      session.collectedPickupIds.has(ev.drop.pickupId) ||
+      session.locallyCollectedBossDropIds.has(ev.drop.pickupId)
+    ) {
       return { gameplay: game, wanderer: actor };
     }
     session.droppedPickups.set(ev.drop.pickupId, ev.drop);
@@ -2526,7 +2537,10 @@ function applyHostWorldCheckpoint(
 
   let withPickups = removePickupsByIds(withBosses, session.collectedPickupIds);
   for (const drop of world.droppedPickups) {
-    if (!session.collectedPickupIds.has(drop.pickupId)) {
+    if (
+      !session.collectedPickupIds.has(drop.pickupId) &&
+      !session.locallyCollectedBossDropIds.has(drop.pickupId)
+    ) {
       session.droppedPickups.set(drop.pickupId, drop);
       withPickups = insertDroppedPickup(withPickups, drop);
     }
@@ -2706,37 +2720,9 @@ function applySharedRemotePickup(
   }
 
   if (ev.pickupKind === "boost") {
-    const pickup = game.boostPickups.find((p) => p.id === ev.pickupId);
+    // Ability shrines (e.g. Ink Nova) are single-copy world pickups: only the
+    // player who grabs it equips it, and the shrine disappears for teammates.
     session.collectedPickupIds.add(ev.pickupId);
-    if (
-      pickup?.boost.kind === "ability" &&
-      pickup.boost.abilityId &&
-      !game.unlockedAbilities.includes(pickup.boost.abilityId)
-    ) {
-      const nextGame = removePickupById(
-        {
-          ...game,
-          floatingTexts: [
-            ...game.floatingTexts,
-            {
-              color: pickup.boost.color,
-              durationSeconds: 1.1,
-              emphasis: "heavy",
-              id: `coop-boost-${ev.eventId}`,
-              point: { x: actor.position.x, y: actor.position.y + 0.55 },
-              remainingSeconds: 1.1,
-              text: `${pickup.boost.shortTag} · Shared!`,
-            },
-          ],
-          unlockedAbilities: [
-            ...game.unlockedAbilities,
-            pickup.boost.abilityId,
-          ],
-        },
-        ev.pickupId,
-      );
-      return { gameplay: nextGame, wanderer: actor };
-    }
     return {
       gameplay: removePickupById(game, ev.pickupId),
       wanderer: actor,

@@ -665,11 +665,34 @@ export function isRunControllable(
   return runStatus === "playing" || runStatus === "victory";
 }
 
-/** Banner message displayed briefly at the top of the viewport. */
+/** Destination inside the Wanderer's Journal when clicking a notification. */
+export type ToastTarget =
+  | { page: "Character" }
+  | {
+      gemId?: string;
+      page: "Weapons";
+      socketIndex?: 0 | 1 | 2;
+      weaponBaseId?: string;
+      weaponInstanceId?: string;
+    }
+  | {
+      customPassiveId?: string;
+      page: "Boosts";
+      passiveId?: string;
+      relicId?: string;
+    }
+  | {
+      itemId?: string;
+      page: "Pack";
+    };
+
+/** Banner/notification message displayed in the top-right feed and bell history. */
 export interface DiscoveryToast {
   accentColor: string;
   body: string;
+  id?: string;
   remainingSeconds: number;
+  target?: ToastTarget;
   title: string;
 }
 

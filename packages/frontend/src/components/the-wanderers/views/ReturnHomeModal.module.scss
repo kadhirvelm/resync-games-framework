@@ -101,19 +101,24 @@
 
 .archSvg {
   display: block;
-  filter: drop-shadow(0 4px 0 rgb(38 51 73 / 18%));
-  height: 162px;
-  width: 162px;
+  height: 210px;
+  object-fit: contain;
+  width: 210px;
 }
 
 .stageFloorPad {
-  background: #47362642;
-  border: 2px solid #47362630;
+  background: radial-gradient(
+    ellipse at center,
+    rgb(38 51 35 / 34%) 0%,
+    rgb(38 51 35 / 14%) 58%,
+    rgb(38 51 35 / 0%) 100%
+  );
+  border: 0;
   border-radius: 50%;
-  height: 20px;
+  height: 26px;
   position: absolute;
-  top: calc(50% + 60px);
-  width: 130px;
+  top: calc(50% + 86px);
+  width: 170px;
 }
 
 .resetCard {

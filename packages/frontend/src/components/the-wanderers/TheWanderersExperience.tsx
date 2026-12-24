@@ -104,6 +104,7 @@ import {
   selectEvolutionChoice,
   triggerEnemyConstructAttack,
 } from "./logic/gameplayLoop";
+import type { ToastTarget } from "./logic/gameplayTypes";
 import {
   ACTION_ENTER_WILDS,
   ACTION_OPEN_STASH,
@@ -124,6 +125,15 @@ import {
   sortBackpack,
 } from "./logic/inventory";
 import { castEquippedMovementAbility, castLivePower } from "./logic/livePower";
+import {
+  appendNotification,
+  buildToastSignature,
+  countUnreadNotifications,
+  LIVE_TOAST_DURATION_MS,
+  markAllNotificationsRead,
+  type NotificationRecord,
+  pushActiveNotification,
+} from "./logic/notifications";
 import {
   closeNpcInteraction,
   executeNpcService,
@@ -154,6 +164,7 @@ import {
   moveOrSwapWeaponHotbarSlot,
 } from "./logic/weaponGems";
 import {
+  findNearestWorldPrompt,
   gearPlacements,
   type LootAction,
   nearbyGear,
@@ -182,6 +193,7 @@ import { BossIntroCutsceneOverlay } from "./views/BossIntroCutsceneOverlay";
 import { BossLabModal } from "./views/bossLab";
 import { CharacterSheetModal } from "./views/CharacterSheetModal";
 import { CoopLobbyModal } from "./views/CoopLobbyModal";
+import { EnterWildsModal } from "./views/EnterWildsModal";
 import { EvolutionChoiceModal } from "./views/EvolutionChoiceModal";
 import { EnemyLabModal } from "./views/enemyLab";
 import {
@@ -196,6 +208,7 @@ import {
   type Page,
 } from "./views/Journal";
 import { MiniMap } from "./views/MiniMap";
+import { NotificationCenter } from "./views/NotificationCenter";
 import { NpcInteractionModal } from "./views/NpcInteractionModal";
 import { PauseMenuModal } from "./views/PauseMenuModal";
 import { ReturnHomeModal } from "./views/ReturnHomeModal";
@@ -647,6 +660,15 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
   const [characterSrc] = useState(DUMMY_CHARACTER_SRC);
   const [menuOpen, setMenuOpen] = useState(false);
   const [page, setPage] = useState<Page | null>(null);
+  const [journalFocus, setJournalFocus] = useState<ToastTarget | null>(null);
+  const [notificationHistory, setNotificationHistory] = useState<
+    NotificationRecord[]
+  >([]);
+  const [activeToasts, setActiveToasts] = useState<NotificationRecord[]>([]);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const notificationSeqRef = useRef(1);
+  const lastToastSigRef = useRef<string | null>(null);
+  const toastTimersRef = useRef<Map<string, number>>(new Map());
   const [findId, setFindId] = useState<string | null>(null);
   const [hasSelectedTarget, setHasSelectedTarget] = useState(false);
   const [dragTarget, setDragTarget] = useState<string | null>(null);
@@ -661,11 +683,73 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
   /** Close the journal without accepting any pending find. */
   const closeJournal = useCallback(() => {
     setPage(null);
+    setJournalFocus(null);
     setFindId(null);
     setHasSelectedTarget(false);
     setDragTarget(null);
     setPlaced(null);
     setBackpackStatusMessage(null);
+  }, []);
+
+  const dismissActiveToast = useCallback((id: string) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
+    setActiveToasts((prev) => prev.filter((entry) => entry.id !== id));
+  }, []);
+
+  const handleToggleNotifications = useCallback(() => {
+    setNotificationsOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setNotificationHistory((history) => markAllNotificationsRead(history));
+      }
+      return next;
+    });
+  }, []);
+
+  const handleClearNotifications = useCallback(() => {
+    for (const timer of toastTimersRef.current.values()) {
+      window.clearTimeout(timer);
+    }
+    toastTimersRef.current.clear();
+    setNotificationHistory([]);
+    setActiveToasts([]);
+  }, []);
+
+  const handleSelectNotification = useCallback(
+    (target: ToastTarget, notificationId: string) => {
+      setNotificationsOpen(false);
+      dismissActiveToast(notificationId);
+      setNotificationHistory((prev) =>
+        prev.map((entry) =>
+          entry.id === notificationId ? { ...entry, read: true } : entry,
+        ),
+      );
+      setFindId(null);
+      setHasSelectedTarget(false);
+      setDragTarget(null);
+      setPlaced(null);
+      setJournalFocus({ ...target });
+      setPage(target.page);
+    },
+    [dismissActiveToast],
+  );
+
+  const unreadNotificationCount = useMemo(
+    () => countUnreadNotifications(notificationHistory),
+    [notificationHistory],
+  );
+
+  useEffect(() => {
+    return () => {
+      for (const timer of toastTimersRef.current.values()) {
+        window.clearTimeout(timer);
+      }
+      toastTimersRef.current.clear();
+    };
   }, []);
   const [evolutionOpen, setEvolutionOpen] = useState(false);
   const [coopOpen, setCoopOpen] = useState(false);
@@ -687,6 +771,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
   const [homeStash, setHomeStash] = useState<BackpackState>(() =>
     loadContainerFromStorage(HOME_STASH_STORAGE_KEY, HOME_STASH_CAPACITY),
   );
+  const [enterWildsConfirmOpen, setEnterWildsConfirmOpen] = useState(false);
   const [returnHomeFlow, setReturnHomeFlow] = useState<{
     completed: boolean;
     mode: "confirm" | "transition";
@@ -812,9 +897,8 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         activeRoomIdRef.current ?? initialCoopRoomCodeRef.current ?? "",
         snapshot.roomState.runId,
       );
-      const candidatePos = hasLiveCoopRecord
-        ? recovered?.position
-        : (cachedPos ?? recovered?.position);
+      // Roster positions are server spawn placeholders, not saved locations.
+      const candidatePos = hasLiveCoopRecord ? recovered?.position : cachedPos;
       if (candidatePos) {
         const safePos = resolveWorldPosition(
           candidatePos,
@@ -1086,7 +1170,9 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
             snapshot,
             isHostRef.current,
           );
-          applyLocalRecoveryFromSnapshot(snapshot);
+          if (snapshot.coopPlayers?.[localPlayer.id]) {
+            applyLocalRecoveryFromSnapshot(snapshot);
+          }
         }
       }
       setCoopOpen(false);
@@ -1380,6 +1466,42 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       ensureBranchHeroVisualSetRegistered(hud.evolutionFormId);
     }
   }, [hud.evolutionFormId]);
+
+  useEffect(() => {
+    const toast = hud.toast;
+    if (!toast) {
+      lastToastSigRef.current = null;
+      return;
+    }
+    const sig = buildToastSignature(toast);
+    if (sig === lastToastSigRef.current) return;
+    lastToastSigRef.current = sig;
+    const uid = `notif-${notificationSeqRef.current}`;
+    notificationSeqRef.current += 1;
+    const now = Date.now();
+    let created: NotificationRecord | null = null;
+    setNotificationHistory((prev) => {
+      const result = appendNotification(prev, toast, now, uid);
+      created = result.record;
+      return result.history;
+    });
+    const record: NotificationRecord = created ?? {
+      accentColor: toast.accentColor,
+      body: toast.body,
+      createdAt: now,
+      id: uid,
+      read: false,
+      signature: sig,
+      target: toast.target,
+      title: toast.title,
+    };
+    setActiveToasts((prev) => pushActiveNotification(prev, record));
+    const timer = window.setTimeout(() => {
+      toastTimersRef.current.delete(record.id);
+      setActiveToasts((prev) => prev.filter((entry) => entry.id !== record.id));
+    }, LIVE_TOAST_DURATION_MS);
+    toastTimersRef.current.set(record.id, timer);
+  }, [hud.toast]);
 
   const persistCheckpoint = useCallback(
     async (force = false) => {
@@ -1703,7 +1825,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       if (interaction?.kind === "custom") {
         if (interaction.actionTag === ACTION_ENTER_WILDS) {
           gameplayRef.current = closeNpcInteraction(gameplayRef.current);
-          handleEnterWilds();
+          setEnterWildsConfirmOpen(true);
           return;
         }
         if (interaction.actionTag === ACTION_RETURN_HOME) {
@@ -1722,7 +1844,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     setNpcStatusMessage(null);
     setNpcModalOpen(true);
     setNpcVersion((v) => v + 1);
-  }, [handleEnterWilds, requestReturnHome]);
+  }, [requestReturnHome]);
 
   // Persist Pack (both solo & co-op!) whenever its haul count or value changes
   const packHaulSig = `${hud.backpackHaulStacks ?? 0}:${hud.backpackHaulCount ?? 0}:${hud.backpackHaulValue ?? 0}`;
@@ -1939,6 +2061,10 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       if (event.code === "Escape") {
         if (menuOpen) return; // Native dialog handles cancel, including reset confirmation.
         event.preventDefault();
+        if (enterWildsConfirmOpen) {
+          setEnterWildsConfirmOpen(false);
+          return;
+        }
         if (returnHomeFlow) {
           if (returnHomeFlow.mode === "confirm") {
             setReturnHomeFlow(null);
@@ -2024,6 +2150,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         page ||
         coopOpen ||
         chestOpen ||
+        enterWildsConfirmOpen ||
         returnHomeFlow ||
         evolutionOpen ||
         npcModalOpen
@@ -2075,6 +2202,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     menuOpen,
     npcModalOpen,
     page,
+    enterWildsConfirmOpen,
     returnHomeFlow,
   ]);
 
@@ -2351,10 +2479,58 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
 
   const inventoryGame = gameplayRef.current;
   const inventoryPosition = stateRef.current.position;
-  const finds = useMemo(
-    () => nearbyGear(inventoryGame, inventoryPosition),
-    [inventoryGame, inventoryPosition],
-  );
+  const pickupCacheRef = useRef<{
+    boostPickups: GameplayState["boostPickups"];
+    dyingCount: number;
+    enemyCount: number;
+    finds: ReturnType<typeof nearbyGear>;
+    foragePickups: GameplayState["foragePickups"];
+    gemPickups: GameplayState["gemPickups"];
+    itemPickups: GameplayState["itemPickups"];
+    lootPickups: GameplayState["lootPickups"];
+    posGridX: number;
+    posGridY: number;
+    runStatus: GameplayState["runStatus"];
+    weaponPickups: GameplayState["weaponPickups"];
+    worldPrompt: ReturnType<typeof findNearestWorldPrompt>;
+  } | null>(null);
+  const posGridX = Math.round(inventoryPosition.x * 8);
+  const posGridY = Math.round(inventoryPosition.y * 8);
+  if (
+    !pickupCacheRef.current ||
+    pickupCacheRef.current.posGridX !== posGridX ||
+    pickupCacheRef.current.posGridY !== posGridY ||
+    pickupCacheRef.current.gemPickups !== inventoryGame.gemPickups ||
+    pickupCacheRef.current.weaponPickups !== inventoryGame.weaponPickups ||
+    pickupCacheRef.current.itemPickups !== inventoryGame.itemPickups ||
+    pickupCacheRef.current.lootPickups !== inventoryGame.lootPickups ||
+    pickupCacheRef.current.boostPickups !== inventoryGame.boostPickups ||
+    pickupCacheRef.current.foragePickups !== inventoryGame.foragePickups ||
+    pickupCacheRef.current.runStatus !== inventoryGame.runStatus ||
+    pickupCacheRef.current.enemyCount !== inventoryGame.enemies.length ||
+    pickupCacheRef.current.dyingCount !== inventoryGame.dyingEnemies.length
+  ) {
+    const nextFinds = nearbyGear(inventoryGame, inventoryPosition);
+    const nextNearest = nextFinds[0];
+    pickupCacheRef.current = {
+      boostPickups: inventoryGame.boostPickups,
+      dyingCount: inventoryGame.dyingEnemies.length,
+      enemyCount: inventoryGame.enemies.length,
+      finds: nextFinds,
+      foragePickups: inventoryGame.foragePickups,
+      gemPickups: inventoryGame.gemPickups,
+      itemPickups: inventoryGame.itemPickups,
+      lootPickups: inventoryGame.lootPickups,
+      posGridX,
+      posGridY,
+      runStatus: inventoryGame.runStatus,
+      weaponPickups: inventoryGame.weaponPickups,
+      worldPrompt: nextNearest
+        ? null
+        : findNearestWorldPrompt(inventoryGame, inventoryPosition),
+    };
+  }
+  const { finds, worldPrompt } = pickupCacheRef.current;
   const nearest = finds[0];
   const pending = finds.find((f) => f.id === findId);
   /** Pin a reachable find side-by-side with the Weapons tab without changing inventory. */
@@ -2447,6 +2623,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     bossLabOpen ||
     npcModalOpen ||
     chestOpen ||
+    enterWildsConfirmOpen ||
     Boolean(returnHomeFlow);
 
   return (
@@ -2500,57 +2677,70 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         <Menu aria-hidden="true" size={18} strokeWidth={2.6} />
       </button>
 
-      {/* Top-right live co-op party strip */}
-      {multiplayer.room && multiplayer.room.players.length > 1 ? (
-        <div className={styles.coopHudCluster}>
-          <section aria-label="Party members" className={styles.partyStrip}>
-            {multiplayer.room.players
-              .filter((p) => p.id !== localPlayer.id)
-              .map((player) => {
-                const livePeer = coopPartyMembers.find(
-                  (m) => m.id === player.id,
-                );
-                const member =
-                  livePeer ?? multiplayer.room?.gameState.members[player.id];
-                const hpPct = member
-                  ? toPercent(member.health, member.maxHealth)
-                  : 100;
-                const downed = member?.status === "downed";
-                return (
-                  <div
-                    className={styles.partyCard}
-                    data-downed={downed}
-                    key={player.id}
-                  >
-                    <span
-                      className={styles.coopSeatDot}
-                      style={{ background: member?.color ?? "#2563eb" }}
-                    />
-                    <div className={styles.partyCardBody}>
-                      <span className={styles.partyCardName}>
-                        {player.name}
-                        {member?.level ? ` · Lv.${member.level}` : ""}
-                        {downed ? " · DOWNED" : ""}
-                      </span>
-                      <div className={styles.partyHpTrack}>
-                        <div
-                          className={styles.partyHpFill}
-                          style={{ width: `${downed ? 0 : hpPct}%` }}
-                        />
+      {/* Top-right notification center & live co-op party strip */}
+      <div className={styles.topRightCluster}>
+        <div className={styles.topRightBar}>
+          {multiplayer.room && multiplayer.room.players.length > 1 ? (
+            <section aria-label="Party members" className={styles.partyStrip}>
+              {multiplayer.room.players
+                .filter((p) => p.id !== localPlayer.id)
+                .map((player) => {
+                  const livePeer = coopPartyMembers.find(
+                    (m) => m.id === player.id,
+                  );
+                  const member =
+                    livePeer ?? multiplayer.room?.gameState.members[player.id];
+                  const hpPct = member
+                    ? toPercent(member.health, member.maxHealth)
+                    : 100;
+                  const downed = member?.status === "downed";
+                  return (
+                    <div
+                      className={styles.partyCard}
+                      data-downed={downed}
+                      key={player.id}
+                    >
+                      <span
+                        className={styles.coopSeatDot}
+                        style={{ background: member?.color ?? "#2563eb" }}
+                      />
+                      <div className={styles.partyCardBody}>
+                        <span className={styles.partyCardName}>
+                          {player.name}
+                          {member?.level ? ` · Lv.${member.level}` : ""}
+                          {downed ? " · DOWNED" : ""}
+                        </span>
+                        <div className={styles.partyHpTrack}>
+                          <div
+                            className={styles.partyHpFill}
+                            style={{ width: `${downed ? 0 : hpPct}%` }}
+                          />
+                        </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
-          </section>
+                  );
+                })}
+            </section>
+          ) : null}
+          <NotificationCenter
+            activeToasts={activeToasts}
+            history={notificationHistory}
+            isOpen={notificationsOpen}
+            onClearHistory={handleClearNotifications}
+            onClose={() => setNotificationsOpen(false)}
+            onDismissToast={dismissActiveToast}
+            onSelectNotification={handleSelectNotification}
+            onToggleOpen={handleToggleNotifications}
+            unreadCount={unreadNotificationCount}
+          />
         </div>
-      ) : null}
+      </div>
 
       {hud.bossIntro ? (
         <BossIntroCutsceneOverlay cutscene={hud.bossIntro} />
       ) : null}
 
-      {/* Top-center Boss HP bar, Downed notice, Level-Up banner & Discovery/Lore toast */}
+      {/* Top-center Boss HP bar, Downed notice, Level-Up & Evolution banners */}
       <div className={styles.topStack}>
         {hud.runStatus === "downed" ? (
           <aside aria-live="assertive" className={styles.downedBanner}>
@@ -2611,17 +2801,6 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
               {EVOLUTION_MODAL_KEY_LABEL}] to choose your path
             </span>
           </button>
-        ) : null}
-
-        {hud.toast ? (
-          <aside
-            aria-live="polite"
-            className={styles.discoveryToast}
-            style={{ borderLeftColor: hud.toast.accentColor }}
-          >
-            <strong className={styles.toastTitle}>{hud.toast.title}</strong>
-            <span className={styles.toastBody}>{hud.toast.body}</span>
-          </aside>
         ) : null}
       </div>
 
@@ -2754,7 +2933,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         </section>
       </div>
 
-      {/* Bottom-center nearby NPC / Portal interact prompt */}
+      {/* Bottom-center nearby Pickup / NPC / Portal interact prompt */}
       {nearest && !anyModalOpen ? (
         <button
           className={styles.npcInteractPrompt}
@@ -2767,7 +2946,14 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           {finds.length > 1 ? ` (+${finds.length - 1})` : ""}
         </button>
       ) : null}
-      {!nearest && hud.nearbyNpc && !anyModalOpen ? (
+      {!nearest && worldPrompt && !anyModalOpen ? (
+        <div className={styles.npcInteractPrompt}>
+          <kbd>G</kbd>
+          <Sparkles color={worldPrompt.accentColor} size={16} />
+          {worldPrompt.label}
+        </div>
+      ) : null}
+      {!nearest && !worldPrompt && hud.nearbyNpc && !anyModalOpen ? (
         <button
           className={styles.npcInteractPrompt}
           onClick={() => {
@@ -3325,7 +3511,10 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       ) : null}
       {page && hud.runStatus !== "dead" ? (
         <Journal
-          change={setPage}
+          change={(nextPage) => {
+            setJournalFocus(null);
+            setPage(nextPage);
+          }}
           close={closeJournal}
           page={page}
           sidePanel={
@@ -3374,6 +3563,9 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
                   : undefined
               }
               activeWeaponId={pending ? findTarget.weaponId : undefined}
+              focusedTarget={
+                journalFocus?.page === "Weapons" ? journalFocus : null
+              }
               gameplay={gameplayRef.current}
               initialWeaponId={placed?.id}
               key={placed?.id ?? "weapons"}
@@ -3482,6 +3674,9 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           {page === "Boosts" && (
             <BoostsPanel
               allies={coopTeammatesRef.current}
+              focusedTarget={
+                journalFocus?.page === "Boosts" ? journalFocus : null
+              }
               gameplay={gameplayRef.current}
               onClose={closeJournal}
               onDropPassive={(passiveId, ally) => {
@@ -3545,6 +3740,11 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           )}
           {page === "Pack" && (
             <BackpackModal
+              focusedItemId={
+                journalFocus?.page === "Pack"
+                  ? (journalFocus.itemId ?? null)
+                  : null
+              }
               gameplay={gameplayRef.current}
               onClose={closeJournal}
               onDropSlot={(slotIndex, quantity) => {
@@ -3677,7 +3877,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
             setNpcModalOpen(false);
             setNpcStatusMessage(null);
             if (actionTag === ACTION_ENTER_WILDS) {
-              handleEnterWilds();
+              setEnterWildsConfirmOpen(true);
               return;
             }
             if (actionTag === ACTION_RETURN_HOME) {
@@ -3958,6 +4158,17 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
             setPage("Pack");
           }}
           onTransitionComplete={finishReturnHomeTransition}
+        />
+      ) : null}
+      {/* Enter the Wilds Confirmation */}
+      {enterWildsConfirmOpen ? (
+        <EnterWildsModal
+          gameplay={gameplayRef.current}
+          onCancel={() => setEnterWildsConfirmOpen(false)}
+          onConfirm={() => {
+            setEnterWildsConfirmOpen(false);
+            handleEnterWilds();
+          }}
         />
       ) : null}
     </main>

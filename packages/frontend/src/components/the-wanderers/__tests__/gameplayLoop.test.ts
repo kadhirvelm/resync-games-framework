@@ -24,6 +24,7 @@ import {
   triggerBasicAttack,
   triggerInkNova,
 } from "../logic/gameplayLoop";
+import { nearbyGear, takeGear } from "../logic/weaponGems/loot";
 
 describe("gameplayLoop", () => {
   test("previews match each upgrade with gear and Ember rounding", () => {
@@ -238,9 +239,23 @@ describe("gameplayLoop", () => {
     const lockedAttempt = triggerInkNova(state, { x: 0, y: 0 }, 100);
     expect(lockedAttempt.manaSpent).toBe(0);
 
-    // Pick up Ink Nova shrine
+    // Walking onto the Ink Nova shrine does NOT auto-pick it up or auto-equip it
     state = stepGameplayLoop(state, novaShrine.point, false, 0.05).gameplay;
+    expect(state.unlockedAbilities).not.toContain("ink-nova");
+    expect(state.boostPickups.some((b) => b.id === novaShrine.id)).toBe(true);
+
+    // Inspect via [G] (`nearbyGear`) and explicitly drag/equip onto Q (slot 2)
+    const finds = nearbyGear(state, novaShrine.point);
+    const novaFind = finds.find((f) => f.id === novaShrine.id);
+    expect(novaFind?.kind).toBe("ability");
+    const equip = takeGear(state, novaShrine.point, novaShrine.id, {
+      kind: "equip",
+      slot: 2,
+    });
+    expect(equip.ok).toBe(true);
+    state = equip.gameplay;
     expect(state.unlockedAbilities).toContain("ink-nova");
+    expect(state.boostPickups.some((b) => b.id === novaShrine.id)).toBe(false);
 
     const slime = state.enemies.find((e) => e.kind === "slime");
     expect(slime).toBeDefined();

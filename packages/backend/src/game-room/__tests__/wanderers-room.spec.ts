@@ -16,6 +16,7 @@ import { GameRoomStore } from "../game-room.store";
 import {
   createCompactSnapshot,
   createWanderersRunState,
+  ensureActorInRun,
   executeWanderersCommand,
   hydrateWanderersCombatState,
   measureSerializedBytes,
@@ -1609,6 +1610,14 @@ describe("Wanderers authoritative server room & combat", () => {
     expect(snap.roomState.mode).toBe("coop-wilds");
     // ZERO phantom Sanctum enemies spawned!
     expect(snap.roomState.enemies).toHaveLength(0);
+    // Everyone starts in the Sanctum (x <= -224), also after a backend restart.
+    const restored = hydrateWanderersCombatState(snap.roomState);
+    for (const member of Object.values(snap.roomState.members)) {
+      expect(member.position.x).toBeLessThan(-224);
+      expect(restored.actors[member.id]?.position).toEqual(member.position);
+    }
+    ensureActorInRun(restored, { id: "late-joiner", name: "Late" });
+    expect(restored.actors["late-joiner"]?.position.x).toBeLessThan(-224);
 
     // Non-host world spoofing is ignored while non-host far Wilds position is accepted
     const allySync = await gateway.wanderersSyncCoopFrame(

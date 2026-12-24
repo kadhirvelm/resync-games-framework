@@ -422,7 +422,7 @@ export const REGION_ITEM_SPAWNS: readonly WorldItemSpawn[] = [
     itemId: "rimeglass-lens",
     point: { x: 35, y: 16 },
   },
-  // Act 1 · Root Armory and Hollow Ambush
+  // Act 1 · Root Armory and Bramble Thicket
   {
     id: "item-stoneward-locket",
     itemId: "stoneward-locket",
@@ -432,7 +432,7 @@ export const REGION_ITEM_SPAWNS: readonly WorldItemSpawn[] = [
     guardianId: "sprite-3",
     id: "item-ironbark-rod",
     itemId: "ironbark-rod",
-    point: { x: -108, y: 16 },
+    point: { x: -156, y: 18.5 },
   },
 ];
 
@@ -516,7 +516,7 @@ export const ENEMY_ARCHETYPES: Record<EnemyArchetype["kind"], EnemyArchetype> =
       isBoss: false,
       kind: "sprite",
       leashRadius: 20,
-      maxHealth: 148,
+      maxHealth: 200,
       moveSpeed: 2.45,
       name: "Bramble Sprite",
       projectileSpeed: 7.2,
@@ -534,12 +534,12 @@ export const REGION_ENEMY_SPAWNS: readonly WorldEnemySpawn[] = [
   { id: "slime-1", kind: "slime", point: { x: -217, y: -6.5 } },
   { id: "slime-2", kind: "slime", point: { x: -209, y: 12.0 } },
   { id: "slime-3", kind: "slime", point: { x: -203, y: 6.5 } },
-  // Room 1E · Hollow Ambush (-128..-102, y ∈ [-22..20]) — Act 1 Relic Guardian Alpha elite
+  // Room 1C · Bramble Thicket (-176..-148, y ∈ [-22..22]) — Act 1 Relic Guardian Alpha elite (~Lv. 5)
   {
     id: "sprite-3",
     isAlpha: true,
     kind: "sprite",
-    point: { x: -108, y: 12.5 },
+    point: { x: -156, y: 15.5 },
     visualSetKey: "alpha-bramble-sprite",
   },
 ];

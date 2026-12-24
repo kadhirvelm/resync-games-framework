@@ -213,6 +213,7 @@ import {
   type RunStatus,
   STAT_POINTS_PER_LEVEL,
   type StatAllocationKey,
+  type ToastTarget,
   WEAPON_HOTBAR_SLOT_INDICES,
   type WorldBoostPickup,
   type WorldItemPickup,
@@ -401,6 +402,7 @@ export {
   type RunStatus,
   STAT_POINTS_PER_LEVEL,
   type StatAllocationKey,
+  type ToastTarget,
   WEAPON_HOTBAR_SLOT_INDICES,
   type WorldBoostPickup,
   type WorldItemPickup,
@@ -944,7 +946,10 @@ export function createInitialGameplayState(
   const coopScale = getCoopScalingProfile(partySize);
   const wildsSeed = seed ?? Math.floor(Math.random() * 0x100000000);
   const initialLootRng = createSeededRng(wildsSeed);
-  const rewards = dealWildsRewards(createSeededRng(wildsSeed ^ 0x45ad));
+  const rewards = dealWildsRewards(
+    createSeededRng(wildsSeed ^ 0x45ad),
+    partySize,
+  );
   const spawns = dealWildsEnemies(createSeededRng(wildsSeed ^ 0xe137));
   const enemies: EnemyInstance[] = REGION_ENEMY_SPAWNS.map((spawn, idx) => {
     const arch = ENEMY_ARCHETYPES[spawn.kind];
@@ -1839,7 +1844,9 @@ export function selectEvolutionChoice(
     toast: {
       accentColor: color,
       body: `${HOTBAR_SLOT_LABELS[targetClassSlot]}: ${classAbility.name}${moveSuffix} · ${spec.mechanicalNote}`,
+      id: `evo-tier:${nextTier}:${nextIdRef.value}`,
       remainingSeconds: 5.5,
+      target: { page: "Character" },
       title: `Tier ${nextTier} Evolution · ${label}`,
     },
     weaponArsenal: nextArsenal,
@@ -1938,7 +1945,9 @@ export function selectCustomEvolutionChoice(
       toast: {
         accentColor: choice.accentColor,
         body: choice.description,
+        id: `evo-choice:${choice.contentDefId}:${nextIdRef.value}`,
         remainingSeconds: 5,
+        target: { page: "Character" },
         title: `Evolution Chosen · ${choice.name}`,
       },
     },
@@ -2502,13 +2511,17 @@ function applyXpGain(
       ? {
           accentColor: "#eab308",
           body: `Tier ${unlockedTier} Evolution unlocked! Click the Evolution banner to upgrade your class & RMB ability.`,
+          id: `level-evo:${nextLevel}:${nextIdRef.value}`,
           remainingSeconds: 6,
+          target: { page: "Character" },
           title: `EVOLUTION READY — Level ${nextLevel}!`,
         }
       : {
           accentColor: "#eab308",
           body: `+${STAT_POINTS_PER_LEVEL} Stat Points · Click your portrait or press [C] to allocate (${stage.label})`,
+          id: `level-up:${nextLevel}:${nextIdRef.value}`,
           remainingSeconds: 5,
+          target: { page: "Character" },
           title: `LEVEL UP — Level ${nextLevel}!`,
         };
   }
@@ -2527,7 +2540,9 @@ function applyXpGain(
       toast = {
         accentColor: "#eab308",
         body: `Tier ${postLoopUnlockedTier} Evolution unlocked! Click the Evolution banner to upgrade your class & RMB ability.`,
+        id: `level-evo-post:${nextLevel}:${nextIdRef.value}`,
         remainingSeconds: 6,
+        target: { page: "Character" },
         title: `EVOLUTION READY — Level ${nextLevel}!`,
       };
     }
@@ -4621,7 +4636,12 @@ export function stepGameplayLoop(
         toast = {
           accentColor: pickup.item.color,
           body: pickup.item.description,
+          id: `custom-passive:${pickup.id}:${nextIdRef.value}`,
           remainingSeconds: 4.0,
+          target: {
+            customPassiveId: pickup.customPassive.id,
+            page: "Boosts",
+          },
           title: `Passive Granted · ${pickup.customPassive.name}`,
         };
         if (pickup.item.id.startsWith("passive-token-")) {
@@ -4644,7 +4664,12 @@ export function stepGameplayLoop(
         toast = {
           accentColor: pickup.item.color,
           body: pickup.item.description,
+          id: `dropped-passive:${pickup.id}:${nextIdRef.value}`,
           remainingSeconds: 3.6,
+          target: {
+            page: "Boosts",
+            passiveId: pickup.onPickup?.passives?.[0]?.id,
+          },
           title: `Passive Picked Up · ${pickup.item.name}`,
         };
         continue;
@@ -4658,7 +4683,12 @@ export function stepGameplayLoop(
           toast = {
             accentColor: pickup.item.color,
             body: `Already holding maximum stacks (${stackCap}) of ${pickup.item.name}.`,
+            id: `max-stacks:${pickup.id}:${nextIdRef.value}`,
             remainingSeconds: 2.8,
+            target: {
+              page: "Boosts",
+              relicId: pickup.item.id,
+            },
             title: `Max Stacks · ${pickup.item.name}`,
           };
           continue;
@@ -4695,7 +4725,12 @@ export function stepGameplayLoop(
       toast = {
         accentColor: pickup.item.color,
         body: pickup.item.description,
+        id: `relic:${pickup.id}:${nextIdRef.value}`,
         remainingSeconds: 3.6,
+        target: {
+          page: "Boosts",
+          relicId: pickup.item.id,
+        },
         title: `Item Found · ${pickup.item.name}`,
       };
       continue;
@@ -4721,6 +4756,13 @@ export function stepGameplayLoop(
     const isLockedBranch =
       pickup.boost.kind === "evolution" &&
       (affinityPath !== null || Boolean(gameplay.chosenCustomEvolutionId));
+
+    // Ability boosts (e.g. Ink Nova) never auto-equip on walkover — players inspect
+    // via [G] and explicitly drag them into a hotbar slot like weapons & gems.
+    if (pickup.boost.kind === "ability") {
+      remainingBoosts.push(pickup);
+      continue;
+    }
 
     if (dist <= PICKUP_RADIUS && !isLockedBranch) {
       if (pickup.boost.kind === "evolution" && pickup.boost.affinity) {
@@ -4748,13 +4790,21 @@ export function stepGameplayLoop(
         pickup.boost.shortTag,
         pickup.boost.color,
       );
+      let boostTarget: ToastTarget = { page: "Boosts" };
+      if (pickup.boost.kind === "evolution") {
+        boostTarget = { page: "Character" };
+      } else if (pickup.boost.kind === "ability") {
+        boostTarget = { page: "Weapons" };
+      }
       toast = {
         accentColor: pickup.boost.color,
         body:
           pickup.boost.kind === "evolution"
             ? `Evolution ready! Press [${EVOLUTION_MODAL_KEY_LABEL}] or click the banner whenever you're out of danger.`
             : pickup.boost.description,
+        id: `boost:${pickup.id}:${nextIdRef.value}`,
         remainingSeconds: 4.5,
+        target: boostTarget,
         title: `Boost Discovered · ${pickup.boost.name}`,
       };
       continue;
@@ -5219,18 +5269,17 @@ export function stepGameplayLoop(
         `+${loot.definition.name}${qtyLabel} · Pack`,
         loot.definition.color ?? "#f59e0b",
       );
-      const isNotable =
-        loot.definition.rarity === "rare" ||
-        loot.definition.rarity === "epic" ||
-        loot.definition.rarity === "relic";
-      if (isNotable) {
-        toast = {
-          accentColor: loot.definition.color ?? "#f59e0b",
-          body: `${loot.definition.description} Stashed in your Pack for Haven Town.`,
-          remainingSeconds: 3.6,
-          title: `Pack Find · ${loot.definition.name}`,
-        };
-      }
+      toast = {
+        accentColor: loot.definition.color ?? "#f59e0b",
+        body: `${loot.definition.description} Stashed in your Pack.`,
+        id: `pack:${loot.id}:${nextIdRef.value}`,
+        remainingSeconds: 3.6,
+        target: {
+          itemId: loot.definition.id,
+          page: "Pack",
+        },
+        title: `Pack Find · ${loot.definition.name}${qtyLabel}`,
+      };
     }
     if (added.remaining > 0) {
       remainingLootPickups.push({
@@ -5241,7 +5290,9 @@ export function stepGameplayLoop(
         toast = {
           accentColor: "#f59e0b",
           body: "Your Pack is full! Open Pack [B] or return to Haven Town to store items in your chest.",
+          id: `pack-full:${loot.id}:${nextIdRef.value}`,
           remainingSeconds: 3,
+          target: { page: "Pack" },
           title: "Pack Full",
         };
       }
@@ -9385,7 +9436,12 @@ export function grantDebugItem(
     toast: {
       accentColor: item.color,
       body: item.description,
+      id: `granted-relic:${item.id}:${gameplay.nextEffectId}`,
       remainingSeconds: 3.6,
+      target: {
+        page: "Boosts",
+        relicId: item.id,
+      },
       title: `Granted · ${item.name}`,
     },
   };

@@ -168,12 +168,29 @@ const ENEMY_BASE_STATS: Record<
   sprite: { damage: 8, health: 34, speed: 3.1 },
 };
 
+/** Safe Sanctum origin spawn matching `WILDS_ORIGIN_SPAWN` in the frontend. */
+const COOP_WILDS_ORIGIN_SPAWN: WanderersPoint = { x: -236, y: 0 };
+
 const SPAWN_OFFSETS: readonly WanderersPoint[] = [
   { x: -2, y: 0 },
   { x: 2, y: 0 },
   { x: -2, y: -2 },
   { x: 2, y: -2 },
 ];
+
+function getInitialActorSpawn(
+  mode: WanderersServerRoomState["mode"],
+  index: number,
+): WanderersPoint {
+  const offset = SPAWN_OFFSETS[index] ?? { x: index * 2, y: 0 };
+  if (mode === "coop-wilds") {
+    return {
+      x: COOP_WILDS_ORIGIN_SPAWN.x + offset.x,
+      y: COOP_WILDS_ORIGIN_SPAWN.y + offset.y,
+    };
+  }
+  return offset;
+}
 
 const STATUS_FEATURE_PREFIX = "status:";
 const STATUS_ID_PATTERN = /^[a-z0-9-]{1,32}$/;
@@ -674,11 +691,11 @@ export function createWanderersRunState(options: {
   );
 
   options.players.slice(0, WANDERERS_MAX_PLAYERS).forEach((player, index) => {
-    const offset = SPAWN_OFFSETS[index] ?? { x: index * 2, y: 0 };
-    const actor = createActorRuntime(player.id, player.name, {
-      x: offset.x,
-      y: offset.y,
-    });
+    const actor = createActorRuntime(
+      player.id,
+      player.name,
+      getInitialActorSpawn(mode, index),
+    );
     actors[player.id] = actor;
     members[player.id] = toActorSummary(actor);
     actorStats[player.id] = createEmptyCredit();
@@ -760,7 +777,7 @@ export function hydrateWanderersCombatState(
       maxHealth: summary.maxHealth,
       maxMana: summary.maxMana,
       name: summary.name,
-      position: clampPointToArena(summary.position),
+      position: clampPointToRunBounds(summary.position, roomState.mode),
       status: summary.status,
     };
     actorStats[summary.id] = createEmptyCredit();
@@ -879,8 +896,11 @@ export function ensureActorInRun(
     return false;
   }
   const index = Object.keys(state.actors).length;
-  const offset = SPAWN_OFFSETS[index] ?? { x: index * 2, y: 0 };
-  const actor = createActorRuntime(player.id, player.name, offset);
+  const actor = createActorRuntime(
+    player.id,
+    player.name,
+    getInitialActorSpawn(state.roomState.mode, index),
+  );
   state.actors[player.id] = actor;
   if (!state.credits.actorStats[player.id]) {
     state.credits.actorStats[player.id] = createEmptyCredit();
@@ -1972,10 +1992,13 @@ function handleMoveCommand(
   actor.consumedMoveSecondsInTick += dt;
   const speed =
     PLAYER_MOVE_SPEED * (command.walkSlow === true ? WALK_SLOW_FACTOR : 1);
-  actor.position = clampPointToArena({
-    x: actor.position.x + nx * scale * speed * dt,
-    y: actor.position.y + ny * scale * speed * dt,
-  });
+  actor.position = clampPointToRunBounds(
+    {
+      x: actor.position.x + nx * scale * speed * dt,
+      y: actor.position.y + ny * scale * speed * dt,
+    },
+    state.roomState.mode,
+  );
   actor.facing = nx < 0 ? -1 : 1;
   changedActorIds.add(actor.id);
   return state.roomState.phase === "playing";
@@ -2011,10 +2034,13 @@ function handleDodgeCommand(
   actor.mana -= DODGE_MANA_COST;
   actor.cooldowns.dodge = DODGE_COOLDOWN_SECONDS;
   actor.dodgeInvulnSeconds = DODGE_INVULN_SECONDS;
-  actor.position = clampPointToArena({
-    x: actor.position.x + dir.x * DODGE_DISTANCE,
-    y: actor.position.y + dir.y * DODGE_DISTANCE,
-  });
+  actor.position = clampPointToRunBounds(
+    {
+      x: actor.position.x + dir.x * DODGE_DISTANCE,
+      y: actor.position.y + dir.y * DODGE_DISTANCE,
+    },
+    state.roomState.mode,
+  );
   actor.facing = dir.x < 0 ? -1 : 1;
   changedActorIds.add(actor.id);
 
@@ -2823,7 +2849,7 @@ function createActorRuntime(
     maxHealth: PLAYER_BASE_HEALTH,
     maxMana: PLAYER_BASE_MANA,
     name,
-    position: clampPointToArena(position),
+    position: { ...position },
     status: "alive",
   };
 }
@@ -3227,6 +3253,20 @@ function clampPointToArena(point: WanderersPoint): WanderersPoint {
     x: clamp(point.x, WANDERERS_ARENA_BOUNDS.minX, WANDERERS_ARENA_BOUNDS.maxX),
     y: clamp(point.y, WANDERERS_ARENA_BOUNDS.minY, WANDERERS_ARENA_BOUNDS.maxY),
   };
+}
+
+/**
+ * Clamps a player to the arena, except in the full Wilds, whose world is far
+ * larger than the arena and whose positions the room service already bounds.
+ * @param point - Desired player position
+ * @param mode - Run mode that decides which bounds apply
+ * @returns Position valid for the run's world
+ */
+function clampPointToRunBounds(
+  point: WanderersPoint,
+  mode: WanderersServerRoomState["mode"],
+): WanderersPoint {
+  return mode === "coop-wilds" ? { ...point } : clampPointToArena(point);
 }
 
 function isOutOfArena(point: WanderersPoint): boolean {

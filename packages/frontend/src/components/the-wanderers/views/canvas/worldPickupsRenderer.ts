@@ -24,9 +24,47 @@ import {
   type WorldGemPickup,
   type WorldWeaponPickup,
 } from "../../logic/weaponGems";
+import {
+  GEAR_INTERACT_RADIUS,
+  WORLD_PICKUP_PREVIEW_RADIUS,
+} from "../../logic/weaponGems/loot";
 import { WILDS_SANCTUM_MAX_X } from "../../logic/worldMap";
-import { drawWorldLabel } from "./canvasHelpers";
 import { drawVisualSetSlot } from "./visualSetResolver";
+
+/**
+ * Draws the shared pulsing golden spotlight ring used on every selectable world
+ * pickup (matching the gem `[G]` selection treatment).
+ */
+function drawPickupSelectionRing(
+  ctx: CanvasRenderingContext2D,
+  centerX: number,
+  centerY: number,
+  baseRx: number,
+  baseRy: number,
+  timeSeconds: number,
+): void {
+  const activePulse = 1 + Math.sin(timeSeconds * 6.5) * 0.045;
+  const rx = baseRx * activePulse;
+  const ry = baseRy * activePulse;
+  ctx.save();
+  ctx.fillStyle = "rgba(255, 228, 148, 0.34)";
+  ctx.beginPath();
+  ctx.ellipse(centerX, centerY, rx * 1.12, ry * 1.12, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = "#263349";
+  ctx.lineWidth = 5.5;
+  ctx.beginPath();
+  ctx.ellipse(centerX, centerY, rx, ry, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#ffe494";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.ellipse(centerX, centerY, rx, ry, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
 
 /**
  * Draws a single recessed stone-engraved keycap on the Origin Clearing plaza.
@@ -556,20 +594,30 @@ export function drawForageSpot(
     ctx.quadraticCurveTo(sp.x + 10, sp.y - 18 - jetH, sp.x + 14, sp.y - 4);
     ctx.stroke();
 
-    if (dist < 6.5) {
-      drawWorldLabel(
+    if (dist <= WORLD_PICKUP_PREVIEW_RADIUS) {
+      drawPickupSelectionRing(
         ctx,
         sp.x,
-        sp.y - 42,
-        "Healing Fountain · Full HP & MP",
-        "#e0f2fe",
-        "#0369a1",
+        sp.y + ppu * 0.08,
+        rx * 1.18,
+        ry * 1.18,
+        timeSeconds,
       );
     }
     ctx.restore();
     return;
   }
 
+  if (dist <= WORLD_PICKUP_PREVIEW_RADIUS) {
+    drawPickupSelectionRing(
+      ctx,
+      sp.x,
+      sp.y + 4,
+      ppu * 0.62,
+      ppu * 0.31,
+      timeSeconds,
+    );
+  }
   // Dark under-outline shadow + glowing emerald gather ring
   ctx.fillStyle = "rgba(15, 23, 42, 0.28)";
   ctx.strokeStyle = "#1e293b";
@@ -635,17 +683,6 @@ export function drawForageSpot(
     ctx.fill();
   }
   ctx.restore();
-
-  if (dist < 4.5) {
-    drawWorldLabel(
-      ctx,
-      sp.x,
-      sp.y - 34,
-      `${spot.name} (+${spot.healAmount} HP)`,
-      "#fffaf0",
-      "#22c55e",
-    );
-  }
 }
 
 /**
@@ -671,8 +708,21 @@ export function drawItemPickup(
     pickup.point.y - playerPos.y,
   );
   const isRelic = pickup.item.rarity === "relic";
+  const isGuarded = Boolean(guardianName);
+  const isReachable = !isGuarded && dist <= WORLD_PICKUP_PREVIEW_RADIUS;
 
   ctx.save();
+  if (isGuarded) ctx.globalAlpha = 0.58;
+  if (isReachable) {
+    drawPickupSelectionRing(
+      ctx,
+      sp.x,
+      sp.y + ppu * 0.06,
+      ppu * (isRelic ? 0.92 : 0.84),
+      ppu * (isRelic ? 0.45 : 0.41),
+      timeSeconds,
+    );
+  }
   drawSteppedPedestal(ctx, sp.x, sp.y, ppu, pickup.item.color, {
     beamHeightUnits: isRelic ? 2.7 : 2.1,
     beamWidthUnits: isRelic ? 0.68 : 0.52,
@@ -743,20 +793,6 @@ export function drawItemPickup(
     ctx.fill();
   }
   ctx.restore();
-
-  if (dist < 8.8) {
-    const prefix = isRelic ? "RELIC" : "RARE";
-    drawWorldLabel(
-      ctx,
-      sp.x,
-      sp.y - ppu * 1.54 + bob,
-      guardianName
-        ? `Defeat ${guardianName} · ${pickup.item.shortTag}`
-        : `${prefix} · ${pickup.item.name} (${pickup.item.shortTag})`,
-      "#fffaf0",
-      pickup.item.color,
-    );
-  }
 }
 
 /**
@@ -785,9 +821,25 @@ export function drawBoostPickup(
     pickup.boost.kind === "evolution" &&
     gameplay.affinityPath !== null &&
     pickup.boost.affinity !== gameplay.affinityPath;
+  const isReachable =
+    !isLocked &&
+    dist <=
+      (pickup.boost.kind === "ability"
+        ? GEAR_INTERACT_RADIUS
+        : WORLD_PICKUP_PREVIEW_RADIUS);
 
   ctx.save();
   if (isLocked) ctx.globalAlpha = 0.38;
+  if (isReachable) {
+    drawPickupSelectionRing(
+      ctx,
+      sp.x,
+      sp.y + ppu * 0.08,
+      ppu * 1.05,
+      ppu * 0.52,
+      timeSeconds,
+    );
+  }
 
   drawSteppedPedestal(ctx, sp.x, sp.y, ppu, pickup.boost.color, {
     beamHeightUnits: 3.1,
@@ -917,21 +969,6 @@ export function drawBoostPickup(
     }
   }
   ctx.restore();
-
-  if (dist < 11.5) {
-    let label = pickup.boost.name;
-    if (isLocked) {
-      label = `${pickup.boost.name} (Locked)`;
-    }
-    drawWorldLabel(
-      ctx,
-      sp.x,
-      sp.y - ppu * 1.66 + bob,
-      label,
-      "#fffaf0",
-      pickup.boost.color,
-    );
-  }
 }
 
 /**
@@ -965,15 +1002,26 @@ export function drawWeaponPickup(
     pickup.point.x - playerPos.x,
     pickup.point.y - playerPos.y,
   );
-  const emblemY = sp.y - ppu * 0.92 + bob;
+  const isReachable = dist <= GEAR_INTERACT_RADIUS;
+  const emblemY = sp.y - ppu * (isReachable ? 0.98 : 0.92) + bob;
 
   ctx.save();
+  if (isReachable) {
+    drawPickupSelectionRing(
+      ctx,
+      sp.x,
+      sp.y + ppu * 0.06,
+      ppu * 0.82,
+      ppu * 0.41,
+      timeSeconds,
+    );
+  }
   drawSteppedPedestal(ctx, sp.x, sp.y, ppu, baseDef.color, {
-    beamHeightUnits: 2.0,
-    beamWidthUnits: 0.46,
+    beamHeightUnits: isReachable ? 2.25 : 2.0,
+    beamWidthUnits: isReachable ? 0.54 : 0.46,
     bodyColor: "#cfc6b4",
-    capColor: "#faf4e6",
-    haloScale: 0.64,
+    capColor: isReachable ? "#fff8d6" : "#faf4e6",
+    haloScale: isReachable ? 0.72 : 0.64,
     plinthScale: 0.88,
     pulse,
     ringStyle: "weapon",
@@ -981,9 +1029,16 @@ export function drawWeaponPickup(
   });
 
   // High-contrast double-rim medallion backing (dark outer stroke + pale face)
-  ctx.fillStyle = "#fffdf3";
-  ctx.strokeStyle = "#1e293b";
-  ctx.lineWidth = 3.2;
+  if (isReachable) {
+    const hoverScale = 1.1 + Math.sin(timeSeconds * 6.5) * 0.03;
+    ctx.fillStyle = "rgba(255, 228, 148, 0.45)";
+    ctx.beginPath();
+    ctx.arc(sp.x, emblemY, 24 * hoverScale, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = isReachable ? "#fffdf6" : "#fffdf3";
+  ctx.strokeStyle = isReachable ? "#f59e0b" : "#1e293b";
+  ctx.lineWidth = isReachable ? 4 : 3.2;
   ctx.beginPath();
   ctx.arc(sp.x, emblemY, 19, 0, Math.PI * 2);
   ctx.fill();
@@ -1062,17 +1117,6 @@ export function drawWeaponPickup(
     ctx.stroke();
   }
   ctx.restore();
-
-  if (dist < 8.5) {
-    drawWorldLabel(
-      ctx,
-      sp.x,
-      sp.y - ppu * 1.48 + bob,
-      baseDef.name,
-      "#fffaf0",
-      baseDef.color,
-    );
-  }
 }
 
 /**
@@ -1103,41 +1147,21 @@ export function drawGemPickup(
     pickup.point.x - playerPos.x,
     pickup.point.y - playerPos.y,
   );
-  const isReachable = dist <= 1.35;
+  const isReachable = dist <= GEAR_INTERACT_RADIUS;
   const bob = Math.sin(timeSeconds * 3.8 + pickup.point.y * 1.7) * 4;
   const pulse = 1 + Math.sin(timeSeconds * 3.9 + pickup.point.x) * 0.1;
   const cy = sp.y - ppu * (isReachable ? 0.86 : 0.8) + bob;
 
   ctx.save();
   if (isReachable) {
-    // Active / selectable golden spotlight ring around the pedestal base when in [G] range
-    const activePulse = 1 + Math.sin(timeSeconds * 6.5) * 0.045;
-    const rx = ppu * 0.72 * activePulse;
-    const ry = ppu * 0.36 * activePulse;
-    ctx.fillStyle = "rgba(255, 228, 148, 0.34)";
-    ctx.beginPath();
-    ctx.ellipse(
+    drawPickupSelectionRing(
+      ctx,
       sp.x,
       sp.y + ppu * 0.06,
-      rx * 1.12,
-      ry * 1.12,
-      0,
-      0,
-      Math.PI * 2,
+      ppu * 0.72,
+      ppu * 0.36,
+      timeSeconds,
     );
-    ctx.fill();
-
-    ctx.strokeStyle = "#263349";
-    ctx.lineWidth = 5.5;
-    ctx.beginPath();
-    ctx.ellipse(sp.x, sp.y + ppu * 0.06, rx, ry, 0, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.strokeStyle = "#ffe494";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.ellipse(sp.x, sp.y + ppu * 0.06, rx, ry, 0, 0, Math.PI * 2);
-    ctx.stroke();
   }
 
   drawSteppedPedestal(ctx, sp.x, sp.y, ppu, gemDef.color, {
@@ -1279,22 +1303,24 @@ export function drawLootPickup(
     pickup.point.x - playerPos.x,
     pickup.point.y - playerPos.y,
   );
+  const isReachable = dist <= WORLD_PICKUP_PREVIEW_RADIUS;
   const s = Math.max(14, ppu * 0.44);
 
   const category = pickup.definition.category;
   let ringStyle: PickupRingStyle = "supply";
-  let labelPrefix = "SUPPLY";
   if (category === "valuable") {
     ringStyle = "treasure";
-    labelPrefix = "TREASURE";
   } else if (category === "consumable") {
     ringStyle = "consumable";
-    labelPrefix = "POTION";
   }
 
   ctx.save();
   ctx.translate(sp.x, sp.y);
 
+  // Selection spotlight ring when approaching treasure, supply, or consumable
+  if (isReachable) {
+    drawPickupSelectionRing(ctx, 0, 3, s * 1.24, s * 0.58, timeSeconds);
+  }
   // Crisp dark-outlined category ground ring
   drawCategoryGroundRing(ctx, 0, 3, s * 0.96, s * 0.44, ringStyle);
 
@@ -1304,9 +1330,17 @@ export function drawLootPickup(
   ctx.ellipse(0, 3, s * 0.52, s * 0.2, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.translate(0, -s * 0.48 + bob);
+  ctx.translate(0, -s * (isReachable ? 0.54 : 0.48) + bob);
+  if (isReachable) {
+    const hoverScale = 1.12 + Math.sin(timeSeconds * 6.5) * 0.03;
+    ctx.scale(hoverScale, hoverScale);
+    ctx.fillStyle = "rgba(255, 228, 148, 0.42)";
+    ctx.beginPath();
+    ctx.arc(0, 0, s * 0.72, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.strokeStyle = "#263349";
-  ctx.lineWidth = 2;
+  ctx.lineWidth = isReachable ? 2.4 : 2;
 
   if (category === "valuable") {
     // Mini treasure chest & coin stack emblem (distinct from pentagon weapon gems)
@@ -1389,16 +1423,4 @@ export function drawLootPickup(
   ctx.fill();
 
   ctx.restore();
-
-  if (dist <= 6.2) {
-    const qtyText = pickup.quantity > 1 ? ` ×${pickup.quantity}` : "";
-    drawWorldLabel(
-      ctx,
-      sp.x,
-      sp.y - s * 1.35 + bob * 0.5,
-      `${labelPrefix} · ${pickup.definition.name}${qtyText}`,
-      "#fffaf0",
-      accent,
-    );
-  }
 }

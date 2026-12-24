@@ -195,12 +195,21 @@ export function pickCompatibleGemsForWeapon(
   return chosen;
 }
 
-/** Deal distinct weapons (with act-scaled pre-socketed gems), full-catalog gems, passive armory relics, and guarded relics using the party's run RNG. */
+/** Offsets (in world tiles) used when spawning extra single-copy co-op weapons/gems beside act trail anchors. */
+const COOP_EXTRA_PICKUP_OFFSETS: ReadonlyArray<readonly [number, number]> = [
+  [1.9, 1.3],
+  [-1.9, 1.3],
+  [0, -2.0],
+];
+
+/** Deal distinct weapons (with act-scaled pre-socketed gems), full-catalog gems, passive armory relics, and guarded relics using the party's run RNG, scaling scattered single-copy weapons & gems with `partySize` (`1..4`). */
 export function dealWildsRewards(
   rng: () => number,
+  partySize = 1,
 ): Required<
   Pick<GameplayState, "weaponPickups" | "gemPickups" | "itemPickups">
 > {
+  const clampedPartySize = Math.max(1, Math.min(4, Math.floor(partySize)));
   const families: WeaponBaseFamily[] = ["melee", "ranged", "beam"];
   const decks = new Map(
     families.map((f) => [
@@ -270,6 +279,52 @@ export function dealWildsRewards(
         id: `zone-gem-${trail.key}-${i}`,
         point: { x: gx, y: gy },
       });
+    }
+  }
+
+  // Scale scattered single-copy map weapons & gems with co-op party size in a
+  // second pass so the 9 baseline solo slots stay identical for any given seed.
+  if (clampedPartySize > 1) {
+    for (const [act, trail] of trails.entries()) {
+      const allNonStarter = shuffle(getNonStarterWeapons(), rng);
+      const allStandaloneGems = shuffle(getStandaloneWildsGems(), rng);
+      let extraWpnCursor = 0;
+      let extraGemCursor = 0;
+      for (let extra = 1; extra < clampedPartySize; extra += 1) {
+        const offset = COOP_EXTRA_PICKUP_OFFSETS[extra - 1] ?? [1.9, 1.3];
+        for (const anchorIdx of [0, 1] as const) {
+          const wp = trail.weapons[anchorIdx];
+          const extraWeapon =
+            allNonStarter[extraWpnCursor % allNonStarter.length];
+          extraWpnCursor += 1;
+          if (wp && extraWeapon) {
+            const preSocketCount = act === 2 ? 1 : 0;
+            const preInstalledGemIds = pickCompatibleGemsForWeapon(
+              extraWeapon.family,
+              preSocketCount,
+              rng,
+            );
+            weaponPickups.push({
+              baseId: extraWeapon.id,
+              id: `zone-wpn-${trail.key}-${anchorIdx}-p${extra}`,
+              point: { x: wp[0] + offset[0], y: wp[1] + offset[1] },
+              ...(preInstalledGemIds.length > 0 ? { preInstalledGemIds } : {}),
+            });
+          }
+
+          const gp = trail.gems[anchorIdx];
+          const extraGem =
+            allStandaloneGems[extraGemCursor % allStandaloneGems.length];
+          extraGemCursor += 1;
+          if (gp && extraGem) {
+            gemPickups.push({
+              gemId: extraGem.id,
+              id: `zone-gem-${trail.key}-${anchorIdx}-p${extra}`,
+              point: { x: gp[0] + offset[0], y: gp[1] + offset[1] },
+            });
+          }
+        }
+      }
     }
   }
   for (const spawn of REGION_ITEM_SPAWNS) {

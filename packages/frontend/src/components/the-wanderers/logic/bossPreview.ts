@@ -26,11 +26,11 @@ interface BossPreviewWeaponSpec {
 /** Declarative level, evolution, gear, and position preset for previewing a Wilds boss. */
 export interface BossPreviewPreset {
   accentColor: string;
-  affinity: AffinityPath;
+  affinity: AffinityPath | null;
   arenaRadius: number;
   bossId: string;
   bossPoint: GridPoint;
-  evolutionTier: 1 | 2 | 3;
+  evolutionTier: 0 | 1 | 2 | 3;
   /** Whether the preset targets a roaming Alpha Relic Guardian rather than a dormant boss. */
   isAlphaGuardian?: boolean;
   /** Optional explicit spawn point for non-arena Alpha guardian previews. */
@@ -208,19 +208,19 @@ export const BOSS_PREVIEW_PRESETS: readonly BossPreviewPreset[] = [
 export const GUARDIAN_PREVIEW_PRESETS: readonly BossPreviewPreset[] = [
   {
     accentColor: "#65a30d",
-    affinity: "verdant",
+    affinity: null,
     arenaRadius: 0,
     bossId: "sprite-3",
-    bossPoint: { x: -108, y: 12.5 },
-    evolutionTier: 1,
+    bossPoint: { x: -156, y: 15.5 },
+    evolutionTier: 0,
     isAlphaGuardian: true,
     itemIds: ["stoneward-locket"],
     label: "Alpha Bramble Sprite",
-    level: 6,
+    level: 5,
     priorEncounterIds: [],
-    spawnPointOverride: { x: -116, y: 12.5 },
-    statShares: { attack: 2, defense: 1, health: 2, mana: 1, speed: 1 },
-    subtitle: "Act 1 Relic Guardian · Lv. 6",
+    spawnPointOverride: { x: -164, y: 15.5 },
+    statShares: { attack: 3, defense: 2, health: 2, mana: 1, speed: 0 },
+    subtitle: "Act 1 Relic Guardian · Lv. 5",
     weapons: [
       {
         baseWeaponId: "melee:spear",
@@ -350,7 +350,7 @@ export function buildBossPreviewState(
     preset.statShares,
   );
 
-  // Apply tier-matched evolution branch (Tier 1 -> Tier 2 -> Tier 3).
+  // Apply tier-matched evolution branch (Tier 1 -> Tier 2 -> Tier 3) when applicable.
   const spawnPoint = resolveWorldPosition(
     preset.spawnPointOverride ?? {
       x: arenaCenter.x - arenaRadius - 1.5,
@@ -360,35 +360,37 @@ export function buildBossPreviewState(
     0.42,
     gameplay.defeatedEncounterIds,
   );
-  gameplay = selectEvolutionChoice(
-    gameplay,
-    preset.affinity,
-    spawnPoint,
-  ).gameplay;
-  if (preset.evolutionTier >= 2) {
-    const t2Options = getEvolutionBranchOptions(preset.affinity, 2);
-    const chosenT2 = t2Options[0]?.formId ?? null;
-    if (chosenT2) {
-      gameplay = selectEvolutionChoice(
-        gameplay,
-        preset.affinity,
-        spawnPoint,
-        chosenT2,
-      ).gameplay;
-      if (preset.evolutionTier >= 3) {
-        const t3Options = getEvolutionBranchOptions(
+  if (preset.evolutionTier >= 1 && preset.affinity) {
+    gameplay = selectEvolutionChoice(
+      gameplay,
+      preset.affinity,
+      spawnPoint,
+    ).gameplay;
+    if (preset.evolutionTier >= 2) {
+      const t2Options = getEvolutionBranchOptions(preset.affinity, 2);
+      const chosenT2 = t2Options[0]?.formId ?? null;
+      if (chosenT2) {
+        gameplay = selectEvolutionChoice(
+          gameplay,
           preset.affinity,
-          3,
+          spawnPoint,
           chosenT2,
-        );
-        const chosenT3 = t3Options[0]?.formId ?? null;
-        if (chosenT3) {
-          gameplay = selectEvolutionChoice(
-            gameplay,
+        ).gameplay;
+        if (preset.evolutionTier >= 3) {
+          const t3Options = getEvolutionBranchOptions(
             preset.affinity,
-            spawnPoint,
-            chosenT3,
-          ).gameplay;
+            3,
+            chosenT2,
+          );
+          const chosenT3 = t3Options[0]?.formId ?? null;
+          if (chosenT3) {
+            gameplay = selectEvolutionChoice(
+              gameplay,
+              preset.affinity,
+              spawnPoint,
+              chosenT3,
+            ).gameplay;
+          }
         }
       }
     }
@@ -424,7 +426,7 @@ export function buildBossPreviewState(
     toast: {
       accentColor: preset.accentColor,
       body: preset.isAlphaGuardian
-        ? "Head east inside Hollow Ambush to fight the Act 1 Relic Guardian."
+        ? "Head east inside Bramble Thicket to fight the Act 1 Relic Guardian."
         : "Step right into the arena to trigger the intro cutscene & fight.",
       remainingSeconds: 4.5,
       title: preset.isAlphaGuardian
