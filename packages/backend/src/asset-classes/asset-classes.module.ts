@@ -8,6 +8,7 @@ import { CharacterAnimationModule } from "./character-animation/character-animat
 import { EnemyModule } from "./enemy/enemy.module";
 import { FrameInbetweenModule } from "./frame-inbetween/frame-inbetween.module";
 import { ImageVariationModule } from "./image-variation/image-variation.module";
+import { NpcCharacterModule } from "./npc-character/npc-character.module";
 import { PlayableCardModule } from "./playable-card/playable-card.module";
 import { SpriteSheetModule } from "./sprite-sheet/sprite-sheet.module";
 import { StaticImageModule } from "./static-image/static-image.module";
@@ -29,6 +30,7 @@ import { WeaponAttackModule } from "./weapon-attack/weapon-attack.module";
     EnemyModule,
     FrameInbetweenModule,
     ImageVariationModule,
+    NpcCharacterModule,
     PlayableCardModule,
     SpriteSheetModule,
     StaticImageModule,

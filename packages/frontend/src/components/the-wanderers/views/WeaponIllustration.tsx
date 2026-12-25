@@ -1019,6 +1019,7 @@ export function WeaponStageIllustration({
         alt=""
         aria-hidden="true"
         className={forgeStyles.weaponIllustration}
+        draggable={false}
         src={iconSrc}
         style={{ objectFit: "contain" }}
       />

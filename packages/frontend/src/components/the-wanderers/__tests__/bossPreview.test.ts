@@ -7,6 +7,7 @@ import {
 } from "../logic/bossPreview";
 import {
   ALPHA_DEATH_DURATION_SECONDS,
+  type GameplayState,
   getEquippedAbilityInSlot,
   isBossDormant,
   stepGameplayLoop,
@@ -94,7 +95,7 @@ describe("bossPreview", () => {
     const start0 = stepGameplayLoop(sim, fightPos, false, 0.05).gameplay;
     expect(start0.enemies[0]?.telegraphKind).toBe("ember-volley");
     expect(start0.enemies[0]?.attackAnimSlot).toBe("attack-ember-volley");
-    const fire0 = stepFor(start0, 0.65);
+    const fire0 = stepFor(start0, 0.42);
     expect(fire0.projectiles.length).toBe(3);
 
     // Pattern 1 -> bramble-snare (AoE + ground hazard)
@@ -122,8 +123,60 @@ describe("bossPreview", () => {
     const start2 = stepGameplayLoop(sim, fightPos, false, 0.05).gameplay;
     expect(start2.enemies[0]?.telegraphKind).toBe("thorn-lunge");
     expect(start2.enemies[0]?.attackAnimSlot).toBe("attack-thorn-lunge");
-    const fire2 = stepFor(start2, 0.6);
+    const fire2 = stepFor(start2, 0.45);
     expect(fire2.enemies[0]?.telegraphRemainingSeconds).toBe(0);
+  });
+
+  test("Alpha Bramble Sprite attacks much faster and enrages below 50% HP", () => {
+    const preset = getBossPreviewPreset("sprite-3");
+    expect(preset).toBeDefined();
+    if (!preset) return;
+    const { gameplay } = buildBossPreviewState(preset, world);
+    const guardian = gameplay.enemies.find((e) => e.id === "sprite-3");
+    expect(guardian).toBeDefined();
+    if (!guardian) return;
+
+    const fightPos = { x: guardian.homePoint.x - 4, y: guardian.homePoint.y };
+    const stepFor = (g: typeof gameplay, seconds: number) => {
+      let cur = g;
+      for (let i = 0; i < Math.ceil(seconds / 0.05); i += 1) {
+        cur = stepGameplayLoop(cur, fightPos, false, 0.05).gameplay;
+      }
+      return cur;
+    };
+
+    // Normal cooldown after an attack is now 0.46s (down from 0.95s)
+    let sim: GameplayState = {
+      ...gameplay,
+      enemies: [
+        { ...guardian, attackCooldownSeconds: 0, attackPatternIndex: 0 },
+      ],
+    };
+    sim = stepGameplayLoop(sim, fightPos, false, 0.05).gameplay;
+    const afterNormal = stepFor(sim, 0.4);
+    expect(afterNormal.enemies[0]?.attackCooldownSeconds).toBeLessThanOrEqual(
+      0.46,
+    );
+    expect(afterNormal.enemies[0]?.attackCooldownSeconds).toBeGreaterThan(0.25);
+
+    // Enraged below 50% HP -> 0.30s cooldown & 5-bolt spread on ember-volley
+    let enragedSim: GameplayState = {
+      ...gameplay,
+      enemies: [
+        {
+          ...guardian,
+          attackCooldownSeconds: 0,
+          attackPatternIndex: 0,
+          health: Math.floor(guardian.maxHealth * 0.4),
+        },
+      ],
+    };
+    enragedSim = stepGameplayLoop(enragedSim, fightPos, false, 0.05).gameplay;
+    const afterEnraged = stepFor(enragedSim, 0.4);
+    expect(afterEnraged.enemies[0]?.attackCooldownSeconds).toBeLessThanOrEqual(
+      0.3,
+    );
+    expect(afterEnraged.projectiles.length).toBeGreaterThanOrEqual(4);
   });
 
   test("Alpha Bramble Sprite holds its full death animation before fading and unlocking treasure", () => {

@@ -21,9 +21,10 @@ import { generateSketchWorld } from "../logic/worldMap";
 import { VisualSetMediaCache } from "../views/canvas/visualSetResolver";
 
 describe("weaponVisualSet", () => {
-  it("exposes hand-drawn icon paths for punch, spear, and prism-staff and undefined for un-drawn weapons", () => {
+  it("exposes hand-drawn icon paths for all 32 base weapons", () => {
+    expect(Object.keys(THE_WANDERERS_WEAPON_VISUALS)).toHaveLength(32);
     expect(getWeaponIconSrc("punch")).toBe(
-      "/the-wanderers/weapons/punch/icon.png",
+      "/the-wanderers/weapons/punch/icon.png?v=2",
     );
     expect(getWeaponIconSrc("spear")).toBe(
       "/the-wanderers/weapons/spear/icon.png",
@@ -31,7 +32,15 @@ describe("weaponVisualSet", () => {
     expect(getWeaponIconSrc("prism-staff")).toBe(
       "/the-wanderers/weapons/prism-staff/icon.png",
     );
-    expect(getWeaponIconSrc("katana")).toBeUndefined();
+    expect(getWeaponIconSrc("katana")).toBe(
+      "/the-wanderers/weapons/katana/icon.png",
+    );
+    expect(getWeaponIconSrc("arc-conduit")).toBe(
+      "/the-wanderers/weapons/arc-conduit/icon.png",
+    );
+    expect(getWeaponIconSrc("skull-cannon")).toBe(
+      "/the-wanderers/weapons/skull-cannon/icon.png",
+    );
     expect(getWeaponIconSrc(undefined)).toBeUndefined();
   });
 
@@ -68,7 +77,7 @@ describe("weaponVisualSet", () => {
         : "";
     expect(count).toBe(expectedWeapons * 4);
     expect(requested).toContain(
-      `${expectedOrigin}/the-wanderers/weapons/punch/attack.png`,
+      `${expectedOrigin}/the-wanderers/weapons/punch/attack.png?v=2`,
     );
     expect(requested).toContain(
       `${expectedOrigin}/the-wanderers/weapons/spear/effect.png`,
@@ -170,7 +179,7 @@ describe("weaponVisualSet", () => {
       }),
     ).toBe("/the-wanderers/weapons/spear/icon.png");
     expect(resolveAbilityWeaponIconUrl(DEFAULT_PUNCH_ABILITY)).toBe(
-      "/the-wanderers/weapons/punch/icon.png",
+      "/the-wanderers/weapons/punch/icon.png?v=2",
     );
 
     const prismStaff: WeaponInstance = {

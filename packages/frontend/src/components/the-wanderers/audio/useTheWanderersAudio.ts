@@ -858,6 +858,191 @@ function playEffectSynthFallback(
       0.11 * gainScale,
       3400,
     );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.golemRoar) {
+    // Monstrous low gravelly stone bellow + falling rubble rumble fallback
+    const sub = ctx.createOscillator();
+    sub.type = "sawtooth";
+    sub.frequency.setValueAtTime(92 * pitchMultiplier, now);
+    sub.frequency.exponentialRampToValueAtTime(
+      118 * pitchMultiplier,
+      now + 0.18,
+    );
+    sub.frequency.exponentialRampToValueAtTime(
+      46 * pitchMultiplier,
+      now + 1.15,
+    );
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(420, now);
+    lp.frequency.exponentialRampToValueAtTime(190, now + 1.15);
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.exponentialRampToValueAtTime(0.32 * gainScale, now + 0.12);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 1.2);
+    sub.connect(lp).connect(subGain).connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 1.25);
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now + 0.05,
+      1.05,
+      620 * pitchMultiplier,
+      180 * pitchMultiplier,
+      1.1,
+      0.24 * gainScale,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.golemLeap) {
+    // Heavy booming rock push-off + rising wind whoosh
+    const thud = ctx.createOscillator();
+    thud.type = "triangle";
+    thud.frequency.setValueAtTime(140 * pitchMultiplier, now);
+    thud.frequency.exponentialRampToValueAtTime(
+      52 * pitchMultiplier,
+      now + 0.18,
+    );
+    const thudGain = ctx.createGain();
+    thudGain.gain.setValueAtTime(0.001, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.28 * gainScale, now + 0.01);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    thud.connect(thudGain).connect(ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.24);
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now + 0.03,
+      0.38,
+      260 * pitchMultiplier,
+      1150 * pitchMultiplier,
+      1.3,
+      0.22 * gainScale,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.golemSlam) {
+    // Earth-shattering boulder slam + rock debris crack
+    const boom = ctx.createOscillator();
+    boom.type = "sine";
+    boom.frequency.setValueAtTime(135 * pitchMultiplier, now);
+    boom.frequency.exponentialRampToValueAtTime(
+      34 * pitchMultiplier,
+      now + 0.42,
+    );
+    const boomGain = ctx.createGain();
+    boomGain.gain.setValueAtTime(0.001, now);
+    boomGain.gain.exponentialRampToValueAtTime(0.38 * gainScale, now + 0.008);
+    boomGain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+    boom.connect(boomGain).connect(ctx.destination);
+    boom.start(now);
+    boom.stop(now + 0.5);
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.32,
+      1100 * pitchMultiplier,
+      160 * pitchMultiplier,
+      0.9,
+      0.3 * gainScale,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.golemDonutRing) {
+    // Expanding seismic wave pulse
+    const pulse = ctx.createOscillator();
+    pulse.type = "triangle";
+    pulse.frequency.setValueAtTime(185 * pitchMultiplier, now);
+    pulse.frequency.exponentialRampToValueAtTime(
+      42 * pitchMultiplier,
+      now + 0.58,
+    );
+    const pulseGain = ctx.createGain();
+    pulseGain.gain.setValueAtTime(0.001, now);
+    pulseGain.gain.exponentialRampToValueAtTime(0.32 * gainScale, now + 0.025);
+    pulseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.64);
+    pulse.connect(pulseGain).connect(ctx.destination);
+    pulse.start(now);
+    pulse.stop(now + 0.66);
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.56,
+      540 * pitchMultiplier,
+      1550 * pitchMultiplier,
+      1.6,
+      0.24 * gainScale,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.golemDash) {
+    // Heavy granite bull-charge scrape & rushing swoosh
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.34,
+      360 * pitchMultiplier,
+      1480 * pitchMultiplier,
+      1.2,
+      0.26 * gainScale,
+    );
+    const stomp = ctx.createOscillator();
+    stomp.type = "triangle";
+    stomp.frequency.setValueAtTime(118 * pitchMultiplier, now);
+    stomp.frequency.exponentialRampToValueAtTime(
+      48 * pitchMultiplier,
+      now + 0.16,
+    );
+    const stompGain = ctx.createGain();
+    stompGain.gain.setValueAtTime(0.001, now);
+    stompGain.gain.exponentialRampToValueAtTime(0.24 * gainScale, now + 0.01);
+    stompGain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+    stomp.connect(stompGain).connect(ctx.destination);
+    stomp.start(now);
+    stomp.stop(now + 0.21);
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.golemFissure) {
+    // Jagged earth-splitting crack & crumbling rubble burst
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.42,
+      1950 * pitchMultiplier,
+      240 * pitchMultiplier,
+      1.5,
+      0.28 * gainScale,
+    );
+    const crack = ctx.createOscillator();
+    crack.type = "sawtooth";
+    crack.frequency.setValueAtTime(160 * pitchMultiplier, now);
+    crack.frequency.exponentialRampToValueAtTime(
+      44 * pitchMultiplier,
+      now + 0.28,
+    );
+    const crackLp = ctx.createBiquadFilter();
+    crackLp.type = "lowpass";
+    crackLp.frequency.setValueAtTime(520, now);
+    const crackGain = ctx.createGain();
+    crackGain.gain.setValueAtTime(0.001, now);
+    crackGain.gain.exponentialRampToValueAtTime(0.26 * gainScale, now + 0.008);
+    crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+    crack.connect(crackLp).connect(crackGain).connect(ctx.destination);
+    crack.start(now);
+    crack.stop(now + 0.34);
   }
 }
 
@@ -1350,8 +1535,14 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
       const scale = options?.volumeScale ?? 1;
 
       const ctx = audioCtxRef.current;
-      // Gently duck ambience & active music by ~4 dB under major level-up fanfares
-      if (ctx && id === THE_WANDERERS_AUDIO_IDS.levelUp) {
+      // Gently duck ambience & active music by ~4 dB under major level-up fanfares and boss roars
+      if (
+        ctx &&
+        (id === THE_WANDERERS_AUDIO_IDS.levelUp ||
+          id === THE_WANDERERS_AUDIO_IDS.golemRoar)
+      ) {
+        const duckHoldSeconds =
+          id === THE_WANDERERS_AUDIO_IDS.golemRoar ? 1.15 : 0.65;
         const now = ctx.currentTime;
         if (
           ambienceGainRef.current &&
@@ -1360,7 +1551,11 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
           const g = ambienceGainRef.current.gain;
           g.cancelScheduledValues(now);
           g.setTargetAtTime(NORMALIZED_AMBIENCE_VOLUME * 0.62, now, 0.04);
-          g.setTargetAtTime(NORMALIZED_AMBIENCE_VOLUME, now + 0.65, 0.25);
+          g.setTargetAtTime(
+            NORMALIZED_AMBIENCE_VOLUME,
+            now + duckHoldSeconds,
+            0.25,
+          );
         }
         const activeMusicId = getMusicAudioIdForRegion(
           activeRegionNameRef.current,
@@ -1370,7 +1565,11 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
           const mg = musicEntry.gain.gain;
           mg.cancelScheduledValues(now);
           mg.setTargetAtTime(NORMALIZED_MUSIC_VOLUME * 0.55, now, 0.04);
-          mg.setTargetAtTime(NORMALIZED_MUSIC_VOLUME, now + 0.75, 0.35);
+          mg.setTargetAtTime(
+            NORMALIZED_MUSIC_VOLUME,
+            now + duckHoldSeconds + 0.1,
+            0.35,
+          );
         }
       }
 

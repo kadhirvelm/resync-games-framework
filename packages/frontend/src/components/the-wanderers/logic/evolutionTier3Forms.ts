@@ -85,7 +85,7 @@ export const EXTRA_EVOLUTION_TIER3_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 25,
     mechanicalNote:
-      "Pyre Caller ascended: +28% ATK, 5-orb splitting fireball volley & intense Burn.",
+      "Grandmaster of the flame arts, weaving five-fold firestorms across the whole room.",
     movementAbility: {
       color: "#f59e0b",
       cooldownSeconds: 1.4,
@@ -165,7 +165,7 @@ export const EXTRA_EVOLUTION_TIER3_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 20,
     mechanicalNote:
-      "Ash Runner ascended: ferocious glass-cannon (+28% ATK, +0.55 SPD & piercing whips).",
+      "Restless spark spirit cracking whips of wildfire through packed lines of foes.",
     movementAbility: {
       color: "#dc2626",
       cooldownSeconds: 1.1,
@@ -242,7 +242,7 @@ export const EXTRA_EVOLUTION_TIER3_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 55,
     mechanicalNote:
-      "Cinder Titan ascended: molten lava pool, +50 HP & extreme Burn damage.",
+      "A living crater brimming with liquid stone, scorching everything foolish enough to linger.",
     movementAbility: {
       color: "#ea580c",
       cooldownSeconds: 1.5,
@@ -319,7 +319,7 @@ export const EXTRA_EVOLUTION_TIER3_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 40,
     mechanicalNote:
-      "Pyre Caller ascended: cursed bluefire storm, +24% ATK & strongest Burn DoT.",
+      "Horned monarch of eerie bluefire whose hexed flames burn hotter and longer than coal.",
     movementAbility: {
       color: "#dc2626",
       cooldownSeconds: 1.35,
@@ -396,7 +396,7 @@ export const EXTRA_EVOLUTION_TIER3_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 25,
     mechanicalNote:
-      "Ash Runner ascended: blinding top speed (+0.65 SPD) & rapid comet bursts.",
+      "A twin-tailed comet tearing past every eye—blink and only glowing ash remains.",
     movementAbility: {
       color: "#f97316",
       cooldownSeconds: 1.05,
@@ -472,7 +472,7 @@ export const EXTRA_EVOLUTION_TIER3_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 65,
     mechanicalNote:
-      "Cinder Titan ascended: +60 HP, +5 DEF, +20% ATK & shattering magma gauntlets.",
+      "Warlord clad in jagged volcanic glass, cracking shields with heavy magma fists.",
     movementAbility: {
       color: "#c2410c",
       cooldownSeconds: 1.45,
@@ -558,7 +558,7 @@ export const EXTRA_EVOLUTION_TIER3_FORMS: Record<
     leechRatio: 0.08,
     maxHealthBonus: 35,
     mechanicalNote:
-      "Blizzard Caller ascended: celestial frost halo, 6-shard volley & crisp sustain.",
+      "Stargazer beneath a frozen halo, guiding icy constellations straight at distant prey.",
     movementAbility: {
       color: "#4f46e5",
       cooldownSeconds: 1.42,
@@ -627,7 +627,7 @@ export const EXTRA_EVOLUTION_TIER3_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 80,
     mechanicalNote:
-      "Rime Bastion ascended: fortress of ice (+80 HP, +7 DEF & colossal frost slam).",
+      "A towering fortress sculpted from ancient blue ice that refuses to yield an inch.",
     movementAbility: {
       color: "#0e7490",
       cooldownSeconds: 1.55,
@@ -694,7 +694,7 @@ export const EXTRA_EVOLUTION_TIER3_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 30,
     mechanicalNote:
-      "Glacier Shade ascended: ultra-elusive +0.65 Speed & low-CD phase blinks.",
+      "A shimmering double in the whiteout—enemies swing only at dissolving snow.",
     movementAbility: {
       color: "#0ea5e9",
       cooldownSeconds: 1.35,
@@ -761,7 +761,7 @@ export const EXTRA_EVOLUTION_TIER3_FORMS: Record<
     leechRatio: 0.12,
     maxHealthBonus: 55,
     mechanicalNote:
-      "Rime Bastion ascended: +55 HP, +5 DEF & crystal sustain on hit.",
+      "Sacred knight framed in prism glass, shining brighter with every blow turned aside.",
     movementAbility: {
       color: "#0284c7",
       cooldownSeconds: 1.48,
@@ -835,7 +835,7 @@ export const EXTRA_EVOLUTION_TIER3_FORMS: Record<
     leechRatio: 0.08,
     maxHealthBonus: 25,
     mechanicalNote:
-      "Glacier Shade ascended: lethal ice scythes, +26% ATK, +0.5 SPD & frost siphon.",
+      "Hooded blade of deep winter who glides silently from shadow to shadow with icy scythes.",
     movementAbility: {
       color: "#0369a1",
       cooldownSeconds: 1.38,
@@ -906,7 +906,7 @@ export const EXTRA_EVOLUTION_TIER3_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 30,
     mechanicalNote:
-      "Blizzard Caller ascended: massive storm vortex, +24% ATK & huge Frost Shatter.",
+      "Seven-spired sovereign of the gale, turning calm air into a howling vortex of frost.",
     movementAbility: {
       color: "#2563eb",
       cooldownSeconds: 1.45,
@@ -975,7 +975,7 @@ export const EXTRA_EVOLUTION_TIER3_FORMS: Record<
     leechRatio: 0.35,
     maxHealthBonus: 125,
     mechanicalNote:
-      "Stone Colossus ascended: unkillable fortress (+95 HP, +8 DEF & rune shockwaves).",
+      "An ancient temple roused to walk again, carved with wards that echo across the stone.",
     movementAbility: {
       color: "#854d0e",
       cooldownSeconds: 1.7,
@@ -1056,7 +1056,7 @@ export const EXTRA_EVOLUTION_TIER3_FORMS: Record<
     leechRatio: 0.48,
     maxHealthBonus: 80,
     mechanicalNote:
-      "Spore Warden ascended: radiant sustain, +0.45 Speed & 6-petal poison volley.",
+      "Sun-dappled mystic crowned in bright wildflowers, blending grace with lingering venom.",
     movementAbility: {
       color: "#84cc16",
       cooldownSeconds: 1.35,
@@ -1132,7 +1132,7 @@ export const EXTRA_EVOLUTION_TIER3_FORMS: Record<
     leechRatio: 0.5,
     maxHealthBonus: 75,
     mechanicalNote:
-      "Bramble Elder ascended: savage thorns (+24% ATK, huge lifesteal & lethal poison).",
+      "Merciless warden wrapped in crimson briars, drinking strength from every scratch dealt.",
     movementAbility: {
       color: "#14532d",
       cooldownSeconds: 1.45,
@@ -1212,7 +1212,7 @@ export const EXTRA_EVOLUTION_TIER3_FORMS: Record<
     leechRatio: 0.42,
     maxHealthBonus: 75,
     mechanicalNote:
-      "Spore Warden ascended: huge poison canopy, +22% ATK & relentless DoT.",
+      "Ruler of the hidden fungal court, blanketing the ground beneath a drifting spore canopy.",
     movementAbility: {
       color: "#65a30d",
       cooldownSeconds: 1.45,
@@ -1289,7 +1289,7 @@ export const EXTRA_EVOLUTION_TIER3_FORMS: Record<
     leechRatio: 0.35,
     maxHealthBonus: 110,
     mechanicalNote:
-      "Stone Colossus ascended: crushing power (+80 HP, +6 DEF, +22% ATK).",
+      "A mountain peak awakened with heavy stride, shattering foes beneath sheer stone mass.",
     movementAbility: {
       color: "#92400e",
       cooldownSeconds: 1.6,
@@ -1369,7 +1369,7 @@ export const EXTRA_EVOLUTION_TIER3_FORMS: Record<
     leechRatio: 0.46,
     maxHealthBonus: 95,
     mechanicalNote:
-      "Bramble Elder ascended: +65 HP, +5 DEF, massive thorns & rich heal on hit.",
+      "Crowned sovereign of ironwood whose jagged antlers shelter a fierce, unyielding heart.",
     movementAbility: {
       color: "#166534",
       cooldownSeconds: 1.5,

@@ -1,3 +1,8 @@
+import { getAbilityVisualImage } from "../../data/abilityVisualSet";
+import {
+  getPickupVisualImage,
+  type PickupVisualKey,
+} from "../../data/pickupVisualSet";
 import {
   ENEMY_ARCHETYPES,
   type ForageSpot,
@@ -11,7 +16,10 @@ import {
   type WorldBoostPickup,
   type WorldItemPickup,
 } from "../../logic/gameplayLoop";
-import type { WorldLootPickup } from "../../logic/gameplayTypes";
+import type {
+  WorldEvolutionGemPickup,
+  WorldLootPickup,
+} from "../../logic/gameplayTypes";
 import { ITEM_RARITY_COLORS } from "../../logic/inventory";
 import {
   type GridPoint,
@@ -183,33 +191,53 @@ export function drawLoreSpots(
 
     ctx.save();
     if (spot.id !== "lore-containment-post") {
-      ctx.fillStyle = "rgba(44, 52, 66, 0.16)";
-      ctx.beginPath();
-      ctx.ellipse(sp.x, sp.y + 4, ppu * 0.34, ppu * 0.16, 0, 0, Math.PI * 2);
-      ctx.fill();
+      const loreImg = getLoadedPickupImage("loreStone");
+      if (loreImg) {
+        ctx.fillStyle = "rgba(30, 36, 48, 0.22)";
+        ctx.beginPath();
+        ctx.ellipse(sp.x, sp.y + 4, ppu * 0.4, ppu * 0.18, 0, 0, Math.PI * 2);
+        ctx.fill();
 
-      ctx.fillStyle = "#c9bfa9";
-      ctx.strokeStyle = "#3f3a34";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(
-        sp.x - ppu * 0.22,
-        sp.y - ppu * 0.52,
-        ppu * 0.44,
-        ppu * 0.54,
-        [10, 10, 4, 4],
-      );
-      ctx.fill();
-      ctx.stroke();
+        const stoneW = ppu * 0.78;
+        const stoneH = stoneW * (loreImg.naturalHeight / loreImg.naturalWidth);
+        ctx.globalAlpha = discovered ? 0.8 : 1;
+        ctx.drawImage(
+          loreImg,
+          sp.x - stoneW / 2,
+          sp.y - stoneH * 0.88,
+          stoneW,
+          stoneH,
+        );
+        ctx.globalAlpha = 1;
+      } else {
+        ctx.fillStyle = "rgba(44, 52, 66, 0.16)";
+        ctx.beginPath();
+        ctx.ellipse(sp.x, sp.y + 4, ppu * 0.34, ppu * 0.16, 0, 0, Math.PI * 2);
+        ctx.fill();
 
-      ctx.strokeStyle = discovered ? "#8b8170" : "#b45309";
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(sp.x - ppu * 0.1, sp.y - ppu * 0.34);
-      ctx.lineTo(sp.x + ppu * 0.1, sp.y - ppu * 0.34);
-      ctx.moveTo(sp.x - ppu * 0.08, sp.y - ppu * 0.2);
-      ctx.lineTo(sp.x + ppu * 0.08, sp.y - ppu * 0.2);
-      ctx.stroke();
+        ctx.fillStyle = "#c9bfa9";
+        ctx.strokeStyle = "#3f3a34";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(
+          sp.x - ppu * 0.22,
+          sp.y - ppu * 0.52,
+          ppu * 0.44,
+          ppu * 0.54,
+          [10, 10, 4, 4],
+        );
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = discovered ? "#8b8170" : "#b45309";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(sp.x - ppu * 0.1, sp.y - ppu * 0.34);
+        ctx.lineTo(sp.x + ppu * 0.1, sp.y - ppu * 0.34);
+        ctx.moveTo(sp.x - ppu * 0.08, sp.y - ppu * 0.2);
+        ctx.lineTo(sp.x + ppu * 0.08, sp.y - ppu * 0.2);
+        ctx.stroke();
+      }
     }
 
     if (!discovered) {
@@ -217,7 +245,7 @@ export function drawLoreSpots(
       ctx.strokeStyle = "#263349";
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(sp.x, sp.y - ppu * 0.72 + bob, 5, 0, Math.PI * 2);
+      ctx.arc(sp.x, sp.y - ppu * 0.92 + bob, 5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
@@ -533,9 +561,164 @@ export function drawForageSpot(
 
   ctx.save();
   if (spot.kind === "fountain") {
-    // Stone Healing Fountain with shimmering turquoise basin, animated water jet & sparkles
+    const fountainImg = getLoadedPickupImage("healingFountain");
     const rx = ppu * 0.95;
     const ry = ppu * 0.56;
+    if (dist <= WORLD_PICKUP_PREVIEW_RADIUS) {
+      drawPickupSelectionRing(
+        ctx,
+        sp.x,
+        sp.y + ppu * 0.08,
+        rx * 1.18,
+        ry * 1.18,
+        timeSeconds,
+      );
+    }
+    if (fountainImg) {
+      ctx.fillStyle = "rgba(15, 23, 42, 0.26)";
+      ctx.beginPath();
+      ctx.ellipse(sp.x, sp.y + 8, rx * 0.98, ry * 0.9, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const fw = ppu * 1.65;
+      const fh = fw * (fountainImg.naturalHeight / fountainImg.naturalWidth);
+      const drawTop = sp.y - fh * 0.78;
+      ctx.drawImage(fountainImg, sp.x - fw / 2, drawTop, fw, fh);
+
+      // Basin water surface center (matches the calm hand-drawn turquoise pool)
+      const poolCenterX = sp.x;
+      const poolCenterY = drawTop + fh * 0.36;
+
+      // Two staggered aqua ripple rings pulsing out across the basin
+      for (const rippleOffset of [0, 0.5]) {
+        const shimmer = (timeSeconds * 0.68 + rippleOffset) % 1;
+        ctx.strokeStyle = `rgba(224, 242, 254, ${((1 - shimmer) * 0.62).toFixed(3)})`;
+        ctx.lineWidth = 2 * (1 - shimmer * 0.45);
+        ctx.beginPath();
+        ctx.ellipse(
+          poolCenterX,
+          poolCenterY,
+          fw * (0.08 + 0.25 * shimmer),
+          fh * (0.03 + 0.1 * shimmer),
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.stroke();
+      }
+
+      // 5 looping hand-drawn aqua bubbles rising from the basin and popping cleanly
+      const bubbleImg = getLoadedPickupImage("fountainBubble");
+      const popImg = getLoadedPickupImage("fountainBubblePop");
+      const bubbleSpecs = [
+        {
+          duration: 1.9,
+          offsetX: -0.15,
+          offsetY: 0.02,
+          phase: 0.0,
+          rise: 0.44,
+          scale: 0.15,
+        },
+        {
+          duration: 2.3,
+          offsetX: 0.12,
+          offsetY: -0.02,
+          phase: 0.36,
+          rise: 0.52,
+          scale: 0.19,
+        },
+        {
+          duration: 1.7,
+          offsetX: -0.02,
+          offsetY: 0.04,
+          phase: 0.68,
+          rise: 0.4,
+          scale: 0.13,
+        },
+        {
+          duration: 2.15,
+          offsetX: 0.2,
+          offsetY: 0.03,
+          phase: 0.18,
+          rise: 0.46,
+          scale: 0.12,
+        },
+        {
+          duration: 2.4,
+          offsetX: -0.22,
+          offsetY: -0.03,
+          phase: 0.52,
+          rise: 0.38,
+          scale: 0.11,
+        },
+      ] as const;
+
+      for (let i = 0; i < bubbleSpecs.length; i += 1) {
+        const b = bubbleSpecs[i];
+        if (!b) continue;
+        const t =
+          (timeSeconds / b.duration + b.phase + spot.point.x * 0.07) % 1;
+        const baseX = poolCenterX + fw * b.offsetX;
+        const baseY = poolCenterY + fh * b.offsetY;
+
+        if (t < 0.78) {
+          // Swell out of the water, wobble gently upward, and stretch slightly
+          const riseP = t / 0.78;
+          const swell = riseP < 0.18 ? riseP / 0.18 : 1;
+          const size =
+            fw * b.scale * (0.35 + swell * 0.65) * (0.9 + riseP * 0.24);
+          const wobbleX = Math.sin(riseP * Math.PI * 3 + i * 1.9) * fw * 0.032;
+          const bx = baseX + wobbleX;
+          const by = baseY - fh * b.rise * riseP ** 0.85;
+          const squash = 1 + Math.sin(riseP * Math.PI * 5 + i) * 0.07;
+          ctx.save();
+          ctx.globalAlpha = riseP < 0.1 ? riseP / 0.1 : 0.96;
+          ctx.translate(bx, by);
+          ctx.scale(1 / squash, squash);
+          if (bubbleImg) {
+            ctx.drawImage(bubbleImg, -size / 2, -size / 2, size, size);
+          } else {
+            ctx.fillStyle = "rgba(103, 232, 249, 0.88)";
+            ctx.strokeStyle = "#1e293b";
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.arc(0, 0, size * 0.44, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+          ctx.restore();
+        } else {
+          // Pop into the hand-drawn droplet burst ring!
+          const popP = (t - 0.78) / 0.22;
+          const wobbleX = Math.sin(Math.PI * 3 + i * 1.9) * fw * 0.032;
+          const px = baseX + wobbleX;
+          const py = baseY - fh * b.rise;
+          const popSize = fw * b.scale * (1.25 + popP * 1.15);
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, 1 - popP);
+          if (popImg) {
+            ctx.drawImage(
+              popImg,
+              px - popSize / 2,
+              py - popSize / 2,
+              popSize,
+              popSize,
+            );
+          } else {
+            ctx.strokeStyle = "#67e8f9";
+            ctx.lineWidth = 1.8 * (1 - popP);
+            ctx.beginPath();
+            ctx.arc(px, py, popSize * 0.42, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+      return;
+    }
+
+    // Stone Healing Fountain with shimmering turquoise basin, animated water jet & sparkles
     ctx.fillStyle = "rgba(15, 23, 42, 0.28)";
     ctx.beginPath();
     ctx.ellipse(sp.x, sp.y + 8, rx * 1.12, ry * 1.08, 0, 0, Math.PI * 2);
@@ -618,6 +801,31 @@ export function drawForageSpot(
       timeSeconds,
     );
   }
+  const forageImg = getLoadedPickupImage("forageCluster");
+  if (forageImg) {
+    ctx.fillStyle = "rgba(15, 23, 42, 0.24)";
+    ctx.beginPath();
+    ctx.ellipse(
+      sp.x,
+      sp.y + 4,
+      ppu * 0.48 * pulse,
+      ppu * 0.22 * pulse,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+
+    const fw = ppu * 1.02;
+    const fh = fw * (forageImg.naturalHeight / forageImg.naturalWidth);
+    const scaleY = 1 + Math.sin(timeSeconds * 2.6 + spot.point.x) * 0.03;
+    ctx.translate(sp.x, sp.y + 2);
+    ctx.scale(1, scaleY);
+    ctx.drawImage(forageImg, -fw / 2, -fh * 0.88, fw, fh);
+    ctx.restore();
+    return;
+  }
+
   // Dark under-outline shadow + glowing emerald gather ring
   ctx.fillStyle = "rgba(15, 23, 42, 0.28)";
   ctx.strokeStyle = "#1e293b";
@@ -722,6 +930,27 @@ export function drawItemPickup(
       ppu * (isRelic ? 0.45 : 0.41),
       timeSeconds,
     );
+  }
+  const relicPlinth = getLoadedPickupImage("weaponGemPlinth");
+  const relicEmblem = getLoadedPickupImage("relicEmblem");
+  if (relicPlinth && relicEmblem && !pickup.visualSet) {
+    drawHandDrawnPlinthWithFloater(ctx, {
+      bob,
+      centerX: sp.x,
+      centerY: sp.y,
+      floaterImg: relicEmblem,
+      floaterScale: isRelic ? 0.78 : 0.68,
+      glowColor: pickup.item.color,
+      isReachable,
+      plinthImg: relicPlinth,
+      plinthScale: isRelic ? 1.06 : 0.94,
+      ppu,
+      pulse,
+      timeSeconds,
+      tintFloater: false,
+    });
+    ctx.restore();
+    return;
   }
   drawSteppedPedestal(ctx, sp.x, sp.y, ppu, pickup.item.color, {
     beamHeightUnits: isRelic ? 2.7 : 2.1,
@@ -839,6 +1068,33 @@ export function drawBoostPickup(
       ppu * 0.52,
       timeSeconds,
     );
+  }
+  const boostPlinth = getLoadedPickupImage("weaponGemPlinth");
+  const isInkNova = pickup.boost.abilityId === "ink-nova";
+  const rawInkNova = isInkNova
+    ? (getAbilityVisualImage("ink-nova") as HTMLImageElement | null)
+    : null;
+  const inkNovaImg =
+    rawInkNova?.naturalWidth && rawInkNova.naturalHeight ? rawInkNova : null;
+  const boostEmblem = inkNovaImg ?? getLoadedPickupImage("relicEmblem");
+  if (boostPlinth && boostEmblem && !pickup.visualSet) {
+    drawHandDrawnPlinthWithFloater(ctx, {
+      bob,
+      centerX: sp.x,
+      centerY: sp.y,
+      floaterImg: boostEmblem,
+      floaterScale: inkNovaImg ? 1.0 : 0.86,
+      glowColor: pickup.boost.color,
+      isReachable,
+      plinthImg: boostPlinth,
+      plinthScale: 1.15,
+      ppu,
+      pulse,
+      timeSeconds,
+      tintFloater: !inkNovaImg,
+    });
+    ctx.restore();
+    return;
   }
 
   drawSteppedPedestal(ctx, sp.x, sp.y, ppu, pickup.boost.color, {
@@ -983,6 +1239,67 @@ export function drawBoostPickup(
  * @param height - Viewport height in CSS pixels
  * @param timeSeconds - Elapsed animation time in seconds
  */
+const outlinedWeaponCache = new Map<string, HTMLCanvasElement>();
+
+/**
+ * Returns a cached offscreen canvas containing a weapon icon with a crisp
+ * 8-direction sticker outline so bare floating weapons pop clearly off any
+ * biome floor without needing a circular medallion backing.
+ * @param source - Decoded weapon `icon.png` image element
+ * @param cacheKey - Weapon key identifying the source sprite
+ * @param outlineColor - Stroke color around the silhouette
+ * @returns Cached outlined canvas, or `null` outside browser DOM environments
+ */
+function getOutlinedWeaponCanvas(
+  source: HTMLImageElement,
+  cacheKey: string,
+  outlineColor: string,
+): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  const key = `${cacheKey}:${outlineColor.toLowerCase()}`;
+  const cached = outlinedWeaponCache.get(key);
+  if (cached) return cached;
+
+  const width = source.naturalWidth || source.width;
+  const height = source.naturalHeight || source.height;
+  if (!width || !height) return null;
+
+  const pad = 10;
+  const outW = width + pad * 2;
+  const outH = height + pad * 2;
+
+  // Solid color silhouette mask
+  const maskCanvas = document.createElement("canvas");
+  maskCanvas.width = width;
+  maskCanvas.height = height;
+  const maskCtx = maskCanvas.getContext("2d");
+  if (!maskCtx) return null;
+  maskCtx.drawImage(source, 0, 0, width, height);
+  maskCtx.globalCompositeOperation = "source-in";
+  maskCtx.fillStyle = outlineColor;
+  maskCtx.fillRect(0, 0, width, height);
+
+  const outCanvas = document.createElement("canvas");
+  outCanvas.width = outW;
+  outCanvas.height = outH;
+  const outCtx = outCanvas.getContext("2d");
+  if (!outCtx) return null;
+
+  const radius = 5;
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i * Math.PI) / 4;
+    outCtx.drawImage(
+      maskCanvas,
+      pad + Math.cos(a) * radius,
+      pad + Math.sin(a) * radius,
+    );
+  }
+  outCtx.drawImage(source, pad, pad, width, height);
+
+  outlinedWeaponCache.set(key, outCanvas);
+  return outCanvas;
+}
+
 export function drawWeaponPickup(
   ctx: CanvasRenderingContext2D,
   pickup: WorldWeaponPickup,
@@ -1003,59 +1320,115 @@ export function drawWeaponPickup(
     pickup.point.y - playerPos.y,
   );
   const isReachable = dist <= GEAR_INTERACT_RADIUS;
-  const emblemY = sp.y - ppu * (isReachable ? 0.98 : 0.92) + bob;
+  const pedestalImg = getLoadedPickupImage("weaponPedestal");
+  const customIcon = getWeaponVisualImage(
+    baseDef.weaponKey,
+    "icon",
+  ) as HTMLImageElement | null;
 
   ctx.save();
   if (isReachable) {
     drawPickupSelectionRing(
       ctx,
       sp.x,
-      sp.y + ppu * 0.06,
-      ppu * 0.82,
-      ppu * 0.41,
+      sp.y + ppu * 0.08,
+      ppu * 0.9,
+      ppu * 0.44,
       timeSeconds,
     );
   }
-  drawSteppedPedestal(ctx, sp.x, sp.y, ppu, baseDef.color, {
-    beamHeightUnits: isReachable ? 2.25 : 2.0,
-    beamWidthUnits: isReachable ? 0.54 : 0.46,
-    bodyColor: "#cfc6b4",
-    capColor: isReachable ? "#fff8d6" : "#faf4e6",
-    haloScale: isReachable ? 0.72 : 0.64,
-    plinthScale: 0.88,
-    pulse,
-    ringStyle: "weapon",
-    topHeightUnits: 0.5,
-  });
 
-  // High-contrast double-rim medallion backing (dark outer stroke + pale face)
-  if (isReachable) {
-    const hoverScale = 1.1 + Math.sin(timeSeconds * 6.5) * 0.03;
-    ctx.fillStyle = "rgba(255, 228, 148, 0.45)";
+  let weaponCenterY = sp.y - ppu * (isReachable ? 0.98 : 0.92) + bob;
+  if (pedestalImg) {
+    // Ground contact shadow + soft glow underneath the hand-drawn stone pedestal
+    ctx.fillStyle = "rgba(30, 36, 48, 0.25)";
     ctx.beginPath();
-    ctx.arc(sp.x, emblemY, 24 * hoverScale, 0, Math.PI * 2);
+    ctx.ellipse(
+      sp.x,
+      sp.y + ppu * 0.08,
+      ppu * 0.68,
+      ppu * 0.3,
+      0,
+      0,
+      Math.PI * 2,
+    );
     ctx.fill();
-  }
-  ctx.fillStyle = isReachable ? "#fffdf6" : "#fffdf3";
-  ctx.strokeStyle = isReachable ? "#f59e0b" : "#1e293b";
-  ctx.lineWidth = isReachable ? 4 : 3.2;
-  ctx.beginPath();
-  ctx.arc(sp.x, emblemY, 19, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
 
-  ctx.strokeStyle = baseDef.color;
-  ctx.lineWidth = 2.6;
-  ctx.beginPath();
-  ctx.arc(sp.x, emblemY, 14.5, 0, Math.PI * 2);
-  ctx.stroke();
+    const pedW = ppu * 1.32;
+    const pedH = pedW * (pedestalImg.naturalHeight / pedestalImg.naturalWidth);
+    ctx.drawImage(pedestalImg, sp.x - pedW / 2, sp.y - pedH * 0.72, pedW, pedH);
 
-  // Family glyph inside medallion (prefer hand-drawn weapon icon when ready)
-  ctx.translate(sp.x, emblemY);
-  const customIcon = getWeaponVisualImage(baseDef.weaponKey, "icon");
-  if (customIcon) {
-    ctx.drawImage(customIcon as CanvasImageSource, -13.5, -13.5, 27, 27);
+    // Subtle colored aura pulsing gently above the warm-gold pedestal top pad
+    const glowR = ppu * (isReachable ? 0.78 : 0.58) * pulse;
+    const glowGrad = ctx.createRadialGradient(
+      sp.x,
+      sp.y - pedH * 0.48,
+      ppu * 0.06,
+      sp.x,
+      sp.y - pedH * 0.48,
+      glowR,
+    );
+    glowGrad.addColorStop(
+      0,
+      hexToRgba(baseDef.color, isReachable ? 0.32 : 0.16),
+    );
+    glowGrad.addColorStop(1, hexToRgba(baseDef.color, 0));
+    ctx.fillStyle = glowGrad;
+    ctx.beginPath();
+    ctx.ellipse(
+      sp.x,
+      sp.y - pedH * 0.48,
+      glowR,
+      glowR * 0.68,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+
+    weaponCenterY = sp.y - pedH * 0.72 - ppu * 0.18 + bob;
   } else {
+    drawSteppedPedestal(ctx, sp.x, sp.y, ppu, baseDef.color, {
+      beamHeightUnits: isReachable ? 2.25 : 2.0,
+      beamWidthUnits: isReachable ? 0.54 : 0.46,
+      bodyColor: "#cfc6b4",
+      capColor: isReachable ? "#fff8d6" : "#faf4e6",
+      haloScale: isReachable ? 0.72 : 0.64,
+      plinthScale: 0.88,
+      pulse,
+      ringStyle: "weapon",
+      topHeightUnits: 0.5,
+    });
+  }
+
+  // Draw the bare, larger floating weapon with a crisp sticker outline (no medallion circle)
+  ctx.translate(sp.x, weaponCenterY);
+  const hoverScale = isReachable
+    ? 1.12 + Math.sin(timeSeconds * 6.5) * 0.03
+    : 1;
+  if (customIcon && customIcon.naturalWidth > 0) {
+    const iconSize = Math.max(46, ppu * 0.94) * hoverScale;
+    const outlineColor = isReachable ? "#ffe494" : "#fffdf3";
+    const outlined = getOutlinedWeaponCanvas(
+      customIcon,
+      baseDef.weaponKey,
+      outlineColor,
+    );
+    if (outlined) {
+      const ratio = outlined.width / customIcon.naturalWidth;
+      const drawSize = iconSize * ratio;
+      ctx.drawImage(outlined, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
+    } else {
+      ctx.drawImage(
+        customIcon as CanvasImageSource,
+        -iconSize / 2,
+        -iconSize / 2,
+        iconSize,
+        iconSize,
+      );
+    }
+  } else {
+    ctx.scale(hoverScale * 1.45, hoverScale * 1.45);
     ctx.strokeStyle = "#1e293b";
     ctx.fillStyle = baseDef.color;
     ctx.lineWidth = 2.2;
@@ -1063,7 +1436,6 @@ export function drawWeaponPickup(
     ctx.lineJoin = "round";
 
     if (baseDef.family === "melee") {
-      // Diagonal sketchbook blade
       ctx.beginPath();
       ctx.moveTo(-7, 7);
       ctx.lineTo(7, -7);
@@ -1078,7 +1450,6 @@ export function drawWeaponPickup(
       ctx.fill();
       ctx.stroke();
     } else if (baseDef.family === "ranged") {
-      // Drawn bow + arrow
       ctx.beginPath();
       ctx.arc(-2, 0, 8, -Math.PI * 0.42, Math.PI * 0.42);
       ctx.stroke();
@@ -1090,7 +1461,6 @@ export function drawWeaponPickup(
       ctx.lineTo(4, 3.5);
       ctx.stroke();
     } else {
-      // Prism beam star
       ctx.beginPath();
       ctx.moveTo(0, -8);
       ctx.lineTo(6.5, 0);
@@ -1100,28 +1470,366 @@ export function drawWeaponPickup(
       ctx.fill();
       ctx.stroke();
     }
+    ctx.scale(1 / (hoverScale * 1.45), 1 / (hoverScale * 1.45));
   }
 
-  // 3 tiny empty socket pips beneath the medallion
+  // 3 compact socket pips resting cleanly beneath the floating weapon
   const preGems = (pickup.preInstalledGemIds ?? [])
     .map((gemId) => getWeaponGemById(gemId))
     .filter((gem): gem is NonNullable<typeof gem> => Boolean(gem));
+  const pipY = Math.max(24, ppu * 0.48) * hoverScale;
   for (let i = -1; i <= 1; i += 1) {
     const preGem = preGems[i + 1];
     ctx.fillStyle = preGem ? preGem.color : "#fffaf0";
     ctx.strokeStyle = "#1e293b";
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.arc(i * 6.5, 22, preGem ? 3.2 : 2.7, 0, Math.PI * 2);
+    ctx.arc(i * 8, pipY, preGem ? 3.6 : 3, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   }
   ctx.restore();
 }
 
+const tintedPickupCache = new Map<string, HTMLCanvasElement>();
+
+/**
+ * Returns a decoded hand-drawn pickup image when ready, or `null` while
+ * loading or unavailable.
+ * @param key - Canonical pickup visual key
+ * @returns Loaded `HTMLImageElement` or `null`
+ */
+function getLoadedPickupImage(key: PickupVisualKey): HTMLImageElement | null {
+  const img = getPickupVisualImage(key) as HTMLImageElement | null;
+  if (!img?.naturalWidth || !img.naturalHeight) return null;
+  return img;
+}
+
+/**
+ * Returns a cached offscreen canvas of a hand-drawn pickup sprite hue-shifted
+ * to `tintColor` while preserving crisp black ink outlines and specular
+ * highlights.
+ * @param source - Decoded source sprite image
+ * @param cacheKey - Unique prefix identifying the source sprite
+ * @param tintColor - Target hex accent color
+ * @returns Cached tinted canvas, or `null` outside browser DOM environments
+ */
+function getTintedPickupCanvas(
+  source: HTMLImageElement,
+  cacheKey: string,
+  tintColor: string,
+): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  const key = `${cacheKey}:${tintColor.toLowerCase()}`;
+  const cached = tintedPickupCache.get(key);
+  if (cached) return cached;
+
+  const width = source.naturalWidth || source.width;
+  const height = source.naturalHeight || source.height;
+  if (!width || !height) return null;
+
+  const offscreen = document.createElement("canvas");
+  offscreen.width = width;
+  offscreen.height = height;
+  const offCtx = offscreen.getContext("2d");
+  if (!offCtx) return null;
+
+  offCtx.drawImage(source, 0, 0, width, height);
+  offCtx.globalCompositeOperation = "color";
+  offCtx.fillStyle = tintColor;
+  offCtx.fillRect(0, 0, width, height);
+  offCtx.globalCompositeOperation = "destination-in";
+  offCtx.drawImage(source, 0, 0, width, height);
+
+  tintedPickupCache.set(key, offscreen);
+  return offscreen;
+}
+
+interface PlinthFloaterOptions {
+  bob: number;
+  centerX: number;
+  centerY: number;
+  floaterImg: HTMLImageElement;
+  floaterScale: number;
+  glowColor: string;
+  isReachable: boolean;
+  plinthImg: HTMLImageElement;
+  plinthScale: number;
+  ppu: number;
+  pulse: number;
+  timeSeconds: number;
+  tintFloater: boolean;
+}
+
+/**
+ * Shared renderer pairing the hand-drawn mossy stone cube plinth with a
+ * softly bobbing floating emblem (weapon gem crystal or relic sun star) and a
+ * matching pulsing glow pool on the plinth top.
+ * @param ctx - Active 2D canvas context
+ * @param opts - Placement, scale, color, and animation parameters
+ */
+function drawHandDrawnPlinthWithFloater(
+  ctx: CanvasRenderingContext2D,
+  opts: PlinthFloaterOptions,
+): void {
+  const {
+    bob,
+    centerX,
+    centerY,
+    floaterImg,
+    floaterScale,
+    glowColor,
+    isReachable,
+    plinthImg,
+    plinthScale,
+    ppu,
+    pulse,
+    timeSeconds,
+    tintFloater,
+  } = opts;
+
+  ctx.fillStyle = "rgba(30, 36, 48, 0.24)";
+  ctx.beginPath();
+  ctx.ellipse(
+    centerX,
+    centerY + ppu * 0.08,
+    ppu * 0.48 * plinthScale,
+    ppu * 0.22 * plinthScale,
+    0,
+    0,
+    Math.PI * 2,
+  );
+  ctx.fill();
+
+  const glowRadius = ppu * (isReachable ? 0.96 : 0.72) * plinthScale * pulse;
+  const glowGrad = ctx.createRadialGradient(
+    centerX,
+    centerY - ppu * 0.35 * plinthScale,
+    ppu * 0.08,
+    centerX,
+    centerY - ppu * 0.35 * plinthScale,
+    glowRadius,
+  );
+  glowGrad.addColorStop(0, hexToRgba(glowColor, isReachable ? 0.38 : 0.22));
+  glowGrad.addColorStop(1, hexToRgba(glowColor, 0));
+  ctx.fillStyle = glowGrad;
+  ctx.beginPath();
+  ctx.ellipse(
+    centerX,
+    centerY - ppu * 0.35 * plinthScale,
+    glowRadius,
+    glowRadius * 0.84,
+    0,
+    0,
+    Math.PI * 2,
+  );
+  ctx.fill();
+
+  const plinthW = ppu * 0.88 * plinthScale;
+  const plinthH = plinthW * (plinthImg.naturalHeight / plinthImg.naturalWidth);
+  ctx.drawImage(
+    plinthImg,
+    centerX - plinthW / 2,
+    centerY - plinthH * 0.76,
+    plinthW,
+    plinthH,
+  );
+
+  ctx.fillStyle = hexToRgba(glowColor, 0.28 + 0.08 * pulse);
+  ctx.beginPath();
+  ctx.ellipse(
+    centerX,
+    centerY - plinthH * 0.51,
+    plinthW * 0.25,
+    plinthH * 0.12,
+    0,
+    0,
+    Math.PI * 2,
+  );
+  ctx.fill();
+
+  const hoverScale = isReachable
+    ? 1.12 + Math.sin(timeSeconds * 6.5) * 0.03
+    : 1;
+  const floaterW = ppu * floaterScale * hoverScale;
+  const floaterH =
+    floaterW * (floaterImg.naturalHeight / floaterImg.naturalWidth);
+  const floaterCenterY = centerY - plinthH * 0.76 - floaterH * 0.44 + bob;
+  if (isReachable) {
+    ctx.fillStyle = "rgba(255, 228, 148, 0.36)";
+    ctx.beginPath();
+    ctx.ellipse(
+      centerX,
+      floaterCenterY,
+      floaterW * 0.66,
+      floaterH * 0.58,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+  }
+  const sprite = tintFloater
+    ? getTintedPickupCanvas(floaterImg, floaterImg.src || "floater", glowColor)
+    : null;
+  ctx.drawImage(
+    sprite ?? floaterImg,
+    centerX - floaterW / 2,
+    floaterCenterY - floaterH / 2,
+    floaterW,
+    floaterH,
+  );
+}
+
+/**
+ * Draws one physical Evolution Gem circular orb dropped near the player at
+ * Lv. 10, 20, or 30, with a pulsing radiant aura, gentle bob, golden selection
+ * ring when reachable, and crisp path label pill underneath.
+ * @param ctx - Active 2D canvas context
+ * @param pickup - World evolution gem descriptor
+ * @param playerPos - Current player world coordinate
+ * @param camera - World follow camera
+ * @param width - Viewport width in CSS pixels
+ * @param height - Viewport height in CSS pixels
+ * @param timeSeconds - Elapsed animation time in seconds
+ */
+export function drawEvolutionGemPickup(
+  ctx: CanvasRenderingContext2D,
+  pickup: WorldEvolutionGemPickup,
+  playerPos: GridPoint,
+  camera: WorldCamera,
+  width: number,
+  height: number,
+  timeSeconds: number,
+): void {
+  const sp = worldToScreen(pickup.point, camera, width, height);
+  const ppu = camera.pixelsPerUnit * camera.zoom;
+  const dist = Math.hypot(
+    pickup.point.x - playerPos.x,
+    pickup.point.y - playerPos.y,
+  );
+  const isReachable = dist <= GEAR_INTERACT_RADIUS;
+  const bob = Math.sin(timeSeconds * 3.6 + pickup.point.x * 1.4) * 5;
+  const pulse = 1 + Math.sin(timeSeconds * 4.2 + pickup.point.y) * 0.08;
+
+  let orbKey: PickupVisualKey = "evolutionOrbVerdant";
+  if (pickup.orbVariant === "ember") {
+    orbKey = "evolutionOrbEmber";
+  } else if (pickup.orbVariant === "frost") {
+    orbKey = "evolutionOrbFrost";
+  }
+  const orbImg = getLoadedPickupImage(orbKey);
+
+  ctx.save();
+  if (isReachable) {
+    drawPickupSelectionRing(
+      ctx,
+      sp.x,
+      sp.y + ppu * 0.08,
+      ppu * 0.84,
+      ppu * 0.4,
+      timeSeconds,
+    );
+  }
+
+  // Soft ground contact shadow
+  ctx.fillStyle = "rgba(24, 33, 50, 0.24)";
+  ctx.beginPath();
+  ctx.ellipse(
+    sp.x,
+    sp.y + ppu * 0.08,
+    ppu * 0.44,
+    ppu * 0.2,
+    0,
+    0,
+    Math.PI * 2,
+  );
+  ctx.fill();
+
+  // Pulsing radiant power aura around the floating orb
+  const orbY = sp.y - ppu * (isReachable ? 0.68 : 0.6) + bob;
+  const auraRadius = ppu * (isReachable ? 0.92 : 0.72) * pulse;
+  const aura = ctx.createRadialGradient(
+    sp.x,
+    orbY,
+    ppu * 0.08,
+    sp.x,
+    orbY,
+    auraRadius,
+  );
+  aura.addColorStop(0, hexToRgba(pickup.color, isReachable ? 0.56 : 0.38));
+  aura.addColorStop(0.55, hexToRgba(pickup.color, isReachable ? 0.22 : 0.14));
+  aura.addColorStop(1, hexToRgba(pickup.color, 0));
+  ctx.fillStyle = aura;
+  ctx.beginPath();
+  ctx.arc(sp.x, orbY, auraRadius, 0, Math.PI * 2);
+  ctx.fill();
+
+  const hoverScale = isReachable
+    ? 1.14 + Math.sin(timeSeconds * 6.5) * 0.03
+    : 1;
+  if (orbImg) {
+    const size = Math.max(40, ppu * 0.92) * hoverScale;
+    const drawH = size * (orbImg.naturalHeight / orbImg.naturalWidth);
+    const sprite =
+      pickup.tier >= 2
+        ? getTintedPickupCanvas(
+            orbImg,
+            `${orbKey}-t${pickup.tier}`,
+            pickup.color,
+          )
+        : null;
+    ctx.drawImage(
+      sprite ?? orbImg,
+      sp.x - size / 2,
+      orbY - drawH / 2,
+      size,
+      drawH,
+    );
+  } else {
+    const r = Math.max(16, ppu * 0.36) * hoverScale;
+    ctx.fillStyle = pickup.color;
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(sp.x, orbY, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "rgba(255, 255, 255, 0.75)";
+    ctx.beginPath();
+    ctx.arc(sp.x - r * 0.3, orbY - r * 0.3, r * 0.26, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Crisp path name pill right under the orb so all 3 choices read at a glance
+  ctx.font = `700 ${Math.max(10, Math.round(ppu * 0.18))}px var(--font-inter), system-ui, sans-serif`;
+  const text = isReachable ? `[G] ${pickup.label}` : pickup.label;
+  const textWidth = ctx.measureText(text).width;
+  const pillW = textWidth + 14;
+  const pillH = 20;
+  const pillY = sp.y + ppu * 0.22;
+  ctx.fillStyle = isReachable ? "#263349" : "rgba(38, 51, 73, 0.86)";
+  ctx.strokeStyle = isReachable ? "#ffe494" : pickup.color;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.roundRect(sp.x - pillW / 2, pillY, pillW, pillH, 999);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = isReachable ? "#ffe494" : "#fffaf0";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, sp.x, pillY + pillH / 2 + 0.5);
+  ctx.restore();
+}
+
 /**
  * Draws a sparkling faceted crystal gem pickup perched atop a compact plinth
  * with a vertical rarity shimmer beam, dark under-outline, and pale inner rim.
+ * Prefers the hand-drawn mossy plinth + bobbing crystal sprites from
+ * `public/the-wanderers/pickups/` and falls back to procedural geometry until
+ * decoded.
  * @param ctx - Active 2D canvas context
  * @param pickup - World gem pickup descriptor
  * @param playerPos - Current player world coordinate (for proximity label)
@@ -1150,6 +1858,40 @@ export function drawGemPickup(
   const isReachable = dist <= GEAR_INTERACT_RADIUS;
   const bob = Math.sin(timeSeconds * 3.8 + pickup.point.y * 1.7) * 4;
   const pulse = 1 + Math.sin(timeSeconds * 3.9 + pickup.point.x) * 0.1;
+
+  const plinthImg = getLoadedPickupImage("weaponGemPlinth");
+  const crystalImg = getLoadedPickupImage("weaponGemCrystal");
+  if (plinthImg && crystalImg) {
+    ctx.save();
+    if (isReachable) {
+      drawPickupSelectionRing(
+        ctx,
+        sp.x,
+        sp.y + ppu * 0.08,
+        ppu * 0.72,
+        ppu * 0.36,
+        timeSeconds,
+      );
+    }
+    drawHandDrawnPlinthWithFloater(ctx, {
+      bob,
+      centerX: sp.x,
+      centerY: sp.y,
+      floaterImg: crystalImg,
+      floaterScale: 0.68,
+      glowColor: gemDef.color,
+      isReachable,
+      plinthImg,
+      plinthScale: 1,
+      ppu,
+      pulse,
+      timeSeconds,
+      tintFloater: true,
+    });
+    ctx.restore();
+    return;
+  }
+
   const cy = sp.y - ppu * (isReachable ? 0.86 : 0.8) + bob;
 
   ctx.save();
@@ -1342,7 +2084,22 @@ export function drawLootPickup(
   ctx.strokeStyle = "#263349";
   ctx.lineWidth = isReachable ? 2.4 : 2;
 
+  let lootVisualKey: PickupVisualKey = "supplyPouch";
   if (category === "valuable") {
+    lootVisualKey = "treasureChest";
+  } else if (category === "consumable") {
+    lootVisualKey = "consumablePotion";
+  }
+  const lootImg = getLoadedPickupImage(lootVisualKey);
+  if (lootImg) {
+    const drawW = s * 1.48;
+    const drawH = drawW * (lootImg.naturalHeight / lootImg.naturalWidth);
+    const sprite =
+      category === "consumable"
+        ? getTintedPickupCanvas(lootImg, lootVisualKey, accent)
+        : null;
+    ctx.drawImage(sprite ?? lootImg, -drawW / 2, -drawH / 2, drawW, drawH);
+  } else if (category === "valuable") {
     // Mini treasure chest & coin stack emblem (distinct from pentagon weapon gems)
     ctx.fillStyle = "#92400e";
     ctx.strokeStyle = "#1e293b";

@@ -16,7 +16,11 @@ import {
   META_FLAG_MET_MAYOR,
   serializeActiveRunSnapshot,
 } from "../logic/homeTown";
-import { interactWithNearestNpc, selectNpcDialogueChoice } from "../logic/npc";
+import {
+  interactWithNearestNpc,
+  resolveNpcCollision,
+  selectNpcDialogueChoice,
+} from "../logic/npc";
 import {
   createInitialWandererState,
   DEFAULT_WANDERER_CONFIG,
@@ -61,6 +65,27 @@ describe("Home Town & Moonlighter Loop", () => {
     expect(replied.gameplay.worldFlags?.[META_FLAG_MET_MAYOR]).toBe(true);
   });
 
+  test("Haven Town and Tower signs open the storybook modal via G interaction", () => {
+    const townState = createHomeTownGameplayState();
+    const signInteract = interactWithNearestNpc(townState, { x: -2.4, y: 1.8 });
+    expect(signInteract.opened).toBe(true);
+    expect(signInteract.npc?.id).toBe("npc-haven-signpost");
+    expect(signInteract.npc?.definition.category).toBe("signpost");
+    expect(signInteract.npc?.definition.visual?.shape).toBe("sign");
+    expect(signInteract.interaction?.kind).toBe("dialogue");
+
+    const wildsState = createWildsGameplayState();
+    const towerSign = interactWithNearestNpc(wildsState, {
+      x: -232.5,
+      y: -4.5,
+    });
+    expect(towerSign.opened).toBe(true);
+    expect(towerSign.npc?.id).toBe("sign-lore-sanctuary-compass");
+    expect(towerSign.npc?.definition.category).toBe("signpost");
+    expect(towerSign.npc?.definition.visual?.shape).toBe("sign");
+    expect(towerSign.interaction?.kind).toBe("dialogue");
+  });
+
   test("Wilds Gate and Haven Town Portal use portal-arch visuals and expose enter-wilds / return-home actions", () => {
     const townState = createHomeTownGameplayState();
     const gateInteract = interactWithNearestNpc(townState, { x: 0, y: 4.5 });
@@ -71,6 +96,20 @@ describe("Home Town & Moonlighter Loop", () => {
     if (gateInteract.interaction?.kind === "custom") {
       expect(gateInteract.interaction.actionTag).toBe(ACTION_ENTER_WILDS);
     }
+
+    // Colossal Tower Spire base blocks walking through its masonry & buttresses
+    const insideTower = resolveNpcCollision(
+      { x: 0, y: 6.2 },
+      townState.npcs,
+      0.42,
+    );
+    expect(insideTower.y).toBeLessThan(5.0);
+    const insideButtress = resolveNpcCollision(
+      { x: -2.0, y: 5.8 },
+      townState.npcs,
+      0.42,
+    );
+    expect(insideButtress.y < 5.0 || insideButtress.x < -2.6).toBe(true);
 
     const chestInteract = interactWithNearestNpc(townState, {
       x: -2.4,
@@ -310,5 +349,54 @@ describe("Home Town & Moonlighter Loop", () => {
     expect(restored.gameplay.equippedMovementAbility?.id).toContain(
       "evo-move-ember",
     );
+  });
+
+  test("restores weapons equipped in RMB (slot 1) cleanly on refresh before and after evolution", () => {
+    const wildsWorld = generateSketchWorld();
+    const baseWanderer = createInitialWandererState(
+      wildsWorld.bounds,
+      DEFAULT_WANDERER_CONFIG,
+    );
+    const fog = createFogOfWar(wildsWorld.bounds, { x: 0, y: 0 });
+
+    // Pre-evolution: Claws equipped in RMB (slot 1)
+    const preEvo = grantWeaponToArsenal(
+      createWildsGameplayState(),
+      "melee:claws",
+      { equipSlot: 1 },
+    ).gameplay;
+    const preSnapshot = serializeActiveRunSnapshot(preEvo, baseWanderer, fog);
+    const preRestored = hydrateActiveRunSnapshot(
+      preSnapshot,
+      createWildsGameplayState(),
+      createInitialWandererState(wildsWorld.bounds, DEFAULT_WANDERER_CONFIG),
+      wildsWorld.bounds,
+    );
+    expect(getEquippedAbilityInSlot(preRestored.gameplay, 1)?.name).toContain(
+      "Claws",
+    );
+
+    // Post-evolution: Claws stay on RMB (slot 1) and class ability lands on an open slot
+    const postEvo = {
+      ...preEvo,
+      affinityPath: "ember" as const,
+      evolutionTier: 1 as const,
+    };
+    const postSnapshot = serializeActiveRunSnapshot(postEvo, baseWanderer, fog);
+    const postRestored = hydrateActiveRunSnapshot(
+      postSnapshot,
+      createWildsGameplayState(),
+      createInitialWandererState(wildsWorld.bounds, DEFAULT_WANDERER_CONFIG),
+      wildsWorld.bounds,
+    );
+    expect(getEquippedAbilityInSlot(postRestored.gameplay, 1)?.name).toContain(
+      "Claws",
+    );
+    const classSlotAbility = [0, 1, 2, 3]
+      .map((s) =>
+        getEquippedAbilityInSlot(postRestored.gameplay, s as 0 | 1 | 2 | 3),
+      )
+      .find((a) => a?.id.startsWith("evo-class-"));
+    expect(classSlotAbility).toBeDefined();
   });
 });

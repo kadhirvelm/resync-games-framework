@@ -497,6 +497,71 @@ describe("Weapon & Gem Foundation", () => {
     state = moveOrSwapWeaponHotbarSlot(state, 3, 0);
     expect(getEquippedAbilityInSlot(state, 0)?.name).toBe("Bow");
     expect(getEquippedAbilityInSlot(state, 3)?.name).toBe("Punch");
+    // Un-gemmed starter Punch stays bound to default-punch so its 3-hit combo is preserved
+    expect(getEquippedAbilityInSlot(state, 3)?.id).toBe("default-punch");
+  });
+
+  test("starter Punch retains its 3-hit combo after home-town sync, moving slots, and socketing gems", async () => {
+    const { castLivePower } = await import("../logic/livePower");
+    const { createWildsGameplayState } = await import("../logic/homeTown");
+    const { createInitialWandererState } = await import(
+      "../logic/wandererSimulation"
+    );
+    const { generateSketchWorld } = await import("../logic/worldMap");
+
+    const initial = createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1);
+    const starterArsenal = getWeaponArsenal(initial);
+    const punchId = starterArsenal.weapons[0]?.instanceId ?? "";
+
+    // 1. Entering Wilds with preserved starter Punch keeps default-punch (3-hit combo)
+    const wilds = createWildsGameplayState(
+      1,
+      null,
+      {},
+      {},
+      DEFAULT_WANDERER_CONFIG,
+      undefined,
+      42,
+      starterArsenal,
+    );
+    expect(getEquippedAbilityInSlot(wilds, 0)?.id).toBe("default-punch");
+
+    // 2. Installing a gem onto Punch still cycles comboStep 1 -> 2 -> 3 -> 1
+    const withGem = grantGemToPouch(wilds, "gem:status:burn");
+    const installed = installGemIntoWeapon(
+      withGem.gameplay,
+      punchId,
+      withGem.gem?.instanceId ?? "",
+      0,
+    );
+    expect(installed.ok).toBe(true);
+    let game = installed.gameplay;
+    let actor = createInitialWandererState();
+    const world = generateSketchWorld();
+    const aim = { x: 1, y: 0 };
+
+    const hit1 = castLivePower(game, actor, 0, aim, world);
+    expect(hit1.gameplay.comboStep).toBe(2);
+    expect(hit1.gameplay.activeEffects.at(-1)?.variant).toBe("combo-1");
+
+    game = { ...hit1.gameplay, abilityCooldowns: {} };
+    actor = hit1.wanderer;
+    const hit2 = castLivePower(game, actor, 0, aim, world);
+    expect(hit2.gameplay.comboStep).toBe(3);
+    expect(hit2.gameplay.activeEffects.at(-1)?.variant).toBe("combo-2");
+
+    game = { ...hit2.gameplay, abilityCooldowns: {} };
+    actor = hit2.wanderer;
+    const hit3 = castLivePower(game, actor, 0, aim, world);
+    expect(hit3.gameplay.comboStep).toBe(1);
+    expect(hit3.gameplay.activeEffects.at(-1)?.variant).toBe("finisher");
+
+    // 3. Removing the last gem from Punch restores default-punch cleanly
+    const removed = uninstallGemFromWeapon(hit3.gameplay, punchId, 0);
+    expect(removed.ok).toBe(true);
+    expect(getEquippedAbilityInSlot(removed.gameplay, 0)?.id).toBe(
+      "default-punch",
+    );
   });
 
   test("drops equipped weapons (with gems) and socketed gems onto the world ground", () => {

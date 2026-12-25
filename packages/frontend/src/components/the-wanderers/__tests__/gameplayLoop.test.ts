@@ -266,6 +266,21 @@ describe("gameplayLoop", () => {
     expect(cast.gameplay.novaCooldownSeconds).toBeGreaterThan(0);
     const updatedSlime = cast.gameplay.enemies.find((e) => e.id === slime.id);
     expect(updatedSlime ? updatedSlime.health : 0).toBeLessThan(slime.health);
+    expect(cast.gameplay.activeEffects.at(-1)?.color).toBe("#a855f7");
+    expect(cast.gameplay.activeEffects.at(-1)?.visualParticleSlot).toBe(
+      "ink-nova-ring",
+    );
+
+    // Even on a Frost evolution, Ink Nova stays purple instead of turning into a blue frost ring
+    const frostCast = triggerInkNova(
+      { ...state, affinityPath: "frost", novaCooldownSeconds: 0 },
+      slime.position,
+      100,
+    );
+    expect(frostCast.gameplay.activeEffects.at(-1)?.color).toBe("#a855f7");
+    expect(frostCast.gameplay.activeEffects.at(-1)?.visualParticleSlot).toBe(
+      "ink-nova-ring",
+    );
   });
 
   test("dodge i-frames negate incoming enemy slam damage", () => {

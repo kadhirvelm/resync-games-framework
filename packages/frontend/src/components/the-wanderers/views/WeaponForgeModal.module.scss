@@ -83,6 +83,9 @@
 
 .weaponIllustration {
   height: 74px;
+  pointer-events: none;
+  -webkit-user-drag: none;
+  user-select: none;
   width: 74px;
 }
 
@@ -427,21 +430,61 @@
   padding: 1px 7px;
 }
 
+.weaponStatBar {
+  position: relative;
+}
+
 .weaponStatGrid {
   display: grid;
   gap: 6px;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+
+  &[data-cols="5"] {
+    gap: 5px;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+
+    .weaponStatCell {
+      padding: 6px 2px;
+
+      span {
+        font-size: 7.8px;
+      }
+
+      strong {
+        font-size: 12.5px;
+      }
+    }
+  }
 }
 
 .weaponStatCell {
+  appearance: none;
   background: rgb(255 250 240 / 10%);
   border: 1.5px solid rgb(255 250 240 / 22%);
   border-radius: 10px;
   display: grid;
+  font: inherit;
   gap: 2px;
   min-width: 0;
   padding: 6px 3px;
   text-align: center;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease,
+    transform 120ms ease;
+
+  &[data-interactive="true"] {
+    cursor: help;
+  }
+
+  &[data-interactive="true"]:hover,
+  &[data-interactive="true"]:focus-visible,
+  &[data-active="true"] {
+    background: rgb(255 228 148 / 22%);
+    border-color: #ffe494;
+    outline: none;
+    transform: translateY(-1px);
+  }
 
   span {
     color: #cbd5e1;
@@ -457,7 +500,103 @@
     font-size: 13.5px;
     font-variant-numeric: tabular-nums;
     font-weight: 900;
+    white-space: nowrap;
   }
+}
+
+.statBreakdownPopover {
+  background: #fffdf8;
+  border: 2.5px solid #263349;
+  border-radius: 14px;
+  bottom: calc(100% + 10px);
+  box-shadow:
+    0 5px 0 #263349,
+    0 16px 32px rgb(24 33 50 / 32%);
+  color: #263349;
+  display: grid;
+  gap: 6px;
+  left: 10px;
+  padding: 10px 12px;
+  pointer-events: none;
+  position: absolute;
+  right: 10px;
+  text-align: left;
+  z-index: 20;
+}
+
+.statBreakdownTitle {
+  color: #263349;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.statBreakdownRows {
+  display: grid;
+  gap: 4px;
+}
+
+.statBreakdownRow {
+  align-items: baseline;
+  display: flex;
+  font-size: 12px;
+  gap: 8px;
+  justify-content: space-between;
+
+  span {
+    color: #47566a;
+    font-weight: 700;
+  }
+
+  strong {
+    color: #263349;
+    font-variant-numeric: tabular-nums;
+    font-weight: 850;
+    white-space: nowrap;
+  }
+
+  &[data-tone="bonus"] strong {
+    color: #0f766e;
+  }
+
+  &[data-tone="accent"] strong {
+    color: #b45309;
+  }
+
+  &[data-tone="muted"] strong {
+    color: #64748b;
+  }
+}
+
+.statBreakdownTotal {
+  align-items: baseline;
+  border-top: 1.5px dashed #d8cbb0;
+  display: flex;
+  font-size: 12.5px;
+  gap: 8px;
+  justify-content: space-between;
+  padding-top: 6px;
+
+  span {
+    color: #263349;
+    font-weight: 850;
+  }
+
+  strong {
+    color: #15634d;
+    font-variant-numeric: tabular-nums;
+    font-weight: 900;
+    white-space: nowrap;
+  }
+}
+
+.statBreakdownNote {
+  color: #64748b;
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1.3;
+  margin: 0;
 }
 
 .slotEquipRow {
@@ -551,6 +690,10 @@
   left: 12px;
   position: absolute;
   z-index: 5;
+
+  &[data-passthrough="true"] {
+    pointer-events: none;
+  }
 }
 
 .cardGemPopover {
@@ -612,6 +755,11 @@
 
   &[draggable="true"] {
     cursor: grab;
+    user-select: none;
+
+    svg {
+      pointer-events: none;
+    }
 
     &:active {
       cursor: grabbing;
@@ -688,6 +836,7 @@
 
     &[draggable="true"] {
       cursor: grab;
+      user-select: none;
 
       &:active {
         cursor: grabbing;
@@ -1768,7 +1917,7 @@
   }
 }
 
-.forgeModal [data-placement][aria-pressed="true"] {
+.forgeModal [data-placement][aria-pressed="true"]:not(.gemWeaponHeader) {
   outline: 3px solid #e8a52b;
   outline-offset: 1px;
 }

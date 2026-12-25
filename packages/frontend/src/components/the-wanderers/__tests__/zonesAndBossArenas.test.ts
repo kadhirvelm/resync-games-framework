@@ -10,14 +10,22 @@ import {
   triggerBasicAttack,
 } from "../logic/gameplayLoop";
 import {
+  ascendTowerStaircasePortal,
+  createWildsGameplayState,
+} from "../logic/homeTown";
+import { createInitialWandererState } from "../logic/wandererSimulation";
+import {
   generateSketchWorld,
   getBiomeElementAt,
   getDividerGateCenter,
   getRegionName,
+  getTowerFloorForX,
   getZoneForPoint,
   isDividerGateUnlocked,
   isPointInSafeZone,
+  isTowerStaircaseUnlocked,
   resolveWorldPosition,
+  TOWER_STAIRCASE_PORTALS,
   WILDS_CORRIDOR_BOUNDS,
   WILDS_DIVIDER_GATES,
   WILDS_FINALE_MAX_X,
@@ -93,22 +101,22 @@ describe("World Zone Delineation", () => {
     expect((world.interiorWalls ?? []).length).toBeGreaterThanOrEqual(9);
   });
 
-  test("enforces open archways between all rooms and 4 boss-sealed act/finale gates ending at the Exit Home Gate", () => {
+  test("enforces open intra-floor room archways, solid inter-floor Tower walls, and 5 Staircase Portals", () => {
     const world = generateSketchWorld();
     expect(world.hasLinearWalls).toBe(true);
     expect(world.rooms?.length).toBe(21);
     expect(WILDS_DIVIDER_GATES).toHaveLength(20);
 
     const openRoomArches = WILDS_DIVIDER_GATES.filter(
-      (g) => !g.requiredEncounterId,
+      (g) => !g.isFloorBoundary,
     );
-    const bossSealedGates = WILDS_DIVIDER_GATES.filter((g) =>
-      Boolean(g.requiredEncounterId),
+    const solidFloorWalls = WILDS_DIVIDER_GATES.filter((g) =>
+      Boolean(g.isFloorBoundary),
     );
-    expect(openRoomArches).toHaveLength(16);
-    expect(bossSealedGates).toHaveLength(4);
+    expect(openRoomArches).toHaveLength(15);
+    expect(solidFloorWalls).toHaveLength(5);
 
-    // Every intermediate room archway is freely walkable (no hard blocks between rooms)
+    // Every intra-floor room archway is freely walkable
     for (const arch of openRoomArches) {
       expect(isDividerGateUnlocked(arch, [])).toBe(true);
       const center = getDividerGateCenter(arch);
@@ -118,28 +126,57 @@ describe("World Zone Delineation", () => {
       ).toBeLessThan(0.05);
     }
 
-    // Solid side wall next to a doorway still pushes the player back
-    const sideWall = { x: WILDS_SANCTUM_MAX_X, y: 10 };
-    const pushedSide = resolveWorldPosition(sideWall, world, 0.42, []);
-    expect(Math.abs(pushedSide.x - WILDS_SANCTUM_MAX_X)).toBeGreaterThan(0.5);
-
-    // The 3 Act Boss gates start SEALED and open strictly after their boss is defeated
-    for (const gate of bossSealedGates) {
-      const center = getDividerGateCenter(gate);
-      expect(isDividerGateUnlocked(gate, [])).toBe(false);
-      const blockedPos = resolveWorldPosition(center, world, 0.42, []);
-      expect(Math.abs(blockedPos.x - center.x)).toBeGreaterThan(0.5);
-
-      expect(
-        isDividerGateUnlocked(gate, [gate.requiredEncounterId ?? ""]),
-      ).toBe(true);
-      const openPos = resolveWorldPosition(center, world, 0.42, [
-        gate.requiredEncounterId ?? "",
+    // All 5 inter-floor boundaries are solid Tower walls (never walked across directly)
+    for (const floorWall of solidFloorWalls) {
+      const center = getDividerGateCenter(floorWall);
+      const blockedBefore = resolveWorldPosition(center, world, 0.42, []);
+      expect(Math.abs(blockedBefore.x - center.x)).toBeGreaterThan(0.5);
+      const blockedAfter = resolveWorldPosition(center, world, 0.42, [
+        floorWall.requiredEncounterId ?? "",
       ]);
-      expect(
-        Math.hypot(openPos.x - center.x, openPos.y - center.y),
-      ).toBeLessThan(0.05);
+      expect(Math.abs(blockedAfter.x - center.x)).toBeGreaterThan(0.5);
     }
+
+    // Ascending between floors happens exclusively via the 5 Tower Staircase Portals
+    expect(TOWER_STAIRCASE_PORTALS).toHaveLength(5);
+    const wildsGame = createWildsGameplayState();
+    const wanderer = createInitialWandererState();
+
+    // Sanctum -> Floor 1 portal is immediately open
+    const sanctumPortal = TOWER_STAIRCASE_PORTALS[0];
+    expect(sanctumPortal?.id).toBe("npc-stairs-floor-1");
+    expect(isTowerStaircaseUnlocked(sanctumPortal!, [])).toBe(true);
+    const step1 = ascendTowerStaircasePortal(
+      wildsGame,
+      wanderer,
+      "npc-stairs-floor-1",
+    );
+    expect(step1.ok).toBe(true);
+    expect(getTowerFloorForX(step1.wanderer.position.x).floorNumber).toBe(1);
+
+    // Floor 1 -> Floor 2 portal is sealed until Mossroot Golem is defeated, then ascends to Floor 2
+    const lockedStep2 = ascendTowerStaircasePortal(
+      step1.gameplay,
+      step1.wanderer,
+      "npc-stairs-floor-2",
+    );
+    expect(lockedStep2.ok).toBe(false);
+
+    const unlockedStep2 = ascendTowerStaircasePortal(
+      {
+        ...step1.gameplay,
+        defeatedEncounterIds: ["boss-meadow-golem"],
+      },
+      step1.wanderer,
+      "npc-stairs-floor-2",
+    );
+    expect(unlockedStep2.ok).toBe(true);
+    expect(
+      getTowerFloorForX(unlockedStep2.wanderer.position.x).floorNumber,
+    ).toBe(2);
+    expect(getRegionName(unlockedStep2.wanderer.position, world)).toBe(
+      "Frostspire Reach",
+    );
   });
 
   test("getRegionName matches each stage boss and keeps all gameplay spawns inside the corridor", () => {
@@ -359,7 +396,7 @@ describe("Boss Arena Zone Activation", () => {
     expect(getVisibleBoss(spawnedState, { x: 0, y: 0 })?.id).toBe(boss?.id);
   });
 
-  test("swept movement segment never bypasses sealed boss gates even when phasing", async () => {
+  test("swept movement segment never bypasses solid inter-floor Tower walls even when phasing", async () => {
     const { resolveWorldSegment } = await import("../logic/worldMap");
     const world = generateSketchWorld();
     const bossGate = WILDS_DIVIDER_GATES.find((g) => g.requiredEncounterId);
@@ -377,10 +414,16 @@ describe("Boss Arena Zone Activation", () => {
     });
     expect(phaseStopped.x).toBeLessThan(center.x);
 
-    const unsealed = resolveWorldSegment(from, to, world, 0.42, [
-      bossGate.requiredEncounterId ?? "",
-    ]);
-    expect(unsealed.x).toBeGreaterThan(center.x);
+    // Even after defeating the floor boss, the stone floor boundary stays solid (players ascend via the Staircase Portal)
+    const afterBossStopped = resolveWorldSegment(
+      from,
+      to,
+      world,
+      0.42,
+      [bossGate.requiredEncounterId ?? ""],
+      { ignoreInteriorWalls: true },
+    );
+    expect(afterBossStopped.x).toBeLessThan(center.x);
   });
 
   test("sanitizeWildsSpawnPositions guarantees no Wilds enemies or pickups start inside walls", async () => {
@@ -416,6 +459,112 @@ describe("Boss Arena Zone Activation", () => {
       expect(
         Math.hypot(resolved.x - entry.point.x, resolved.y - entry.point.y),
       ).toBeLessThan(0.05);
+    }
+  });
+
+  test("applies 90% dodge cooldown reduction in town or when current map/floor has no living enemies", async () => {
+    const {
+      SAFE_ZONE_DODGE_COOLDOWN_MULT,
+      getEffectiveDodgeConfig,
+      isSafeZoneForFastDodge,
+    } = await import("../logic/livePower");
+    const { generateHomeTownWorld } = await import("../logic/homeTown");
+    const { DEFAULT_WANDERER_CONFIG } = await import(
+      "../logic/wandererSimulation"
+    );
+
+    const homeWorld = generateHomeTownWorld();
+    const emptyState = { enemies: [] };
+    expect(isSafeZoneForFastDodge(emptyState, homeWorld, { x: 0, y: 0 })).toBe(
+      true,
+    );
+    expect(
+      getEffectiveDodgeConfig(
+        emptyState,
+        homeWorld,
+        { x: 0, y: 0 },
+        DEFAULT_WANDERER_CONFIG,
+      ).dodgeCooldownSeconds,
+    ).toBeCloseTo(
+      DEFAULT_WANDERER_CONFIG.dodgeCooldownSeconds *
+        SAFE_ZONE_DODGE_COOLDOWN_MULT,
+      5,
+    );
+
+    const towerWorld = generateSketchWorld();
+    const state = createInitialGameplayState();
+    const floor1Pos = { x: -150, y: 0 };
+    expect(isSafeZoneForFastDodge(state, towerWorld, floor1Pos)).toBe(false);
+    expect(
+      getEffectiveDodgeConfig(
+        state,
+        towerWorld,
+        floor1Pos,
+        DEFAULT_WANDERER_CONFIG,
+      ).dodgeCooldownSeconds,
+    ).toBe(DEFAULT_WANDERER_CONFIG.dodgeCooldownSeconds);
+
+    // Clearing all enemies on Floor 1 grants 90% CDR there while Floor 2 still has living enemies
+    const floor1Cleared = {
+      enemies: state.enemies.map((e) =>
+        e.position.x <= -224 || (e.position.x > -224 && e.position.x <= -48)
+          ? { ...e, health: 0 }
+          : e,
+      ),
+    };
+    expect(isSafeZoneForFastDodge(floor1Cleared, towerWorld, floor1Pos)).toBe(
+      true,
+    );
+    expect(
+      isSafeZoneForFastDodge(floor1Cleared, towerWorld, { x: 10, y: 0 }),
+    ).toBe(false);
+  });
+
+  test("blink teleports through interior walls while stopping at outer Tower floor boundaries", async () => {
+    const { resolveWallPhaseTeleport } = await import(
+      "../logic/powerLab/movement/raycast"
+    );
+    const { liveCollision } = await import("../logic/livePower");
+    const world = generateSketchWorld();
+    const collision = liveCollision(world, []);
+
+    // Interior partition wall (`chicane-earth-1`): blink cleanly across it
+    const wall = world.interiorWalls?.[0];
+    expect(wall).toBeDefined();
+    if (wall) {
+      const minX = Math.min(wall.from.x, wall.to.x);
+      const maxX = Math.max(wall.from.x, wall.to.x);
+      const minY = Math.min(wall.from.y, wall.to.y);
+      const maxY = Math.max(wall.from.y, wall.to.y);
+      const midX = (minX + maxX) / 2;
+      const midY = (minY + maxY) / 2;
+      const isHorizontal = maxX - minX > maxY - minY;
+      const from = isHorizontal
+        ? { x: midX, y: minY - 2 }
+        : { x: minX - 2, y: midY };
+      const to = isHorizontal
+        ? { x: midX, y: maxY + 2 }
+        : { x: maxX + 2, y: midY };
+      const res = resolveWallPhaseTeleport(from, to, { collision });
+      expect(collision.isWalkable(res.position)).toBe(true);
+      if (isHorizontal) {
+        expect(res.position.y).toBeGreaterThan(maxY);
+      } else {
+        expect(res.position.x).toBeGreaterThan(maxX);
+      }
+      expect(res.phaseBypassed).toBe(true);
+    }
+
+    // Solid inter-floor boundary: blink MUST stop before crossing
+    const bossGate = WILDS_DIVIDER_GATES.find((g) => g.isFloorBoundary);
+    expect(bossGate).toBeDefined();
+    if (bossGate) {
+      const center = getDividerGateCenter(bossGate);
+      const from = { x: center.x - 1.5, y: center.y };
+      const to = { x: center.x + 3.0, y: center.y };
+      const res = resolveWallPhaseTeleport(from, to, { collision });
+      expect(res.position.x).toBeLessThan(center.x);
+      expect(res.blocked).toBe(true);
     }
   });
 });

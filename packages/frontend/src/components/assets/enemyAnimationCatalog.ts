@@ -80,11 +80,16 @@ export interface EnemyAnimationCatalog {
 }
 
 const BIOME_BY_VISUAL_KEY: Record<EnemyVisualKey, EnemyBiomeKey> = {
+  "acorn-sproutling": "earth",
   "alpha-bramble-sprite": "earth",
   "ember-slime": "fire",
   "frost-slime": "frost",
+  "loam-burrower": "earth",
   "moss-slime": "earth",
   "mossroot-golem": "earth",
+  "mushroom-archer": "earth",
+  rootcaller: "earth",
+  "stoneback-mimic": "earth",
 };
 
 /**

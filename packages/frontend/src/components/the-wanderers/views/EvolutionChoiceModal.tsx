@@ -1,52 +1,93 @@
 "use client";
 
 import {
-  ArrowRight,
   Check,
   Flame,
-  Heart,
+  GripVertical,
   Leaf,
-  MousePointerClick,
+  RotateCcw,
   Snowflake,
-  Sparkles,
-  Swords,
-  Wind,
   X,
 } from "lucide-react";
-import Image from "next/image";
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type DragEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { resolveAbilityIconUrl } from "../data/abilityVisualSet";
 import {
   getHeroIdlePreviewForEvolution,
-  getHeroPortraitForEvolution,
   type HeroIdlePreviewSpec,
   THE_WANDERERS_HERO_PORTRAIT_SRC,
 } from "../data/heroVisualSet";
+import { THE_WANDERERS_MOVEMENT_ICONS } from "../data/movementVisualSet";
 import { type AffinityPath, EVOLUTION_CHOICES } from "../data/regionContent";
 import {
   type ActiveEvolutionTier,
-  EVOLUTION_BRANCH_FORMS,
   type EvolutionBranchFormId,
   type EvolutionPerkBadge,
   type EvolutionTierSpec,
   getEvolutionBranchOptions,
   getEvolutionTierSpec,
-  isEvolutionBranchFormId,
 } from "../logic/evolutions";
+import type { EvolutionLoadoutChoice } from "../logic/gameplayLoop";
+import {
+  HOTBAR_SLOT_INDICES,
+  HOTBAR_SLOT_LABELS,
+  type HotbarSlotIndex,
+} from "../logic/gameplayTypes";
 import sheetStyles from "../TheWanderersExperience.module.scss";
 import evoStyles from "./EvolutionChoiceModal.module.scss";
+
+/** Snapshot of one currently equipped hotbar slot shown as a drop target. */
+export interface EvolutionCurrentHotbarSlot {
+  color: string;
+  iconUrl?: string;
+  name: string;
+  slot: HotbarSlotIndex;
+}
+
+/** Snapshot of the player's currently equipped Space movement ability. */
+export interface EvolutionCurrentMovement {
+  color: string;
+  iconUrl: string;
+  name: string;
+}
 
 interface EvolutionChoiceModalProps {
   characterSrc?: string;
   currentAffinity?: AffinityPath | null;
   currentFormId?: string | null;
+  /** Player's currently equipped 4 hotbar slots (`LMB`, `RMB`, `Q`, `E`). */
+  currentHotbarSlots?: ReadonlyArray<EvolutionCurrentHotbarSlot | null>;
+  /** Player's currently equipped `SPACE` movement ability (defaults to Dodge Roll). */
+  currentMovement?: EvolutionCurrentMovement;
   currentTier2FormId?: string | null;
+  /** When inspecting one specific dropped Evolution Orb, locks focus to that path. */
+  focusedAffinity?: AffinityPath | null;
+  /** Optional Tier-2 / Tier-3 branch form ID bound to the inspected Evolution Orb. */
+  focusedFormId?: EvolutionBranchFormId | null;
   level?: number;
   nextTier?: ActiveEvolutionTier;
   onClose?: () => void;
-  onSelect: (choice: AffinityPath, formId?: EvolutionBranchFormId) => void;
+  onSelect: (
+    choice: AffinityPath,
+    formId?: EvolutionBranchFormId,
+    loadoutChoice?: EvolutionLoadoutChoice,
+  ) => void;
 }
 
+type DragPayloadKind = "ability" | "movement";
+
 const DEFAULT_CHARACTER_SRC = THE_WANDERERS_HERO_PORTRAIT_SRC;
+
+const DEFAULT_MOVEMENT_SLOT: EvolutionCurrentMovement = {
+  color: "#64748b",
+  iconUrl: THE_WANDERERS_MOVEMENT_ICONS.dodge,
+  name: "Dodge Roll",
+};
 
 const ELEMENT_LABELS: Record<AffinityPath, string> = {
   ember: "Fire",
@@ -59,44 +100,37 @@ const EVOLUTION_PERKS: Record<
   readonly { kind: "buff" | "tradeoff"; label: string }[]
 > = {
   ember: [
-    { kind: "buff", label: "+Attack" },
+    { kind: "buff", label: "+22% Attack" },
+    { kind: "buff", label: "+15 HP · +2 Def" },
     { kind: "buff", label: "Burn" },
     { kind: "tradeoff", label: "Slower" },
   ],
   frost: [
-    { kind: "buff", label: "Slow" },
-    { kind: "buff", label: "Shatter" },
+    { kind: "buff", label: "+10% Attack" },
+    { kind: "buff", label: "+10 HP · +1 Def" },
+    { kind: "buff", label: "Slow & Shatter" },
     { kind: "buff", label: "+Speed" },
   ],
   verdant: [
+    { kind: "buff", label: "+8% Attack" },
+    { kind: "buff", label: "+25 HP · +3 Def" },
     { kind: "buff", label: "Heal on Hit" },
-    { kind: "buff", label: "+Max HP" },
-    { kind: "buff", label: "Poison" },
   ],
 };
 
 /**
- * Renders the affinity icon for an evolution card.
+ * Renders the affinity icon for an evolution badge.
  */
-function EvolutionIcon({ id, size = 18 }: { id: AffinityPath; size?: number }) {
+function EvolutionIcon({ id, size = 15 }: { id: AffinityPath; size?: number }) {
   if (id === "ember") return <Flame aria-hidden="true" size={size} />;
   if (id === "frost") return <Snowflake aria-hidden="true" size={size} />;
   return <Leaf aria-hidden="true" size={size} />;
 }
 
 /**
- * Renders the miniature stat icon for an evolution perk pill.
- */
-function PerkIcon({ id }: { id: AffinityPath }) {
-  if (id === "ember") return <Swords aria-hidden="true" size={11} />;
-  if (id === "frost") return <Wind aria-hidden="true" size={11} />;
-  return <Heart aria-hidden="true" size={11} />;
-}
-
-/**
  * Renders the previewed hero's live idle sprite strip inside the Evolution
  * modal stage, honoring `prefers-reduced-motion` by holding frame 0.
- * @param props - Display label, previewed affinity path, and idle strip spec
+ * @param props - Display label and idle strip spec
  * @returns Animated CSS sprite element sized proportionally to the stage
  */
 export function HeroIdleStageSprite({
@@ -126,7 +160,7 @@ export function HeroIdleStageSprite({
     return () => window.clearTimeout(timer);
   }, [currentFrame, idleSpec.frameCount]);
 
-  const height = 208;
+  const height = 186;
   const scale = height / idleSpec.frameHeight;
   const width = Math.round(idleSpec.frameWidth * scale);
   const sheetWidth = Math.round(
@@ -150,32 +184,128 @@ export function HeroIdleStageSprite({
   );
 }
 
+/** Structured evolution upgrade chip with plain-English hover/focus explanation. */
+export interface EvolutionStatChipDetail {
+  description: string;
+  kind: "buff" | "tradeoff";
+  label: string;
+}
+
 /**
- * Two-column Evolution picker aligned with the Character Sheet modal:
- * - Right pane: slim, playful evolution cards with portrait medallions,
- *   title, tagline, and punchy elemental perk chips.
- * - Left pane: live character stage preview + hoverable RMB / Space ability
- *   pills with full detail popovers and the confirm **Evolve** button below.
- * @param props - Character sprite URL, current path/tier, and selection/close callbacks
- * @returns Accessible two-column evolution picker dialog
+ * Builds detailed upgrade chips (label, tone, and hover popover explanation)
+ * displayed under the evolved character portrait on the left pane.
+ * @param spec - Selected evolution tier specification
+ * @returns Ordered list of upgrade chip details
+ */
+export function buildEvolutionStatChipDetails(
+  spec: EvolutionTierSpec,
+): EvolutionStatChipDetail[] {
+  const chips: EvolutionStatChipDetail[] = [];
+  const attackPct = Math.round((spec.baseAttackMult - 1) * 100);
+  if (attackPct !== 0) {
+    chips.push({
+      description: `Multiplies your base Attack by ${spec.baseAttackMult.toFixed(2)}×, scaling all melee, ranged, and beam damage.`,
+      kind: attackPct < 0 ? "tradeoff" : "buff",
+      label: `${attackPct > 0 ? "+" : ""}${attackPct}% Attack`,
+    });
+  }
+  if (spec.maxHealthBonus > 0) {
+    chips.push({
+      description: `Permanently adds +${spec.maxHealthBonus} to your maximum Health for this run.`,
+      kind: "buff",
+      label: `+${spec.maxHealthBonus} Max HP`,
+    });
+  }
+  if (spec.defenseBonus > 0) {
+    chips.push({
+      description: `Adds +${spec.defenseBonus} Defense, reducing incoming damage and boosting weapon guard & barriers.`,
+      kind: "buff",
+      label: `+${spec.defenseBonus} Defense`,
+    });
+  }
+  if (spec.moveSpeedBonus !== 0) {
+    const pct = Math.round(spec.moveSpeedBonus * 100);
+    chips.push({
+      description:
+        pct > 0
+          ? `Boosts your movement speed by +${spec.moveSpeedBonus.toFixed(2)} u/s for easier dodging and kiting.`
+          : `Slightly slows your movement speed (${spec.moveSpeedBonus.toFixed(2)} u/s) in exchange for heavier power.`,
+      kind: pct < 0 ? "tradeoff" : "buff",
+      label: `${pct > 0 ? "+" : ""}${pct}% Move Speed`,
+    });
+  }
+  if (spec.burnRatio > 0) {
+    const pct = Math.round(spec.burnRatio * 100);
+    chips.push({
+      description: `Ignites enemies you hit, dealing ${pct}% of your base Attack per second as Burn damage (min 4/s).`,
+      kind: "buff",
+      label: `Burn ${pct}%`,
+    });
+  }
+  if (spec.frostRatio > 0) {
+    const pct = Math.round(spec.frostRatio * 100);
+    chips.push({
+      description: `Chills enemies on hit to slow them and adds ${pct}% of your base Attack as bonus frost shatter damage (min 3).`,
+      kind: "buff",
+      label: `Frost Slow ${pct}%`,
+    });
+  }
+  if (spec.leechRatio > 0) {
+    const pct = Math.round(spec.leechRatio * 100);
+    chips.push({
+      description: `Heals you on every hit for ${pct}% of your base Attack (at least ${spec.leechMin} HP per hit).`,
+      kind: "buff",
+      label: `Lifesteal ${pct}%`,
+    });
+  }
+  const sizePct = Math.round((spec.characterScale - 1) * 100);
+  if (sizePct !== 0) {
+    chips.push({
+      description: `Changes your character's body size to ${Math.round(spec.characterScale * 100)}% in the world.`,
+      kind: sizePct < 0 ? "tradeoff" : "buff",
+      label: `${sizePct > 0 ? "+" : ""}${sizePct}% Size`,
+    });
+  }
+  return chips;
+}
+
+/**
+ * Builds the concise list of stat & elemental upgrade chips displayed under the
+ * evolved character portrait on the left pane.
+ */
+export function buildEvolutionStatChips(spec: EvolutionTierSpec): string[] {
+  return buildEvolutionStatChipDetails(spec).map((chip) => chip.label);
+}
+
+/**
+ * Two-column Evolution inspection & loadout modal:
+ * - Left pane: the evolved character stage + orb medallion with full stat
+ *   upgrades & passive details directly underneath.
+ * - Right pane: draggable offered Class Ability and Movement cards at the top,
+ *   your current 4 Hotbar slots (`LMB`/`RMB`/`Q`/`E`) + `SPACE` movement slot
+ *   below as drop targets, and the **Evolve** button at the bottom. Players drag
+ *   only what they want to equip — or leave slots untouched to forgo the offered
+ *   ability/movement and keep their current loadout while still claiming the
+ *   evolution's form and stat upgrades.
+ * @param props - Current hero state, equipped loadout snapshot, optional focused orb, and callbacks
+ * @returns Accessible two-column evolution modal
  */
 export function EvolutionChoiceModal({
   characterSrc: _characterSrc = DEFAULT_CHARACTER_SRC,
   currentAffinity = null,
   currentFormId = null,
+  currentHotbarSlots = [],
+  currentMovement = DEFAULT_MOVEMENT_SLOT,
   currentTier2FormId = null,
-  level,
+  focusedAffinity = null,
+  focusedFormId = null,
+  level: _level,
   nextTier = 1,
   onClose,
   onSelect,
 }: EvolutionChoiceModalProps) {
   const isBranching = nextTier >= 2 && currentAffinity !== null;
-  const parentTier2Spec =
-    nextTier === 3 &&
-    currentTier2FormId &&
-    isEvolutionBranchFormId(currentTier2FormId)
-      ? EVOLUTION_BRANCH_FORMS[currentTier2FormId]
-      : null;
+
   const candidateCards: Array<{
     badgeLabel?: string;
     formId?: EvolutionBranchFormId;
@@ -206,9 +336,36 @@ export function EvolutionChoiceModal({
         spec: getEvolutionTierSpec(option.id, nextTier),
       }));
 
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const isOrbLocked = Boolean(focusedFormId || focusedAffinity);
+  const initialKey =
+    (focusedFormId &&
+      candidateCards.find((c) => c.formId === focusedFormId)?.key) ??
+    (focusedAffinity &&
+      candidateCards.find((c) => c.spec.affinity === focusedAffinity)?.key) ??
+    candidateCards[0]?.key ??
+    null;
+
+  const [selectedKey, setSelectedKey] = useState<string | null>(initialKey);
+  const [assignedClassSlot, setAssignedClassSlot] =
+    useState<HotbarSlotIndex | null>(null);
+  const [equipMovement, setEquipMovement] = useState(false);
+  const [draggingKind, setDraggingKind] = useState<DragPayloadKind | null>(
+    null,
+  );
+  const [hoveredHotbarSlot, setHoveredHotbarSlot] =
+    useState<HotbarSlotIndex | null>(null);
+  const [hoveredSpaceSlot, setHoveredSpaceSlot] = useState(false);
+  const [armedAbilityClick, setArmedAbilityClick] = useState(false);
+  const [hoveredPerkLabel, setHoveredPerkLabel] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setSelectedKey(initialKey);
+    setAssignedClassSlot(null);
+    setEquipMovement(false);
+    setArmedAbilityClick(false);
+  }, [initialKey]);
 
   useEffect(() => {
     return () => {
@@ -219,38 +376,98 @@ export function EvolutionChoiceModal({
   }, []);
 
   const selectedCard =
-    candidateCards.find((card) => card.key === selectedKey) ?? null;
+    candidateCards.find((card) => card.key === selectedKey) ??
+    candidateCards[0] ??
+    null;
   const selectedSpec = selectedCard?.spec ?? null;
-  const previewAffinity = selectedSpec?.affinity ?? currentAffinity;
+  const previewAffinity = selectedSpec?.affinity ?? currentAffinity ?? "ember";
   const previewFormId = selectedCard?.formId ?? currentFormId;
   const previewScale = selectedSpec ? selectedSpec.characterScale : 1;
-  const displayLevel = level ?? nextTier * 10;
-  const isAscendingSelected =
-    selectedSpec !== null && currentAffinity === selectedSpec.affinity;
 
-  let confirmLabel = "Select an Evolution";
-  if (confirming) {
-    confirmLabel = "Evolving...";
-  } else if (selectedSpec) {
-    confirmLabel = isAscendingSelected
-      ? `Ascend to ${selectedSpec.name}`
-      : `Evolve · ${selectedSpec.name}`;
-  }
+  const handleSelectPathTab = (key: string) => {
+    setSelectedKey(key);
+    setAssignedClassSlot(null);
+    setEquipMovement(false);
+    setArmedAbilityClick(false);
+  };
+
+  const handleDragStart = (
+    event: DragEvent<HTMLElement>,
+    kind: DragPayloadKind,
+  ) => {
+    event.dataTransfer.setData("text/plain", kind);
+    event.dataTransfer.effectAllowed = "copyMove";
+    setDraggingKind(kind);
+    if (kind === "ability") {
+      setArmedAbilityClick(false);
+    }
+  };
+
+  const handleDragEnd = () => {
+    setDraggingKind(null);
+    setHoveredHotbarSlot(null);
+    setHoveredSpaceSlot(false);
+  };
+
+  const handleDropOnHotbarSlot = (
+    event: DragEvent<HTMLElement>,
+    slot: HotbarSlotIndex,
+  ) => {
+    event.preventDefault();
+    const payload =
+      (event.dataTransfer.getData("text/plain") as DragPayloadKind) ||
+      draggingKind;
+    setDraggingKind(null);
+    setHoveredHotbarSlot(null);
+    if (payload !== "ability") return;
+    setAssignedClassSlot(slot);
+    setArmedAbilityClick(false);
+  };
+
+  const handleDropOnSpaceSlot = (event: DragEvent<HTMLElement>) => {
+    event.preventDefault();
+    const payload =
+      (event.dataTransfer.getData("text/plain") as DragPayloadKind) ||
+      draggingKind;
+    setDraggingKind(null);
+    setHoveredSpaceSlot(false);
+    if (payload !== "movement" || !selectedSpec?.movementAbility) return;
+    setEquipMovement(true);
+  };
 
   const handleConfirm = () => {
     if (!selectedCard || confirming) return;
+    const loadoutChoice: EvolutionLoadoutChoice = {
+      classAbilitySlot: assignedClassSlot,
+      equipMovement: Boolean(selectedSpec?.movementAbility) && equipMovement,
+    };
     const reducedMotion =
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     if (reducedMotion) {
-      onSelect(selectedCard.spec.affinity, selectedCard.formId);
+      onSelect(selectedCard.spec.affinity, selectedCard.formId, loadoutChoice);
       return;
     }
     setConfirming(true);
     timerRef.current = window.setTimeout(() => {
-      onSelect(selectedCard.spec.affinity, selectedCard.formId);
-    }, 200);
+      onSelect(selectedCard.spec.affinity, selectedCard.formId, loadoutChoice);
+    }, 180);
   };
+
+  if (!selectedCard || !selectedSpec) return null;
+
+  const statChipDetails = buildEvolutionStatChipDetails(selectedSpec);
+  const hoveredPerk = hoveredPerkLabel
+    ? (statChipDetails.find((c) => c.label === hoveredPerkLabel) ?? null)
+    : null;
+  const offeredClassIconUrl = resolveAbilityIconUrl(
+    selectedSpec.classAbility,
+    selectedSpec.affinity,
+  );
+  const offeredMovementIconUrl = selectedSpec.movementAbility
+    ? (THE_WANDERERS_MOVEMENT_ICONS[selectedSpec.movementAbility.mechanic] ??
+      THE_WANDERERS_MOVEMENT_ICONS.dodge)
+    : null;
 
   return (
     <div className={evoStyles.backdrop}>
@@ -260,300 +477,504 @@ export function EvolutionChoiceModal({
         className={`${sheetStyles.inspectModal} ${evoStyles.evoModal}`}
         role="dialog"
       >
-        {/* LEFT PANE — Live evolved character stage, hoverable abilities & Evolve CTA */}
+        {/* LEFT PANE — Evolved Character + Stat & Upgrade Details Below */}
         <aside className={sheetStyles.inspectLeft}>
           <div className={sheetStyles.inspectIdentity}>
-            <span className={sheetStyles.inspectLevelPill}>
-              Level {displayLevel}
-            </span>
-            <h2 className={sheetStyles.inspectName} id="wanderers-evo-title">
-              {selectedSpec ? selectedSpec.name : "Wanderer"}
-            </h2>
-            {selectedSpec ? (
-              <span
-                className={sheetStyles.inspectPathBadge}
-                style={{
-                  background: selectedSpec.accentBg,
-                  borderColor: selectedSpec.color,
-                  color: "#263349",
-                }}
-              >
+            <span
+              className={sheetStyles.inspectPathBadge}
+              style={{
+                background: selectedSpec.accentBg,
+                borderColor: selectedSpec.color,
+                color: "#263349",
+              }}
+            >
+              <EvolutionIcon id={selectedSpec.affinity} size={13} />
+              <span>
                 {ELEMENT_LABELS[selectedSpec.affinity]}
+                {selectedCard.badgeLabel ? ` · ${selectedCard.badgeLabel}` : ""}
               </span>
-            ) : (
-              <span className={evoStyles.chooseHint}>
-                Pick a form on the right
-              </span>
-            )}
+            </span>
           </div>
 
           <div
-            className={sheetStyles.stageFigureWrap}
-            data-affinity={previewAffinity ?? "none"}
+            className={`${sheetStyles.stageFigureWrap} ${evoStyles.heroStage}`}
+            data-affinity={previewAffinity}
           >
-            <svg
-              aria-hidden="true"
-              className={sheetStyles.landscape}
-              preserveAspectRatio="none"
-              viewBox="0 0 300 270"
-            >
-              <circle cx="150" cy="127" fill="#ffe29b" r="104" />
-              <circle
-                cx="150"
-                cy="127"
-                fill="none"
-                r="114"
-                stroke="#cf9d50"
-                strokeDasharray="3 7"
-              />
-              <path
-                d="M0 183 45 106 87 167 124 134 193 172 249 93 300 160V270H0Z"
-                fill="#a3bcac"
-              />
-              <path
-                d="M27 137 45 106 65 136 46 125 40 132ZM228 123 249 93 270 121 249 111 244 122Z"
-                fill="#fff8df"
-              />
-              <path d="M0 157Q182 250 300 148V270H0Z" fill="#668f7f" />
-              <path
-                d="M0 216 23 172 13 175 32 133 50 175 41 172 64 215ZM246 210 266 166 257 169 274 128 294 167 285 166 300 195V216Z"
-                fill="#35665e"
-              />
-              <path d="M0 200Q90 182 173 203T300 187V270H0Z" fill="#b5ca86" />
-              <path d="M0 221Q110 248 300 205V270H0Z" fill="#7cab77" />
-              <path
-                d="M36 236l6 6 3-10m189-3 5 6 6-8M68 205l4 5 5-7"
-                fill="none"
-                stroke="#426851"
-                strokeLinecap="round"
-                strokeWidth="3"
-              />
-              <path
-                d="M53 49l3 10 9 3-9 3-3 10-3-10-10-3 10-3ZM246 36l4 13 12 4-12 4-4 13-4-13-12-4 12-4Z"
-                fill="#fffdf3"
-              />
-            </svg>
-
-            <div
-              className={sheetStyles.stageSprite}
-              style={{ transform: `scale(${previewScale})` }}
-            >
-              <HeroIdleStageSprite
-                alt={
-                  selectedSpec
-                    ? `${selectedSpec.name} idle preview`
-                    : "Wanderer character idle preview"
-                }
-                idleSpec={getHeroIdlePreviewForEvolution(
-                  previewAffinity,
-                  previewFormId,
-                )}
-                key={previewFormId ?? previewAffinity ?? "base"}
-              />
+            <div className={evoStyles.orbHeroStack}>
+              <div
+                className={sheetStyles.stageFigure}
+                style={{
+                  transform: `scale(${Math.min(1.12, previewScale)})`,
+                }}
+              >
+                <HeroIdleStageSprite
+                  alt={selectedSpec.name}
+                  idleSpec={getHeroIdlePreviewForEvolution(
+                    previewAffinity,
+                    previewFormId,
+                  )}
+                />
+              </div>
             </div>
-
-            <div aria-hidden="true" className={sheetStyles.stageFloorPad} />
           </div>
 
-          {/* Bottom dark bar: stat note + hoverable RMB/Space abilities + Evolve button */}
-          <div className={`${sheetStyles.inspectBars} ${evoStyles.leftFooter}`}>
-            {selectedSpec ? (
-              <>
-                <p className={evoStyles.selectedNote}>
-                  {selectedSpec.mechanicalNote}
-                </p>
-
-                <div className={evoStyles.abilityRow}>
+          {statChipDetails.length > 0 ? (
+            <div className={evoStyles.leftFooter}>
+              {hoveredPerk ? (
+                <div className={evoStyles.perkPopover} role="tooltip">
+                  <strong>{hoveredPerk.label}</strong>
+                  <p>{hoveredPerk.description}</p>
+                </div>
+              ) : null}
+              <div className={evoStyles.perkRow}>
+                {statChipDetails.map((chip) => (
                   <button
-                    className={evoStyles.abilityPill}
-                    style={
-                      {
-                        "--pill-accent": selectedSpec.classAbility.color,
-                      } as CSSProperties
+                    aria-label={`${chip.label}: ${chip.description}`}
+                    className={evoStyles.perkChip}
+                    data-active={
+                      hoveredPerkLabel === chip.label ? "true" : undefined
+                    }
+                    data-kind={chip.kind}
+                    key={chip.label}
+                    onBlur={() =>
+                      setHoveredPerkLabel((cur) =>
+                        cur === chip.label ? null : cur,
+                      )
+                    }
+                    onFocus={() => setHoveredPerkLabel(chip.label)}
+                    onMouseEnter={() => setHoveredPerkLabel(chip.label)}
+                    onMouseLeave={() =>
+                      setHoveredPerkLabel((cur) =>
+                        cur === chip.label ? null : cur,
+                      )
                     }
                     type="button"
                   >
-                    <kbd>RMB</kbd>
-                    <span>{selectedSpec.classAbility.name}</span>
-                    <span className={evoStyles.abilityPopover} role="tooltip">
-                      <strong>{selectedSpec.classAbility.name}</strong>
-                      <small>
-                        Class Ability ·{" "}
-                        {selectedSpec.classAbility.cooldownSeconds.toFixed(1)}s
-                        CD · {selectedSpec.classAbility.manaCost} MP
-                      </small>
-                      <em>{selectedSpec.classAbility.description}</em>
-                    </span>
+                    {chip.label}
                   </button>
-
-                  {selectedSpec.movementAbility ? (
-                    <button
-                      className={evoStyles.abilityPill}
-                      style={
-                        {
-                          "--pill-accent": selectedSpec.movementAbility.color,
-                        } as CSSProperties
-                      }
-                      type="button"
-                    >
-                      <kbd>Space</kbd>
-                      <span>{selectedSpec.movementAbility.name}</span>
-                      <span className={evoStyles.abilityPopover} role="tooltip">
-                        <strong>{selectedSpec.movementAbility.name}</strong>
-                        <small>
-                          Class Movement ·{" "}
-                          {selectedSpec.movementAbility.cooldownSeconds.toFixed(
-                            1,
-                          )}
-                          s CD · {selectedSpec.movementAbility.manaCost} MP
-                        </small>
-                        <em>{selectedSpec.movementAbility.description}</em>
-                      </span>
-                    </button>
-                  ) : null}
-                </div>
-              </>
-            ) : (
-              <p className={evoStyles.emptyFooterNote}>
-                <MousePointerClick aria-hidden="true" size={14} />
-                Click an evolution on the right to preview it.
-              </p>
-            )}
-          </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </aside>
 
-        {/* RIGHT PANE — Slim, playful evolution cards + bottom-right Evolve CTA */}
-        <div className={`${sheetStyles.inspectRight} ${evoStyles.rightPane}`}>
-          <div className={sheetStyles.inspectTopBar}>
-            <h3>
-              {nextTier === 1
-                ? "Evolutions"
-                : nextTier === 3 && parentTier2Spec
-                  ? `${parentTier2Spec.name} · Apex`
-                  : `${ELEMENT_LABELS[currentAffinity ?? "ember"]} · Tier ${nextTier}`}
-            </h3>
-            <span className={sheetStyles.ptsChip} data-ready="true">
-              <Sparkles aria-hidden="true" size={15} />
-              {nextTier === 3 ? "Apex Ready" : `Tier ${nextTier} Ready`}
-            </span>
+        {/* RIGHT PANE — Drag Offered Ability & Movement into Equipped Slots */}
+        <section className={evoStyles.rightPane}>
+          <div className={evoStyles.rightHeader}>
+            <h2 className={evoStyles.rightTitle} id="wanderers-evo-title">
+              {selectedSpec.name}
+            </h2>
             {onClose ? (
               <button
-                aria-label="Close evolution picker"
-                className={sheetStyles.sheetClose}
+                aria-label="Close evolution preview"
+                className={evoStyles.closeBtn}
                 onClick={onClose}
                 type="button"
               >
-                <X size={18} />
+                <X aria-hidden="true" size={16} />
               </button>
             ) : null}
           </div>
 
-          <div className={evoStyles.cardStack}>
-            {candidateCards.map((card) => {
-              const { badgeLabel, formId, key, perks, spec } = card;
-              const isSelected = selectedKey === key;
-              const isCurrentPath =
-                !isBranching && currentAffinity === spec.affinity;
-              const cardPortrait = getHeroPortraitForEvolution(
-                spec.affinity,
-                formId,
-              );
-
-              return (
+          {!isOrbLocked && candidateCards.length > 1 ? (
+            <div className={evoStyles.pathTabs}>
+              {candidateCards.map((card) => (
                 <button
-                  aria-pressed={isSelected}
-                  className={evoStyles.evoCard}
-                  data-selected={isSelected}
-                  disabled={confirming}
-                  key={key}
-                  onClick={() => setSelectedKey(key)}
+                  className={evoStyles.pathTab}
+                  data-active={card.key === selectedCard.key}
+                  key={card.key}
+                  onClick={() => handleSelectPathTab(card.key)}
                   style={
                     {
-                      "--evo-bg": spec.accentBg,
-                      "--evo-color": spec.color,
+                      "--tab-accent": card.spec.color,
                     } as CSSProperties
                   }
                   type="button"
                 >
-                  <span className={evoStyles.cardPortrait}>
-                    <Image
-                      alt=""
-                      height={58}
-                      src={cardPortrait}
-                      unoptimized={true}
-                      width={58}
-                    />
-                    <span className={evoStyles.cardElementPin}>
-                      <EvolutionIcon id={spec.affinity} size={13} />
-                    </span>
-                  </span>
-
-                  <div className={evoStyles.cardCopy}>
-                    <div className={evoStyles.cardTitleRow}>
-                      <strong className={evoStyles.cardName}>
-                        {spec.name}
-                      </strong>
-                      {badgeLabel ? (
-                        <span className={evoStyles.ascendTag}>
-                          {badgeLabel}
-                        </span>
-                      ) : null}
-                      {isCurrentPath ? (
-                        <span className={evoStyles.ascendTag}>Ascend</span>
-                      ) : null}
-                    </div>
-                    <span className={evoStyles.cardTagline}>
-                      {spec.tagline}
-                    </span>
-                    <div className={evoStyles.perkRow}>
-                      {perks.map((perk) => (
-                        <span
-                          className={
-                            perk.kind === "tradeoff"
-                              ? evoStyles.perkTradeoff
-                              : evoStyles.perkBuff
-                          }
-                          key={perk.label}
-                        >
-                          {perk.kind === "buff" ? (
-                            <PerkIcon id={spec.affinity} />
-                          ) : null}
-                          {perk.label}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-
-                  <span
-                    aria-hidden="true"
-                    className={evoStyles.selectBadge}
-                    data-selected={isSelected}
-                  >
-                    {isSelected ? <Check size={15} strokeWidth={3} /> : null}
-                  </span>
+                  <EvolutionIcon id={card.spec.affinity} size={13} />
+                  {card.spec.name}
                 </button>
-              );
-            })}
+              ))}
+            </div>
+          ) : null}
+
+          <div className={evoStyles.detailsStack}>
+            <p className={evoStyles.evolutionIntro}>
+              {selectedSpec.mechanicalNote}
+            </p>
+
+            <div className={evoStyles.offeredGrid}>
+              {/* Draggable Offered Class Ability */}
+              <button
+                className={evoStyles.draggablePowerCard}
+                data-armed={armedAbilityClick}
+                data-assigned={assignedClassSlot !== null}
+                data-dragging={draggingKind === "ability"}
+                draggable={true}
+                onClick={() => {
+                  setArmedAbilityClick((prev) => !prev);
+                }}
+                onDragEnd={handleDragEnd}
+                onDragStart={(event) => handleDragStart(event, "ability")}
+                style={
+                  {
+                    "--power-accent": selectedSpec.classAbility.color,
+                  } as CSSProperties
+                }
+                type="button"
+              >
+                <div className={evoStyles.powerCardHeader}>
+                  <span aria-hidden="true" className={evoStyles.dragGrip}>
+                    <GripVertical size={14} />
+                  </span>
+                  {offeredClassIconUrl ? (
+                    /* biome-ignore lint/performance/noImgElement: direct static evolution ability icon */
+                    <img
+                      alt=""
+                      className={evoStyles.offerMoveIcon}
+                      draggable={false}
+                      src={offeredClassIconUrl}
+                    />
+                  ) : (
+                    <span
+                      className={evoStyles.abilitySwatch}
+                      style={{ background: selectedSpec.classAbility.color }}
+                    >
+                      <EvolutionIcon id={selectedSpec.affinity} size={13} />
+                    </span>
+                  )}
+                  <strong className={evoStyles.powerName}>
+                    {selectedSpec.classAbility.name}
+                  </strong>
+                  <span className={evoStyles.rankPill}>
+                    Rank {selectedSpec.classAbility.rankLabel}
+                  </span>
+                </div>
+                <p className={evoStyles.powerDesc}>
+                  {selectedSpec.classAbility.description}
+                </p>
+                <div className={evoStyles.metaRow}>
+                  <span>{selectedSpec.classAbility.manaCost} MP</span>
+                  <span>{selectedSpec.classAbility.cooldownSeconds}s CD</span>
+                  {assignedClassSlot !== null || armedAbilityClick ? (
+                    <span className={evoStyles.assignBadge}>
+                      {assignedClassSlot !== null
+                        ? `Equipped → ${HOTBAR_SLOT_LABELS[assignedClassSlot]}`
+                        : "Click a slot below"}
+                    </span>
+                  ) : null}
+                </div>
+              </button>
+
+              {/* Draggable Offered Movement Ability */}
+              {selectedSpec.movementAbility ? (
+                <button
+                  className={evoStyles.draggablePowerCard}
+                  data-assigned={equipMovement}
+                  data-dragging={draggingKind === "movement"}
+                  draggable={true}
+                  onClick={() => setEquipMovement((prev) => !prev)}
+                  onDragEnd={handleDragEnd}
+                  onDragStart={(event) => handleDragStart(event, "movement")}
+                  style={
+                    {
+                      "--power-accent": selectedSpec.movementAbility.color,
+                    } as CSSProperties
+                  }
+                  type="button"
+                >
+                  <div className={evoStyles.powerCardHeader}>
+                    <span aria-hidden="true" className={evoStyles.dragGrip}>
+                      <GripVertical size={14} />
+                    </span>
+                    {offeredMovementIconUrl ? (
+                      /* biome-ignore lint/performance/noImgElement: direct static movement icon */
+                      <img
+                        alt=""
+                        className={evoStyles.offerMoveIcon}
+                        draggable={false}
+                        src={offeredMovementIconUrl}
+                      />
+                    ) : null}
+                    <strong className={evoStyles.powerName}>
+                      {selectedSpec.movementAbility.name}
+                    </strong>
+                    <span className={evoStyles.rankPill}>Movement</span>
+                  </div>
+                  <p className={evoStyles.powerDesc}>
+                    {selectedSpec.movementAbility.description}
+                  </p>
+                  <div className={evoStyles.metaRow}>
+                    <span>{selectedSpec.movementAbility.manaCost} MP</span>
+                    <span>
+                      {selectedSpec.movementAbility.cooldownSeconds}s CD
+                    </span>
+                    {equipMovement ? (
+                      <span className={evoStyles.assignBadge}>
+                        Equipped → SPACE
+                      </span>
+                    ) : null}
+                  </div>
+                </button>
+              ) : null}
+            </div>
+
+            {/* Drop Targets: Your Equipped Abilities + Space Movement */}
+            <div className={evoStyles.sectionLabelRow}>
+              <span className={evoStyles.sectionLabel}>
+                Your Equipped Abilities
+              </span>
+              {assignedClassSlot !== null || equipMovement ? (
+                <button
+                  className={evoStyles.resetLoadoutBtn}
+                  onClick={() => {
+                    setAssignedClassSlot(null);
+                    setEquipMovement(false);
+                    setArmedAbilityClick(false);
+                  }}
+                  type="button"
+                >
+                  <RotateCcw aria-hidden="true" size={11} />
+                  Keep Current
+                </button>
+              ) : null}
+            </div>
+
+            <div className={evoStyles.loadoutRow}>
+              {/* 4 Hotbar Ability Drop Slots */}
+              <div className={evoStyles.hotbarDropGrid}>
+                {HOTBAR_SLOT_INDICES.map((slot) => {
+                  const existing = currentHotbarSlots[slot] ?? null;
+                  const isAssignedHere = assignedClassSlot === slot;
+                  const isValidDrop =
+                    draggingKind === "ability" || armedAbilityClick;
+                  const isOver = hoveredHotbarSlot === slot;
+
+                  return (
+                    <button
+                      className={evoStyles.dropSlot}
+                      data-assigned={isAssignedHere}
+                      data-drop-over={isOver}
+                      data-drop-ready={isValidDrop}
+                      key={slot}
+                      onClick={() => {
+                        if (isAssignedHere) {
+                          setAssignedClassSlot(null);
+                          return;
+                        }
+                        if (armedAbilityClick) {
+                          setAssignedClassSlot(slot);
+                          setArmedAbilityClick(false);
+                        }
+                      }}
+                      onDragLeave={() => {
+                        if (hoveredHotbarSlot === slot) {
+                          setHoveredHotbarSlot(null);
+                        }
+                      }}
+                      onDragOver={(event) => {
+                        if (draggingKind !== "ability") return;
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = "move";
+                        if (hoveredHotbarSlot !== slot) {
+                          setHoveredHotbarSlot(slot);
+                        }
+                      }}
+                      onDrop={(event) => handleDropOnHotbarSlot(event, slot)}
+                      title={
+                        isAssignedHere
+                          ? "Click to revert and keep previous ability"
+                          : `Drop offered ability onto ${HOTBAR_SLOT_LABELS[slot]}`
+                      }
+                      type="button"
+                    >
+                      <div className={evoStyles.dropSlotTop}>
+                        <span className={evoStyles.keycap}>
+                          {HOTBAR_SLOT_LABELS[slot]}
+                        </span>
+                        {isAssignedHere ? (
+                          <span
+                            aria-hidden="true"
+                            className={evoStyles.slotUndoBtn}
+                          >
+                            <X size={11} />
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <div className={evoStyles.dropSlotBody}>
+                        {isAssignedHere ? (
+                          <>
+                            {offeredClassIconUrl ? (
+                              /* biome-ignore lint/performance/noImgElement: direct static evolution ability icon */
+                              <img
+                                alt=""
+                                className={evoStyles.slotIcon}
+                                draggable={false}
+                                src={offeredClassIconUrl}
+                              />
+                            ) : (
+                              <span
+                                className={evoStyles.slotSwatch}
+                                style={{
+                                  background: selectedSpec.classAbility.color,
+                                }}
+                              >
+                                <EvolutionIcon
+                                  id={selectedSpec.affinity}
+                                  size={14}
+                                />
+                              </span>
+                            )}
+                            <span className={evoStyles.slotName}>
+                              {selectedSpec.classAbility.name}
+                            </span>
+                            <span className={evoStyles.slotSub}>
+                              {existing
+                                ? `Replaces ${existing.name}`
+                                : "Fills empty slot"}
+                            </span>
+                          </>
+                        ) : existing ? (
+                          <>
+                            {existing.iconUrl ? (
+                              /* biome-ignore lint/performance/noImgElement: direct static weapon/ability icon */
+                              <img
+                                alt=""
+                                className={evoStyles.slotIcon}
+                                draggable={false}
+                                src={existing.iconUrl}
+                              />
+                            ) : (
+                              <span
+                                className={evoStyles.slotSwatch}
+                                style={{ background: existing.color }}
+                              >
+                                {existing.name.slice(0, 2).toUpperCase()}
+                              </span>
+                            )}
+                            <span className={evoStyles.slotName}>
+                              {existing.name}
+                            </span>
+                            <span className={evoStyles.slotSub}>Equipped</span>
+                          </>
+                        ) : (
+                          <>
+                            <span className={evoStyles.slotEmptyDash}>—</span>
+                            <span className={evoStyles.slotSub}>Empty</span>
+                          </>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* SPACE Movement Drop Slot */}
+              <button
+                className={`${evoStyles.dropSlot} ${evoStyles.spaceDropSlot}`}
+                data-assigned={equipMovement}
+                data-drop-over={hoveredSpaceSlot}
+                data-drop-ready={
+                  draggingKind === "movement" &&
+                  Boolean(selectedSpec.movementAbility)
+                }
+                onClick={() => {
+                  if (equipMovement) {
+                    setEquipMovement(false);
+                  }
+                }}
+                onDragLeave={() => setHoveredSpaceSlot(false)}
+                onDragOver={(event) => {
+                  if (
+                    draggingKind !== "movement" ||
+                    !selectedSpec.movementAbility
+                  ) {
+                    return;
+                  }
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "move";
+                  if (!hoveredSpaceSlot) setHoveredSpaceSlot(true);
+                }}
+                onDrop={handleDropOnSpaceSlot}
+                title={
+                  equipMovement
+                    ? "Click to revert and keep previous movement"
+                    : "Drop offered movement onto SPACE"
+                }
+                type="button"
+              >
+                <div className={evoStyles.dropSlotTop}>
+                  <span className={evoStyles.keycap}>SPACE</span>
+                  {equipMovement ? (
+                    <span aria-hidden="true" className={evoStyles.slotUndoBtn}>
+                      <X size={11} />
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className={evoStyles.dropSlotBody}>
+                  {equipMovement && selectedSpec.movementAbility ? (
+                    <>
+                      {offeredMovementIconUrl ? (
+                        /* biome-ignore lint/performance/noImgElement: direct static movement icon */
+                        <img
+                          alt=""
+                          className={evoStyles.slotIcon}
+                          draggable={false}
+                          src={offeredMovementIconUrl}
+                        />
+                      ) : null}
+                      <span className={evoStyles.slotName}>
+                        {selectedSpec.movementAbility.name}
+                      </span>
+                      <span className={evoStyles.slotSub}>
+                        Replaces {currentMovement.name}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      {/* biome-ignore lint/performance/noImgElement: direct static movement icon */}
+                      <img
+                        alt=""
+                        className={evoStyles.slotIcon}
+                        draggable={false}
+                        src={currentMovement.iconUrl}
+                      />
+                      <span className={evoStyles.slotName}>
+                        {currentMovement.name}
+                      </span>
+                      <span className={evoStyles.slotSub}>Movement</span>
+                    </>
+                  )}
+                </div>
+              </button>
+            </div>
           </div>
 
-          <div className={evoStyles.rightFooter}>
-            <button
-              className={evoStyles.evolveBtn}
-              data-ready={Boolean(selectedSpec)}
-              disabled={!selectedSpec || confirming}
-              onClick={handleConfirm}
-              type="button"
-            >
-              <span>{confirmLabel}</span>
-              <ArrowRight
-                aria-hidden="true"
-                className={evoStyles.evolveArrow}
-                size={16}
-                strokeWidth={2.75}
-              />
-            </button>
-          </div>
-        </div>
+          <footer className={evoStyles.actionFooter}>
+            <div className={evoStyles.actionButtons}>
+              {onClose ? (
+                <button
+                  className={evoStyles.secondaryBtn}
+                  onClick={onClose}
+                  type="button"
+                >
+                  Keep Looking
+                </button>
+              ) : null}
+              <button
+                className={evoStyles.acceptBtn}
+                disabled={confirming}
+                onClick={handleConfirm}
+                type="button"
+              >
+                <Check aria-hidden="true" size={16} strokeWidth={2.8} />
+                {confirming ? "Evolving..." : "Evolve"}
+              </button>
+            </div>
+          </footer>
+        </section>
       </div>
     </div>
   );

@@ -8,6 +8,7 @@ import {
   THE_WANDERERS_AUDIO_IDS,
   type TheWanderersAudioId,
 } from "../data/audio";
+import { resolveMovementAbilityIconUrl } from "../data/movementVisualSet";
 import type {
   AffinityPath,
   BoostAbilityId,
@@ -16,10 +17,10 @@ import type {
 import {
   getMossrootTerrainImages,
   getMossrootTerrainVersion,
-  getMossrootWallPattern,
   getPrescaledMossrootArenaCanvas,
   getSanctumTerrainImages,
-  getSanctumWallPattern,
+  getTowerTerrainImages,
+  getTowerWallPattern,
 } from "../data/terrainVisualSet";
 import { resolveAbilityWeaponIconUrl } from "../data/weaponVisualSet";
 import { getTempBuffBonuses } from "../logic/abilities";
@@ -95,9 +96,11 @@ import {
   triggerInkNova,
   triggerRangedAttack,
 } from "../logic/gameplayLoop";
+import { ascendTowerStaircasePortal } from "../logic/homeTown";
 import {
   castEquippedMovementAbility,
   castLivePower,
+  getEffectiveDodgeConfig,
   liveCollision,
 } from "../logic/livePower";
 import {
@@ -136,6 +139,7 @@ import {
   cancelDodgeIntoStrike,
   canTriggerDodge,
   DEFAULT_WANDERER_CONFIG,
+  type GridBounds,
   type GridPoint,
   requestDodge,
   screenToWorld,
@@ -147,19 +151,27 @@ import {
   type WorldCamera,
   worldToScreen,
 } from "../logic/wandererSimulation";
-import { nearbyGear } from "../logic/weaponGems/loot";
-import { summarizeBackpackHaul } from "../logic/wildsLoot";
+import { GEAR_INTERACT_RADIUS, nearbyGear } from "../logic/weaponGems/loot";
+import {
+  collectNearestWorldLoot,
+  summarizeBackpackHaul,
+} from "../logic/wildsLoot";
 import {
   BIOME_BOSS_CENTERS,
   FINALE_BOSS_CENTER,
   getRegionName,
   getSurfaceAt,
+  getTowerFloorCameraBoundsForX,
+  getTowerFloorCorridorBoundsForX,
+  getTowerFloorForX,
   getZoneForPoint,
   getZoneTerrainTheme,
   isDividerGateUnlocked,
+  isTowerStaircaseUnlocked,
   resolveWorldPosition,
   resolveWorldSegment,
   resolveWorldStep,
+  TOWER_STAIRCASE_PORTALS,
   WILDS_DIVIDER_GATES,
   WILDS_WALL_THICKNESS,
   type WorldMapData,
@@ -167,6 +179,11 @@ import {
   type WorldZoneCell,
 } from "../logic/worldMap";
 import styles from "../TheWanderersExperience.module.scss";
+import {
+  buildFeatheredPathMask,
+  drawFeatheredPathMask,
+} from "./canvas/featheredPathRenderer";
+import { getTowerAltitudeAtmosphere } from "./canvas/towerAtmosphere";
 import {
   drawActiveAuras,
   drawAttackEffects,
@@ -182,13 +199,13 @@ import {
   drawEnemy,
   drawEnemyProjectiles,
   drawEngravedOriginControls,
+  drawEvolutionGemPickup,
   drawFloatingTexts,
   drawForageSpot,
   drawGemPickup,
   drawGroundHazards,
   drawItemPickup,
   drawLootPickup,
-  drawLoreSpots,
   drawNpc,
   drawPerfectDodgeEmpowerRing,
   drawPlayerHurtVignette,
@@ -328,7 +345,10 @@ interface GridPlaneCanvasProps {
   /** 5-slot assignment mapping each physical button (`0..4`) to a hotbar slot (`0..3`) or `"movement"`. */
   actionSlotOrder?: ActionSlotOrder;
   onHudUpdate: (snapshot: WandererHudSnapshot) => void;
+  /** Invoked when the player picks up a treasure, supply, or consumable with `[G]`. */
+  onCollectLoot?: (preferredLootId?: string) => boolean;
   /** Invoked when the player triggers an NPC interaction from the world canvas. */
+  onInspectEvolutionGem?: (id: string) => void;
   onInspectFind?: (id: string) => void;
   onNpcInteract?: () => void;
   onPlayFootstep?: (context: FootstepContext) => void;
@@ -1070,51 +1090,33 @@ function buildStaticTerrainCache(
       ctx.restore();
     }
 
-    // 2. Trails re-tinted inside each region so the road surface itself transforms
-    for (const cell of visibleCells) {
-      if (cell.polygon.length < 3) continue;
-      const theme = getZoneTerrainTheme(cell.landmark.zoneStyle);
-      ctx.save();
-      traceZonePolygon(ctx, cell.polygon, toPx);
-      ctx.clip();
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      for (const path of world.paths) {
-        if (path.points.length < 2) continue;
-        ctx.beginPath();
-        path.points.forEach((pt, idx) => {
-          const sp = toPx(pt);
-          if (idx === 0) ctx.moveTo(sp.x, sp.y);
-          else ctx.lineTo(sp.x, sp.y);
-        });
+    // 2. Trails re-tinted inside each region so the road surface fades smoothly into the terrain
+    const sharedPathMask = buildFeatheredPathMask(
+      world.paths,
+      canvasW,
+      canvasH,
+      cachePpu,
+      toPx,
+    );
+    if (sharedPathMask) {
+      for (const cell of visibleCells) {
+        if (cell.polygon.length < 3) continue;
+        const theme = getZoneTerrainTheme(cell.landmark.zoneStyle);
         let customPathPattern: CanvasPattern | null = null;
         if (cell.landmark.zoneStyle === "earth") {
           customPathPattern = earthDirtPattern;
         } else if (cell.landmark.zoneStyle === "origin") {
           customPathPattern = sanctumPathPattern;
         }
-        // Soft smudged watercolor edge wash underneath every path so it melts into the meadow
         ctx.save();
-        ctx.strokeStyle =
-          cell.landmark.zoneStyle === "origin"
-            ? "rgba(216, 198, 152, 0.42)"
-            : theme.trailEdgeColor;
-        ctx.globalAlpha = 0.48;
-        ctx.lineWidth = path.width * cachePpu * 1.32;
-        ctx.stroke();
-        ctx.globalAlpha = 0.28;
-        ctx.lineWidth = path.width * cachePpu * 1.54;
-        ctx.stroke();
-        ctx.restore();
-
-        ctx.save();
-        ctx.strokeStyle = customPathPattern ?? theme.trailColor;
-        ctx.globalAlpha = customPathPattern ? 0.88 : 0.92;
-        ctx.lineWidth = path.width * cachePpu;
-        ctx.stroke();
+        traceZonePolygon(ctx, cell.polygon, toPx);
+        ctx.clip();
+        drawFeatheredPathMask(ctx, sharedPathMask, {
+          fillStyle: customPathPattern ?? theme.trailColor,
+          opacity: customPathPattern ? 0.88 : 0.92,
+        });
         ctx.restore();
       }
-      ctx.restore();
     }
 
     // 3. Unmistakable cartographic borders separating every region
@@ -1168,24 +1170,18 @@ function buildStaticTerrainCache(
     }
 
     // Hand-drawn dirt trails for non-zoned maps (Haven Town)
-    for (const path of world.paths) {
-      if (path.points.length < 2) continue;
-      ctx.save();
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      ctx.strokeStyle = "rgba(150, 126, 92, 0.22)";
-      ctx.lineWidth = path.width * cachePpu * 1.16;
-      ctx.beginPath();
-      path.points.forEach((pt, idx) => {
-        const sp = toPx(pt);
-        if (idx === 0) ctx.moveTo(sp.x, sp.y);
-        else ctx.lineTo(sp.x, sp.y);
+    const fallbackPathMask = buildFeatheredPathMask(
+      world.paths,
+      canvasW,
+      canvasH,
+      cachePpu,
+      toPx,
+    );
+    if (fallbackPathMask) {
+      drawFeatheredPathMask(ctx, fallbackPathMask, {
+        fillStyle: "#e3d6b8",
+        opacity: 0.92,
       });
-      ctx.stroke();
-      ctx.strokeStyle = "#e3d6b8";
-      ctx.lineWidth = path.width * cachePpu;
-      ctx.stroke();
-      ctx.restore();
     }
   }
 
@@ -1262,70 +1258,22 @@ function buildStaticTerrainCache(
       ctx.restore();
     }
 
-    // Distinct carved stone floor pads for Treasure, Healing Fountain & Exit rooms
+    // Painted stone plaza medallion for Exit rooms (Treasure & Fountain rooms
+    // already render hand-drawn props and pickups directly on the terrain).
     for (const room of world.rooms ?? []) {
-      if (
-        room.kind !== "treasure" &&
-        room.kind !== "fountain" &&
-        room.kind !== "exit"
-      ) {
+      if (room.kind !== "exit" || !sanctumArt.plazaMedallion) {
         continue;
       }
       const cx = (room.minX + room.maxX) * 0.5;
-      const cy = room.kind === "exit" ? 0 : (room.minY + room.maxY) * 0.5;
-      const sp = toPx({ x: cx, y: cy });
-      const radiusUnits = room.kind === "exit" ? 4.8 : 5.8;
-      if (room.kind === "exit" && sanctumArt.plazaMedallion) {
-        const size = radiusUnits * 2.05 * cachePpu;
-        ctx.drawImage(
-          sanctumArt.plazaMedallion,
-          sp.x - size / 2,
-          sp.y - size / 2,
-          size,
-          size,
-        );
-        continue;
-      }
-      let fill = "rgba(209, 250, 229, 0.6)";
-      let ring = "rgba(16, 185, 129, 0.55)";
-      if (room.kind === "fountain") {
-        fill = "rgba(224, 242, 254, 0.58)";
-        ring = "rgba(2, 132, 199, 0.52)";
-      } else if (room.kind === "treasure") {
-        fill = "rgba(254, 243, 199, 0.55)";
-        ring = "rgba(180, 83, 9, 0.48)";
-      }
-      ctx.save();
-      ctx.fillStyle = fill;
-      ctx.strokeStyle = ring;
-      ctx.lineWidth = Math.max(2, cachePpu * 0.06);
-      ctx.beginPath();
-      ctx.ellipse(
-        sp.x,
-        sp.y,
-        radiusUnits * cachePpu,
-        radiusUnits * 0.82 * cachePpu,
-        0,
-        0,
-        Math.PI * 2,
+      const sp = toPx({ x: cx, y: 0 });
+      const size = 4.8 * 2.05 * cachePpu;
+      ctx.drawImage(
+        sanctumArt.plazaMedallion,
+        sp.x - size / 2,
+        sp.y - size / 2,
+        size,
+        size,
       );
-      ctx.fill();
-      ctx.stroke();
-      ctx.setLineDash([6, 6]);
-      ctx.lineWidth = Math.max(1.2, cachePpu * 0.03);
-      ctx.beginPath();
-      ctx.ellipse(
-        sp.x,
-        sp.y,
-        radiusUnits * 0.72 * cachePpu,
-        radiusUnits * 0.58 * cachePpu,
-        0,
-        0,
-        Math.PI * 2,
-      );
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.restore();
     }
   } else {
     // Haven Town (home zone without zoneCells): paint full hand-drawn Sanctum meadow,
@@ -1390,35 +1338,20 @@ function buildStaticTerrainCache(
       }
     }
 
-    // Haven Town cobblestone footpaths with soft smudged sandy edges
-    ctx.save();
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    for (const path of world.paths) {
-      if (path.points.length < 2) continue;
-      ctx.beginPath();
-      path.points.forEach((pt, idx) => {
-        const sp = toPx(pt);
-        if (idx === 0) ctx.moveTo(sp.x, sp.y);
-        else ctx.lineTo(sp.x, sp.y);
+    // Haven Town cobblestone footpaths fading smoothly into the surrounding meadow
+    const townPathMask = buildFeatheredPathMask(
+      world.paths,
+      canvasW,
+      canvasH,
+      cachePpu,
+      toPx,
+    );
+    if (townPathMask) {
+      drawFeatheredPathMask(ctx, townPathMask, {
+        fillStyle: townPathPattern ?? "#e6d8ba",
+        opacity: townPathPattern ? 0.88 : 0.92,
       });
-      ctx.save();
-      ctx.strokeStyle = "rgba(214, 192, 144, 0.46)";
-      ctx.lineWidth = path.width * cachePpu * 1.32;
-      ctx.stroke();
-      ctx.strokeStyle = "rgba(214, 192, 144, 0.24)";
-      ctx.lineWidth = path.width * cachePpu * 1.56;
-      ctx.stroke();
-      ctx.restore();
-
-      ctx.save();
-      ctx.globalAlpha = townPathPattern ? 0.88 : 0.92;
-      ctx.strokeStyle = townPathPattern ?? "#e6d8ba";
-      ctx.lineWidth = path.width * cachePpu;
-      ctx.stroke();
-      ctx.restore();
     }
-    ctx.restore();
   }
 
   // Sanctum / Origin Clearing stone compass plaza
@@ -1602,7 +1535,6 @@ function drawStoneWallSegmentPass(
   const midX = (from.x + to.x) * 0.5;
   const isSanctumWall = midX <= -224 || midX >= 264;
   const isMossroot = !isSanctumWall && midX >= -226 && midX <= -74;
-  const isHorizontal = Math.abs(to.x - from.x) >= Math.abs(to.y - from.y);
   const hasCustomArt = isSanctumWall || isMossroot;
 
   // Use one unified thickness across horizontal & vertical segments so corners meet flush.
@@ -1662,27 +1594,25 @@ function drawStoneWallSegmentPass(
 
   let wallEntry: { image: HTMLImageElement; pattern: CanvasPattern } | null =
     null;
-  if (isSanctumWall) {
-    wallEntry = getSanctumWallPattern(ctx, isHorizontal);
-  } else if (isMossroot) {
-    wallEntry = getMossrootWallPattern(ctx, isHorizontal);
+  if (isSanctumWall || isMossroot) {
+    wallEntry = getTowerWallPattern(ctx);
   }
   if (wallEntry) {
     const { image: wallStrip, pattern } = wallEntry;
     const ppu = camera.pixelsPerUnit * camera.zoom;
     const origin = worldToScreen({ x: 0, y: 0 }, camera, width, height);
-    const crossScale = isHorizontal
-      ? thickness / Math.max(1, wallStrip.height)
-      : thickness / Math.max(1, wallStrip.width);
-    const scaleX = isHorizontal
-      ? Math.max(crossScale, (ppu * 3.8) / Math.max(1, wallStrip.width))
-      : crossScale;
-    const scaleY = isHorizontal
-      ? crossScale
-      : Math.max(crossScale, (ppu * 3.8) / Math.max(1, wallStrip.height));
-    const tx = isHorizontal ? origin.x : startPt.x - thickness * 0.5;
-    const ty = isHorizontal ? startPt.y - thickness * 0.5 : origin.y;
-    pattern.setTransform({ a: scaleX, b: 0, c: 0, d: scaleY, e: tx, f: ty });
+    // Single world-locked isotropic scale across ALL horizontal, vertical, and corner segments
+    // so masonry stones wrap around every 90° Tower corner seamlessly with zero moss inside!
+    const tileWorldUnits = 4.6;
+    const isoScale = (ppu * tileWorldUnits) / Math.max(1, wallStrip.width);
+    pattern.setTransform({
+      a: isoScale,
+      b: 0,
+      c: 0,
+      d: isoScale,
+      e: origin.x,
+      f: origin.y,
+    });
 
     ctx.strokeStyle = pattern;
     ctx.lineWidth = thickness;
@@ -1827,9 +1757,191 @@ function drawGatePillar(
 }
 
 /**
- * Renders the streamlined rectangular gauntlet perimeter walls, the four vertical
- * stage divider walls (`-68`, `-16`, `36`, `84`), and the boss-sealed rune barriers
- * guarding Stage 2, Stage 3, and the far-right Exit Home Gate.
+ * Draws one fluffy layered storybook cloud silhouette drifting gently in the
+ * sky outside the lower Tower floors.
+ */
+function drawSkyCloud(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  fillColor: string,
+  shadowColor: string,
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+
+  // Soft shaded underside
+  ctx.fillStyle = shadowColor;
+  ctx.beginPath();
+  ctx.ellipse(0, 10, 56, 18, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Bright layered cloud puffs
+  ctx.fillStyle = fillColor;
+  ctx.beginPath();
+  ctx.ellipse(-28, 3, 28, 17, 0, 0, Math.PI * 2);
+  ctx.ellipse(2, -9, 34, 24, 0, 0, Math.PI * 2);
+  ctx.ellipse(30, 4, 26, 16, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 6, 48, 15, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Masks everything outside the active Tower Floor's room footprints with an
+ * altitude-graded sky-to-space backdrop so players feel how high they climb
+ * from Floor 0 (bright cloudy daytime sky) up to Floor 5 (deep astral space).
+ */
+function drawTowerExteriorVoid(
+  ctx: CanvasRenderingContext2D,
+  world: WorldMapData,
+  activeFloor: GridBounds,
+  camera: WorldCamera,
+  width: number,
+  height: number,
+  timeSeconds: number,
+  floorNumber: number,
+): void {
+  const floorRooms = (world.rooms ?? []).filter(
+    (r) => r.maxX > activeFloor.minX + 0.01 && r.minX < activeFloor.maxX - 0.01,
+  );
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(-80, -80, width + 160, height + 160);
+  if (floorRooms.length > 0) {
+    for (const room of floorRooms) {
+      const tl = worldToScreen(
+        { x: room.minX, y: room.maxY },
+        camera,
+        width,
+        height,
+      );
+      const br = worldToScreen(
+        { x: room.maxX, y: room.minY },
+        camera,
+        width,
+        height,
+      );
+      ctx.rect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+    }
+  } else {
+    const tl = worldToScreen(
+      { x: activeFloor.minX, y: activeFloor.maxY },
+      camera,
+      width,
+      height,
+    );
+    const br = worldToScreen(
+      { x: activeFloor.maxX, y: activeFloor.minY },
+      camera,
+      width,
+      height,
+    );
+    ctx.rect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+  }
+  ctx.clip("evenodd");
+
+  const atmosphere = getTowerAltitudeAtmosphere(floorNumber);
+  const skyGrad = ctx.createLinearGradient(0, -40, 0, height + 40);
+  skyGrad.addColorStop(0, atmosphere.zenithColor);
+  skyGrad.addColorStop(0.55, atmosphere.midColor);
+  skyGrad.addColorStop(1, atmosphere.horizonColor);
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(-80, -80, width + 160, height + 160);
+
+  // Subtle cosmic nebula washes on upper stratosphere & outer-space floors
+  if (atmosphere.nebulaColor) {
+    const nebulaA = ctx.createRadialGradient(
+      width * 0.18,
+      height * 0.25,
+      10,
+      width * 0.18,
+      height * 0.25,
+      Math.max(width, height) * 0.42,
+    );
+    nebulaA.addColorStop(0, atmosphere.nebulaColor);
+    nebulaA.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = nebulaA;
+    ctx.fillRect(-80, -80, width + 160, height + 160);
+
+    const nebulaB = ctx.createRadialGradient(
+      width * 0.86,
+      height * 0.72,
+      10,
+      width * 0.86,
+      height * 0.72,
+      Math.max(width, height) * 0.36,
+    );
+    nebulaB.addColorStop(0, atmosphere.nebulaColor);
+    nebulaB.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = nebulaB;
+    ctx.fillRect(-80, -80, width + 160, height + 160);
+  }
+
+  // Thin atmospheric rim glow near the lower edge on high-altitude floors
+  if (atmosphere.atmosphereBandColor) {
+    const bandGrad = ctx.createLinearGradient(0, height * 0.62, 0, height + 20);
+    bandGrad.addColorStop(0, "rgba(0, 0, 0, 0)");
+    bandGrad.addColorStop(1, atmosphere.atmosphereBandColor);
+    ctx.fillStyle = bandGrad;
+    ctx.fillRect(-80, height * 0.62, width + 160, height * 0.44);
+  }
+
+  // Parallax-drifting storybook clouds on lower/mid-altitude sky floors
+  if (atmosphere.cloudOpacity > 0.01) {
+    const wrapW = width + 240;
+    const parallaxX = camera.x * 1.4;
+    ctx.save();
+    ctx.globalAlpha = atmosphere.cloudOpacity;
+    for (let i = 0; i < 10; i += 1) {
+      const drift = timeSeconds * (5 + (i % 3) * 2.5);
+      const rawX = i * 211 + 80 + drift - parallaxX;
+      const cx = (((rawX % wrapW) + wrapW) % wrapW) - 120;
+      const cy = (((i * 157 + 60) % Math.max(120, height)) + 20) % height;
+      const cloudScale = 0.75 + (i % 4) * 0.24;
+      drawSkyCloud(
+        ctx,
+        cx,
+        cy,
+        cloudScale,
+        atmosphere.cloudColor,
+        atmosphere.cloudShadowColor,
+      );
+    }
+    ctx.restore();
+  }
+
+  // Twinkling stars fading in from upper atmosphere (Floor 2) to outer space (Floors 4–5)
+  if (atmosphere.starCount > 0 && atmosphere.starOpacity > 0.01) {
+    const parallaxX = camera.x * 0.6;
+    for (let i = 0; i < atmosphere.starCount; i += 1) {
+      const sx = (((i * 193 + 41 - parallaxX) % width) + width) % width;
+      const sy = (((i * 137 + 29) % height) + height) % height;
+      const twinkle =
+        (0.32 + 0.68 * (0.5 + 0.5 * Math.sin(timeSeconds * 1.8 + i * 1.3))) *
+        atmosphere.starOpacity;
+      let starRgb = "255, 250, 240";
+      if (i % 5 === 0) starRgb = "196, 181, 253";
+      else if (i % 7 === 0) starRgb = "186, 230, 253";
+      else if (i % 11 === 0) starRgb = "254, 240, 138";
+      let starRadius = 1.15;
+      if (i % 9 === 0) starRadius = 2.05;
+      else if (i % 4 === 0) starRadius = 1.55;
+      ctx.fillStyle = `rgba(${starRgb}, ${twinkle})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, starRadius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Renders the enclosed stone perimeter walls and staggered intra-floor room
+ * archways for the active Tower Floor.
  */
 function drawBiomeWallsAndArches(
   ctx: CanvasRenderingContext2D,
@@ -1839,6 +1951,7 @@ function drawBiomeWallsAndArches(
   height: number,
   defeatedEncounterIds?: readonly string[],
   timeSeconds = 0,
+  activeFloor?: GridBounds | null,
 ): void {
   const corr = world.corridorBounds;
   if (!world.hasLinearWalls || !corr) return;
@@ -1851,14 +1964,18 @@ function drawBiomeWallsAndArches(
   ctx.lineJoin = "miter";
   ctx.lineCap = "square";
 
-  // Collect all wall segments so shadows, outer outlines, and stone fills
-  // render in 3 clean global passes — outlines appear ONLY on true outer edges.
   const wallSegments: Array<{ from: GridPoint; to: GridPoint }> = [];
+  const floorRooms = activeFloor
+    ? (world.rooms ?? []).filter(
+        (r) =>
+          r.maxX > activeFloor.minX + 0.01 && r.minX < activeFloor.maxX - 0.01,
+      )
+    : (world.rooms ?? []);
 
-  if (world.rooms && world.rooms.length > 0) {
-    const firstRoom = world.rooms[0];
-    const lastRoom = world.rooms[world.rooms.length - 1];
-    for (const room of world.rooms) {
+  if (floorRooms.length > 0) {
+    const firstRoom = floorRooms[0];
+    const lastRoom = floorRooms[floorRooms.length - 1];
+    for (const room of floorRooms) {
       wallSegments.push(
         {
           from: { x: room.minX, y: room.maxY },
@@ -1883,31 +2000,46 @@ function drawBiomeWallsAndArches(
       });
     }
   } else {
+    const b = activeFloor ?? corr;
     wallSegments.push(
       {
-        from: { x: corr.minX, y: corr.maxY },
-        to: { x: corr.maxX, y: corr.maxY },
+        from: { x: b.minX, y: b.maxY },
+        to: { x: b.maxX, y: b.maxY },
       },
       {
-        from: { x: corr.minX, y: corr.minY },
-        to: { x: corr.maxX, y: corr.minY },
+        from: { x: b.minX, y: b.minY },
+        to: { x: b.maxX, y: b.minY },
       },
       {
-        from: { x: corr.minX, y: corr.minY },
-        to: { x: corr.minX, y: corr.maxY },
+        from: { x: b.minX, y: b.minY },
+        to: { x: b.minX, y: b.maxY },
       },
       {
-        from: { x: corr.maxX, y: corr.minY },
-        to: { x: corr.maxX, y: corr.maxY },
+        from: { x: b.maxX, y: b.minY },
+        to: { x: b.maxX, y: b.maxY },
       },
     );
   }
 
   for (const wall of world.interiorWalls ?? []) {
+    if (
+      activeFloor &&
+      (wall.from.x < activeFloor.minX || wall.to.x > activeFloor.maxX)
+    ) {
+      continue;
+    }
     wallSegments.push({ from: wall.from, to: wall.to });
   }
 
   const visibleGates = WILDS_DIVIDER_GATES.filter((gate) => {
+    if (gate.isFloorBoundary) return false;
+    if (
+      activeFloor &&
+      (gate.wallX <= activeFloor.minX + 0.01 ||
+        gate.wallX >= activeFloor.maxX - 0.01)
+    ) {
+      return false;
+    }
     const gateScreenX = (gate.wallX - camera.x) * ppu + width * 0.5;
     return gateScreenX >= -180 && gateScreenX <= width + 180;
   });
@@ -1952,7 +2084,7 @@ function drawBiomeWallsAndArches(
       "outline",
     );
   }
-  // Pass 3: continuous textured stone fill seamlessly erasing all interior seams
+  // Pass 3: continuous world-locked limestone stone fill seamlessly unifying horizontal, vertical & corner walls
   for (const seg of wallSegments) {
     drawStoneWallSegmentPass(
       ctx,
@@ -1964,6 +2096,122 @@ function drawBiomeWallsAndArches(
       height,
       "fill",
     );
+  }
+
+  // Pass 3b: Exterior-only moss tufts clinging strictly to the OUTER face of Tower perimeter walls
+  // (facing outward into the sky void, never inside the walkable floor!).
+  if (floorRooms.length > 0 && activeFloor) {
+    const outerThick = Math.max(wallThickPx * 1.34, 52);
+    const halfOuter = outerThick * 0.5;
+    const drawOuterMossTuft = (
+      sx: number,
+      sy: number,
+      rx: number,
+      ry: number,
+      seed: number,
+    ): void => {
+      if (sx < -60 || sx > width + 60 || sy < -60 || sy > height + 60) return;
+      const isVerticalEdge = ry > rx;
+      ctx.save();
+      ctx.fillStyle = seed % 2 === 0 ? "#668044" : "#779350";
+      ctx.strokeStyle = "rgba(38, 48, 28, 0.55)";
+      ctx.lineWidth = 1.25;
+      for (let i = -1; i <= 1; i += 1) {
+        const ox = isVerticalEdge ? ((seed + i) % 2) * 1.5 : i * rx * 0.58;
+        const oy = isVerticalEdge ? i * ry * 0.58 : ((seed + i) % 2) * 1.5;
+        const lobeScale = i === 0 ? 1 : 0.72;
+        ctx.beginPath();
+        ctx.ellipse(
+          sx + ox,
+          sy + oy,
+          rx * lobeScale,
+          ry * lobeScale,
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, rx * 0.85, ry * 0.85, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#8ea863";
+      ctx.fill();
+      ctx.restore();
+    };
+
+    const firstRoom = floorRooms[0];
+    const lastRoom = floorRooms[floorRooms.length - 1];
+    ctx.save();
+    for (const room of floorRooms) {
+      const midRoomX = (room.minX + room.maxX) * 0.5;
+      const isMossable = midRoomX <= -74 || midRoomX >= 264;
+      if (!isMossable) continue;
+      // North exterior edge (above the wall)
+      for (let x = room.minX + 1.4; x <= room.maxX - 1.4; x += 2.6) {
+        const hash = Math.abs(Math.round(x * 13 + room.maxY * 7));
+        if (hash % 3 === 0) continue;
+        const pt = worldToScreen({ x, y: room.maxY }, camera, width, height);
+        drawOuterMossTuft(
+          pt.x,
+          pt.y - halfOuter - 2,
+          7 + (hash % 9),
+          4 + (hash % 4),
+          hash,
+        );
+      }
+      // South exterior edge (below the wall)
+      for (let x = room.minX + 1.8; x <= room.maxX - 1.8; x += 2.8) {
+        const hash = Math.abs(Math.round(x * 17 + room.minY * 11));
+        if (hash % 3 === 0) continue;
+        const pt = worldToScreen({ x, y: room.minY }, camera, width, height);
+        drawOuterMossTuft(
+          pt.x,
+          pt.y + halfOuter + 2,
+          7 + (hash % 9),
+          4 + (hash % 4),
+          hash,
+        );
+      }
+    }
+    if (firstRoom && firstRoom.minX <= -74) {
+      for (let y = firstRoom.minY + 1.6; y <= firstRoom.maxY - 1.6; y += 2.6) {
+        const hash = Math.abs(Math.round(firstRoom.minX * 7 + y * 19));
+        if (hash % 3 === 0) continue;
+        const pt = worldToScreen(
+          { x: firstRoom.minX, y },
+          camera,
+          width,
+          height,
+        );
+        drawOuterMossTuft(
+          pt.x - halfOuter - 2,
+          pt.y,
+          4 + (hash % 4),
+          7 + (hash % 8),
+          hash,
+        );
+      }
+    }
+    if (lastRoom && (lastRoom.maxX <= -74 || lastRoom.maxX >= 264)) {
+      for (let y = lastRoom.minY + 1.6; y <= lastRoom.maxY - 1.6; y += 2.6) {
+        const hash = Math.abs(Math.round(lastRoom.maxX * 11 + y * 23));
+        if (hash % 3 === 0) continue;
+        const pt = worldToScreen(
+          { x: lastRoom.maxX, y },
+          camera,
+          width,
+          height,
+        );
+        drawOuterMossTuft(
+          pt.x + halfOuter + 2,
+          pt.y,
+          4 + (hash % 4),
+          7 + (hash % 8),
+          hash,
+        );
+      }
+    }
+    ctx.restore();
   }
 
   for (const gate of visibleGates) {
@@ -1983,11 +2231,67 @@ function drawBiomeWallsAndArches(
       height,
     );
     const unlocked = isDividerGateUnlocked(gate, defeatedEncounterIds);
+    const towerArt = getTowerTerrainImages();
     let gatePillarArt: HTMLImageElement | null = null;
-    if (gate.wallX <= -224 || gate.wallX >= 264) {
+    if (gate.wallX <= -224) {
       gatePillarArt = getSanctumTerrainImages().gatePillar;
     } else if (gate.wallX >= -226 && gate.wallX <= -74) {
       gatePillarArt = getMossrootTerrainImages().gatePillar;
+    } else if (gate.wallX > -74 && gate.wallX <= 74) {
+      gatePillarArt = towerArt.frostGatePillar;
+    } else if (gate.wallX > 74 && gate.wallX <= 230) {
+      gatePillarArt = towerArt.fireGatePillar;
+    } else {
+      gatePillarArt = towerArt.astralGatePillar;
+    }
+
+    // Draw the hand-drawn ascending stone tower staircase at every floor-boss transition
+    if (gate.isStaircase && towerArt.ascendingStairs) {
+      const midX = (pSouth.x + pNorth.x) * 0.5;
+      const midY = (pSouth.y + pNorth.y) * 0.5;
+      const doorSpanPx = Math.abs(pSouth.y - pNorth.y);
+      const stairH = Math.max(doorSpanPx * 0.92, ppu * 5.2);
+      const stairW =
+        stairH *
+        (towerArt.ascendingStairs.naturalWidth /
+          Math.max(1, towerArt.ascendingStairs.naturalHeight));
+      ctx.save();
+      ctx.globalAlpha = unlocked ? 0.98 : 0.48;
+      if (unlocked) {
+        const glowPulse = 0.24 + 0.14 * Math.sin(timeSeconds * 2.8);
+        const aura = ctx.createRadialGradient(
+          midX,
+          midY,
+          stairH * 0.12,
+          midX,
+          midY,
+          stairW * 0.65,
+        );
+        aura.addColorStop(0, `${gate.accentColor}66`);
+        aura.addColorStop(1, `${gate.accentColor}00`);
+        ctx.fillStyle = aura;
+        ctx.globalAlpha = glowPulse + 0.35;
+        ctx.beginPath();
+        ctx.ellipse(
+          midX,
+          midY,
+          stairW * 0.65,
+          stairH * 0.48,
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+        ctx.globalAlpha = 0.98;
+      }
+      ctx.drawImage(
+        towerArt.ascendingStairs,
+        midX - stairW * 0.5,
+        midY - stairH * 0.5,
+        stairW,
+        stairH,
+      );
+      ctx.restore();
     }
 
     if (!unlocked) {
@@ -2027,7 +2331,9 @@ function drawBiomeWallsAndArches(
       ) {
         ctx.save();
         ctx.font = "700 11px system-ui, -apple-system, sans-serif";
-        const labelText = `SEALED · ${gate.lockLabel}`;
+        const labelText = gate.isStaircase
+          ? `SEALED STAIRS · ${gate.lockLabel}`
+          : `SEALED · ${gate.lockLabel}`;
         const textW = ctx.measureText(labelText).width;
         const pillW = textW + 20;
         const pillH = 22;
@@ -2039,6 +2345,35 @@ function drawBiomeWallsAndArches(
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = "#fffaf0";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(labelText, midX, midY + 0.5);
+        ctx.restore();
+      }
+    } else if (gate.isStaircase && gate.destinationFloorLabel) {
+      const midX = (pSouth.x + pNorth.x) * 0.5;
+      const bobY = Math.sin(timeSeconds * 3.0) * 3;
+      const midY = (pSouth.y + pNorth.y) * 0.5 - 32 + bobY;
+      if (
+        midX > -180 &&
+        midX < width + 180 &&
+        midY > -80 &&
+        midY < height + 80
+      ) {
+        ctx.save();
+        ctx.font = "700 11px system-ui, -apple-system, sans-serif";
+        const labelText = `▲ ASCEND STAIRS · ${gate.destinationFloorLabel}`;
+        const textW = ctx.measureText(labelText).width;
+        const pillW = textW + 22;
+        const pillH = 24;
+        ctx.fillStyle = "rgba(38, 51, 73, 0.94)";
+        ctx.strokeStyle = "#ffe494";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(midX - pillW * 0.5, midY - pillH * 0.5, pillW, pillH, 12);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#ffe494";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(labelText, midX, midY + 0.5);
@@ -2072,6 +2407,163 @@ function drawBiomeWallsAndArches(
 }
 
 /**
+ * Draws a cozy hand-inked wooden split-rail fence around Haven Town's exact
+ * playable boundary (leaving an open clearing for the northern Tower Spire),
+ * with seamless grass continuing underneath past every viewport edge.
+ */
+function drawHomeTownPerimeterScenery(
+  ctx: CanvasRenderingContext2D,
+  world: WorldMapData,
+  camera: WorldCamera,
+  width: number,
+  height: number,
+): void {
+  const ppu = camera.pixelsPerUnit * camera.zoom;
+  const fMinX = world.bounds.minX + 0.65;
+  const fMaxX = world.bounds.maxX - 0.65;
+  const fMinY = world.bounds.minY + 0.65;
+  const fMaxY = world.bounds.maxY - 0.65;
+  const postGap = 1.65;
+
+  const drawRail = (
+    a: GridPoint,
+    b: GridPoint,
+    railHeightUnits: number,
+    thicknessUnits: number,
+  ): void => {
+    const p1 = worldToScreen(a, camera, width, height);
+    const p2 = worldToScreen(b, camera, width, height);
+    const offY = -railHeightUnits * ppu;
+    const thick = Math.max(4, thicknessUnits * ppu);
+
+    ctx.save();
+    ctx.lineCap = "round";
+    // Ground shadow
+    ctx.strokeStyle = "rgba(44, 38, 28, 0.14)";
+    ctx.lineWidth = thick * 1.1;
+    ctx.beginPath();
+    ctx.moveTo(p1.x + 2, p1.y + 3);
+    ctx.lineTo(p2.x + 2, p2.y + 3);
+    ctx.stroke();
+
+    // Dark ink outline
+    ctx.strokeStyle = "#3f3124";
+    ctx.lineWidth = thick + 3.4;
+    ctx.beginPath();
+    ctx.moveTo(p1.x, p1.y + offY);
+    ctx.lineTo(p2.x, p2.y + offY);
+    ctx.stroke();
+
+    // Main warm timber rail
+    ctx.strokeStyle = "#b58c64";
+    ctx.lineWidth = thick;
+    ctx.stroke();
+
+    // Soft top highlight edge
+    ctx.strokeStyle = "#d4b08c";
+    ctx.lineWidth = Math.max(1.5, thick * 0.28);
+    ctx.beginPath();
+    ctx.moveTo(p1.x, p1.y + offY - thick * 0.24);
+    ctx.lineTo(p2.x, p2.y + offY - thick * 0.24);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  const drawPost = (wx: number, wy: number): void => {
+    const sp = worldToScreen({ x: wx, y: wy }, camera, width, height);
+    if (sp.x < -60 || sp.x > width + 60 || sp.y < -80 || sp.y > height + 60) {
+      return;
+    }
+    const postW = Math.max(8, 0.24 * ppu);
+    const postH = Math.max(22, 0.72 * ppu);
+
+    ctx.save();
+    // Base contact shadow
+    ctx.fillStyle = "rgba(44, 38, 28, 0.2)";
+    ctx.beginPath();
+    ctx.ellipse(
+      sp.x + 2,
+      sp.y + 2,
+      postW * 0.85,
+      postW * 0.42,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+
+    // Timber post body
+    ctx.fillStyle = "#a37b56";
+    ctx.strokeStyle = "#3f3124";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(sp.x - postW * 0.5, sp.y - postH, postW, postH, [4, 4, 2, 2]);
+    ctx.fill();
+    ctx.stroke();
+
+    // Sunlit bevel cap on top of post
+    ctx.fillStyle = "#d4b08c";
+    ctx.beginPath();
+    ctx.roundRect(
+      sp.x - postW * 0.44,
+      sp.y - postH + 1.5,
+      postW * 0.88,
+      Math.max(4, postW * 0.42),
+      2,
+    );
+    ctx.fill();
+
+    // Tiny grass blades tucked around the post foot
+    ctx.strokeStyle = "#5f7d43";
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(sp.x - postW * 0.48, sp.y + 1);
+    ctx.lineTo(sp.x - postW * 0.75, sp.y - postW * 0.38);
+    ctx.moveTo(sp.x + postW * 0.48, sp.y + 1);
+    ctx.lineTo(sp.x + postW * 0.72, sp.y - postW * 0.34);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  // Back/North fence flanking the Tower Spire clearing (|x| >= 3.1)
+  const northSpans: Array<[number, number]> = [
+    [fMinX, -3.1],
+    [3.1, fMaxX],
+  ];
+  for (const [x0, x1] of northSpans) {
+    drawRail({ x: x0, y: fMaxY }, { x: x1, y: fMaxY }, 0.24, 0.13);
+    drawRail({ x: x0, y: fMaxY }, { x: x1, y: fMaxY }, 0.5, 0.14);
+    for (let x = x0; x <= x1 + 0.01; x += postGap) {
+      drawPost(Math.min(x1, x), fMaxY);
+    }
+    drawPost(x1, fMaxY);
+  }
+
+  // Left (West) and Right (East) vertical fences
+  for (const fx of [fMinX, fMaxX]) {
+    drawRail({ x: fx, y: fMinY }, { x: fx, y: fMaxY }, 0.24, 0.13);
+    drawRail({ x: fx, y: fMinY }, { x: fx, y: fMaxY }, 0.5, 0.14);
+    for (let y = fMaxY; y >= fMinY - 0.01; y -= postGap) {
+      drawPost(fx, Math.max(fMinY, y));
+    }
+  }
+
+  // Front (South) fence closing the village square cleanly
+  drawRail({ x: fMinX, y: fMinY }, { x: fMaxX, y: fMinY }, 0.24, 0.13);
+  drawRail({ x: fMinX, y: fMinY }, { x: fMaxX, y: fMinY }, 0.5, 0.14);
+  for (let x = fMinX; x <= fMaxX + 0.01; x += postGap) {
+    drawPost(Math.min(fMaxX, x), fMinY);
+  }
+  drawPost(fMaxX, fMinY);
+}
+
+const sanctumBgPatternCache = new WeakMap<
+  CanvasRenderingContext2D,
+  CanvasPattern | null
+>();
+
+/**
  * Blits the pre-rendered static terrain cache in a single `drawImage` call and
  * paints only the dynamic terrain overlays (animated pond ripples, optional
  * guide dots, and hover ring).
@@ -2090,9 +2582,43 @@ function drawTerrain(
 ): void {
   const ppu = camera.pixelsPerUnit * camera.zoom;
 
-  if (terrainCache) {
-    ctx.fillStyle = "#e8e0cc";
+  // Fill the entire viewport background seamlessly with repeating grass in Haven Town
+  // so ultrawide monitors or edge views never show a flat blank strip past map bounds.
+  if (!world.corridorBounds) {
+    const sanctumGround = getSanctumTerrainImages().groundTile;
+    let pattern: CanvasPattern | null = null;
+    if (sanctumGround) {
+      const cached = sanctumBgPatternCache.get(ctx);
+      if (cached !== undefined) {
+        pattern = cached;
+      } else {
+        pattern = ctx.createPattern(sanctumGround, "repeat");
+        sanctumBgPatternCache.set(ctx, pattern);
+      }
+    }
+    if (sanctumGround && pattern) {
+      const origin = worldToScreen({ x: 0, y: 0 }, camera, width, height);
+      const scale = (5.2 * ppu) / Math.max(1, sanctumGround.width);
+      pattern.setTransform({
+        a: scale,
+        b: 0,
+        c: 0,
+        d: scale,
+        e: origin.x,
+        f: origin.y,
+      });
+      ctx.fillStyle = pattern;
+      ctx.fillRect(0, 0, width, height);
+    } else {
+      ctx.fillStyle = "#e8e0cc";
+      ctx.fillRect(0, 0, width, height);
+    }
+  } else {
+    ctx.fillStyle = "#141926";
     ctx.fillRect(0, 0, width, height);
+  }
+
+  if (terrainCache) {
     ctx.imageSmoothingEnabled = true;
     const scale = ppu / terrainCache.ppu;
     const camPxX = (camera.x - terrainCache.minX) * terrainCache.ppu;
@@ -2102,9 +2628,6 @@ function drawTerrain(
     const dstW = Math.round(terrainCache.canvas.width * scale);
     const dstH = Math.round(terrainCache.canvas.height * scale);
     ctx.drawImage(terrainCache.canvas, dstX, dstY, dstW, dstH);
-  } else {
-    ctx.fillStyle = "#efe9d6";
-    ctx.fillRect(0, 0, width, height);
   }
 
   // Blit a pre-scaled 1:1 device-pixel canvas for Mossroot Golem's arena floor
@@ -2669,6 +3192,42 @@ function playCombatEventSounds(
       volumeScale: 1,
     });
   }
+  if (events.includes("boss-roar")) {
+    playSound(THE_WANDERERS_AUDIO_IDS.golemRoar, {
+      pitchJitter: 0.04,
+      volumeScale: 1,
+    });
+  }
+  if (events.includes("boss-leap")) {
+    playSound(THE_WANDERERS_AUDIO_IDS.golemLeap, {
+      pitchJitter: 0.06,
+      volumeScale: 0.95,
+    });
+  }
+  if (events.includes("boss-slam")) {
+    playSound(THE_WANDERERS_AUDIO_IDS.golemSlam, {
+      pitchJitter: 0.06,
+      volumeScale: 1,
+    });
+  }
+  if (events.includes("boss-donut-ring")) {
+    playSound(THE_WANDERERS_AUDIO_IDS.golemDonutRing, {
+      pitchJitter: 0.05,
+      volumeScale: 1,
+    });
+  }
+  if (events.includes("boss-dash")) {
+    playSound(THE_WANDERERS_AUDIO_IDS.golemDash, {
+      pitchJitter: 0.08,
+      volumeScale: 0.95,
+    });
+  }
+  if (events.includes("boss-fissure")) {
+    playSound(THE_WANDERERS_AUDIO_IDS.golemFissure, {
+      pitchJitter: 0.06,
+      volumeScale: 0.95,
+    });
+  }
 }
 
 let hurtTintCanvas: HTMLCanvasElement | null = null;
@@ -3017,6 +3576,8 @@ export function GridPlaneCanvas({
   actionKeybinds = DEFAULT_ACTION_KEYBINDS,
   actionSlotOrder = DEFAULT_ACTION_SLOT_ORDER,
   onHudUpdate,
+  onCollectLoot,
+  onInspectEvolutionGem,
   onInspectFind,
   onNpcInteract,
   onPlayFootstep,
@@ -3058,7 +3619,9 @@ export function GridPlaneCanvas({
   }, [online]);
   const intentTime = useRef(0);
   const onHudUpdateRef = useRef(onHudUpdate);
+  const inspectEvolutionGemRef = useRef(onInspectEvolutionGem);
   const inspectRef = useRef(onInspectFind);
+  const onCollectLootRef = useRef(onCollectLoot);
   const onNpcInteractRef = useRef(onNpcInteract);
   const onPlayFootstepRef = useRef(onPlayFootstep);
   const onPlaySoundRef = useRef(onPlaySound);
@@ -3076,9 +3639,11 @@ export function GridPlaneCanvas({
   }, [playerVisualSet]);
 
   useEffect(() => {
+    inspectEvolutionGemRef.current = onInspectEvolutionGem;
     inspectRef.current = onInspectFind;
+    onCollectLootRef.current = onCollectLoot;
     onNpcInteractRef.current = onNpcInteract;
-  }, [onNpcInteract, onInspectFind]);
+  }, [onCollectLoot, onNpcInteract, onInspectEvolutionGem, onInspectFind]);
 
   useEffect(() => {
     customPropsRef.current = customProps;
@@ -3227,7 +3792,16 @@ export function GridPlaneCanvas({
           }
           return;
         }
-        stateRef.current = requestDodge(stateRef.current, moveInput, config);
+        stateRef.current = requestDodge(
+          stateRef.current,
+          moveInput,
+          getEffectiveDodgeConfig(
+            gameplayRef.current,
+            world,
+            stateRef.current.position,
+            config,
+          ),
+        );
         return;
       }
       if ((event.code === "KeyJ" || event.code === "KeyF") && !event.repeat) {
@@ -3294,6 +3868,26 @@ export function GridPlaneCanvas({
         return;
       }
       if (event.code === DEFAULT_NPC_INTERACT_KEY_CODE && !event.repeat) {
+        const evoPickups = gameplayRef.current.evolutionGemPickups ?? [];
+        if (evoPickups.length > 0 && inspectEvolutionGemRef.current) {
+          let nearestOrb = evoPickups[0];
+          let nearestDist = Number.POSITIVE_INFINITY;
+          for (const orb of evoPickups) {
+            const d = Math.hypot(
+              orb.point.x - stateRef.current.position.x,
+              orb.point.y - stateRef.current.position.y,
+            );
+            if (d < nearestDist) {
+              nearestDist = d;
+              nearestOrb = orb;
+            }
+          }
+          if (nearestOrb && nearestDist <= GEAR_INTERACT_RADIUS) {
+            event.preventDefault();
+            inspectEvolutionGemRef.current(nearestOrb.id);
+            return;
+          }
+        }
         const find = nearbyGear(
           gameplayRef.current,
           stateRef.current.position,
@@ -3302,6 +3896,24 @@ export function GridPlaneCanvas({
           event.preventDefault();
           inspectRef.current(find.id);
           return;
+        }
+        if (onCollectLootRef.current?.()) {
+          event.preventDefault();
+          return;
+        }
+        if (!onCollectLootRef.current) {
+          const lootResult = collectNearestWorldLoot(
+            gameplayRef.current,
+            stateRef.current.position,
+          );
+          if (lootResult.lootId) {
+            event.preventDefault();
+            gameplayRef.current = lootResult.gameplay;
+            if (lootResult.collected) {
+              playCombatEventSounds(lootResult.events, onPlaySoundRef.current);
+            }
+            return;
+          }
         }
         if (
           !gameplayRef.current.npcs ||
@@ -3368,7 +3980,13 @@ export function GridPlaneCanvas({
             meleeChargeSlotRef.current = slotIndex;
             return;
           }
-          if (equippedInSlot.id === DEFAULT_PUNCH_ABILITY.id) {
+          const isUnmoddedPunch =
+            equippedInSlot.id === DEFAULT_PUNCH_ABILITY.id ||
+            (equippedInSlot.powerRecipe?.delivery === "melee" &&
+              equippedInSlot.powerRecipe.nodes.length === 1 &&
+              equippedInSlot.powerRecipe.nodes[0]?.featureId ===
+                "melee-weapon:punch");
+          if (isUnmoddedPunch) {
             const punchRes = requestBasicAttack(
               gameplayRef.current,
               stateRef.current.position,
@@ -3754,6 +4372,13 @@ export function GridPlaneCanvas({
     let prevStepIndex = Math.floor(stateRef.current.walkPhase / Math.PI);
     let footParity = 0;
     let dustTimer = 0;
+    let portalCooldownSeconds = 0;
+    let towerAscendVeilSeconds = 0;
+    let towerAscendAccent = "#a855f7";
+    let lastTowerFloorNumber = world.hasLinearWalls
+      ? getTowerFloorForX(stateRef.current.position.x).floorNumber
+      : -1;
+    let lastRoaredBossIntroId: string | null = null;
     let lastTime = performance.now();
     let lastDiscreteHudKey = "";
     let lastHudKey = "";
@@ -3835,8 +4460,14 @@ export function GridPlaneCanvas({
       const isChannelingMelee = Boolean(
         gameplayRef.current.powerLab?.channelingMelee.active,
       );
+      const effectiveDodgeConfig = getEffectiveDodgeConfig(
+        gameplayRef.current,
+        world,
+        stateRef.current.position,
+        config,
+      );
       const effectiveConfig: WandererConfig = {
-        ...config,
+        ...effectiveDodgeConfig,
         // Pause passive mana regen while actively channeling so held strikes drain mana.
         manaRegenPerSecond: isChannelingMelee
           ? 0
@@ -3874,6 +4505,18 @@ export function GridPlaneCanvas({
         meleeChargeRef.current = null;
         rangedChargeRef.current = null;
         beamChargeRef.current = null;
+        if (
+          activeBossIntro.isRoaring &&
+          lastRoaredBossIntroId !== activeBossIntro.bossId
+        ) {
+          lastRoaredBossIntroId = activeBossIntro.bossId;
+          onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.golemRoar, {
+            pitchJitter: 0.03,
+            volumeScale: 1.05,
+          });
+        }
+      } else {
+        lastRoaredBossIntroId = null;
       }
       const moveInput =
         menuOpenRef.current || isFrozen || isDowned || activeBossIntro !== null
@@ -3984,7 +4627,11 @@ export function GridPlaneCanvas({
             world,
             0.42,
             gameplayRef.current.defeatedEncounterIds,
-            { ignoreInteriorWalls: isPhasing },
+            {
+              ignoreInteriorWalls:
+                isPhasing ||
+                Boolean(stepResult.playerPositionOverrideIgnoresInterior),
+            },
           );
           nextState = {
             ...nextState,
@@ -4241,6 +4888,85 @@ export function GridPlaneCanvas({
       }
       prevActivity = nextState.activity;
 
+      if (portalCooldownSeconds > 0) {
+        portalCooldownSeconds = Math.max(0, portalCooldownSeconds - clampedDt);
+      }
+      if (towerAscendVeilSeconds > 0) {
+        towerAscendVeilSeconds = Math.max(
+          0,
+          towerAscendVeilSeconds - clampedDt,
+        );
+      }
+
+      // Direct walk-into-portal-vortex ascension on unlocked Tower Staircase Portals
+      if (
+        world.hasLinearWalls &&
+        portalCooldownSeconds <= 0 &&
+        !isFrozen &&
+        isRunControllable(
+          gameplayRef.current.runStatus,
+          Boolean(network.current && !coopSessionRef?.current),
+        )
+      ) {
+        for (const portal of TOWER_STAIRCASE_PORTALS) {
+          if (
+            !isTowerStaircaseUnlocked(
+              portal,
+              gameplayRef.current.defeatedEncounterIds,
+            )
+          ) {
+            continue;
+          }
+          const vortexX = portal.position.x + 0.1;
+          const vortexY = portal.position.y - 0.15;
+          if (
+            Math.hypot(
+              nextState.position.x - vortexX,
+              nextState.position.y - vortexY,
+            ) <= 1.4
+          ) {
+            const ascended = ascendTowerStaircasePortal(
+              gameplayRef.current,
+              nextState,
+              portal.id,
+            );
+            if (ascended.ok) {
+              gameplayRef.current = ascended.gameplay;
+              nextState = ascended.wanderer;
+              stateRef.current = nextState;
+              portalCooldownSeconds = 0.85;
+              cameraRef.current = {
+                ...cameraRef.current,
+                x: portal.destinationPoint.x,
+                y: portal.destinationPoint.y,
+              };
+              revealFogAt(
+                fogRef.current,
+                portal.destinationPoint,
+                DEFAULT_FOG_REVEAL_RADIUS,
+              );
+              onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodgeReady, {
+                pitchJitter: 0.12,
+                volumeScale: 0.95,
+              });
+              break;
+            }
+          }
+        }
+      }
+
+      if (world.hasLinearWalls) {
+        const floorNow = getTowerFloorForX(nextState.position.x);
+        if (
+          lastTowerFloorNumber >= 0 &&
+          floorNow.floorNumber !== lastTowerFloorNumber
+        ) {
+          towerAscendVeilSeconds = motionQuery.matches ? 0 : 0.62;
+          towerAscendAccent = floorNow.accentColor;
+        }
+        lastTowerFloorNumber = floorNow.floorNumber;
+      }
+
       revealFogAt(
         fogRef.current,
         nextState.position,
@@ -4277,6 +5003,12 @@ export function GridPlaneCanvas({
             activeBossIntro.cameraBlend,
           )
         : nextState.position;
+      const activeFloorCorridor = world.hasLinearWalls
+        ? getTowerFloorCorridorBoundsForX(nextState.position.x)
+        : null;
+      const cameraBounds = world.hasLinearWalls
+        ? getTowerFloorCameraBoundsForX(nextState.position.x)
+        : world.bounds;
       const steppedCamera = stepCamera(
         activeBossIntro
           ? {
@@ -4290,7 +5022,7 @@ export function GridPlaneCanvas({
         cameraFocus,
         width,
         height,
-        world.bounds,
+        cameraBounds,
         clampedDt,
         lookaheadRef.current,
       );
@@ -4340,8 +5072,16 @@ export function GridPlaneCanvas({
       const maxVisX = nextCamera.x + halfVisX;
       const minVisY = nextCamera.y - halfVisY;
       const maxVisY = nextCamera.y + halfVisY;
-      const inView = (x: number, y: number): boolean =>
-        x >= minVisX && x <= maxVisX && y >= minVisY && y <= maxVisY;
+      const inView = (x: number, y: number): boolean => {
+        if (
+          activeFloorCorridor &&
+          (x < activeFloorCorridor.minX - 0.6 ||
+            x > activeFloorCorridor.maxX + 0.6)
+        ) {
+          return false;
+        }
+        return x >= minVisX && x <= maxVisX && y >= minVisY && y <= maxVisY;
+      };
 
       const currentDprCap = resolution.getDprCap();
       const currentTerrainArtVersion = getMossrootTerrainVersion();
@@ -4380,6 +5120,21 @@ export function GridPlaneCanvas({
         customTerrainLayersRef.current,
       );
       if (zoneRef.current !== "home") {
+        if (activeFloorCorridor) {
+          const activeFloorInfo = getTowerFloorForX(
+            (activeFloorCorridor.minX + activeFloorCorridor.maxX) * 0.5,
+          );
+          drawTowerExteriorVoid(
+            ctx,
+            world,
+            activeFloorCorridor,
+            nextCamera,
+            width,
+            height,
+            timeSeconds,
+            activeFloorInfo.floorNumber,
+          );
+        }
         drawBiomeWallsAndArches(
           ctx,
           world,
@@ -4388,6 +5143,7 @@ export function GridPlaneCanvas({
           height,
           gameplayRef.current.defeatedEncounterIds,
           timeSeconds,
+          activeFloorCorridor,
         );
         if (inView(0, 0)) {
           drawEngravedOriginControls(ctx, nextCamera, width, height);
@@ -4505,14 +5261,7 @@ export function GridPlaneCanvas({
           timeSeconds,
         );
       }
-      drawLoreSpots(
-        ctx,
-        gameplayRef.current,
-        nextCamera,
-        width,
-        height,
-        timeSeconds,
-      );
+      // Tower lore signs render through `drawNpc` as interactive signposts with `[G]` modal reading.
       for (const forage of gameplayRef.current.foragePickups) {
         if (!inView(forage.point.x, forage.point.y)) continue;
         drawForageSpot(
@@ -4567,6 +5316,18 @@ export function GridPlaneCanvas({
         drawWeaponPickup(
           ctx,
           weaponPickup,
+          nextState.position,
+          nextCamera,
+          width,
+          height,
+          timeSeconds,
+        );
+      }
+      for (const evoGem of gameplayRef.current.evolutionGemPickups ?? []) {
+        if (!inView(evoGem.point.x, evoGem.point.y)) continue;
+        drawEvolutionGemPickup(
+          ctx,
+          evoGem,
           nextState.position,
           nextCamera,
           width,
@@ -4679,8 +5440,16 @@ export function GridPlaneCanvas({
         nextState.position,
       );
       for (const npc of gameplayRef.current.npcs ?? []) {
-        if (!isNpcAvailable(npc, gameplayRef.current)) continue;
-        if (!inView(npc.position.x, npc.position.y)) continue;
+        if (npc.disabled) continue;
+        const isStairsPortal =
+          npc.definition.visual?.shape === "tower-stairs-portal";
+        if (!isStairsPortal && !isNpcAvailable(npc, gameplayRef.current)) {
+          continue;
+        }
+        const isColossalSpire = npc.id === "npc-wilds-gate";
+        if (!isColossalSpire && !inView(npc.position.x, npc.position.y)) {
+          continue;
+        }
         dynamicDrawables.push({
           entity: npc,
           kind: "npc",
@@ -4761,6 +5530,13 @@ export function GridPlaneCanvas({
             nextState.position,
           );
         } else if (item.kind === "npc") {
+          const isStairsPortal =
+            item.entity.definition.visual?.shape === "tower-stairs-portal";
+          const isSealed =
+            isStairsPortal && !isNpcAvailable(item.entity, gameplayRef.current);
+          const stairsMeta = isStairsPortal
+            ? TOWER_STAIRCASE_PORTALS.find((p) => p.id === item.entity.id)
+            : undefined;
           drawNpc(
             ctx,
             item.entity,
@@ -4768,8 +5544,10 @@ export function GridPlaneCanvas({
             width,
             height,
             timeSeconds,
-            nearestNpcMatch?.npc.id === item.entity.id,
+            !isSealed && nearestNpcMatch?.npc.id === item.entity.id,
             DEFAULT_NPC_INTERACT_KEY_LABEL,
+            isSealed,
+            stairsMeta?.lockLabel,
           );
         } else if (item.kind === "teammate") {
           drawTeammate(
@@ -4798,7 +5576,7 @@ export function GridPlaneCanvas({
             nextState,
             imageRef.current,
             motionQuery.matches,
-            config.dodgeCooldownSeconds,
+            effectiveDodgeConfig.dodgeCooldownSeconds,
             gameplayRef.current.stats.characterScale,
             gameplayRef.current.playerInvulnSeconds,
             gameplayRef.current.playerHurtFlashSeconds,
@@ -4817,6 +5595,13 @@ export function GridPlaneCanvas({
         if (!prop) continue;
         if (prop.y > maxVisY || prop.y < minVisY) continue;
         if (prop.x < minVisX || prop.x > maxVisX) continue;
+        if (
+          activeFloorCorridor &&
+          (prop.x < activeFloorCorridor.minX - 0.5 ||
+            prop.x > activeFloorCorridor.maxX + 0.5)
+        ) {
+          continue;
+        }
         while (dynIdx < dynamicDrawables.length) {
           const dyn = dynamicDrawables[dynIdx];
           if (!dyn || dyn.y < prop.y) break;
@@ -4836,6 +5621,10 @@ export function GridPlaneCanvas({
         const dyn = dynamicDrawables[dynIdx];
         if (dyn) renderDynamic(dyn);
         dynIdx += 1;
+      }
+
+      if (zoneRef.current === "home") {
+        drawHomeTownPerimeterScenery(ctx, world, nextCamera, width, height);
       }
 
       // Optional custom authored foreground terrain layers
@@ -5025,6 +5814,20 @@ export function GridPlaneCanvas({
         height,
       );
 
+      // Luminous upward portal shimmer when ascending to a new Tower Floor
+      if (towerAscendVeilSeconds > 0) {
+        const alpha = Math.min(1, towerAscendVeilSeconds / 0.62) * 0.52;
+        const veilGrad = ctx.createLinearGradient(0, height, 0, 0);
+        veilGrad.addColorStop(0, `${towerAscendAccent}00`);
+        veilGrad.addColorStop(0.55, `${towerAscendAccent}55`);
+        veilGrad.addColorStop(1, "#fffaf0cc");
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = veilGrad;
+        ctx.fillRect(0, 0, width, height);
+        ctx.restore();
+      }
+
       const gameplay = gameplayRef.current;
       const visibleBoss = getVisibleBoss(gameplay, nextState.position);
       const bossStatuses = visibleBoss
@@ -5042,9 +5845,14 @@ export function GridPlaneCanvas({
 
       const regionName = getRegionName(nextState.position, world);
       const exploredPercent = getExploredPercent(fogRef.current);
-      const cooldownDisplay =
-        nextState.dodgeCooldownRemainingSeconds.toFixed(1);
-      const novaDisplay = gameplay.novaCooldownSeconds.toFixed(1);
+      const formatCooldownHudKey = (seconds: number): string =>
+        seconds > 0.01 ? seconds.toFixed(1) : "ready";
+      const cooldownDisplay = formatCooldownHudKey(
+        nextState.dodgeCooldownRemainingSeconds,
+      );
+      const novaDisplay = formatCooldownHudKey(gameplay.novaCooldownSeconds);
+      const dodgeOnCooldown = nextState.dodgeCooldownRemainingSeconds > 0.01;
+      const novaOnCooldown = gameplay.novaCooldownSeconds > 0.01;
       const manaDisplay = Math.floor(nextState.mana);
       const healthDisplay = Math.floor(nextState.health);
       const ready = canTriggerDodge(nextState, config);
@@ -5093,6 +5901,7 @@ export function GridPlaneCanvas({
           cooldownRemaining: moveCdRemaining,
           cooldownTotal: moveAb.cooldownSeconds,
           description: moveAb.description,
+          iconUrl: resolveMovementAbilityIconUrl(moveAb),
           id: moveAb.id,
           manaCost: moveAb.manaCost,
           maxCharges: moveCh?.maxCharges,
@@ -5100,12 +5909,12 @@ export function GridPlaneCanvas({
         };
       }
       const movementKey = equippedMovementSlot
-        ? `${equippedMovementSlot.id}:${equippedMovementSlot.cooldownRemaining.toFixed(1)}:${equippedMovementSlot.charges ?? ""}`
+        ? `${equippedMovementSlot.id}:${equippedMovementSlot.iconUrl ?? ""}:${formatCooldownHudKey(equippedMovementSlot.cooldownRemaining)}:${equippedMovementSlot.charges ?? ""}`
         : "_";
       const slotsKey = equippedAbilitySlots
         .map((s) =>
           s
-            ? `${s.id}:${s.iconUrl ?? ""}:${s.cooldownRemaining.toFixed(1)}:${s.charges ?? ""}`
+            ? `${s.id}:${s.iconUrl ?? ""}:${formatCooldownHudKey(s.cooldownRemaining)}:${s.charges ?? ""}`
             : "_",
         )
         .join(",");
@@ -5118,10 +5927,14 @@ export function GridPlaneCanvas({
       const haulSummary = summarizeBackpackHaul(gameplay.backpack);
       const haulSig = `${haulSummary.stackCount}/${haulSummary.capacity}:${haulSummary.itemCount}:${haulSummary.totalValue}`;
       const discreteSlotsKey = equippedAbilitySlots
-        .map((s) => (s ? `${s.id}:${s.iconUrl ?? ""}` : "_"))
+        .map((s) =>
+          s
+            ? `${s.id}:${s.iconUrl ?? ""}:${s.cooldownRemaining > 0.01 ? 1 : 0}:${s.charges ?? ""}`
+            : "_",
+        )
         .join(",");
       const discreteMoveKey = equippedMovementSlot
-        ? equippedMovementSlot.id
+        ? `${equippedMovementSlot.id}:${equippedMovementSlot.iconUrl ?? ""}:${equippedMovementSlot.cooldownRemaining > 0.01 ? 1 : 0}:${equippedMovementSlot.charges ?? ""}`
         : "_";
       const bossIntroHud = activeBossIntro;
       const bossIntroDiscreteSig = bossIntroHud
@@ -5134,6 +5947,8 @@ export function GridPlaneCanvas({
         cachedGearIds,
         discreteMoveKey,
         discreteSlotsKey,
+        dodgeOnCooldown ? 1 : 0,
+        novaOnCooldown ? 1 : 0,
         nextState.maxHealth,
         regionName,
         gameplay.level,
@@ -5400,7 +6215,16 @@ export function GridPlaneCanvas({
         }
         return;
       }
-      stateRef.current = requestDodge(stateRef.current, aimDir, config);
+      stateRef.current = requestDodge(
+        stateRef.current,
+        aimDir,
+        getEffectiveDodgeConfig(
+          gameplayRef.current,
+          world,
+          stateRef.current.position,
+          config,
+        ),
+      );
       return;
     }
     const slotIndex: HotbarSlotIndex = matchedMouseContent;
@@ -5457,7 +6281,12 @@ export function GridPlaneCanvas({
       return;
     }
 
-    if (equipped.id === DEFAULT_PUNCH_ABILITY.id) {
+    const isUnmoddedPunch =
+      equipped.id === DEFAULT_PUNCH_ABILITY.id ||
+      (equipped.powerRecipe?.delivery === "melee" &&
+        equipped.powerRecipe.nodes.length === 1 &&
+        equipped.powerRecipe.nodes[0]?.featureId === "melee-weapon:punch");
+    if (isUnmoddedPunch) {
       const result = requestBasicAttack(
         gameplayRef.current,
         stateRef.current.position,

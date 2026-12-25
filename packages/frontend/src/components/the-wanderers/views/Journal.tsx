@@ -13,7 +13,9 @@ import {
   useCallback,
   useEffect,
   useRef,
+  useState,
 } from "react";
+import { resolveAbilityIconUrl } from "../data/abilityVisualSet";
 import {
   BASIC_ATTACK_RANGE,
   type GameplayState,
@@ -22,12 +24,20 @@ import {
   type HotbarSlotIndex,
 } from "../logic/gameplayLoop";
 import { compilePowerRecipe } from "../logic/powerLab/compiler";
+import {
+  type ExtendedStatusId,
+  STATUS_CATALOG,
+} from "../logic/statusReactions";
 import type { GridPoint } from "../logic/wandererSimulation";
 import {
   compileWeaponToAbility,
+  computeAbilityStatBreakdowns,
+  computeScaledCooldownSeconds,
+  computeWeaponDefenseBonus,
   getWeaponArsenal,
   getWeaponElementalReactions,
   getWeaponGemById,
+  type StatBreakdown,
   WEAPON_GEM_SOCKET_INDICES,
   type WeaponGemSocketIndex,
   type WeaponInstance,
@@ -184,9 +194,11 @@ function Sockets({ weapon }: { weapon: WeaponInstance }) {
   );
 }
 
+type CompareStatKey = "Cooldown" | "Damage" | "Defense" | "Mana" | "Reach";
+
 /** Computes a directional tone for a stat change (`better`, `worse`, or `same`). */
 function getDeltaTone(
-  key: "Cooldown" | "Hit" | "Mana" | "Reach",
+  key: CompareStatKey,
   before: number | undefined,
   after: number | undefined,
 ): "better" | "same" | "worse" {
@@ -208,6 +220,42 @@ function getDeltaTone(
  * @param props - Live gameplay state, staged find, synced target, drag callbacks, and decision actions
  * @returns Docked draggable New Find card
  */
+/**
+ * Builds concise stat/effect chips for a weapon gem (status DoT/slow/duration/stacks
+ * plus any elemental reactions unlocked on the previewed weapon).
+ * @param find - Staged New Find item
+ * @param reactions - Active elemental reactions on the previewed candidate weapon
+ * @returns Ordered list of short effect pill labels
+ */
+function buildGemEffectChips(
+  find: Extract<Find, { kind: "gem" }>,
+  reactions: ReadonlyArray<{ label: string }>,
+): string[] {
+  const chips: string[] = [];
+  if (find.def.kind === "status") {
+    const spec = STATUS_CATALOG[find.def.key as ExtendedStatusId];
+    if (spec) {
+      if (spec.tickIntervalSeconds > 0 && spec.defaultMagnitude > 0) {
+        chips.push(
+          `${spec.defaultMagnitude} dmg / ${spec.tickIntervalSeconds}s`,
+        );
+      } else if (spec.defaultMagnitude > 0 && spec.defaultMagnitude < 1) {
+        chips.push(`${Math.round(spec.defaultMagnitude * 100)}% slow`);
+      }
+      if (spec.defaultDurationSeconds > 0) {
+        chips.push(`${spec.defaultDurationSeconds}s`);
+      }
+      if (spec.maxStacks > 1) {
+        chips.push(`Up to ${spec.maxStacks}×`);
+      }
+    }
+  }
+  for (const rx of reactions) {
+    chips.push(`Reaction: ${rx.label}`);
+  }
+  return chips;
+}
+
 export function CompareFind({
   game,
   find,
@@ -266,31 +314,100 @@ export function CompareFind({
       ? find.def
       : candidate && compileWeaponToAbility(candidate);
 
+  const [hoveredCompareKey, setHoveredCompareKey] =
+    useState<CompareStatKey | null>(null);
+
   const beforeStats =
     old?.powerRecipe && compilePowerRecipe(old.powerRecipe, game);
   const afterStats =
     after?.powerRecipe && compilePowerRecipe(after.powerRecipe, game);
+  const afterSummary = after
+    ? computeAbilityStatBreakdowns(
+        after,
+        game,
+        find.kind === "weapon" ? (candidate ?? find.def) : undefined,
+      )
+    : undefined;
   const punch = old?.id === "default-punch";
-  const comparison = [
-    [
-      "Hit",
-      "",
-      beforeStats?.modifiedDamage ??
-        (punch ? game.stats.attackDamage : undefined),
-      afterStats?.modifiedDamage,
-    ],
-    ["Mana", " MP", old?.manaCost, after?.manaCost],
-    ["Cooldown", "s", old?.cooldownSeconds, after?.cooldownSeconds],
-    [
-      "Reach",
-      "u",
-      beforeStats?.effectiveRange ?? (punch ? BASIC_ATTACK_RANGE : undefined),
-      afterStats?.effectiveRange,
-    ],
-  ] as const;
+  const beforeDamage =
+    beforeStats !== undefined
+      ? Math.max(1, Math.round(beforeStats.modifiedDamage)) *
+        Math.max(1, Math.round(beforeStats.shotCount || 1))
+      : punch
+        ? game.stats.attackDamage
+        : undefined;
+  const afterDamage = afterSummary?.effectiveDamage;
+  const beforeCooldown =
+    old !== undefined
+      ? computeScaledCooldownSeconds(old.cooldownSeconds, game.stats)
+      : undefined;
+  const afterCooldown =
+    after !== undefined
+      ? computeScaledCooldownSeconds(after.cooldownSeconds, game.stats)
+      : undefined;
+  const beforeDefense = bound
+    ? computeWeaponDefenseBonus(bound, game.stats).effectiveDefense
+    : undefined;
+  const afterDefense =
+    find.kind === "weapon"
+      ? computeWeaponDefenseBonus(candidate ?? find.def, game.stats)
+          .effectiveDefense
+      : undefined;
 
-  const removed = weapon?.sockets[target.socket];
-  const displaced = removed && getWeaponGemById(removed.gemId);
+  const comparison: Array<{
+    after: number | undefined;
+    before: number | undefined;
+    breakdown?: StatBreakdown;
+    key: CompareStatKey;
+    prefix?: string;
+    unit: string;
+  }> = [
+    {
+      after: afterDamage,
+      before: beforeDamage,
+      breakdown: afterSummary?.breakdowns.primary,
+      key: "Damage",
+      unit: "",
+    },
+    ...(find.kind === "weapon"
+      ? [
+          {
+            after: afterDefense,
+            before: beforeDefense,
+            breakdown: afterSummary?.breakdowns.defense,
+            key: "Defense" as const,
+            prefix: "+",
+            unit: " DEF",
+          },
+        ]
+      : []),
+    {
+      after: afterCooldown,
+      before: beforeCooldown,
+      breakdown: afterSummary?.breakdowns.cooldown,
+      key: "Cooldown",
+      unit: "s",
+    },
+    {
+      after: after?.manaCost,
+      before: old?.manaCost,
+      breakdown: afterSummary?.breakdowns.mana,
+      key: "Mana",
+      unit: " MP",
+    },
+    {
+      after: afterStats?.effectiveRange,
+      before:
+        beforeStats?.effectiveRange ?? (punch ? BASIC_ATTACK_RANGE : undefined),
+      breakdown: afterSummary?.breakdowns.range,
+      key: "Reach",
+      unit: "m",
+    },
+  ];
+  const hoveredCompareBreakdown = hoveredCompareKey
+    ? comparison.find((row) => row.key === hoveredCompareKey)?.breakdown
+    : undefined;
+
   const reactions = candidate ? getWeaponElementalReactions(candidate) : [];
   const { def } = find;
 
@@ -313,7 +430,23 @@ export function CompareFind({
       />
     );
   } else {
-    icon = <Sparkles color={find.def.color} size={64} />;
+    const abilityIconUrl = resolveAbilityIconUrl(find.def);
+    if (abilityIconUrl) {
+      icon = (
+        // biome-ignore lint/performance/noImgElement: static hand-drawn ability icon under public/the-wanderers/abilities/
+        <img
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          height={76}
+          src={abilityIconUrl}
+          style={{ objectFit: "contain" }}
+          width={76}
+        />
+      );
+    } else {
+      icon = <Sparkles color={find.def.color} size={64} />;
+    }
   }
 
   let metaLabel = "Ability";
@@ -323,12 +456,28 @@ export function CompareFind({
     metaLabel = `${find.def.family} weapon`;
   }
 
+  const isGem = find.kind === "gem";
+  const gemEffectChips = isGem ? buildGemEffectChips(find, reactions) : [];
+  const showFindBody = !isGem || others.length > 1;
+
   return (
-    <aside aria-label="New find" className={s.findCard}>
+    <aside
+      aria-label="New find"
+      className={s.findCard}
+      data-gem-only={isGem ? "true" : undefined}
+      data-has-body={showFindBody ? "true" : "false"}
+    >
       <section className={s.findHero}>
-        <span className={sheet.inspectLevelPill}>{find.kind}</span>
+        {isGem ? (
+          <div className={s.findTagRow}>
+            <span className={sheet.inspectLevelPill}>{find.kind}</span>
+            <b className={s.findMetaBadge}>{metaLabel}</b>
+          </div>
+        ) : (
+          <span className={sheet.inspectLevelPill}>{find.kind}</span>
+        )}
         <h2 className={s.findName}>{def.name}</h2>
-        <b className={s.findMeta}>{metaLabel}</b>
+        {!isGem ? <b className={s.findMeta}>{metaLabel}</b> : null}
 
         {weaponsOpen ? (
           <DragPiece
@@ -348,102 +497,170 @@ export function CompareFind({
         )}
         <p className={s.findDesc}>{def.description}</p>
 
+        {gemEffectChips.length > 0 ? (
+          <div className={s.gemEffectRow}>
+            {gemEffectChips.map((chip) => (
+              <span className={s.gemEffectChip} key={chip}>
+                {chip}
+              </span>
+            ))}
+          </div>
+        ) : null}
+
         {find.kind === "weapon" && candidate ? (
           <Sockets weapon={candidate} />
         ) : null}
       </section>
 
-      <div className={s.findBody}>
-        {/* Crisp "What happens" preview */}
-        <div aria-live="polite" className={s.summary}>
-          <div className={s.summaryHeader}>
-            <span>{targetSummary}</span>
-          </div>
+      {showFindBody ? (
+        <div className={s.findBody}>
+          {!isGem ? (
+            <>
+              {/* Crisp "What happens" preview */}
+              <div aria-live="polite" className={s.summary}>
+                <div className={s.summaryHeader}>
+                  <span>{targetSummary}</span>
+                </div>
 
-          <div className={s.changeHeadline}>
-            <span className={s.beforeName}>
-              {old ? old.name : "Empty slot"}
-            </span>
-            {after ? (
-              <strong className={s.afterName}>
-                <ArrowRight aria-hidden="true" size={14} />
-                {after.name}
-              </strong>
-            ) : null}
-          </div>
-
-          {after ? (
-            <div className={s.stats}>
-              {comparison.map(([key, unit, before, value]) => {
-                const tone = getDeltaTone(key, before, value);
-                return (
-                  <span data-tone={tone} key={key}>
-                    {key}
-                    <strong>
-                      {before !== undefined
-                        ? `${Number(before.toFixed(2))}${unit} → `
-                        : ""}
-                      {value === undefined
-                        ? "—"
-                        : `${Number(value.toFixed(2))}${unit}`}
-                    </strong>
+                <div className={s.changeHeadline}>
+                  <span className={s.beforeName}>
+                    {old ? old.name : "Empty slot"}
                   </span>
-                );
-              })}
+                  {after ? (
+                    <strong className={s.afterName}>
+                      <ArrowRight aria-hidden="true" size={14} />
+                      {after.name}
+                    </strong>
+                  ) : null}
+                </div>
+
+                {after ? (
+                  <div className={s.statsWrap}>
+                    {hoveredCompareBreakdown ? (
+                      <div className={s.statTooltip} role="tooltip">
+                        <div className={s.statTooltipTitle}>
+                          {hoveredCompareBreakdown.title}
+                        </div>
+                        <div className={s.statTooltipRows}>
+                          {hoveredCompareBreakdown.rows.map((row) => (
+                            <div
+                              className={s.statTooltipRow}
+                              data-tone={row.tone}
+                              key={row.label}
+                            >
+                              <span>{row.label}</span>
+                              <strong>{row.value}</strong>
+                            </div>
+                          ))}
+                        </div>
+                        <div className={s.statTooltipTotal}>
+                          <span>{hoveredCompareBreakdown.totalLabel}</span>
+                          <strong>{hoveredCompareBreakdown.totalValue}</strong>
+                        </div>
+                      </div>
+                    ) : null}
+                    <div className={s.stats}>
+                      {comparison.map(
+                        ({
+                          after: value,
+                          before,
+                          breakdown,
+                          key,
+                          prefix,
+                          unit,
+                        }) => {
+                          const tone = getDeltaTone(key, before, value);
+                          const pfx = prefix ?? "";
+                          return (
+                            <button
+                              className={s.statCell}
+                              data-active={
+                                hoveredCompareKey === key ? "true" : undefined
+                              }
+                              data-interactive={breakdown ? "true" : undefined}
+                              data-tone={tone}
+                              key={key}
+                              onBlur={() =>
+                                setHoveredCompareKey((cur) =>
+                                  cur === key ? null : cur,
+                                )
+                              }
+                              onFocus={() => {
+                                if (breakdown) setHoveredCompareKey(key);
+                              }}
+                              onMouseEnter={() => {
+                                if (breakdown) setHoveredCompareKey(key);
+                              }}
+                              onMouseLeave={() =>
+                                setHoveredCompareKey((cur) =>
+                                  cur === key ? null : cur,
+                                )
+                              }
+                              type="button"
+                            >
+                              {key}
+                              <strong>
+                                {before !== undefined
+                                  ? `${pfx}${Number(before.toFixed(2))}${unit} → `
+                                  : ""}
+                                {value === undefined
+                                  ? "—"
+                                  : `${pfx}${Number(value.toFixed(2))}${unit}`}
+                              </strong>
+                            </button>
+                          );
+                        },
+                      )}
+                    </div>
+                  </div>
+                ) : null}
+
+                {reactions.map((r) => (
+                  <div className={s.reactionPill} key={r.id}>
+                    <Sparkles aria-hidden="true" size={13} />
+                    <span>
+                      {r.label}: {r.effectSummary}
+                    </span>
+                  </div>
+                ))}
+
+                {!preview.ok ? (
+                  <strong className={s.error}>{preview.message}</strong>
+                ) : null}
+
+                {old && !current && <small>Replaces {old.name}</small>}
+                {current ? <small>Replaces {current.name}</small> : null}
+              </div>
+
+              {hasSelectedTarget ? (
+                <div className={s.actions}>
+                  <button
+                    className={s.primaryAction}
+                    disabled={!preview.ok}
+                    onClick={() => accept(action)}
+                    type="button"
+                  >
+                    Equip
+                  </button>
+                </div>
+              ) : null}
+            </>
+          ) : null}
+
+          {others.length > 1 ? (
+            <div className={s.near}>
+              <span>Also here:</span>
+              {others
+                .filter((o) => o.id !== find.id)
+                .map((o) => (
+                  <button key={o.id} onClick={() => select(o.id)} type="button">
+                    {o.def.name}
+                  </button>
+                ))}
             </div>
-          ) : null}
-
-          {reactions.map((r) => (
-            <div className={s.reactionPill} key={r.id}>
-              <Sparkles aria-hidden="true" size={13} />
-              <span>
-                {r.label}: {r.effectSummary}
-              </span>
-            </div>
-          ))}
-
-          {!preview.ok ? (
-            <strong className={s.error}>{preview.message}</strong>
-          ) : null}
-
-          {preview.ok && find.kind === "gem" && displaced ? (
-            <small>Replaces {displaced.name}</small>
-          ) : null}
-
-          {(find.kind === "weapon" || find.kind === "ability") &&
-            old &&
-            !current && <small>Replaces {old.name}</small>}
-          {(find.kind === "weapon" || find.kind === "ability") && current ? (
-            <small>Replaces {current.name}</small>
           ) : null}
         </div>
-
-        {hasSelectedTarget ? (
-          <div className={s.actions}>
-            <button
-              className={s.primaryAction}
-              disabled={!preview.ok}
-              onClick={() => accept(action)}
-              type="button"
-            >
-              Equip
-            </button>
-          </div>
-        ) : null}
-
-        {others.length > 1 ? (
-          <div className={s.near}>
-            <span>Also here:</span>
-            {others
-              .filter((o) => o.id !== find.id)
-              .map((o) => (
-                <button key={o.id} onClick={() => select(o.id)} type="button">
-                  {o.def.name}
-                </button>
-              ))}
-          </div>
-        ) : null}
-      </div>
+      ) : null}
     </aside>
   );
 }
@@ -501,6 +718,7 @@ function DragPiece({
         onPointerCancel={reset}
         onPointerDown={(e) => {
           if (!e.isPrimary || e.button !== 0) return;
+          e.preventDefault();
           e.currentTarget.setPointerCapture(e.pointerId);
           gesture.current = {
             moving: false,
@@ -539,7 +757,7 @@ function DragPiece({
           if (!g || g.pointer !== e.pointerId) return;
           const dest = g.moving ? hit(e) : undefined;
           reset();
-          if (dest && !dest.blocked && dest.id === g.over) accept(dest.action);
+          if (dest && !dest.blocked) accept(dest.action);
         }}
       >
         <div className={s.sun}>{children}</div>

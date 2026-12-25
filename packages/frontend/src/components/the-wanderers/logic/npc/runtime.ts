@@ -390,6 +390,19 @@ export function isNpcAvailable(
   if (hasAnyFlag(gameplay.worldFlags, rules.hiddenByFlags)) return false;
   if (!hasAllFlags(gameplay.worldFlags, rules.requiresFlags)) return false;
   if (
+    rules.requiresDefeatedEncounters &&
+    rules.requiresDefeatedEncounters.length > 0
+  ) {
+    const defeated = gameplay.defeatedEncounterIds ?? [];
+    if (
+      !rules.requiresDefeatedEncounters.every((encId) =>
+        defeated.includes(encId),
+      )
+    ) {
+      return false;
+    }
+  }
+  if (
     rules.requiresItems &&
     !hasBackpackItems(gameplay.backpack, rules.requiresItems)
   ) {
@@ -484,6 +497,31 @@ export function resolveNpcCollision(
 
   for (const npc of npcs) {
     if (npc.disabled || !npc.definition.hasCollision) continue;
+    const box = npc.definition.collisionBox;
+    if (box) {
+      const minX = npc.position.x - box.halfWidth - actorRadius;
+      const maxX = npc.position.x + box.halfWidth + actorRadius;
+      const minY = npc.position.y + box.minYOffset - actorRadius;
+      const maxY = npc.position.y + box.maxYOffset + actorRadius;
+      if (x > minX && x < maxX && y > minY && y < maxY) {
+        const pushLeft = x - minX;
+        const pushRight = maxX - x;
+        const pushBottom = y - minY;
+        const pushTop = maxY - y;
+        const smallest = Math.min(pushLeft, pushRight, pushBottom, pushTop);
+        if (smallest === pushBottom) {
+          y = minY;
+        } else if (smallest === pushTop) {
+          y = maxY;
+        } else if (smallest === pushLeft) {
+          x = minX;
+        } else {
+          x = maxX;
+        }
+        adjusted = true;
+      }
+      continue;
+    }
     const colRadius =
       npc.definition.collisionRadius ?? DEFAULT_NPC_COLLISION_RADIUS;
     if (colRadius <= 0) continue;

@@ -10,8 +10,11 @@ import {
   extractBossVisualKey,
   getBossParticleImage,
   getBossParticleUrl,
+  getSharedEnemyVfxImage,
   getSharedVfxDecalImage,
+  SHARED_ENEMY_VFX_PATHS,
   SHARED_VFX_DECAL_PATHS,
+  type SharedEnemyVfxSlot,
   type SharedVfxDecalSlot,
   tagBossVfxOutputs,
 } from "../data/bossParticleSet";
@@ -135,7 +138,17 @@ describe("bossParticleSet", () => {
     const { cache, requested } = createStubCache();
     expect(ensureSharedVfxDecalsRegistered(cache)).toBe(4);
     expect(ensureSharedVfxDecalsRegistered(cache)).toBe(0);
-    expect(requested).toHaveLength(4);
+    const enemySlots = Object.keys(
+      SHARED_ENEMY_VFX_PATHS,
+    ) as SharedEnemyVfxSlot[];
+    expect(enemySlots).toHaveLength(5);
+    for (const slot of enemySlots) {
+      expect(existsSync(join(PUBLIC_DIR, SHARED_ENEMY_VFX_PATHS[slot]))).toBe(
+        true,
+      );
+      expect(getSharedEnemyVfxImage(slot, cache)).not.toBeNull();
+    }
+    expect(requested).toHaveLength(9);
     for (const slot of slots) {
       expect(getSharedVfxDecalImage(slot, cache)).not.toBeNull();
     }

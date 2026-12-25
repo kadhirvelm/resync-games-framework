@@ -10,6 +10,7 @@ import {
   Play,
   RotateCcw,
   Skull,
+  Sparkles,
   Swords,
   Users,
   Volume2,
@@ -31,6 +32,7 @@ import {
   BOSS_PREVIEW_PRESETS,
   GUARDIAN_PREVIEW_PRESETS,
 } from "../logic/bossPreview";
+import { formatTowerRegionLabel } from "../logic/worldMap";
 import styles from "./PauseMenuModal.module.scss";
 
 /** Props for the Wanderers Escape/Pause menu dialog. */
@@ -47,6 +49,8 @@ interface PauseMenuModalProps {
   muted: boolean;
   /** Callback to exit back to the game library. */
   onExit: () => void;
+  /** Callback to level straight up to the next evolution milestone (10 / 20 / 30) and spawn Evolution Gems. */
+  onLevelToNextEvolution?: () => void;
   /** Callback to open the Boss Lab modal (`F4`). */
   onOpenBossLab: () => void;
   /** Callback to open the 1–4 player Co-op lobby. */
@@ -88,13 +92,18 @@ interface PauseMenuModalProps {
   zone: WanderersZone;
 }
 
+function getNextEvolutionTargetLabel(level: number): string {
+  if (level < 10) return "Lv.10";
+  if (level < 20) return "Lv.20";
+  return "Lv.30";
+}
+
 const CONTROL_HINTS = [
   { key: "WASD", label: "Move" },
   { key: "LMB / J", label: "Attack" },
   { key: "G", label: "Interact" },
   { key: "Space", label: "Dodge" },
   { key: "C", label: "Hero" },
-  { key: "T", label: "Evolve" },
   { key: "V", label: "Weapons" },
   { key: "B", label: "Pack" },
 ] as const;
@@ -112,6 +121,7 @@ export function PauseMenuModal({
   level,
   muted,
   onExit,
+  onLevelToNextEvolution,
   onOpenBossLab,
   onOpenCoop,
   onOpenEnemyLab,
@@ -235,7 +245,7 @@ export function PauseMenuModal({
           <h2 id="wanderers-menu-title">{online ? "Game menu" : "Paused"}</h2>
           <span>
             <MapPin aria-hidden="true" size={15} />
-            {regionName} · Lv. {level}
+            {formatTowerRegionLabel(regionName)} · Lv. {level}
           </span>
         </header>
         {online && (
@@ -257,7 +267,7 @@ export function PauseMenuModal({
             {!online && (
               <button onClick={onToggleZone} type="button">
                 <Travel />
-                {isHome ? "Enter Wilds" : "Return Home…"}
+                {isHome ? "Enter Tower" : "Return Home…"}
               </button>
             )}
             <button onClick={onOpenCoop} type="button">
@@ -329,6 +339,17 @@ export function PauseMenuModal({
                   )}
                 </div>
               </div>
+            )}
+            {!online && onLevelToNextEvolution && (
+              <button
+                onClick={onLevelToNextEvolution}
+                title="Level up to the next evolution milestone (Lv. 10 / 20 / 30) and spawn its 3 Evolution Gems nearby"
+                type="button"
+              >
+                <Sparkles />
+                Level to evolution
+                <kbd>{getNextEvolutionTargetLabel(level)}</kbd>
+              </button>
             )}
             {!online && hasConstructEnemies && (
               <button onClick={onTriggerEnemyAttack} type="button">

@@ -16,8 +16,58 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { type CSSProperties, useEffect, useMemo, useState } from "react";
+import {
+  type CSSProperties,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  getGemCutIconSrc,
+  hexToRgbUnit,
+  resolveAbilityIconUrl,
+} from "../data/abilityVisualSet";
+import { resolveMovementAbilityIconUrl } from "../data/movementVisualSet";
 import type { ActiveAbilityDefinition } from "../logic/abilities";
+
+/**
+ * Renders the hand-drawn icon matching an equipped movement ability (or default Dodge),
+ * falling back cleanly to Lucide `Footprints` if the image fails to load.
+ */
+function MovementAbilityIcon({
+  ability,
+  size,
+}: {
+  ability: ActiveAbilityDefinition | undefined;
+  size: number;
+}) {
+  const iconUrl = resolveMovementAbilityIconUrl(ability);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  if (failedUrl === iconUrl) {
+    return (
+      <Footprints
+        aria-hidden="true"
+        color={ability?.color ?? "#0284c7"}
+        size={size}
+      />
+    );
+  }
+  return (
+    // biome-ignore lint/performance/noImgElement: local hand-drawn movement icon inside Weapon Forge
+    <img
+      alt=""
+      aria-hidden="true"
+      height={size}
+      onError={() => setFailedUrl(iconUrl)}
+      src={iconUrl}
+      style={{ objectFit: "contain" }}
+      width={size}
+    />
+  );
+}
+
 import {
   ACTION_BUTTON_INDICES,
   type ActionButtonIndex,
@@ -31,7 +81,6 @@ import {
   getEquippedMovementAbility,
 } from "../logic/gameplayLoop";
 import {
-  BASIC_ATTACK_RANGE,
   findClassAbilitySlot,
   type GameplayState,
   HOTBAR_SLOT_LABELS,
@@ -41,20 +90,16 @@ import {
   INK_NOVA_RADIUS,
 } from "../logic/gameplayTypes";
 import {
-  BASE_MELEE_SKILL_SPEC,
-  composeMeleeSpec,
   MELEE_WEAPON_CATALOG,
   type MeleeWeaponKind,
 } from "../logic/meleeSkills";
-import { compilePowerRecipe } from "../logic/powerLab/compiler";
 import {
-  BASE_RANGED_ATTACK_SPEC,
-  composeRangedSpec,
-} from "../logic/rangedProjectiles";
-import {
+  type AbilityInspectorSummary,
   checkGemCompatibilityForWeapon,
   checkGemUnslotSafety,
   compileWeaponToAbility,
+  computeAbilityStatBreakdowns,
+  computeScaledCooldownSeconds,
   findFirstEmptySocket,
   getInstalledGemCount,
   getMovementGemSockets,
@@ -64,6 +109,7 @@ import {
   getWeaponGemById,
   MAX_WEAPON_GEM_SOCKETS,
   MOVEMENT_WEAPON_TARGET_ID,
+  type StatBreakdown,
   WEAPON_FAMILY_META,
   WEAPON_GEM_SOCKET_INDICES,
   type WeaponBaseFamily,
@@ -82,6 +128,15 @@ import styles from "../TheWanderersExperience.module.scss";
 import { DropIconButton } from "./DropIconButton";
 import forgeStyles from "./WeaponForgeModal.module.scss";
 import { WeaponStageIllustration } from "./WeaponIllustration";
+import {
+  canDropGemOnSocket,
+  type DraggingGemRef,
+  encodeButtonDragPayload,
+  encodeGemDragPayload,
+  isDragLeavingCurrentTarget,
+  parseButtonDragPayload,
+  parseGemDragPayload,
+} from "./weaponForgeDrag";
 
 export { WeaponStageIllustration };
 
@@ -135,228 +190,8 @@ interface WeaponForgeModalProps {
   pendingFind?: PendingFindDropContext;
 }
 
-/** Normalized 4-cell stat readout + trait pills for any ability or weapon. */
-interface AbilityInspectorSummary {
-  cooldown: string;
-  mana: string;
-  primaryLabel: string;
-  primaryValue: string;
-  rangeLabel: string;
-  rangeValue: string;
-  traits: string[];
-}
-
-/**
- * Formats a world distance in human-intuitive meters (`m`, where `1` unit ≈ `1m`)
- * paired with its plain category label (`Reach`, `Range`, `Radius`, or `Distance`).
- * @param units - Distance or radius in world units
- * @param label - Stat category header
- * @returns Plain label and formatted meter value
- */
-function formatDistanceStat(
-  units: number,
-  label: "Distance" | "Radius" | "Range" | "Reach",
-): { rangeLabel: string; rangeValue: string } {
-  return {
-    rangeLabel: label,
-    rangeValue: `${units.toFixed(1)}m`,
-  };
-}
-
-/**
- * Formats knockback distance as a simple meter readout.
- * @param units - Knockback distance in world units
- * @returns Knockback trait label in meters
- */
-function formatRelativeKnockback(units: number): string {
-  return `Knockback ${units.toFixed(1)}m`;
-}
-
-/**
- * Computes human-readable combat stats and trait tags for any equipped active
- * ability (compiled weapons, Evolution class abilities, Ink Nova, or Power Lab).
- */
-function summarizeAbilityInspectorStats(
-  ability: ActiveAbilityDefinition,
-  gameplay: GameplayState,
-): AbilityInspectorSummary {
-  const cooldown = `${ability.cooldownSeconds.toFixed(2)}s`;
-  const mana = `${ability.manaCost} MP`;
-  const traits: string[] = [];
-
-  if (ability.powerRecipe) {
-    const compiled = compilePowerRecipe(ability.powerRecipe, gameplay);
-    const dmg = Math.max(1, Math.round(compiled.modifiedDamage));
-    const reach = compiled.effectiveRange;
-    const delivery = ability.powerRecipe.delivery;
-    if (compiled.critChance >= 0.08) {
-      traits.push(
-        `${Math.round(compiled.critChance * 100)}% Crit (${compiled.critMultiplier.toFixed(1)}×)`,
-      );
-    }
-    const dist = formatDistanceStat(
-      reach,
-      delivery === "movement" ? "Distance" : "Reach",
-    );
-    return {
-      cooldown,
-      mana,
-      primaryLabel: delivery === "movement" ? "Power" : "Damage",
-      primaryValue: delivery === "movement" ? "Mobility" : `${dmg}`,
-      rangeLabel: dist.rangeLabel,
-      rangeValue: dist.rangeValue,
-      traits,
-    };
-  }
-
-  const eff = ability.effect;
-  switch (eff.kind) {
-    case "aoe-burst": {
-      const dmg = Math.max(
-        1,
-        Math.round(
-          gameplay.stats.attackDamage * eff.damageScale +
-            gameplay.stats.maxHealth * (eff.hpScale ?? 0),
-        ),
-      );
-      if (eff.statusEffect) {
-        traits.push(
-          `${eff.statusEffect.kind} (${eff.statusEffect.magnitude}/s · ${eff.statusEffect.durationSeconds}s)`,
-        );
-      }
-      if (eff.knockbackDist) {
-        traits.push(formatRelativeKnockback(eff.knockbackDist));
-      }
-      return {
-        cooldown,
-        mana,
-        primaryLabel: "Damage",
-        primaryValue: `${dmg}`,
-        ...formatDistanceStat(eff.radius, "Radius"),
-        traits,
-      };
-    }
-    case "ground-zone": {
-      traits.push(`Lasts ${eff.durationSeconds.toFixed(1)}s`);
-      traits.push(`Ticks every ${eff.tickIntervalSeconds}s`);
-      if (eff.statusEffect) {
-        traits.push(
-          `Applies ${eff.statusEffect.kind} (${eff.statusEffect.magnitude}/s)`,
-        );
-      }
-      return {
-        cooldown,
-        mana,
-        primaryLabel: "Damage",
-        primaryValue: `${eff.damagePerTick}/tick`,
-        ...formatDistanceStat(eff.radius, "Radius"),
-        traits,
-      };
-    }
-    case "ranged-cast": {
-      const spec = composeRangedSpec(
-        {
-          ...BASE_RANGED_ATTACK_SPEC,
-          damage: gameplay.stats.attackDamage,
-        },
-        [...gameplay.rangedModifiers, ...eff.modifiers],
-      );
-      const perShot = Math.max(1, Math.round(spec.damage));
-      const count = spec.multiShot.count;
-      if (count > 1) traits.push(`${count}-shot ${spec.multiShot.pattern}`);
-      if (spec.pierceCount > 0) traits.push(`Pierce +${spec.pierceCount}`);
-      for (const st of spec.statusEffects ?? []) {
-        traits.push(`Applies ${st.kind}`);
-      }
-      return {
-        cooldown,
-        mana,
-        primaryLabel: "Damage",
-        primaryValue: count > 1 ? `${perShot} ×${count}` : `${perShot}`,
-        ...formatDistanceStat(spec.maxRange, "Range"),
-        traits,
-      };
-    }
-    case "melee-cast": {
-      const spec = composeMeleeSpec(BASE_MELEE_SKILL_SPEC, [
-        ...gameplay.meleeModifiers,
-        ...eff.modifiers,
-      ]);
-      const dmg = Math.max(
-        1,
-        Math.round(
-          gameplay.stats.attackDamage * spec.damageMultiplier +
-            spec.flatDamageBonus,
-        ),
-      );
-      const reach = BASIC_ATTACK_RANGE * spec.rangeMultiplier;
-      for (const st of spec.statusEffects) {
-        traits.push(`Applies ${st.kind}`);
-      }
-      return {
-        cooldown,
-        mana,
-        primaryLabel: "Damage",
-        primaryValue:
-          spec.multiStrike.count > 1
-            ? `${dmg} ×${spec.multiStrike.count}`
-            : `${dmg}`,
-        ...formatDistanceStat(reach, "Reach"),
-        traits,
-      };
-    }
-    case "lightning-zap": {
-      const dmg = Math.max(
-        1,
-        Math.round(gameplay.stats.attackDamage * eff.damageScale),
-      );
-      traits.push(`Up to ${eff.maxTargets} targets`);
-      return {
-        cooldown,
-        mana,
-        primaryLabel: "Damage",
-        primaryValue: `${dmg}`,
-        ...formatDistanceStat(eff.radius, "Radius"),
-        traits,
-      };
-    }
-    case "barrier": {
-      if (eff.thornsDamage) traits.push(`Thorns ${eff.thornsDamage}`);
-      return {
-        cooldown,
-        mana,
-        primaryLabel: "Shield",
-        primaryValue: `${eff.amount} HP`,
-        rangeLabel: "Duration",
-        rangeValue: `${eff.durationSeconds.toFixed(1)}s`,
-        traits,
-      };
-    }
-    case "heal": {
-      const amt = Math.round(
-        eff.flatAmount + gameplay.stats.maxHealth * (eff.percentMaxHp ?? 0),
-      );
-      return {
-        cooldown,
-        mana,
-        primaryLabel: "Heal",
-        primaryValue: `+${amt} HP`,
-        rangeLabel: "Duration",
-        rangeValue: `${(eff.regenDurationSeconds ?? 0).toFixed(1)}s`,
-        traits,
-      };
-    }
-    default:
-      return {
-        cooldown,
-        mana,
-        primaryLabel: "Damage",
-        primaryValue: `${gameplay.stats.attackDamage}`,
-        ...formatDistanceStat(BASIC_ATTACK_RANGE, "Reach"),
-        traits,
-      };
-  }
-}
+/** Stat keys rendered in the left dark-ink inspector bar. */
+type WeaponStatCellKey = "cooldown" | "defense" | "mana" | "primary" | "range";
 
 /**
  * Resolves the glyph icon for an evolution or active ability medallion.
@@ -370,6 +205,21 @@ function AbilityMedallionGlyph({
   affinityPath: GameplayState["affinityPath"];
   size?: number;
 }) {
+  const iconSrc = resolveAbilityIconUrl(ability, affinityPath);
+  if (iconSrc) {
+    return (
+      // biome-ignore lint/performance/noImgElement: static hand-drawn ability icon under public/the-wanderers/abilities/
+      <img
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        height={size}
+        src={iconSrc}
+        style={{ objectFit: "contain" }}
+        width={size}
+      />
+    );
+  }
   if (ability.id.includes("ember") || affinityPath === "ember") {
     return <Flame aria-hidden="true" color={ability.color} size={size} />;
   }
@@ -383,7 +233,8 @@ function AbilityMedallionGlyph({
 }
 
 /**
- * Renders a crisp hand-drawn faceted crystal SVG in the gem's accent color and cut.
+ * Renders a hand-drawn storybook crystal gem sprite tinted cleanly to the
+ * gem's accent color via SVG `feColorMatrix` while keeping dark outlines crisp.
  */
 export function FacetedGemIcon({
   color,
@@ -394,70 +245,26 @@ export function FacetedGemIcon({
   cut: WeaponGemCut;
   size?: number;
 }) {
-  if (cut === "diamond" || cut === "marquise") {
-    return (
-      <svg aria-hidden="true" height={size} viewBox="0 0 36 36" width={size}>
-        <polygon
-          fill={color}
-          points="18,3 31,18 18,33 5,18"
-          stroke="#263349"
-          strokeLinejoin="round"
-          strokeWidth="2.6"
-        />
-        <polygon
-          fill="rgba(255,250,240,0.55)"
-          points="18,7 25,18 18,16 11,18"
-        />
-      </svg>
-    );
-  }
-  if (cut === "prism") {
-    return (
-      <svg aria-hidden="true" height={size} viewBox="0 0 36 36" width={size}>
-        <polygon
-          fill={color}
-          points="18,3 31,28 5,28"
-          stroke="#263349"
-          strokeLinejoin="round"
-          strokeWidth="2.6"
-        />
-        <polygon fill="rgba(255,250,240,0.55)" points="18,8 23,20 13,20" />
-      </svg>
-    );
-  }
-  if (cut === "teardrop") {
-    return (
-      <svg aria-hidden="true" height={size} viewBox="0 0 36 36" width={size}>
-        <path
-          d="M18 4C18 4 29 15 29 22A11 11 0 1 1 7 22C7 15 18 4 18 4Z"
-          fill={color}
-          stroke="#263349"
-          strokeLinejoin="round"
-          strokeWidth="2.6"
-        />
-        <ellipse
-          cx="15"
-          cy="20"
-          fill="rgba(255,250,240,0.5)"
-          rx="3.2"
-          ry="5"
-          transform="rotate(-18 15 20)"
-        />
-      </svg>
-    );
-  }
+  const rawId = useId();
+  const filterId = `gem-tint-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const [r, g, b] = hexToRgbUnit(color);
+  const matrix = `${r.toFixed(3)} 0 0 0 0  0 ${g.toFixed(3)} 0 0 0  0 0 ${b.toFixed(3)} 0 0  0 0 0 1 0`;
+  const src = getGemCutIconSrc(cut);
   return (
-    <svg aria-hidden="true" height={size} viewBox="0 0 36 36" width={size}>
-      <polygon
-        fill={color}
-        points="12,4 24,4 32,14 26,32 10,32 4,14"
-        stroke="#263349"
-        strokeLinejoin="round"
-        strokeWidth="2.6"
-      />
-      <polygon
-        fill="rgba(255,250,240,0.55)"
-        points="13,8 23,8 26,15 18,19 10,15"
+    <svg aria-hidden="true" height={size} viewBox="0 0 64 64" width={size}>
+      <defs>
+        <filter colorInterpolationFilters="sRGB" id={filterId}>
+          <feColorMatrix type="matrix" values={matrix} />
+        </filter>
+      </defs>
+      <image
+        filter={`url(#${filterId})`}
+        height="64"
+        href={src}
+        preserveAspectRatio="xMidYMid meet"
+        width="64"
+        x="0"
+        y="0"
       />
     </svg>
   );
@@ -535,20 +342,23 @@ function CardGemBadges({
   canDrag,
   draggingGem,
   dragOverTarget,
+  getActiveDraggingGem,
   onDragEndGem,
   onDragLeaveSocket,
   onDragOverSocket,
   onDragStartGem,
   onDropOnSocket,
+  passthrough = false,
   sockets,
   targetId,
 }: {
   canDrag: boolean;
-  draggingGem: { socketIndex: WeaponGemSocketIndex; weaponId: string } | null;
+  draggingGem: DraggingGemRef | null;
   dragOverTarget: {
     socketIndex: WeaponGemSocketIndex;
     weaponId: string;
   } | null;
+  getActiveDraggingGem?: () => DraggingGemRef | null;
   onDragEndGem: () => void;
   onDragLeaveSocket: (
     weaponId: string,
@@ -559,25 +369,32 @@ function CardGemBadges({
     socketIndex: WeaponGemSocketIndex,
   ) => void;
   onDragStartGem: (weaponId: string, socketIndex: WeaponGemSocketIndex) => void;
-  onDropOnSocket: (weaponId: string, socketIndex: WeaponGemSocketIndex) => void;
+  onDropOnSocket: (
+    weaponId: string,
+    socketIndex: WeaponGemSocketIndex,
+    fallbackSource?: DraggingGemRef | null,
+  ) => void;
+  passthrough?: boolean;
   sockets: readonly ({ gemId: string } | null)[];
   targetId: string;
 }) {
   return (
-    <div className={forgeStyles.cardGemRow}>
+    <div
+      className={forgeStyles.cardGemRow}
+      data-passthrough={passthrough ? "true" : undefined}
+    >
       {WEAPON_GEM_SOCKET_INDICES.map((sIdx) => {
         const s = sockets[sIdx];
         const gDef = s ? getWeaponGemById(s.gemId) : null;
         const isSelfDrag =
           draggingGem?.weaponId === targetId &&
           draggingGem.socketIndex === sIdx;
-        const isDropTarget =
-          draggingGem !== null &&
-          !isSelfDrag &&
-          (draggingGem.weaponId !== MOVEMENT_WEAPON_TARGET_ID ||
-            targetId === MOVEMENT_WEAPON_TARGET_ID) &&
-          (targetId !== MOVEMENT_WEAPON_TARGET_ID ||
-            draggingGem.weaponId === MOVEMENT_WEAPON_TARGET_ID);
+        const isDropTarget = canDropGemOnSocket(
+          draggingGem,
+          targetId,
+          sIdx,
+          MOVEMENT_WEAPON_TARGET_ID,
+        );
         const isDragOver =
           isDropTarget &&
           dragOverTarget?.weaponId === targetId &&
@@ -597,9 +414,25 @@ function CardGemBadges({
             draggable={Boolean(gDef && canDrag)}
             key={sIdx}
             onDragEnd={onDragEndGem}
-            onDragLeave={() => onDragLeaveSocket(targetId, sIdx)}
+            onDragLeave={(e) => {
+              if (
+                isDragLeavingCurrentTarget(e.currentTarget, e.relatedTarget)
+              ) {
+                onDragLeaveSocket(targetId, sIdx);
+              }
+            }}
             onDragOver={(e) => {
-              if (!isDropTarget) return;
+              const active = getActiveDraggingGem?.() ?? draggingGem;
+              if (
+                !canDropGemOnSocket(
+                  active,
+                  targetId,
+                  sIdx,
+                  MOVEMENT_WEAPON_TARGET_ID,
+                )
+              ) {
+                return;
+              }
               e.preventDefault();
               e.stopPropagation();
               e.dataTransfer.dropEffect = "move";
@@ -608,15 +441,31 @@ function CardGemBadges({
             onDragStart={(e) => {
               if (!gDef || !canDrag) return;
               e.stopPropagation();
-              onDragStartGem(targetId, sIdx);
               e.dataTransfer.effectAllowed = "move";
-              e.dataTransfer.setData("text/plain", `gem:${targetId}:${sIdx}`);
+              e.dataTransfer.setData(
+                "text/plain",
+                encodeGemDragPayload(targetId, sIdx),
+              );
+              onDragStartGem(targetId, sIdx);
             }}
             onDrop={(e) => {
-              if (!isDropTarget) return;
+              const active =
+                getActiveDraggingGem?.() ??
+                draggingGem ??
+                parseGemDragPayload(e.dataTransfer.getData("text/plain"));
+              if (
+                !canDropGemOnSocket(
+                  active,
+                  targetId,
+                  sIdx,
+                  MOVEMENT_WEAPON_TARGET_ID,
+                )
+              ) {
+                return;
+              }
               e.preventDefault();
               e.stopPropagation();
-              onDropOnSocket(targetId, sIdx);
+              onDropOnSocket(targetId, sIdx, active);
             }}
             role="img"
             style={
@@ -749,14 +598,13 @@ export function WeaponForgeModal({
       setInternalSocket(resolved.socketIndex);
     }
   }, [focusedTarget, equippedWeapons]);
+  const draggingButtonRef = useRef<ActionButtonIndex | null>(null);
+  const draggingGemRef = useRef<DraggingGemRef | null>(null);
   const [draggingButton, setDraggingButton] =
     useState<ActionButtonIndex | null>(null);
   const [dragOverButton, setDragOverButton] =
     useState<ActionButtonIndex | null>(null);
-  const [draggingGem, setDraggingGem] = useState<{
-    socketIndex: WeaponGemSocketIndex;
-    weaponId: string;
-  } | null>(null);
+  const [draggingGem, setDraggingGem] = useState<DraggingGemRef | null>(null);
   const [dragOverSocket, setDragOverSocket] =
     useState<WeaponGemSocketIndex | null>(null);
   const [dragOverCardSocket, setDragOverCardSocket] = useState<{
@@ -765,6 +613,40 @@ export function WeaponForgeModal({
   } | null>(null);
   const [hoveredSocket, setHoveredSocket] =
     useState<WeaponGemSocketIndex | null>(null);
+  const [hoveredStatKey, setHoveredStatKey] =
+    useState<WeaponStatCellKey | null>(null);
+
+  const startDraggingButton = (btnIdx: ActionButtonIndex) => {
+    draggingButtonRef.current = btnIdx;
+    requestAnimationFrame(() => {
+      if (draggingButtonRef.current === btnIdx) {
+        setDraggingButton(btnIdx);
+      }
+    });
+  };
+
+  const clearDraggingButton = () => {
+    draggingButtonRef.current = null;
+    setDraggingButton(null);
+    setDragOverButton(null);
+  };
+
+  const startDraggingGem = (source: DraggingGemRef) => {
+    draggingGemRef.current = source;
+    requestAnimationFrame(() => {
+      if (draggingGemRef.current === source) {
+        setDraggingGem(source);
+      }
+    });
+  };
+
+  const clearDraggingGem = () => {
+    draggingGemRef.current = null;
+    setDraggingGem(null);
+    setDragOverButton(null);
+    setDragOverSocket(null);
+    setDragOverCardSocket(null);
+  };
 
   const selectedWeaponId = pendingFind
     ? (activeWeaponId ?? internalWeaponId)
@@ -834,21 +716,68 @@ export function WeaponForgeModal({
     () => getMovementGemSockets(gameplay),
     [gameplay],
   );
-  const movementSummary = useMemo(
-    () =>
-      movementAbility
-        ? summarizeAbilityInspectorStats(movementAbility, gameplay)
-        : {
-            cooldown: "0.85s",
-            mana: "12 MP",
-            primaryLabel: "Distance",
-            primaryValue: "3.0m",
-            rangeLabel: "Distance",
-            rangeValue: "3.0m",
-            traits: ["i-Frames", "Perfect Dodge"],
-          },
-    [gameplay, movementAbility],
-  );
+  const movementSummary = useMemo<AbilityInspectorSummary>(() => {
+    if (movementAbility) {
+      return computeAbilityStatBreakdowns(movementAbility, gameplay);
+    }
+    const baseCd = 0.85;
+    const effectiveCd = computeScaledCooldownSeconds(baseCd, gameplay.stats);
+    const reductionPct = Math.max(
+      0,
+      Math.round((1 - (gameplay.stats.attackCooldownMultiplier ?? 1)) * 100),
+    );
+    const deltaCd = Number((effectiveCd - baseCd).toFixed(2));
+    return {
+      breakdowns: {
+        cooldown: {
+          rows: [
+            { label: "Base cooldown", value: `${baseCd.toFixed(2)}s` },
+            {
+              label: `Character Speed (${reductionPct > 0 ? `-${reductionPct}%` : "0%"})`,
+              tone: deltaCd < 0 ? "bonus" : "muted",
+              value: deltaCd < 0 ? `${deltaCd.toFixed(2)}s` : "+0.00s",
+            },
+          ],
+          title: "Cooldown Breakdown",
+          totalLabel: "In practice",
+          totalValue: `${effectiveCd.toFixed(2)}s`,
+        },
+        mana: {
+          rows: [
+            { label: "Cast cost", value: "12 MP" },
+            {
+              label: "Your mana pool",
+              tone: "muted",
+              value: `${gameplay.stats.maxMana} MP (${gameplay.stats.manaRegenPerSecond}/s)`,
+            },
+          ],
+          title: "Mana Cost",
+          totalLabel: "Per cast",
+          totalValue: "12 MP",
+        },
+        primary: {
+          rows: [{ label: "Dash distance", value: "3.0m" }],
+          title: "Dodge Dash",
+          totalLabel: "Distance",
+          totalValue: "3.0m",
+        },
+        range: {
+          rows: [{ label: "Dash distance", value: "3.0m" }],
+          title: "Distance",
+          totalLabel: "Distance",
+          totalValue: "3.0m",
+        },
+      },
+      cooldown: `${effectiveCd.toFixed(2)}s`,
+      cooldownSeconds: effectiveCd,
+      mana: "12 MP",
+      primaryLabel: "Distance",
+      primaryValue: "3.0m",
+      rangeLabel: "Distance",
+      rangeValue: "3.0m",
+      traits: ["i-Frames", "Perfect Dodge"],
+    };
+  }, [gameplay, movementAbility]);
 
   const compiledAbility = useMemo(
     () => (weapon ? compileWeaponToAbility(weapon) : null),
@@ -863,11 +792,11 @@ export function WeaponForgeModal({
     if (isMovementSelected) {
       return movementSummary;
     }
-    if (compiledAbility) {
-      return summarizeAbilityInspectorStats(compiledAbility, gameplay);
+    if (compiledAbility && weapon) {
+      return computeAbilityStatBreakdowns(compiledAbility, gameplay, weapon);
     }
     if (activeSlotAbility) {
-      return summarizeAbilityInspectorStats(activeSlotAbility, gameplay);
+      return computeAbilityStatBreakdowns(activeSlotAbility, gameplay);
     }
     return null;
   }, [
@@ -876,7 +805,13 @@ export function WeaponForgeModal({
     gameplay,
     isMovementSelected,
     movementSummary,
+    weapon,
   ]);
+
+  const hoveredStatBreakdown: StatBreakdown | null =
+    hoveredStatKey && inspectedSummary
+      ? (inspectedSummary.breakdowns[hoveredStatKey] ?? null)
+      : null;
 
   if (pendingFind && !fallbackWeapon) return null;
 
@@ -966,13 +901,7 @@ export function WeaponForgeModal({
   const classAbilitySlot = findClassAbilitySlot(gameplay);
   if (isMovementSelected) {
     titleLabel = movementAbility?.name ?? "Dodge Dash";
-    titleIcon = (
-      <Footprints
-        aria-hidden="true"
-        color={movementAbility?.color ?? "#0284c7"}
-        size={20}
-      />
-    );
+    titleIcon = <MovementAbilityIcon ability={movementAbility} size={22} />;
   } else if (weapon && familyMeta) {
     titleLabel = weapon.name;
     if (weapon.family === "ranged") {
@@ -1065,9 +994,12 @@ export function WeaponForgeModal({
                     const isGemPlacement = pendingFind?.find.kind === "gem";
                     const isSocketDragOver =
                       !pendingFind &&
-                      draggingGem !== null &&
-                      draggingGem.weaponId === weapon.instanceId &&
-                      draggingGem.socketIndex !== idx &&
+                      canDropGemOnSocket(
+                        draggingGem,
+                        weapon.instanceId,
+                        idx,
+                        MOVEMENT_WEAPON_TARGET_ID,
+                      ) &&
                       dragOverSocket === idx;
                     const isFocusedOrb =
                       focusedWeaponId === weapon.instanceId &&
@@ -1103,20 +1035,28 @@ export function WeaponForgeModal({
                           }
                           setSelectedSocket(isSelected ? null : idx);
                         }}
-                        onDragEnd={() => {
-                          setDraggingGem(null);
-                          setDragOverButton(null);
-                          setDragOverSocket(null);
-                        }}
-                        onDragLeave={() => {
-                          if (dragOverSocket === idx) setDragOverSocket(null);
+                        onDragEnd={clearDraggingGem}
+                        onDragLeave={(e) => {
+                          if (
+                            isDragLeavingCurrentTarget(
+                              e.currentTarget,
+                              e.relatedTarget,
+                            ) &&
+                            dragOverSocket === idx
+                          ) {
+                            setDragOverSocket(null);
+                          }
                         }}
                         onDragOver={(e) => {
+                          const active = draggingGemRef.current ?? draggingGem;
                           if (
                             pendingFind ||
-                            !draggingGem ||
-                            draggingGem.weaponId !== weapon.instanceId ||
-                            draggingGem.socketIndex === idx
+                            !canDropGemOnSocket(
+                              active,
+                              weapon.instanceId,
+                              idx,
+                              MOVEMENT_WEAPON_TARGET_ID,
+                            )
                           ) {
                             return;
                           }
@@ -1126,32 +1066,40 @@ export function WeaponForgeModal({
                         }}
                         onDragStart={(e) => {
                           if (!def || !onMoveGem || pendingFind) return;
-                          setDraggingGem({
-                            socketIndex: idx,
-                            weaponId: weapon.instanceId,
-                          });
                           e.dataTransfer.effectAllowed = "move";
                           e.dataTransfer.setData(
                             "text/plain",
-                            `gem:${weapon.instanceId}:${idx}`,
+                            encodeGemDragPayload(weapon.instanceId, idx),
                           );
+                          startDraggingGem({
+                            socketIndex: idx,
+                            weaponId: weapon.instanceId,
+                          });
                         }}
                         onDrop={(e) => {
+                          const active =
+                            draggingGemRef.current ??
+                            draggingGem ??
+                            parseGemDragPayload(
+                              e.dataTransfer.getData("text/plain"),
+                            );
                           if (
                             pendingFind ||
-                            !draggingGem ||
-                            draggingGem.weaponId !== weapon.instanceId ||
-                            draggingGem.socketIndex === idx
+                            !active ||
+                            !canDropGemOnSocket(
+                              active,
+                              weapon.instanceId,
+                              idx,
+                              MOVEMENT_WEAPON_TARGET_ID,
+                            )
                           ) {
                             return;
                           }
                           e.preventDefault();
-                          const fromSocket = draggingGem.socketIndex;
-                          setDraggingGem(null);
-                          setDragOverSocket(null);
+                          clearDraggingGem();
                           handleMoveGem(
-                            weapon.instanceId,
-                            fromSocket,
+                            active.weaponId,
+                            active.socketIndex,
                             weapon.instanceId,
                             idx,
                           );
@@ -1159,9 +1107,6 @@ export function WeaponForgeModal({
                         }}
                         onMouseEnter={() => {
                           setHoveredSocket(idx);
-                          if (dest && isGemPlacement && !activeGemReplace) {
-                            pendingFind?.preview(dest.id, false);
-                          }
                         }}
                         onMouseLeave={() => {
                           setHoveredSocket((cur) => (cur === idx ? null : cur));
@@ -1194,13 +1139,6 @@ export function WeaponForgeModal({
                   })}
                 </fieldset>
 
-                {pendingFind?.find.kind === "gem" ? (
-                  <p className={forgeStyles.stageSocketHint}>
-                    Drag <strong>{pendingFind.find.def.name}</strong> or click a
-                    socket
-                  </p>
-                ) : null}
-
                 {reactions.length > 0 ? (
                   <div className={forgeStyles.reactionBanner}>
                     <Sparkles aria-hidden="true" size={13} />
@@ -1216,11 +1154,7 @@ export function WeaponForgeModal({
                   className={forgeStyles.weaponMedallion}
                   style={{ borderColor: movementAbility?.color ?? "#0284c7" }}
                 >
-                  <Footprints
-                    aria-hidden="true"
-                    color={movementAbility?.color ?? "#0284c7"}
-                    size={44}
-                  />
+                  <MovementAbilityIcon ability={movementAbility} size={72} />
                 </div>
                 {movementAbility?.powerRecipe ? (
                   <fieldset
@@ -1276,20 +1210,29 @@ export function WeaponForgeModal({
                           onClick={() =>
                             setSelectedSocket(isSelected ? null : idx)
                           }
-                          onDragEnd={() => {
-                            setDraggingGem(null);
-                            setDragOverSocket(null);
-                          }}
-                          onDragLeave={() => {
-                            if (dragOverSocket === idx) setDragOverSocket(null);
+                          onDragEnd={clearDraggingGem}
+                          onDragLeave={(e) => {
+                            if (
+                              isDragLeavingCurrentTarget(
+                                e.currentTarget,
+                                e.relatedTarget,
+                              ) &&
+                              dragOverSocket === idx
+                            ) {
+                              setDragOverSocket(null);
+                            }
                           }}
                           onDragOver={(e) => {
+                            const active =
+                              draggingGemRef.current ?? draggingGem;
                             if (
                               pendingFind ||
-                              !draggingGem ||
-                              draggingGem.weaponId !==
-                                MOVEMENT_WEAPON_TARGET_ID ||
-                              draggingGem.socketIndex === idx
+                              !canDropGemOnSocket(
+                                active,
+                                MOVEMENT_WEAPON_TARGET_ID,
+                                idx,
+                                MOVEMENT_WEAPON_TARGET_ID,
+                              )
                             ) {
                               return;
                             }
@@ -1299,33 +1242,43 @@ export function WeaponForgeModal({
                           }}
                           onDragStart={(e) => {
                             if (!def || !onMoveGem || pendingFind) return;
-                            setDraggingGem({
-                              socketIndex: idx,
-                              weaponId: MOVEMENT_WEAPON_TARGET_ID,
-                            });
                             e.dataTransfer.effectAllowed = "move";
                             e.dataTransfer.setData(
                               "text/plain",
-                              `gem:${MOVEMENT_WEAPON_TARGET_ID}:${idx}`,
+                              encodeGemDragPayload(
+                                MOVEMENT_WEAPON_TARGET_ID,
+                                idx,
+                              ),
                             );
+                            startDraggingGem({
+                              socketIndex: idx,
+                              weaponId: MOVEMENT_WEAPON_TARGET_ID,
+                            });
                           }}
                           onDrop={(e) => {
+                            const active =
+                              draggingGemRef.current ??
+                              draggingGem ??
+                              parseGemDragPayload(
+                                e.dataTransfer.getData("text/plain"),
+                              );
                             if (
                               pendingFind ||
-                              !draggingGem ||
-                              draggingGem.weaponId !==
-                                MOVEMENT_WEAPON_TARGET_ID ||
-                              draggingGem.socketIndex === idx
+                              !active ||
+                              !canDropGemOnSocket(
+                                active,
+                                MOVEMENT_WEAPON_TARGET_ID,
+                                idx,
+                                MOVEMENT_WEAPON_TARGET_ID,
+                              )
                             ) {
                               return;
                             }
                             e.preventDefault();
-                            const fromSocket = draggingGem.socketIndex;
-                            setDraggingGem(null);
-                            setDragOverSocket(null);
+                            clearDraggingGem();
                             handleMoveGem(
                               MOVEMENT_WEAPON_TARGET_ID,
-                              fromSocket,
+                              active.socketIndex,
                               MOVEMENT_WEAPON_TARGET_ID,
                               idx,
                             );
@@ -1601,25 +1554,106 @@ export function WeaponForgeModal({
           )}
         </div>
 
-        {/* DARK-INK 4-STAT FOOTER */}
-        <div className={styles.inspectBars}>
-          <div className={forgeStyles.weaponStatGrid}>
-            <div className={forgeStyles.weaponStatCell}>
-              <span>{inspectedSummary?.primaryLabel ?? "Damage"}</span>
-              <strong>{inspectedSummary?.primaryValue ?? "—"}</strong>
+        {/* DARK-INK STAT FOOTER WITH HOVER BREAKDOWN */}
+        <div className={`${styles.inspectBars} ${forgeStyles.weaponStatBar}`}>
+          {hoveredStatBreakdown ? (
+            <div className={forgeStyles.statBreakdownPopover} role="tooltip">
+              <div className={forgeStyles.statBreakdownTitle}>
+                {hoveredStatBreakdown.title}
+              </div>
+              <div className={forgeStyles.statBreakdownRows}>
+                {hoveredStatBreakdown.rows.map((row) => (
+                  <div
+                    className={forgeStyles.statBreakdownRow}
+                    data-tone={row.tone}
+                    key={row.label}
+                  >
+                    <span>{row.label}</span>
+                    <strong>{row.value}</strong>
+                  </div>
+                ))}
+              </div>
+              <div className={forgeStyles.statBreakdownTotal}>
+                <span>{hoveredStatBreakdown.totalLabel}</span>
+                <strong>{hoveredStatBreakdown.totalValue}</strong>
+              </div>
+              {hoveredStatBreakdown.note ? (
+                <p className={forgeStyles.statBreakdownNote}>
+                  {hoveredStatBreakdown.note}
+                </p>
+              ) : null}
             </div>
-            <div className={forgeStyles.weaponStatCell}>
-              <span>Cooldown</span>
-              <strong>{inspectedSummary?.cooldown ?? "—"}</strong>
-            </div>
-            <div className={forgeStyles.weaponStatCell}>
-              <span>Mana</span>
-              <strong>{inspectedSummary?.mana ?? "—"}</strong>
-            </div>
-            <div className={forgeStyles.weaponStatCell}>
-              <span>{inspectedSummary?.rangeLabel ?? "Reach"}</span>
-              <strong>{inspectedSummary?.rangeValue ?? "—"}</strong>
-            </div>
+          ) : null}
+          <div
+            className={forgeStyles.weaponStatGrid}
+            data-cols={inspectedSummary?.defenseValue ? "5" : "4"}
+          >
+            {(
+              [
+                {
+                  key: "primary" as const,
+                  label: inspectedSummary?.primaryLabel ?? "Damage",
+                  value: inspectedSummary?.primaryValue ?? "—",
+                },
+                ...(inspectedSummary?.defenseValue
+                  ? [
+                      {
+                        key: "defense" as const,
+                        label: "Defense",
+                        value: inspectedSummary.defenseValue,
+                      },
+                    ]
+                  : []),
+                {
+                  key: "cooldown" as const,
+                  label: "Cooldown",
+                  value: inspectedSummary?.cooldown ?? "—",
+                },
+                {
+                  key: "mana" as const,
+                  label: "Mana",
+                  value: inspectedSummary?.mana ?? "—",
+                },
+                {
+                  key: "range" as const,
+                  label: inspectedSummary?.rangeLabel ?? "Reach",
+                  value: inspectedSummary?.rangeValue ?? "—",
+                },
+              ] satisfies Array<{
+                key: WeaponStatCellKey;
+                label: string;
+                value: string;
+              }>
+            ).map((cell) => {
+              const hasBreakdown = Boolean(
+                inspectedSummary?.breakdowns[cell.key],
+              );
+              return (
+                <button
+                  aria-label={`${cell.label}: ${cell.value}`}
+                  className={forgeStyles.weaponStatCell}
+                  data-active={hoveredStatKey === cell.key ? "true" : undefined}
+                  data-interactive={hasBreakdown ? "true" : undefined}
+                  key={cell.key}
+                  onBlur={() =>
+                    setHoveredStatKey((cur) => (cur === cell.key ? null : cur))
+                  }
+                  onFocus={() => {
+                    if (hasBreakdown) setHoveredStatKey(cell.key);
+                  }}
+                  onMouseEnter={() => {
+                    if (hasBreakdown) setHoveredStatKey(cell.key);
+                  }}
+                  onMouseLeave={() =>
+                    setHoveredStatKey((cur) => (cur === cell.key ? null : cur))
+                  }
+                  type="button"
+                >
+                  <span>{cell.label}</span>
+                  <strong>{cell.value}</strong>
+                </button>
+              );
+            })}
           </div>
         </div>
       </aside>
@@ -1680,29 +1714,32 @@ export function WeaponForgeModal({
                 );
 
                 // Determine if a currently dragged gem can be dropped onto this weapon card
-                let canAcceptDraggedGem = false;
-                if (
-                  draggingGem &&
-                  cardWeapon &&
-                  cardWeapon.instanceId !== draggingGem.weaponId
-                ) {
+                const canCardAcceptGem = (
+                  source: DraggingGemRef | null,
+                ): boolean => {
+                  if (
+                    !source ||
+                    !cardWeapon ||
+                    cardWeapon.instanceId === source.weaponId
+                  ) {
+                    return false;
+                  }
                   const sourceWpn = equippedWeapons.find(
-                    (w) => w.instanceId === draggingGem.weaponId,
+                    (w) => w.instanceId === source.weaponId,
                   );
-                  const movingSock =
-                    sourceWpn?.sockets[draggingGem.socketIndex];
+                  const movingSock = sourceWpn?.sockets[source.socketIndex];
                   const movingDef = movingSock
                     ? getWeaponGemById(movingSock.gemId)
                     : null;
                   const openIdx = findFirstEmptySocket(cardWeapon);
-                  if (movingDef && openIdx !== null) {
-                    canAcceptDraggedGem = checkGemCompatibilityForWeapon(
-                      cardWeapon,
-                      movingDef,
-                      openIdx,
-                    ).allowed;
-                  }
-                }
+                  if (!movingDef || openIdx === null) return false;
+                  return checkGemCompatibilityForWeapon(
+                    cardWeapon,
+                    movingDef,
+                    openIdx,
+                  ).allowed;
+                };
+                const canAcceptDraggedGem = canCardAcceptGem(draggingGem);
 
                 const isSlotDragOver =
                   draggingButton !== null &&
@@ -1762,24 +1799,29 @@ export function WeaponForgeModal({
                         setHoveredSocket(null);
                         setErrorMessage(null);
                       }}
-                      onDragEnd={() => {
-                        setDraggingButton(null);
-                        setDragOverButton(null);
-                      }}
-                      onDragLeave={() => {
-                        if (dragOverButton === btnIdx) setDragOverButton(null);
+                      onDragEnd={clearDraggingButton}
+                      onDragLeave={(e) => {
+                        if (
+                          isDragLeavingCurrentTarget(
+                            e.currentTarget,
+                            e.relatedTarget,
+                          ) &&
+                          dragOverButton === btnIdx
+                        ) {
+                          setDragOverButton(null);
+                        }
                       }}
                       onDragOver={(e) => {
-                        if (canAcceptDraggedGem) {
+                        const activeGem = draggingGemRef.current ?? draggingGem;
+                        if (canCardAcceptGem(activeGem)) {
                           e.preventDefault();
                           e.dataTransfer.dropEffect = "move";
                           setDragOverButton(btnIdx);
                           return;
                         }
-                        if (
-                          draggingButton === null ||
-                          draggingButton === btnIdx
-                        ) {
+                        const activeBtn =
+                          draggingButtonRef.current ?? draggingButton;
+                        if (activeBtn === null || activeBtn === btnIdx) {
                           return;
                         }
                         e.preventDefault();
@@ -1788,26 +1830,38 @@ export function WeaponForgeModal({
                       }}
                       onDragStart={(e) => {
                         if (!isFilled || !canSwap) return;
-                        setDraggingButton(btnIdx);
                         e.dataTransfer.effectAllowed = "move";
-                        e.dataTransfer.setData("text/plain", String(btnIdx));
+                        e.dataTransfer.setData(
+                          "text/plain",
+                          encodeButtonDragPayload(btnIdx),
+                        );
+                        startDraggingButton(btnIdx);
                       }}
                       onDrop={(e) => {
                         e.preventDefault();
-                        if (draggingGem && cardWeapon && canAcceptDraggedGem) {
-                          const { socketIndex, weaponId } = draggingGem;
-                          setDraggingGem(null);
-                          setDragOverButton(null);
+                        const rawPayload = e.dataTransfer.getData("text/plain");
+                        const activeGem =
+                          draggingGemRef.current ??
+                          draggingGem ??
+                          parseGemDragPayload(rawPayload);
+                        if (
+                          activeGem &&
+                          cardWeapon &&
+                          canCardAcceptGem(activeGem)
+                        ) {
+                          clearDraggingGem();
                           handleMoveGem(
-                            weaponId,
-                            socketIndex,
+                            activeGem.weaponId,
+                            activeGem.socketIndex,
                             cardWeapon.instanceId,
                           );
                           return;
                         }
-                        const fromBtn = draggingButton;
-                        setDraggingButton(null);
-                        setDragOverButton(null);
+                        const fromBtn =
+                          draggingButtonRef.current ??
+                          draggingButton ??
+                          parseButtonDragPayload(rawPayload);
+                        clearDraggingButton();
                         if (fromBtn === null || fromBtn === btnIdx) return;
                         if (onSwapActionButtons) {
                           onSwapActionButtons(fromBtn, btnIdx);
@@ -1826,21 +1880,14 @@ export function WeaponForgeModal({
                           setErrorMessage(null);
                         }
                       }}
-                      onPointerDown={() => {
-                        if (!cardWeapon) return;
-                        setSelectedSlot(slotContent);
-                        setInternalWeaponId(cardWeapon.instanceId);
-                        setSelectedSocket(null);
-                      }}
                       type="button"
                     >
                       {isMovementCard ? (
                         <>
                           <span className={forgeStyles.hotbarCardArt}>
-                            <Footprints
-                              aria-hidden="true"
-                              color={movementAbility?.color ?? "#0284c7"}
-                              size={36}
+                            <MovementAbilityIcon
+                              ability={movementAbility}
+                              size={44}
                             />
                           </span>
                           <div className={forgeStyles.hotbarCardBody}>
@@ -1867,9 +1914,10 @@ export function WeaponForgeModal({
                         </>
                       ) : cardWeapon ? (
                         (() => {
-                          const wSummary = summarizeAbilityInspectorStats(
+                          const wSummary = computeAbilityStatBreakdowns(
                             compileWeaponToAbility(cardWeapon),
                             gameplay,
+                            cardWeapon,
                           );
                           return (
                             <>
@@ -1907,7 +1955,7 @@ export function WeaponForgeModal({
                         })()
                       ) : cardAbility ? (
                         (() => {
-                          const aSummary = summarizeAbilityInspectorStats(
+                          const aSummary = computeAbilityStatBreakdowns(
                             cardAbility,
                             gameplay,
                           );
@@ -1976,12 +2024,8 @@ export function WeaponForgeModal({
                         canDrag={Boolean(onMoveGem && !pendingFind)}
                         draggingGem={draggingGem}
                         dragOverTarget={dragOverCardSocket}
-                        onDragEndGem={() => {
-                          setDraggingGem(null);
-                          setDragOverButton(null);
-                          setDragOverSocket(null);
-                          setDragOverCardSocket(null);
-                        }}
+                        getActiveDraggingGem={() => draggingGemRef.current}
+                        onDragEndGem={clearDraggingGem}
                         onDragLeaveSocket={(wId, sIdx) => {
                           setDragOverCardSocket((cur) =>
                             cur?.weaponId === wId && cur.socketIndex === sIdx
@@ -1996,22 +2040,24 @@ export function WeaponForgeModal({
                           });
                         }}
                         onDragStartGem={(wId, sIdx) => {
-                          setDraggingGem({ socketIndex: sIdx, weaponId: wId });
+                          startDraggingGem({
+                            socketIndex: sIdx,
+                            weaponId: wId,
+                          });
                         }}
-                        onDropOnSocket={(toWeaponId, toSocket) => {
-                          if (!draggingGem) return;
-                          const { socketIndex, weaponId } = draggingGem;
-                          setDraggingGem(null);
-                          setDragOverButton(null);
-                          setDragOverSocket(null);
-                          setDragOverCardSocket(null);
+                        onDropOnSocket={(toWeaponId, toSocket, fallback) => {
+                          const active =
+                            fallback ?? draggingGemRef.current ?? draggingGem;
+                          if (!active) return;
+                          clearDraggingGem();
                           handleMoveGem(
-                            weaponId,
-                            socketIndex,
+                            active.weaponId,
+                            active.socketIndex,
                             toWeaponId,
                             toSocket,
                           );
                         }}
+                        passthrough={draggingButton !== null}
                         sockets={cardGemSockets}
                         targetId={cardGemTargetId}
                       />
@@ -2054,7 +2100,6 @@ function placementProps(context?: PendingFindDropContext, dest?: Placement) {
     "data-drop-hover": context.dragTarget === dest.id && !dest.blocked,
     "data-drop-ready": !dest.blocked,
     "data-placement": dest.id,
-    onFocus: () => context.preview(dest.id),
   };
 }
 
@@ -2146,11 +2191,7 @@ function PlacementBoard({
             const gemCount = getInstalledGemCount(group);
 
             let statusBadge = null;
-            if (isSelectedWeapon) {
-              statusBadge = (
-                <span className={forgeStyles.gemWeaponBadge}>Viewing</span>
-              );
-            } else if (!hasCompatibleSocket) {
+            if (!isSelectedWeapon && !hasCompatibleSocket) {
               statusBadge = (
                 <span
                   className={forgeStyles.gemWeaponBadge}
@@ -2161,6 +2202,9 @@ function PlacementBoard({
               );
             }
 
+            const preferredOpenPlacement = groupPlacements.find(
+              (p) => !p.blocked && !p.occupant,
+            );
             return (
               <article
                 className={forgeStyles.gemWeaponCard}
@@ -2172,6 +2216,7 @@ function PlacementBoard({
                   aria-label={`Inspect ${group.name} (${slotLabel}) on the left`}
                   aria-pressed={isSelectedWeapon}
                   className={forgeStyles.gemWeaponHeader}
+                  data-placement={preferredOpenPlacement?.id}
                   onClick={() => selectWeaponForLeft(group)}
                   type="button"
                 >
@@ -2239,11 +2284,6 @@ function PlacementBoard({
                         {...placementProps(context, dest)}
                         disabled={Boolean(blocked)}
                         onClick={() => onGemSocketClick(dest)}
-                        onMouseEnter={() => {
-                          if (!activeGemReplace) {
-                            context.preview(dest.id, false);
-                          }
-                        }}
                         title={blocked ?? occupant ?? "Click or drop gem here"}
                       >
                         <span className={forgeStyles.gemSocketNum}>
@@ -2280,11 +2320,7 @@ function PlacementBoard({
               >
                 <div className={forgeStyles.gemWeaponHeader}>
                   <div className={forgeStyles.gemWeaponArt}>
-                    <Footprints
-                      aria-hidden="true"
-                      color={moveAbility.color}
-                      size={26}
-                    />
+                    <MovementAbilityIcon ability={moveAbility} size={30} />
                   </div>
                   <div className={forgeStyles.gemWeaponInfo}>
                     <div className={forgeStyles.gemWeaponTitleRow}>
@@ -2341,11 +2377,6 @@ function PlacementBoard({
                         {...placementProps(context, dest)}
                         disabled={Boolean(blocked)}
                         onClick={() => onGemSocketClick(dest)}
-                        onMouseEnter={() => {
-                          if (!activeGemReplace) {
-                            context.preview(dest.id, false);
-                          }
-                        }}
                         title={
                           blocked ?? occupant ?? "Click or drop status gem here"
                         }
@@ -2410,9 +2441,9 @@ function PlacementBoard({
   const movementAbility = getEquippedMovementAbility(gameplay);
   const movementSockets = getMovementGemSockets(gameplay);
   const movementSummary = movementAbility
-    ? summarizeAbilityInspectorStats(movementAbility, gameplay)
+    ? computeAbilityStatBreakdowns(movementAbility, gameplay)
     : {
-        cooldown: "0.85s",
+        cooldown: `${computeScaledCooldownSeconds(0.85, gameplay.stats).toFixed(2)}s`,
         mana: "12 MP",
         primaryLabel: "Distance",
         primaryValue: "3.0m",
@@ -2444,11 +2475,7 @@ function PlacementBoard({
                   type="button"
                 >
                   <span className={forgeStyles.hotbarCardArt}>
-                    <Footprints
-                      aria-hidden="true"
-                      color={movementAbility?.color ?? "#0284c7"}
-                      size={36}
-                    />
+                    <MovementAbilityIcon ability={movementAbility} size={44} />
                   </span>
                   <div className={forgeStyles.hotbarCardBody}>
                     <div className={forgeStyles.hotbarCardTop}>
@@ -2480,6 +2507,7 @@ function PlacementBoard({
                     onDragOverSocket={() => {}}
                     onDragStartGem={() => {}}
                     onDropOnSocket={() => {}}
+                    passthrough={true}
                     sockets={movementSockets}
                     targetId={MOVEMENT_WEAPON_TARGET_ID}
                   />
@@ -2537,18 +2565,14 @@ function PlacementBoard({
                   }
                   context.preview(dest.id, true);
                 }}
-                onMouseEnter={() => {
-                  if (!confirmReplaceId) {
-                    context.preview(dest.id, false);
-                  }
-                }}
                 title={blocked ?? occupant ?? `Equip on ${keyLabel}`}
               >
                 {held ? (
                   (() => {
-                    const wSummary = summarizeAbilityInspectorStats(
+                    const wSummary = computeAbilityStatBreakdowns(
                       compileWeaponToAbility(held),
                       gameplay,
+                      held,
                     );
                     return (
                       <>
@@ -2586,7 +2610,7 @@ function PlacementBoard({
                   })()
                 ) : cardAbility ? (
                   (() => {
-                    const aSummary = summarizeAbilityInspectorStats(
+                    const aSummary = computeAbilityStatBreakdowns(
                       cardAbility,
                       gameplay,
                     );
@@ -2661,6 +2685,7 @@ function PlacementBoard({
                   onDragOverSocket={() => {}}
                   onDragStartGem={() => {}}
                   onDropOnSocket={() => {}}
+                  passthrough={true}
                   sockets={held.sockets}
                   targetId={held.instanceId}
                 />

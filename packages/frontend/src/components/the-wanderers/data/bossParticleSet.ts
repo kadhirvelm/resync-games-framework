@@ -133,6 +133,10 @@ export const BOSS_PARTICLE_PATHS: Partial<
     "slam-impact-crater":
       "/the-wanderers/enemies/mossroot-golem/particles/slam-impact-crater.png",
   },
+  "mushroom-archer": {
+    "bramble-web-projectile":
+      "/the-wanderers/enemies/mushroom-archer/particles/bramble-web-projectile.png",
+  },
 };
 
 /** Canonical slots for shared hand-painted telegraph, safe-zone, and status ground decals. */
@@ -149,11 +153,33 @@ export const SHARED_VFX_DECAL_PATHS: Readonly<
   "vulnerable-ring": "/the-wanderers/vfx/vulnerable-ring.png",
 };
 
+/** Canonical slots for shared hand-painted enemy VFX sprites (burrow, explosions, mortar craters, darts). */
+export type SharedEnemyVfxSlot =
+  | "burrow-erupt-burst"
+  | "burrow-mound"
+  | "explosion-burst"
+  | "mortar-hazard"
+  | "thorn-dart-projectile";
+
+/** Public paths for shared hand-painted enemy VFX sprites under `public/the-wanderers/vfx/enemies/`. */
+export const SHARED_ENEMY_VFX_PATHS: Readonly<
+  Record<SharedEnemyVfxSlot, string>
+> = {
+  "burrow-erupt-burst": "/the-wanderers/vfx/enemies/burrow-erupt-burst.png",
+  "burrow-mound": "/the-wanderers/vfx/enemies/burrow-mound.png",
+  "explosion-burst": "/the-wanderers/vfx/enemies/explosion-burst.png",
+  "mortar-hazard": "/the-wanderers/vfx/enemies/mortar-hazard.png",
+  "thorn-dart-projectile":
+    "/the-wanderers/vfx/enemies/thorn-dart-projectile.png",
+};
+
 const registeredSharedDecals = new WeakSet<VisualSetMediaCache>();
 
 /**
  * Eagerly queues all 4 shared painted VFX decals (`telegraph-ring`, `telegraph-lane`,
- * `safe-ring`, `vulnerable-ring`) so combat telegraphs never show flat vector circles.
+ * `safe-ring`, `vulnerable-ring`) plus shared enemy VFX sprites (`burrow-mound`,
+ * `burrow-erupt-burst`, `explosion-burst`, `thorn-dart-projectile`) so Act 1
+ * enemies and telegraphs never fall back to flat vector circles.
  * @param cache - Target media cache (defaults to `wanderersMediaCache`)
  * @returns Number of shared decal renditions registered
  */
@@ -171,7 +197,30 @@ export function ensureSharedVfxDecalsRegistered(
     cache.getImage(url);
     count += 1;
   }
+  for (const [slot, assetPath] of Object.entries(SHARED_ENEMY_VFX_PATHS)) {
+    const url = resolveFrontendAssetUrl(assetPath);
+    cache.registerRendition(`the-wanderers-enemy-vfx-${slot}`, {
+      publicUrl: url,
+    });
+    cache.getImage(url);
+  }
   return count;
+}
+
+/**
+ * Retrieves a decoded shared painted enemy VFX sprite if ready, or `null` while loading.
+ * @param slot - Shared enemy VFX slot
+ * @param cache - Target media cache (defaults to `wanderersMediaCache`)
+ * @returns Decoded image source or `null`
+ */
+export function getSharedEnemyVfxImage(
+  slot: SharedEnemyVfxSlot,
+  cache: VisualSetMediaCache = wanderersMediaCache,
+): CanvasImageSource | null {
+  const url = resolveFrontendAssetUrl(SHARED_ENEMY_VFX_PATHS[slot]);
+  const img = cache.getImage(url);
+  if (!img || img.naturalWidth <= 0 || img.naturalHeight <= 0) return null;
+  return img as unknown as CanvasImageSource;
 }
 
 /**

@@ -19,7 +19,6 @@ import {
   REGION_CONSTRUCT_BOSS_SPAWNS,
   REGION_ENEMY_SPAWNS,
   REGION_FORAGE_SPOTS,
-  REGION_LORE_SPOTS,
 } from "../data/regionContent";
 import {
   type AbilityEffect,
@@ -130,6 +129,7 @@ import {
   type EvolutionClassAbilitySpec,
   type EvolutionMovementSpec,
   type EvolutionTierSpec,
+  getEvolutionBranchOptions,
   getEvolutionTierSpec,
   getNextEvolutionMilestoneLevel,
   getUnlockedEvolutionTierForLevel,
@@ -216,14 +216,11 @@ import {
   type ToastTarget,
   WEAPON_HOTBAR_SLOT_INDICES,
   type WorldBoostPickup,
+  type WorldEvolutionGemPickup,
   type WorldItemPickup,
   type WorldLootPickup,
 } from "./gameplayTypes";
-import {
-  addItemToBackpack,
-  createEmptyBackpack,
-  getBackpackState,
-} from "./inventory/runtime";
+import { createEmptyBackpack, getBackpackState } from "./inventory/runtime";
 import {
   applyMarkToList,
   detonateMarksOnList,
@@ -294,7 +291,10 @@ import {
 } from "./wandererSimulation";
 import {
   applyMovementGemsToAbility,
+  computeDefenseScaledBarrier,
+  computeScaledCooldownSeconds,
   createInitialWeaponArsenal,
+  getEquippedWeaponDefenseBonus,
 } from "./weaponGems";
 import { createWildsInitialLootPickups, rollWildsSpoils } from "./wildsLoot";
 import {
@@ -405,6 +405,7 @@ export {
   type ToastTarget,
   WEAPON_HOTBAR_SLOT_INDICES,
   type WorldBoostPickup,
+  type WorldEvolutionGemPickup,
   type WorldItemPickup,
 };
 
@@ -809,16 +810,16 @@ export function recordDefeatedBossOutcome(
         let title = `${enemy.name} Defeated!`;
         if (enemy.encounterId === "boss-meadow-golem") {
           body =
-            "The East gate has unsealed — advance into Frostspire Reach (Lv. 10–20)!";
-          title = `${enemy.name} Defeated · Gate Unsealed!`;
+            "The ascending stairs are unsealed — climb higher to Floor 2 · Frostspire Reach (Lv. 10–20)!";
+          title = `${enemy.name} Defeated · Floor 2 Stairs Unsealed!`;
         } else if (enemy.encounterId === "boss-frost-colossus") {
           body =
-            "The East gate has unsealed — advance into Ember Caldera (Lv. 20–30)!";
-          title = `${enemy.name} Defeated · Gate Unsealed!`;
+            "The ascending stairs are unsealed — climb higher to Floor 3 · Ember Caldera (Lv. 20–30)!";
+          title = `${enemy.name} Defeated · Floor 3 Stairs Unsealed!`;
         } else if (enemy.encounterId === "boss-ember-wyrm") {
           body =
-            "The Astral Threshold has unsealed — heal at the fountain and face the Astral Archon (Lv. 30 Final Boss)!";
-          title = `${enemy.name} Defeated · Finale Unsealed!`;
+            "The Summit stairs are unsealed — climb to Floor 4 · Astral Threshold and face the Astral Archon!";
+          title = `${enemy.name} Defeated · Summit Stairs Unsealed!`;
         }
         toast = {
           accentColor: enemy.bossConstruct?.accentColor ?? "#22c55e",
@@ -835,10 +836,10 @@ export function recordDefeatedBossOutcome(
     toast = {
       accentColor: "#22c55e",
       body: isBuiltInGolem
-        ? "You felled the Mossroot Golem and conquered Mossroot Hollow!"
-        : `You felled ${enemy.name} and conquered all three realms of the Wilds!`,
+        ? "You felled the Mossroot Golem and cleared Floor 1 of the Tower!"
+        : `You felled ${enemy.name} and ascended to the Tower Summit! Climb the final stairs to the Return Gate.`,
       remainingSeconds: 6,
-      title: "Wilds Conquered!",
+      title: "Tower Summit Conquered!",
     };
   }
   return { alreadyAwardedEncounter, bossDefeated, toast };
@@ -951,16 +952,27 @@ export function createInitialGameplayState(
     partySize,
   );
   const spawns = dealWildsEnemies(createSeededRng(wildsSeed ^ 0xe137));
-  const enemies: EnemyInstance[] = REGION_ENEMY_SPAWNS.map((spawn, idx) => {
+  const enemies: EnemyInstance[] = [];
+  for (const [idx, spawn] of REGION_ENEMY_SPAWNS.entries()) {
     const arch = ENEMY_ARCHETYPES[spawn.kind];
     const isAlpha = Boolean(spawn.isAlpha);
-    const baseHp = isAlpha ? Math.round(arch.maxHealth * 1.75) : arch.maxHealth;
+    const alphaHpMult = spawn.kind === "sprite" ? 5.0 : 1.75;
+    const baseHp = isAlpha
+      ? Math.round(arch.maxHealth * alphaHpMult)
+      : arch.maxHealth;
     const hpMult = arch.isBoss
       ? coopScale.bossHealthMultiplier
       : coopScale.mobHealthMultiplier;
     const maxHealth = Math.round(baseHp * hpMult);
     const bossZoneRadius = arch.isBoss ? (spawn.arenaRadius ?? 5.5) : undefined;
-    return {
+    const totalSpawnXp = arch.xpReward * (isAlpha ? 2 : 1);
+    const shouldDouble = !arch.isBoss;
+    const primaryXp = shouldDouble ? Math.ceil(totalSpawnXp / 2) : totalSpawnXp;
+    const pairXp = shouldDouble ? Math.floor(totalSpawnXp / 2) : 0;
+    const visualSet = getEnemyVisualSet(
+      spawn.visualSetKey ?? (spawn.kind === "slime" ? "moss-slime" : undefined),
+    );
+    enemies.push({
       attackCooldownSeconds: 0.4,
       bleedDamagePerSecond: 0,
       bleedRemainingSeconds: 0,
@@ -983,6 +995,7 @@ export function createInitialGameplayState(
       ...(spawn.encounterRewardId
         ? { encounterRewardId: spawn.encounterRewardId }
         : {}),
+      ...(shouldDouble ? { encounterRewardXp: primaryXp } : {}),
       facing: 1,
       health: maxHealth,
       hitFlashSeconds: 0,
@@ -1007,14 +1020,57 @@ export function createInitialGameplayState(
       telegraphTarget: null,
       velocity: { x: 0, y: 0 },
       ...(spawn.victoryPolicy ? { victoryPolicy: spawn.victoryPolicy } : {}),
-      visualSet: getEnemyVisualSet(
-        spawn.visualSetKey ??
-          (spawn.kind === "slime" ? "moss-slime" : undefined),
-      ),
-    };
-  });
+      visualSet,
+    });
+    if (shouldDouble) {
+      const pairMaxHp = Math.round(arch.maxHealth * hpMult);
+      const pairPoint: GridPoint = {
+        x: spawn.point.x + 1.65,
+        y: spawn.point.y + (idx % 2 === 0 ? 1.15 : -1.15),
+      };
+      enemies.push({
+        attackCooldownSeconds: 0.4,
+        bleedDamagePerSecond: 0,
+        bleedRemainingSeconds: 0,
+        bleedTickAccumulator: 0,
+        burnDamagePerSecond: 0,
+        burnRemainingSeconds: 0,
+        burnTickAccumulator: 0,
+        chillRemainingSeconds: 0,
+        confusionBuildup: 0,
+        confusionRemainingSeconds: 0,
+        encounterRewardXp: pairXp,
+        facing: -1,
+        health: pairMaxHp,
+        hitFlashSeconds: 0,
+        hitRecoilDir: { x: 0, y: 0 },
+        homePoint: { ...pairPoint },
+        id: `${spawn.id}-pair`,
+        isAlpha: false,
+        isBoss: false,
+        kind: spawn.kind,
+        marks: [],
+        maxHealth: pairMaxHp,
+        name: arch.name,
+        patrolPhase: idx * 1.37 + 1.8,
+        poisonDamagePerSecond: 0,
+        poisonRemainingSeconds: 0,
+        poisonStacks: 0,
+        poisonTickAccumulator: 0,
+        position: { ...pairPoint },
+        ring: arch.ring,
+        stunRemainingSeconds: 0,
+        telegraphRemainingSeconds: 0,
+        telegraphTarget: null,
+        velocity: { x: 0, y: 0 },
+        visualSet: getEnemyVisualSet(
+          spawn.kind === "slime" ? "moss-slime" : spawn.visualSetKey,
+        ),
+      });
+    }
+  }
 
-  // Populate radial biome sectors with themed Enemy Lab monsters
+  // Populate radial biome sectors with themed Enemy Lab monsters (doubled in XP-split pairs to preserve level pacing)
   for (const [idx, spawn] of spawns.entries()) {
     const preset = ENEMY_STARTER_PRESETS.find((p) => p.id === spawn.presetId);
     if (!preset) continue;
@@ -1034,6 +1090,15 @@ export function createInitialGameplayState(
       spawn.xpRewardOverride !== undefined
         ? Math.max(1, Math.round(spawn.xpRewardOverride))
         : cloned.stats.xpReward;
+    const scaledTotalXp = spawn.isAlpha
+      ? baseXp
+      : Math.max(1, Math.round(baseXp * coopScale.normalMobXpMultiplier));
+    const totalKillXp = spawn.isAlpha ? scaledTotalXp * 2 : scaledTotalXp;
+    const primaryKillXp = Math.ceil(totalKillXp / 2);
+    const pairKillXp = Math.floor(totalKillXp / 2);
+    const primaryStatXp = spawn.isAlpha
+      ? Math.max(1, Math.round(primaryKillXp / 2))
+      : primaryKillXp;
     cloned.stats = {
       ...cloned.stats,
       aggroRadius: Math.max(11, cloned.stats.aggroRadius),
@@ -1043,13 +1108,14 @@ export function createInitialGameplayState(
       ),
       leashRadius: Math.max(20, cloned.stats.leashRadius),
       maxHealth: baseMaxHealth,
-      xpReward: spawn.isAlpha
-        ? baseXp
-        : Math.max(1, Math.round(baseXp * coopScale.normalMobXpMultiplier)),
+      xpReward: primaryStatXp,
     };
     const maxHealth = Math.round(
       cloned.stats.maxHealth * coopScale.mobHealthMultiplier,
     );
+    const visualSet = spawn.visualSetKey
+      ? getEnemyVisualSet(spawn.visualSetKey)
+      : undefined;
     enemies.push({
       attackCooldownSeconds: 0.6,
       behaviorState: createInitialBehaviorRuntime(cloned, idx + 100, 0),
@@ -1063,6 +1129,7 @@ export function createInitialGameplayState(
       confusionBuildup: 0,
       confusionRemainingSeconds: 0,
       construct: cloned,
+      encounterRewardXp: primaryKillXp,
       facing: idx % 2 === 0 ? 1 : -1,
       health: maxHealth,
       hitFlashSeconds: 0,
@@ -1086,9 +1153,56 @@ export function createInitialGameplayState(
       telegraphRemainingSeconds: 0,
       telegraphTarget: null,
       velocity: { x: 0, y: 0 },
-      ...(spawn.visualSetKey
-        ? { visualSet: getEnemyVisualSet(spawn.visualSetKey) }
-        : {}),
+      ...(visualSet ? { visualSet } : {}),
+    });
+
+    const pairConstruct = cloneEnemyConstruct(cloned);
+    pairConstruct.stats = {
+      ...pairConstruct.stats,
+      xpReward: pairKillXp,
+    };
+    const pairPoint: GridPoint = {
+      x: spawn.point.x + (idx % 2 === 0 ? 1.85 : -1.85),
+      y: spawn.point.y + (idx % 3 === 0 ? 1.25 : -1.25),
+    };
+    enemies.push({
+      attackCooldownSeconds: 0.6,
+      behaviorState: createInitialBehaviorRuntime(pairConstruct, idx + 500, 0),
+      bleedDamagePerSecond: 0,
+      bleedRemainingSeconds: 0,
+      bleedTickAccumulator: 0,
+      burnDamagePerSecond: 0,
+      burnRemainingSeconds: 0,
+      burnTickAccumulator: 0,
+      chillRemainingSeconds: 0,
+      confusionBuildup: 0,
+      confusionRemainingSeconds: 0,
+      construct: pairConstruct,
+      encounterRewardXp: pairKillXp,
+      facing: idx % 2 === 0 ? -1 : 1,
+      health: maxHealth,
+      hitFlashSeconds: 0,
+      hitRecoilDir: { x: 0, y: 0 },
+      homePoint: { ...pairPoint },
+      id: `${spawn.id}-pair`,
+      isAlpha: false,
+      isBoss: false,
+      kind: pairConstruct.baseKind,
+      marks: [],
+      maxHealth,
+      name: pairConstruct.name,
+      patrolPhase: (idx + 3) * 0.85 + 2.1,
+      poisonDamagePerSecond: 0,
+      poisonRemainingSeconds: 0,
+      poisonStacks: 0,
+      poisonTickAccumulator: 0,
+      position: { ...pairPoint },
+      ring: spawn.ring,
+      stunRemainingSeconds: 0,
+      telegraphRemainingSeconds: 0,
+      telegraphTarget: null,
+      velocity: { x: 0, y: 0 },
+      ...(visualSet ? { visualSet } : {}),
     });
   }
 
@@ -1493,6 +1607,7 @@ export function createInitialGameplayState(
     dyingEnemies: [],
     enemies,
     equippedAbilities: [],
+    evolutionGemPickups: [],
     evolutionTier: 0,
     floatingTexts: [],
     foragePickups: REGION_FORAGE_SPOTS.map((spot) => ({
@@ -1542,9 +1657,10 @@ export function createInitialGameplayState(
     stats: computeDerivedStats(1, [], null, baseConfig, EMPTY_ALLOCATED_STATS),
     toast: {
       accentColor: "#e89c3d",
-      body: "Safe Sanctum · March East: Mossroot (Lv. 10) → Frostspire (Lv. 20) → Ember Caldera (Lv. 30) → Astral Archon!",
+      body: "Tower Base · Ascend: Floor 1 Mossroot (Lv. 10) → Floor 2 Frostspire (Lv. 20) → Floor 3 Ember Caldera (Lv. 30) → Summit!",
+      id: "tower-base-welcome",
       remainingSeconds: 6,
-      title: "Origin Clearing",
+      title: "Tower Base · Entry Hall",
     },
     triggerCooldowns: {},
     unlockedAbilities: [],
@@ -1687,6 +1803,26 @@ export function allocateStatPoint(
  * @param gameplay - Current gameplay state
  * @param choice - Selected evolution path (`ember`, `frost`, or `verdant`)
  * @param playerPos - Current player world coordinate for the visual burst
+/**
+ * Explicit player loadout choices made in the Evolution modal:
+ * players can drag the offered class ability into any hotbar slot (or leave it
+ * `null` to forgo it) and drag the offered movement into `SPACE` (or leave it
+ * `false` to keep their current movement).
+ */
+export interface EvolutionLoadoutChoice {
+  classAbilitySlot: HotbarSlotIndex | null;
+  equipMovement: boolean;
+}
+
+/**
+ * Applies the player's chosen wild evolution path and optional branching form
+ * at Levels 10, 20, or 30, compounding stats and optionally equipping the
+ * offered class ability and/or movement ability according to `loadoutChoice`.
+ * @param gameplay - Current gameplay state
+ * @param choice - Chosen affinity path (`ember`, `frost`, or `verdant`)
+ * @param playerPos - Current player world position for celebration VFX
+ * @param formId - Optional Tier-2 / Tier-3 branching form ID
+ * @param loadoutChoice - Optional explicit slot/movement assignments (omitting auto-equips for legacy callers)
  * @returns Updated gameplay state and any immediate bonus HP heal
  */
 export function selectEvolutionChoice(
@@ -1694,6 +1830,7 @@ export function selectEvolutionChoice(
   choice: AffinityPath,
   playerPos: GridPoint = { x: 0, y: 0 },
   formId?: string | null,
+  loadoutChoice?: EvolutionLoadoutChoice,
 ): { gameplay: GameplayState; healAmount: number } {
   if (gameplay.runStatus === "dead" || gameplay.chosenCustomEvolutionId) {
     return { gameplay, healAmount: 0 };
@@ -1764,12 +1901,12 @@ export function selectEvolutionChoice(
     affinity: resolvedAffinity,
     angle: 0,
     color,
-    durationSeconds: 0.65,
+    durationSeconds: 1.65,
     id: `evo-${nextIdRef.value}`,
-    kind: "nova",
+    kind: "evolution",
     origin: { ...playerPos },
-    radius: 3.6,
-    remainingSeconds: 0.65,
+    radius: 5.4,
+    remainingSeconds: 1.65,
   };
   nextIdRef.value += 1;
 
@@ -1784,8 +1921,6 @@ export function selectEvolutionChoice(
     nextFormId,
   );
   const hasAnotherMilestone = unlockedTier > nextTier;
-  const moveSuffix = movementAbility ? ` · Space: ${movementAbility.name}` : "";
-
   const existingClassSlot = findClassAbilitySlot(gameplay);
   const preferredOrder: readonly HotbarSlotIndex[] = [
     CLASS_ABILITY_SLOT_INDEX,
@@ -1793,14 +1928,22 @@ export function selectEvolutionChoice(
     3,
     0,
   ];
-  const targetClassSlot: HotbarSlotIndex =
-    existingClassSlot ??
-    preferredOrder.find((slot) => !gameplay.equippedAbilitySlotMap?.[slot]) ??
-    CLASS_ABILITY_SLOT_INDEX;
+  const targetClassSlot: HotbarSlotIndex | null =
+    loadoutChoice !== undefined
+      ? loadoutChoice.classAbilitySlot
+      : (existingClassSlot ??
+        preferredOrder.find(
+          (slot) => !gameplay.equippedAbilitySlotMap?.[slot],
+        ) ??
+        CLASS_ABILITY_SLOT_INDEX);
+  const shouldEquipMovement =
+    Boolean(movementAbility) &&
+    (loadoutChoice !== undefined ? loadoutChoice.equipMovement : true);
 
-  // If all 4 slots were full on first evolution, drop the displaced weapon cleanly to the ground
+  // If the player chose to place the offered ability onto a slot holding a weapon,
+  // drop the displaced weapon cleanly to the ground so nothing is silently lost.
   const displacedWeapon =
-    existingClassSlot === null
+    targetClassSlot !== null
       ? gameplay.weaponArsenal?.weapons.find(
           (w) => w.equippedSlot === targetClassSlot,
         )
@@ -1829,21 +1972,62 @@ export function selectEvolutionChoice(
     ];
   }
 
+  const toastParts: string[] = [];
+  if (targetClassSlot !== null) {
+    toastParts.push(
+      `${HOTBAR_SLOT_LABELS[targetClassSlot]}: ${classAbility.name}`,
+    );
+  }
+  if (shouldEquipMovement && movementAbility) {
+    toastParts.push(`Space: ${movementAbility.name}`);
+  }
+  if (toastParts.length === 0) {
+    toastParts.push("Kept current loadout");
+  }
+  toastParts.push(spec.mechanicalNote);
+
+  // Fade-out bursts on the unchosen evolution orbs as they disappear.
+  const vanishEffects: ActiveAttackEffect[] = (
+    gameplay.evolutionGemPickups ?? []
+  )
+    .filter(
+      (orb) =>
+        orb.affinity !== resolvedAffinity || (formId && orb.formId !== formId),
+    )
+    .map((orb) => ({
+      affinity: orb.affinity,
+      angle: 0,
+      color: orb.color,
+      durationSeconds: 0.45,
+      id: `evo-vanish-${nextIdRef.value++}`,
+      kind: "nova" as const,
+      origin: { ...orb.point },
+      radius: 1.5,
+      remainingSeconds: 0.45,
+    }));
+
   let nextGameplay: GameplayState = {
     ...gameplay,
-    activeEffects: [...gameplay.activeEffects, burstEffect],
+    activeEffects: [...gameplay.activeEffects, burstEffect, ...vanishEffects],
     affinityPath: resolvedAffinity,
     evolutionFormId: spec.formId ?? nextFormId,
+    evolutionGemPickups: [],
     evolutionTier: nextTier,
     evolutionTier2FormId: nextTier2FormId,
     evolutionTier3FormId: nextTier3FormId,
     floatingTexts,
+    levelUpCelebrationSeconds: Math.max(
+      gameplay.levelUpCelebrationSeconds,
+      2.4,
+    ),
     nextEffectId: nextIdRef.value,
     pendingEvolutionChoice: hasAnotherMilestone,
+    screenShakeIntensity: Math.max(gameplay.screenShakeIntensity, 10),
+    screenShakeSeconds: Math.max(gameplay.screenShakeSeconds, 0.42),
     stats: nextStats,
     toast: {
       accentColor: color,
-      body: `${HOTBAR_SLOT_LABELS[targetClassSlot]}: ${classAbility.name}${moveSuffix} · ${spec.mechanicalNote}`,
+      body: toastParts.join(" · "),
       id: `evo-tier:${nextTier}:${nextIdRef.value}`,
       remainingSeconds: 5.5,
       target: { page: "Character" },
@@ -1853,18 +2037,217 @@ export function selectEvolutionChoice(
     weaponPickups: nextWeaponPickups,
   };
 
-  nextGameplay = setEquippedAbilityAtSlot(
-    nextGameplay,
-    targetClassSlot,
-    classAbility,
-  );
-  if (movementAbility) {
+  if (targetClassSlot !== null) {
+    // Clear an older tier's class ability if the player moved it to a different slot.
+    if (existingClassSlot !== null && existingClassSlot !== targetClassSlot) {
+      const nextSlotMap = { ...(nextGameplay.equippedAbilitySlotMap ?? {}) };
+      delete nextSlotMap[existingClassSlot];
+      const nextDense = HOTBAR_SLOT_INDICES.map(
+        (idx) => nextSlotMap[idx],
+      ).filter((ab): ab is ActiveAbilityDefinition => Boolean(ab));
+      nextGameplay = {
+        ...nextGameplay,
+        equippedAbilities: nextDense,
+        equippedAbilitySlotMap: nextSlotMap,
+      };
+    }
+    nextGameplay = setEquippedAbilityAtSlot(
+      nextGameplay,
+      targetClassSlot,
+      classAbility,
+    );
+  }
+  if (shouldEquipMovement && movementAbility) {
     nextGameplay = setEquippedMovementAbility(nextGameplay, movementAbility);
+  }
+  if (hasAnotherMilestone) {
+    nextGameplay = ensureEvolutionGemOrbsSpawned(nextGameplay, playerPos);
   }
 
   return {
     gameplay: nextGameplay,
     healAmount,
+  };
+}
+
+const EVOLUTION_GEM_DROP_OFFSETS: readonly GridPoint[] = [
+  { x: -1.75, y: 0.9 },
+  { x: 0, y: 1.65 },
+  { x: 1.75, y: 0.9 },
+];
+
+/**
+ * Ensures 3 physical Evolution Gem orbs (one per available evolution path) are
+ * dropped near `playerPos` whenever `gameplay.pendingEvolutionChoice` is true
+ * and the current milestone tier has not yet spawned its orbs.
+ * @param gameplay - Current gameplay state
+ * @param playerPos - World coordinate where the player leveled up
+ * @param resolveCollision - Optional wall/prop collision resolver
+ * @returns Updated gameplay state with 3 evolution gem orbs on the ground
+ */
+export function ensureEvolutionGemOrbsSpawned(
+  gameplay: GameplayState,
+  playerPos: GridPoint,
+  resolveCollision: (point: GridPoint) => GridPoint = (p) => p,
+): GameplayState {
+  if (!gameplay.pendingEvolutionChoice || gameplay.evolutionTier >= 3) {
+    return gameplay;
+  }
+  const nextTier = Math.min(
+    3,
+    (gameplay.evolutionTier ?? 0) + 1,
+  ) as ActiveEvolutionTier;
+  if (gameplay.evolutionGemPickups?.some((gem) => gem.tier === nextTier)) {
+    return gameplay;
+  }
+
+  let nextId = gameplay.nextEffectId;
+  const orbs: WorldEvolutionGemPickup[] = [];
+  if (nextTier === 1 || !gameplay.affinityPath) {
+    const affinities: readonly AffinityPath[] = ["ember", "frost", "verdant"];
+    affinities.forEach((affinity, idx) => {
+      const spec = getEvolutionTierSpec(affinity, 1);
+      const offset = EVOLUTION_GEM_DROP_OFFSETS[idx] ?? { x: 0, y: 1.5 };
+      const point = resolveCollision({
+        x: playerPos.x + offset.x,
+        y: playerPos.y + offset.y,
+      });
+      orbs.push({
+        affinity,
+        color: spec.color,
+        id: `evo-gem-t${nextTier}-${affinity}-${nextId++}`,
+        label: spec.name,
+        orbVariant: affinity,
+        point,
+        tier: nextTier,
+      });
+    });
+  } else {
+    const branches = getEvolutionBranchOptions(
+      gameplay.affinityPath,
+      nextTier as 2 | 3,
+      gameplay.evolutionTier2FormId,
+    );
+    branches.slice(0, 3).forEach((branch, idx) => {
+      const offset = EVOLUTION_GEM_DROP_OFFSETS[idx] ?? { x: 0, y: 1.5 };
+      const point = resolveCollision({
+        x: playerPos.x + offset.x,
+        y: playerPos.y + offset.y,
+      });
+      orbs.push({
+        affinity: branch.affinity,
+        color: branch.color,
+        formId: branch.formId,
+        id: `evo-gem-t${nextTier}-${branch.formId}-${nextId++}`,
+        label: branch.name,
+        orbVariant: branch.affinity,
+        point,
+        tier: nextTier,
+      });
+    });
+  }
+
+  return {
+    ...gameplay,
+    evolutionGemPickups: orbs,
+    nextEffectId: nextId,
+  };
+}
+
+/**
+ * Admin testing helper: grants exactly enough XP to reach the next evolution
+ * milestone level (`10`, `20`, or `30`), awards stat points, recalculates
+ * derived stats, sets `pendingEvolutionChoice`, and spawns the 3 physical
+ * Evolution Gem orbs near `playerPos` so the gem flow can be tested directly.
+ * @param gameplay - Current gameplay state
+ * @param playerPos - Current player world position for orb placement & VFX
+ * @param resolveCollision - Optional wall/prop collision resolver
+ * @returns Updated gameplay state, target milestone level, and HP heal delta
+ */
+export function advanceToNextEvolutionMilestone(
+  gameplay: GameplayState,
+  playerPos: GridPoint,
+  resolveCollision: (point: GridPoint) => GridPoint = (p) => p,
+): { gameplay: GameplayState; healAmount: number; targetLevel: number } {
+  const nextMilestone =
+    EVOLUTION_MILESTONE_LEVELS.find(
+      (milestone) => milestone > gameplay.level,
+    ) ??
+    getNextEvolutionMilestoneLevel(gameplay.evolutionTier ?? 0) ??
+    MAX_CHARACTER_LEVEL;
+
+  let xpNeeded = 0;
+  if (gameplay.level < nextMilestone) {
+    xpNeeded += Math.max(0, gameplay.xpToNextLevel - gameplay.xp);
+    for (let lv = gameplay.level + 1; lv < nextMilestone; lv += 1) {
+      xpNeeded += getXpForNextLevel(lv);
+    }
+  }
+
+  if (xpNeeded <= 0) {
+    const withOrbs = ensureEvolutionGemOrbsSpawned(
+      { ...gameplay, pendingEvolutionChoice: true },
+      playerPos,
+      resolveCollision,
+    );
+    return { gameplay: withOrbs, healAmount: 0, targetLevel: gameplay.level };
+  }
+
+  const nextIdRef = { value: gameplay.nextEffectId };
+  const floatingTexts = [...gameplay.floatingTexts];
+  const activeEffects = [...gameplay.activeEffects];
+  const events: GameplayEvent[] = [];
+
+  const xpResult = applyXpGain(
+    gameplay.level,
+    gameplay.xp,
+    gameplay.xpToNextLevel,
+    xpNeeded,
+    gameplay.collectedItems,
+    gameplay.affinityPath,
+    gameplay.allocatedStats,
+    gameplay.unspentStatPoints,
+    playerPos,
+    floatingTexts,
+    activeEffects,
+    nextIdRef,
+    events,
+    gameplay.evolutionTier ?? 0,
+    Boolean(gameplay.chosenCustomEvolutionId),
+    gameplay.activeCustomPassives ?? [],
+    null,
+    gameplay.evolutionFormId,
+    gameplay.evolutionTier2FormId,
+    gameplay.evolutionTier3FormId,
+  );
+
+  const nextGameplay = ensureEvolutionGemOrbsSpawned(
+    {
+      ...gameplay,
+      activeEffects,
+      floatingTexts,
+      level: xpResult.level,
+      levelUpCelebrationSeconds: Math.max(
+        gameplay.levelUpCelebrationSeconds,
+        xpResult.celebrationSeconds,
+      ),
+      nextEffectId: nextIdRef.value,
+      pendingEvolutionChoice:
+        xpResult.triggeredEvolution || gameplay.pendingEvolutionChoice,
+      stats: xpResult.stats,
+      toast: xpResult.toast ?? gameplay.toast,
+      unspentStatPoints: xpResult.unspentStatPoints,
+      xp: xpResult.xp,
+      xpToNextLevel: xpResult.xpToNextLevel,
+    },
+    playerPos,
+    resolveCollision,
+  );
+
+  return {
+    gameplay: nextGameplay,
+    healAmount: xpResult.healAmount,
+    targetLevel: xpResult.level,
   };
 }
 
@@ -2804,16 +3187,18 @@ function damageEnemy(
 
   if (nextHealth <= 0) {
     const xpAwarded = enemyKillXp(enemy);
-    const bonusText = enemy.isAlpha
-      ? `+${xpAwarded} XP · +1 PT!`
-      : `+${xpAwarded} XP`;
-    pushFloatingText(
-      floatingTexts,
-      nextIdRef,
-      { x: enemy.position.x, y: enemy.position.y + 0.3 },
-      bonusText,
-      "#f59e0b",
-    );
+    if (xpAwarded > 0 || enemy.isAlpha) {
+      const bonusText = enemy.isAlpha
+        ? `+${xpAwarded} XP · +1 PT!`
+        : `+${xpAwarded} XP`;
+      pushFloatingText(
+        floatingTexts,
+        nextIdRef,
+        { x: enemy.position.x, y: enemy.position.y + 0.3 },
+        bonusText,
+        "#f59e0b",
+      );
+    }
     events.push("enemy-killed");
     if (enemy.isBoss) {
       events.push("boss-defeated");
@@ -3235,10 +3620,15 @@ export function triggerBasicAttack(
       }
 
       if (sigEval.bonusBarrierAmount > 0 && hitIdx === 0) {
+        const scaledBarrier = computeDefenseScaledBarrier(
+          sigEval.bonusBarrierAmount,
+          gameplay.stats,
+          0.6,
+        );
         nextPlayerBarrier = {
           amount: Math.min(
             gameplay.stats.maxHealth,
-            nextPlayerBarrier.amount + sigEval.bonusBarrierAmount,
+            nextPlayerBarrier.amount + scaledBarrier,
           ),
           remainingSeconds: Math.max(nextPlayerBarrier.remainingSeconds, 2.2),
           thornsDamage: nextPlayerBarrier.thornsDamage,
@@ -3426,9 +3816,8 @@ export function triggerBasicAttack(
 
   const victoryToast: DiscoveryToast | null = bossOutcomeToast;
 
-  return {
-    events,
-    gameplay: {
+  const nextAttackGameplay = ensureEvolutionGemOrbsSpawned(
+    {
       ...gameplay,
       activeEffects: nextEffects,
       attackBufferSeconds: 0,
@@ -3468,6 +3857,13 @@ export function triggerBasicAttack(
       xp: xpResult.xp,
       xpToNextLevel: xpResult.xpToNextLevel,
     },
+    playerPos,
+    resolveCollision,
+  );
+
+  return {
+    events,
+    gameplay: nextAttackGameplay,
     lungeDirection: dir,
     lungeDistance,
     playerHealAmount:
@@ -3593,18 +3989,20 @@ export function triggerInkNova(
   const nextIdRef = { value: gameplay.nextEffectId };
   const events: GameplayEvent[] = ["nova"];
   const floatingTexts = [...gameplay.floatingTexts];
-  const color = gameplay.affinityPath ? gameplay.stats.attackColor : "#a855f7";
-
+  const color = "#a855f7";
+  const novaParticleSlot = "ink-nova-ring";
   const effect: ActiveAttackEffect = {
     affinity: gameplay.affinityPath,
     angle: 0,
     color,
-    durationSeconds: 0.34,
+    durationSeconds: 0.42,
     id: `nova-${nextIdRef.value}`,
     kind: "nova",
     origin: { ...playerPos },
     radius: INK_NOVA_RADIUS,
-    remainingSeconds: 0.34,
+    remainingSeconds: 0.42,
+    visualParticleSlot: novaParticleSlot,
+    visualSourceKey: "player-ability",
   };
   nextIdRef.value += 1;
 
@@ -3963,6 +4361,7 @@ export function stepGameplayLoop(
     if (
       shouldDropNow &&
       dying.pendingDrop &&
+      !dying.pendingDrop.enemyId.startsWith("summon-") &&
       coopOptions?.role !== "client" &&
       gameplay.wildsSeed !== undefined
     ) {
@@ -4402,6 +4801,7 @@ export function stepGameplayLoop(
 
     const totalDefense =
       gameplay.stats.defense +
+      getEquippedWeaponDefenseBonus(gameplay) +
       auraBonuses.defenseBonus +
       getTempBuffBonuses(playerDefenseState).defenseBonus;
     const afterDefense = damageAfterArmor(amount, totalDefense);
@@ -4800,7 +5200,7 @@ export function stepGameplayLoop(
         accentColor: pickup.boost.color,
         body:
           pickup.boost.kind === "evolution"
-            ? `Evolution ready! Press [${EVOLUTION_MODAL_KEY_LABEL}] or click the banner whenever you're out of danger.`
+            ? "Evolution ready! Walk up to one of the 3 Evolution Orbs and press [G]."
             : pickup.boost.description,
         id: `boost:${pickup.id}:${nextIdRef.value}`,
         remainingSeconds: 4.5,
@@ -4812,27 +5212,9 @@ export function stepGameplayLoop(
     remainingBoosts.push(pickup);
   }
 
-  // 3. Check baked-in world lore spots
-  let discoveredLoreIds = gameplay.discoveredLoreIds;
-  let loreFound = gameplay.runStats.loreFound;
-  for (const spot of REGION_LORE_SPOTS) {
-    if (discoveredLoreIds.includes(spot.id)) continue;
-    const dist = Math.hypot(
-      spot.point.x - playerPos.x,
-      spot.point.y - playerPos.y,
-    );
-    if (dist <= spot.radius) {
-      discoveredLoreIds = [...discoveredLoreIds, spot.id];
-      loreFound += 1;
-      events.push("lore");
-      toast = {
-        accentColor: "#9f7a4d",
-        body: spot.text,
-        remainingSeconds: 5.5,
-        title: spot.title,
-      };
-    }
-  }
+  // Tower lore signs are now interactive signposts read with [G] (`NpcInteractionModal`).
+  const discoveredLoreIds = gameplay.discoveredLoreIds;
+  const loreFound = gameplay.runStats.loreFound;
 
   const survivingCustomPassives: ActiveCustomPassive[] = [];
   const expiredCustomPassives: ActiveCustomPassive[] = [];
@@ -5240,64 +5622,13 @@ export function stepGameplayLoop(
     remainingForage.push(spot);
   }
 
-  // 4c. Collect wilds treasures, supplies, and consumables directly into the Pack
-  let nextBackpack = getBackpackState(gameplay);
-  const remainingLootPickups: WorldLootPickup[] = spoils;
-  for (const loot of gameplay.lootPickups ?? []) {
-    const dist = Math.hypot(
-      loot.point.x - playerPos.x,
-      loot.point.y - playerPos.y,
-    );
-    if (dist > PICKUP_RADIUS) {
-      remainingLootPickups.push(loot);
-      continue;
-    }
-    const added = addItemToBackpack(
-      nextBackpack,
-      loot.definition,
-      loot.quantity,
-      loot.instanceData,
-    );
-    nextBackpack = added.backpack;
-    if (added.added > 0) {
-      events.push("pickup");
-      const qtyLabel = added.added > 1 ? ` ×${added.added}` : "";
-      pushFloatingText(
-        floatingTexts,
-        nextIdRef,
-        loot.point,
-        `+${loot.definition.name}${qtyLabel} · Pack`,
-        loot.definition.color ?? "#f59e0b",
-      );
-      toast = {
-        accentColor: loot.definition.color ?? "#f59e0b",
-        body: `${loot.definition.description} Stashed in your Pack.`,
-        id: `pack:${loot.id}:${nextIdRef.value}`,
-        remainingSeconds: 3.6,
-        target: {
-          itemId: loot.definition.id,
-          page: "Pack",
-        },
-        title: `Pack Find · ${loot.definition.name}${qtyLabel}`,
-      };
-    }
-    if (added.remaining > 0) {
-      remainingLootPickups.push({
-        ...loot,
-        quantity: added.remaining,
-      });
-      if (added.added === 0 && !toast) {
-        toast = {
-          accentColor: "#f59e0b",
-          body: "Your Pack is full! Open Pack [B] or return to Haven Town to store items in your chest.",
-          id: `pack-full:${loot.id}:${nextIdRef.value}`,
-          remainingSeconds: 3,
-          target: { page: "Pack" },
-          title: "Pack Full",
-        };
-      }
-    }
-  }
+  // 4c. Wilds treasures, supplies, and consumables stay on the ground until
+  // the player presses [G] (`collectNearestWorldLoot`) — never auto-collect on walkover.
+  const nextBackpack = getBackpackState(gameplay);
+  const remainingLootPickups: WorldLootPickup[] = [
+    ...(gameplay.lootPickups ?? []),
+    ...spoils,
+  ];
 
   // 5. Step enemies (DoTs, aggro, telegraphed attacks, living patrol)
   let totalXpFromDots = foragedXp;
@@ -6280,13 +6611,15 @@ export function stepGameplayLoop(
         deathFx.screenShakeSeconds,
         deathFx.screenShakeIntensity,
       );
-      pushFloatingText(
-        floatingTexts,
-        nextIdRef,
-        { x: enemy.position.x, y: enemy.position.y + 0.3 },
-        enemy.isAlpha ? `+${xpAwarded} XP · +1 PT!` : `+${xpAwarded} XP`,
-        "#f59e0b",
-      );
+      if (xpAwarded > 0 || enemy.isAlpha) {
+        pushFloatingText(
+          floatingTexts,
+          nextIdRef,
+          { x: enemy.position.x, y: enemy.position.y + 0.3 },
+          enemy.isAlpha ? `+${xpAwarded} XP · +1 PT!` : `+${xpAwarded} XP`,
+          "#f59e0b",
+        );
+      }
       if (enemy.isBoss) {
         events.push("boss-defeated");
       }
@@ -6439,6 +6772,22 @@ export function stepGameplayLoop(
       nextBossRuntime = bStep.bossRuntime;
       nextConstruct = bStep.enemyConstruct;
       tagBossVfxOutputs(extractBossVisualKey(enemy.visualSet), bStep);
+      if (bStep.events.length > 0) {
+        events.push(...bStep.events);
+        for (const ev of bStep.events) {
+          if (ev === "boss-roar") {
+            shake = mergeShake(shake.seconds, shake.intensity, 0.48, 7.5);
+          } else if (ev === "boss-slam") {
+            shake = mergeShake(shake.seconds, shake.intensity, 0.28, 7.0);
+          } else if (ev === "boss-donut-ring") {
+            shake = mergeShake(shake.seconds, shake.intensity, 0.28, 6.0);
+          } else if (ev === "boss-fissure") {
+            shake = mergeShake(shake.seconds, shake.intensity, 0.22, 4.8);
+          } else if (ev === "boss-dash") {
+            shake = mergeShake(shake.seconds, shake.intensity, 0.16, 3.6);
+          }
+        }
+      }
       nextProjectiles.push(...bStep.projectiles);
       nextGroundHazards.push(...bStep.groundHazards);
       activeEffects.push(...bStep.effects);
@@ -6569,6 +6918,16 @@ export function stepGameplayLoop(
       telegraphRemaining = cStep.telegraphRemainingSeconds;
       telegraphTarget = cStep.telegraphTarget;
       nextBehaviorState = cStep.runtime;
+      const isMushroomArcher =
+        enemy.visualSet?.id === "the-wanderers-enemy-mushroom-archer";
+      if (isMushroomArcher) {
+        for (const proj of cStep.projectiles) {
+          proj.color = "#4ade80";
+          proj.radius = Math.max(proj.radius, 0.34);
+          proj.visualParticleSlot = "bramble-web-projectile";
+          proj.visualSourceKey = "mushroom-archer";
+        }
+      }
       nextProjectiles.push(...cStep.projectiles);
       nextGroundHazards.push(...cStep.groundHazards);
       activeEffects.push(...cStep.effects);
@@ -6644,10 +7003,14 @@ export function stepGameplayLoop(
       if (telegraphRemaining <= 0) {
         // Execute telegraphed attack!
         const target = telegraphTarget ?? playerPos;
-        const attackDmg = enemy.isAlpha
-          ? Math.round(arch.attackDamage * 1.2)
-          : arch.attackDamage;
         const isAlphaSprite = enemy.isAlpha && enemy.kind === "sprite";
+        let alphaDmgMult = 1.0;
+        if (isAlphaSprite) {
+          alphaDmgMult = 1.9;
+        } else if (enemy.isAlpha) {
+          alphaDmgMult = 1.2;
+        }
+        const attackDmg = Math.round(arch.attackDamage * alphaDmgMult);
         if (control && control.missChance > 0 && rng() < control.missChance) {
           events.push("player-dodged");
         } else if (isAlphaSprite && telegraphKind === "ember-volley") {
@@ -6656,25 +7019,29 @@ export function stepGameplayLoop(
             y: target.y - pos.y,
           });
           const baseAngle = Math.atan2(baseDir.y, baseDir.x);
-          for (const offset of [-0.26, 0, 0.26]) {
+          const enraged = enemy.health <= enemy.maxHealth * 0.5;
+          const offsets = enraged
+            ? [-0.36, -0.18, 0, 0.18, 0.36]
+            : [-0.26, 0, 0.26];
+          for (const offset of offsets) {
             const ang = baseAngle + offset;
             nextProjectiles.push({
               color: "#ea580c",
               damage: attackDmg,
               id: `proj-${nextIdRef.value}`,
               position: { ...pos },
-              radius: 0.25,
-              remainingSeconds: 1.55,
+              radius: 0.27,
+              remainingSeconds: 1.65,
               velocity: {
-                x: Math.cos(ang) * (arch.projectileSpeed * 1.05),
-                y: Math.sin(ang) * (arch.projectileSpeed * 1.05),
+                x: Math.cos(ang) * (arch.projectileSpeed * 1.42),
+                y: Math.sin(ang) * (arch.projectileSpeed * 1.42),
               },
             });
             nextIdRef.value += 1;
           }
-          attackAnimRemaining = 0.26;
+          attackAnimRemaining = 0.22;
         } else if (isAlphaSprite && telegraphKind === "bramble-snare") {
-          const snareRadius = telegraphRadius ?? 2.2;
+          const snareRadius = telegraphRadius ?? 2.4;
           const dist = Math.hypot(
             playerPos.x - target.x,
             playerPos.y - target.y,
@@ -6683,26 +7050,30 @@ export function stepGameplayLoop(
             affinity: "verdant",
             angle: 0,
             color: "#65a30d",
-            durationSeconds: 0.34,
+            durationSeconds: 0.38,
             id: `snare-${nextIdRef.value++}`,
             kind: "nova",
             origin: { ...target },
             radius: snareRadius,
-            remainingSeconds: 0.34,
+            remainingSeconds: 0.38,
+            visualParticleSlot: "verdant-zone",
+            visualSourceKey: "player-ability",
           });
           nextGroundHazards.push({
             color: "#65a30d",
             damagePerTick: Math.max(4, Math.round(attackDmg * 0.28)),
-            durationSeconds: 2.6,
+            durationSeconds: 3.4,
             id: `bsnare-${nextIdRef.value++}`,
             kind: "web",
             ownerTeam: "enemy",
             position: { ...target },
             radius: snareRadius * 0.9,
-            remainingSeconds: 2.6,
-            slowRatio: 0.35,
+            remainingSeconds: 3.4,
+            slowRatio: 0.42,
             tickAccumulator: 0,
             tickIntervalSeconds: 0.7,
+            visualParticleSlot: "verdant-zone",
+            visualSourceKey: "player-ability",
           });
           if (dist <= snareRadius) {
             tryDamagePlayer(Math.round(attackDmg * 1.15), target);
@@ -6715,10 +7086,10 @@ export function stepGameplayLoop(
             y: target.y - pos.y,
           });
           const dashDist = Math.min(
-            3.6,
+            4.6,
             Math.max(
-              1.8,
-              Math.hypot(target.x - pos.x, target.y - pos.y) * 0.92,
+              2.2,
+              Math.hypot(target.x - pos.x, target.y - pos.y) * 0.96,
             ),
           );
           pos = resolveCollision({
@@ -6726,17 +7097,19 @@ export function stepGameplayLoop(
             y: pos.y + dir.y * dashDist,
           });
           if (Math.abs(dir.x) > 0.05) facing = dir.x > 0 ? 1 : -1;
-          const impactRadius = 1.45;
+          const impactRadius = 1.68;
           activeEffects.push({
             affinity: null,
             angle: Math.atan2(dir.y, dir.x),
             color: "#f59e0b",
-            durationSeconds: 0.24,
+            durationSeconds: 0.3,
             id: `lunge-${nextIdRef.value++}`,
             kind: "nova",
             origin: { ...pos },
             radius: impactRadius,
-            remainingSeconds: 0.24,
+            remainingSeconds: 0.3,
+            visualParticleSlot: "ember-nova-ring",
+            visualSourceKey: "player-ability",
           });
           const slamDist = Math.hypot(playerPos.x - pos.x, playerPos.y - pos.y);
           if (slamDist <= impactRadius) {
@@ -6793,7 +7166,15 @@ export function stepGameplayLoop(
         telegraphKind = undefined;
         telegraphDuration = undefined;
         telegraphRadius = undefined;
-        attackCooldown = isAlphaSprite ? 1.15 : arch.attackCooldownSeconds;
+        const alphaEnraged =
+          isAlphaSprite && enemy.health <= enemy.maxHealth * 0.5;
+        let resolvedCooldown = arch.attackCooldownSeconds;
+        if (alphaEnraged) {
+          resolvedCooldown = 0.3;
+        } else if (isAlphaSprite) {
+          resolvedCooldown = 0.46;
+        }
+        attackCooldown = resolvedCooldown;
       }
     } else if (
       distToPlayer <= arch.aggroRadius &&
@@ -6805,7 +7186,7 @@ export function stepGameplayLoop(
       if (distToPlayer <= arch.attackRange && attackCooldown <= 0) {
         if (enemy.isAlpha && enemy.kind === "sprite") {
           // Cycle 3 signature Alpha Bramble Sprite patterns:
-          // 0: Ember Fork Volley (3-bolt spread), 1: Bramble Snare Ring (AoE + hazard), 2: Horned Mask Charge (gap-closer)
+          // 0: Ember Fork Volley (3-bolt spread; 5-bolt enraged), 1: Bramble Snare Ring (AoE + hazard), 2: Horned Mask Charge (gap-closer)
           const patternCycle: ReadonlyArray<{
             duration: number;
             kind: "ember-volley" | "bramble-snare" | "thorn-lunge";
@@ -6813,20 +7194,20 @@ export function stepGameplayLoop(
             slot: string;
           }> = [
             {
-              duration: 0.56,
+              duration: 0.36,
               kind: "ember-volley",
               slot: "attack-ember-volley",
             },
             {
-              duration: 0.72,
+              duration: 0.46,
               kind: "bramble-snare",
-              radius: 2.2,
+              radius: 2.4,
               slot: "attack-bramble-snare",
             },
             {
-              duration: 0.52,
+              duration: 0.34,
               kind: "thorn-lunge",
-              radius: 1.45,
+              radius: 1.68,
               slot: "attack-thorn-lunge",
             },
           ];
@@ -6842,7 +7223,7 @@ export function stepGameplayLoop(
             telegraphRadius = chosen.radius;
             telegraphRemaining = chosen.duration;
             attackAnimSlot = chosen.slot;
-            attackAnimRemaining = chosen.duration + 0.28;
+            attackAnimRemaining = chosen.duration + 0.24;
           }
           telegraphTarget = { ...aiTargetPos };
           attackPatternIndex = (attackPatternIndex + 1) % patternCycle.length;
@@ -6852,8 +7233,10 @@ export function stepGameplayLoop(
         }
       } else if (distToPlayer > Math.max(0.85, arch.attackRange * 0.72)) {
         const dir = normalizeDir({ x: toPlayerX, y: toPlayerY });
+        const alphaMoveMult =
+          enemy.isAlpha && enemy.kind === "sprite" ? 1.5 : 1.0;
         pos = resolveCollision({
-          x: pos.x + dir.x * arch.moveSpeed * speedMult * dt,
+          x: pos.x + dir.x * arch.moveSpeed * alphaMoveMult * speedMult * dt,
           y: pos.y + dir.y * arch.moveSpeed * speedMult * dt,
         });
       }
@@ -7054,20 +7437,49 @@ export function stepGameplayLoop(
     }
   }
 
-  // Spawn summoned swarmer adds (capped at 12 active enemies to prevent flooding)
+  // Cap summoned adds per room/summoner area (never against total enemies across
+  // all 4 Tower floors, which previously kept `nextEnemies.length >= 12` always true).
+  const MAX_NEARBY_SUMMONED_ADDS = 4;
+  const SUMMON_CAP_RADIUS = 14;
   for (const summon of pendingSummons) {
-    if (nextEnemies.length >= 12) break;
+    const nearbySummons = nextEnemies.filter(
+      (e) =>
+        e.id.startsWith("summon-") &&
+        Math.hypot(
+          e.position.x - summon.origin.x,
+          e.position.y - summon.origin.y,
+        ) <= SUMMON_CAP_RADIUS,
+    ).length;
+    const allowedToSpawn = Math.max(
+      0,
+      MAX_NEARBY_SUMMONED_ADDS - nearbySummons,
+    );
+    if (allowedToSpawn <= 0) continue;
     const swarmerBp = createSwarmerMinionBlueprint(summon.blueprint);
-    for (let s = 0; s < summon.count && nextEnemies.length < 12; s += 1) {
-      const angle = (s * Math.PI * 2) / Math.max(1, summon.count) + 0.5;
+    const spawnCount = Math.min(summon.count, allowedToSpawn);
+    for (let s = 0; s < spawnCount; s += 1) {
+      const angle = (s * Math.PI * 2) / Math.max(1, spawnCount) + 0.5;
       const pt = resolveCollision({
         x: summon.origin.x + Math.cos(angle) * 1.15,
         y: summon.origin.y + Math.sin(angle) * 1.15,
       });
       const idNum = nextIdRef.value;
       nextIdRef.value += 1;
+      let swarmerVisualKey:
+        | "acorn-sproutling"
+        | "moss-slime"
+        | "frost-slime"
+        | "ember-slime" =
+        summon.blueprint.id === "preset-brood-caller"
+          ? "acorn-sproutling"
+          : "moss-slime";
+      if (pt.x > 72) {
+        swarmerVisualKey = "ember-slime";
+      } else if (pt.x > -76) {
+        swarmerVisualKey = "frost-slime";
+      }
       nextEnemies.push({
-        attackCooldownSeconds: 0.7,
+        attackCooldownSeconds: 0.55,
         behaviorState: createInitialBehaviorRuntime(swarmerBp, idNum, 1),
         bleedDamagePerSecond: 0,
         bleedRemainingSeconds: 0,
@@ -7079,7 +7491,8 @@ export function stepGameplayLoop(
         confusionBuildup: 0,
         confusionRemainingSeconds: 0,
         construct: swarmerBp,
-        facing: 1,
+        encounterRewardXp: 0,
+        facing: playerPos.x >= pt.x ? 1 : -1,
         health: swarmerBp.stats.maxHealth,
         hitFlashSeconds: 0,
         hitRecoilDir: { x: 0, y: 0 },
@@ -7102,6 +7515,7 @@ export function stepGameplayLoop(
         telegraphRemainingSeconds: 0,
         telegraphTarget: null,
         velocity: { x: 0, y: 0 },
+        visualSet: getEnemyVisualSet(swarmerVisualKey),
       });
     }
   }
@@ -7552,6 +7966,7 @@ export function stepGameplayLoop(
 
   let stepDomainEvents: WanderersDomainEvent[] | undefined;
   let playerPositionOverride: GridPoint | undefined;
+  let playerPositionOverrideIgnoresInterior = false;
   if (nextGameplay.powerLab || powerLabHits.length > 0) {
     const labTick = stepPowerLabTick(
       nextGameplay,
@@ -7584,6 +7999,9 @@ export function stepGameplayLoop(
     playerManaRefund +=
       (labTick.playerManaRefund ?? 0) - labTick.channelManaSpent;
     playerPositionOverride = labTick.playerPositionOverride;
+    playerPositionOverrideIgnoresInterior = Boolean(
+      labTick.playerPositionOverrideIgnoresInterior,
+    );
     events.push(...labTick.legacyEvents);
     stepDomainEvents = labTick.domainEvents;
 
@@ -7756,6 +8174,14 @@ export function stepGameplayLoop(
     playerDamageTaken = 0;
   }
 
+  if (nextGameplay.pendingEvolutionChoice) {
+    nextGameplay = ensureEvolutionGemOrbsSpawned(
+      nextGameplay,
+      playerPos,
+      resolveCollision,
+    );
+  }
+
   return {
     domainEvents: stepDomainEvents,
     events,
@@ -7768,6 +8194,8 @@ export function stepGameplayLoop(
     playerPositionOverride: activeBossIntro
       ? undefined
       : playerPositionOverride,
+    playerPositionOverrideIgnoresInterior:
+      !activeBossIntro && playerPositionOverrideIgnoresInterior,
   };
 }
 
@@ -7792,12 +8220,16 @@ function executeAbilityEffect(
 
   switch (effect.kind) {
     case "barrier": {
+      const scaledBarrier = computeDefenseScaledBarrier(
+        effect.amount,
+        gameplay.stats,
+      );
       return {
         events,
         gameplay: {
           ...gameplay,
           playerBarrier: {
-            amount: Math.max(gameplay.playerBarrier.amount, effect.amount),
+            amount: Math.max(gameplay.playerBarrier.amount, scaledBarrier),
             remainingSeconds: Math.max(
               gameplay.playerBarrier.remainingSeconds,
               effect.durationSeconds,
@@ -7812,6 +8244,12 @@ function executeAbilityEffect(
       };
     }
     case "ground-zone": {
+      let zoneParticleSlot: string | undefined;
+      if (effect.zoneKind === "poison") {
+        zoneParticleSlot = "verdant-zone";
+      } else if (effect.zoneKind === "web") {
+        zoneParticleSlot = "frost-zone";
+      }
       const hazard: GroundHazard = {
         color: effect.color,
         damagePerTick: effect.damagePerTick,
@@ -7824,6 +8262,12 @@ function executeAbilityEffect(
         statusEffect: effect.statusEffect,
         tickAccumulator: effect.tickIntervalSeconds,
         tickIntervalSeconds: effect.tickIntervalSeconds,
+        ...(zoneParticleSlot
+          ? {
+              visualParticleSlot: zoneParticleSlot,
+              visualSourceKey: "player-ability",
+            }
+          : {}),
       };
       nextIdRef.value += 1;
       return {
@@ -8832,16 +9276,55 @@ function executeAbilityEffect(
       );
 
       if (effect.kind === "aoe-burst") {
+        let burstSlot: string = "ink-nova-ring";
+        const c = effect.color.toLowerCase();
+        if (
+          c === "#a855f7" ||
+          c === "#9333ea" ||
+          c === "#7c3aed" ||
+          c === "#8b5cf6"
+        ) {
+          burstSlot = "ink-nova-ring";
+        } else if (
+          c === "#f97316" ||
+          c === "#ea580c" ||
+          c === "#dc2626" ||
+          c === "#f59e0b"
+        ) {
+          burstSlot = "ember-nova-ring";
+        } else if (
+          c === "#38bdf8" ||
+          c === "#0284c7" ||
+          c === "#0891b2" ||
+          c === "#0369a1"
+        ) {
+          burstSlot = "frost-nova-ring";
+        } else if (
+          c === "#22c55e" ||
+          c === "#16a34a" ||
+          c === "#15803d" ||
+          c === "#ca8a04"
+        ) {
+          burstSlot = "verdant-zone";
+        } else if (gameplay.affinityPath === "ember") {
+          burstSlot = "ember-nova-ring";
+        } else if (gameplay.affinityPath === "frost") {
+          burstSlot = "frost-nova-ring";
+        } else if (gameplay.affinityPath === "verdant") {
+          burstSlot = "verdant-zone";
+        }
         nextEffects.push({
           affinity: gameplay.affinityPath,
           angle: 0,
           color: effect.color,
-          durationSeconds: 0.32,
+          durationSeconds: 0.4,
           id: `burst-${nextIdRef.value}`,
           kind: "nova",
           origin: { ...playerPos },
           radius: effect.radius,
-          remainingSeconds: 0.32,
+          remainingSeconds: 0.4,
+          visualParticleSlot: burstSlot,
+          visualSourceKey: "player-ability",
         });
         nextIdRef.value += 1;
       }
@@ -9549,6 +10032,39 @@ export function spawnDebugEnemy(
  * @param splitGeneration - Optional split depth (`0` for original)
  * @returns Updated gameplay state with the spawned enemy construct
  */
+/**
+ * Maps an authored Enemy Lab construct blueprint to its shipped hand-drawn
+ * visual set key when one exists so Enemy Lab spawns & debug summons match
+ * the live world artwork instead of falling back to procedural shapes.
+ */
+function resolveConstructVisualSetKey(
+  blueprint: EnemyConstructBlueprint,
+):
+  | "acorn-sproutling"
+  | "rootcaller"
+  | "loam-burrower"
+  | "stoneback-mimic"
+  | "mushroom-archer"
+  | "moss-slime"
+  | undefined {
+  if (blueprint.id === "preset-brood-caller-swarmer") {
+    return "acorn-sproutling";
+  }
+  if (blueprint.id.endsWith("-swarmer")) return "moss-slime";
+  switch (blueprint.id) {
+    case "preset-brood-caller":
+      return "rootcaller";
+    case "preset-burrow-mole":
+      return "loam-burrower";
+    case "preset-chest-mimic":
+      return "stoneback-mimic";
+    case "preset-thorn-skirmisher":
+      return "mushroom-archer";
+    default:
+      return undefined;
+  }
+}
+
 export function spawnEnemyConstruct(
   gameplay: GameplayState,
   blueprint: EnemyConstructBlueprint,
@@ -9558,6 +10074,7 @@ export function spawnEnemyConstruct(
   const cloned = cloneEnemyConstruct(blueprint);
   const arch = ENEMY_ARCHETYPES[cloned.baseKind];
   const idNum = gameplay.nextEffectId;
+  const visualSetKey = resolveConstructVisualSetKey(cloned);
   const spawned: EnemyInstance = {
     attackCooldownSeconds: 0.6,
     behaviorState: createInitialBehaviorRuntime(cloned, idNum, splitGeneration),
@@ -9571,6 +10088,7 @@ export function spawnEnemyConstruct(
     confusionBuildup: 0,
     confusionRemainingSeconds: 0,
     construct: cloned,
+    ...(cloned.id.endsWith("-swarmer") ? { encounterRewardXp: 0 } : {}),
     facing: 1,
     health: cloned.stats.maxHealth,
     hitFlashSeconds: 0,
@@ -9594,6 +10112,7 @@ export function spawnEnemyConstruct(
     telegraphRemainingSeconds: 0,
     telegraphTarget: null,
     velocity: { x: 0, y: 0 },
+    ...(visualSetKey ? { visualSet: getEnemyVisualSet(visualSetKey) } : {}),
   };
   return {
     ...gameplay,
@@ -9802,7 +10321,10 @@ export function castEquippedAbility(
       ? recipeExec.gameplay.abilityCooldowns
       : {
           ...recipeExec.gameplay.abilityCooldowns,
-          [ability.id]: ability.cooldownSeconds,
+          [ability.id]: computeScaledCooldownSeconds(
+            ability.cooldownSeconds,
+            recipeExec.gameplay.stats,
+          ),
         };
     return {
       domainEvents: recipeExec.domainEvents,
@@ -9836,7 +10358,10 @@ export function castEquippedAbility(
     ? exec.gameplay.abilityCooldowns
     : {
         ...exec.gameplay.abilityCooldowns,
-        [ability.id]: ability.cooldownSeconds,
+        [ability.id]: computeScaledCooldownSeconds(
+          ability.cooldownSeconds,
+          exec.gameplay.stats,
+        ),
       };
 
   return {
@@ -11290,29 +11815,32 @@ export function grantSharedKillXp(
     "#f59e0b",
   );
   return {
-    gameplay: {
-      ...gameplay,
-      activeEffects,
-      floatingTexts,
-      level: xpResult.level,
-      levelUpCelebrationSeconds: Math.max(
-        gameplay.levelUpCelebrationSeconds,
-        xpResult.celebrationSeconds,
-      ),
-      nextEffectId: nextIdRef.value,
-      pendingEvolutionChoice:
-        gameplay.pendingEvolutionChoice || xpResult.triggeredEvolution,
-      runStats: {
-        ...gameplay.runStats,
-        enemiesDefeated:
-          gameplay.runStats.enemiesDefeated + (countKill ? 1 : 0),
+    gameplay: ensureEvolutionGemOrbsSpawned(
+      {
+        ...gameplay,
+        activeEffects,
+        floatingTexts,
+        level: xpResult.level,
+        levelUpCelebrationSeconds: Math.max(
+          gameplay.levelUpCelebrationSeconds,
+          xpResult.celebrationSeconds,
+        ),
+        nextEffectId: nextIdRef.value,
+        pendingEvolutionChoice:
+          gameplay.pendingEvolutionChoice || xpResult.triggeredEvolution,
+        runStats: {
+          ...gameplay.runStats,
+          enemiesDefeated:
+            gameplay.runStats.enemiesDefeated + (countKill ? 1 : 0),
+        },
+        stats: xpResult.stats,
+        toast: xpResult.toast ?? gameplay.toast,
+        unspentStatPoints: xpResult.unspentStatPoints,
+        xp: xpResult.xp,
+        xpToNextLevel: xpResult.xpToNextLevel,
       },
-      stats: xpResult.stats,
-      toast: xpResult.toast ?? gameplay.toast,
-      unspentStatPoints: xpResult.unspentStatPoints,
-      xp: xpResult.xp,
-      xpToNextLevel: xpResult.xpToNextLevel,
-    },
+      playerPos,
+    ),
     healAmount: xpResult.healAmount,
   };
 }

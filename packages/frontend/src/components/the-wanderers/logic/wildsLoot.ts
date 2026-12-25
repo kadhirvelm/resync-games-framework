@@ -1,5 +1,10 @@
 import { createSeededRng, hashSeedString } from "@resync-game-framework/api";
-import type { GameplayState, WorldLootPickup } from "./gameplayTypes";
+import {
+  type GameplayEvent,
+  type GameplayState,
+  isRunControllable,
+  type WorldLootPickup,
+} from "./gameplayTypes";
 import {
   addItemToBackpack,
   type BackpackItemCategory,
@@ -352,21 +357,13 @@ export function pickRandomWildsLoot(options?: {
   return chosen;
 }
 
-/** Curated spawn points for scattered Wilds treasure caches & supply bundles across the 20-room gauntlet. */
+/** Curated spawn points for scattered Wilds treasure caches & supply bundles across Acts 1–3 (Sanctum entry stays clear). */
 const WILDS_LOOT_SPAWN_POINTS: ReadonlyArray<{
   biome: LootBiomeTag;
   preferredCategory?: BackpackItemCategory;
   point: GridPoint;
   quantity: number;
 }> = [
-  // Sanctum outskirts (1 field consumable + 1 supply/treasure)
-  {
-    biome: "any",
-    point: { x: -230, y: 6.5 },
-    preferredCategory: "consumable",
-    quantity: 1,
-  },
-  { biome: "any", point: { x: -230, y: -7.5 }, quantity: 2 },
   // Act 1 · Mossroot Hollow (Earth, x ∈ [-224, -76])
   {
     biome: "verdant",
@@ -568,6 +565,147 @@ export function spawnRandomLootBundle(
   }
 
   return { gameplay: next, spawned };
+}
+
+/** Reach radius (world units) for highlighting and collecting treasures, supplies, and consumables with `[G]`. */
+export const WORLD_LOOT_INTERACT_RADIUS = 2.6;
+
+/** Result of attempting to collect a nearby world loot pickup via `[G]`. */
+export interface CollectWorldLootResult {
+  collected: boolean;
+  events: GameplayEvent[];
+  gameplay: GameplayState;
+  lootId?: string;
+  remaining: number;
+}
+
+/**
+ * Collects the nearest (or explicitly targeted) treasure, supply, or consumable
+ * world pickup within `radius` into the player's Pack. Never mutates state when
+ * nothing is in range or the run is not controllable. When the Pack is full,
+ * leaves the pickup on the ground and posts a `Pack Full` toast.
+ * @param gameplay - Active gameplay state
+ * @param position - Current player world position
+ * @param radius - Interaction reach radius (defaults to `WORLD_LOOT_INTERACT_RADIUS`)
+ * @param preferredLootId - Optional pickup ID to prioritize when clicked from the `[G]` bar
+ * @returns Updated gameplay state, events, and collection status
+ */
+export function collectNearestWorldLoot(
+  gameplay: GameplayState,
+  position: GridPoint,
+  radius: number = WORLD_LOOT_INTERACT_RADIUS,
+  preferredLootId?: string,
+): CollectWorldLootResult {
+  if (!isRunControllable(gameplay.runStatus)) {
+    return { collected: false, events: [], gameplay, remaining: 0 };
+  }
+  const pickups = gameplay.lootPickups ?? [];
+  if (pickups.length === 0) {
+    return { collected: false, events: [], gameplay, remaining: 0 };
+  }
+
+  let target: WorldLootPickup | null = null;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const loot of pickups) {
+    const dist = Math.hypot(
+      loot.point.x - position.x,
+      loot.point.y - position.y,
+    );
+    if (dist > radius) continue;
+    if (preferredLootId && loot.id === preferredLootId) {
+      target = loot;
+      break;
+    }
+    if (dist < bestDist) {
+      bestDist = dist;
+      target = loot;
+    }
+  }
+
+  if (!target) {
+    return { collected: false, events: [], gameplay, remaining: 0 };
+  }
+
+  const nextEffectId = gameplay.nextEffectId + 1;
+  const added = addItemToBackpack(
+    getBackpackState(gameplay),
+    target.definition,
+    target.quantity,
+    target.instanceData,
+  );
+  const accent = target.definition.color ?? "#f59e0b";
+
+  if (added.added === 0) {
+    return {
+      collected: false,
+      events: [],
+      gameplay: {
+        ...gameplay,
+        nextEffectId,
+        toast: {
+          accentColor: "#f59e0b",
+          body: "Your Pack is full! Open Pack [B] or return to Haven Town to store items in your chest.",
+          id: `pack-full:${target.id}:${nextEffectId}`,
+          remainingSeconds: 3,
+          target: { page: "Pack" },
+          title: "Pack Full",
+        },
+      },
+      lootId: target.id,
+      remaining: added.remaining,
+    };
+  }
+
+  const qtyLabel = added.added > 1 ? ` ×${added.added}` : "";
+  const remainingLootPickups: WorldLootPickup[] = [];
+  for (const loot of pickups) {
+    if (loot.id !== target.id) {
+      remainingLootPickups.push(loot);
+      continue;
+    }
+    if (added.remaining > 0) {
+      remainingLootPickups.push({
+        ...loot,
+        quantity: added.remaining,
+      });
+    }
+  }
+
+  return {
+    collected: true,
+    events: ["pickup"],
+    gameplay: {
+      ...gameplay,
+      backpack: added.backpack,
+      floatingTexts: [
+        ...gameplay.floatingTexts,
+        {
+          color: accent,
+          durationSeconds: 0.95,
+          emphasis: "normal",
+          id: `loot-ft-${nextEffectId}`,
+          point: { x: target.point.x, y: target.point.y + 0.35 },
+          remainingSeconds: 0.95,
+          text: `+${target.definition.name}${qtyLabel} · Pack`,
+        },
+      ],
+      lootPickups: remainingLootPickups,
+      nextEffectId,
+      toast: {
+        accentColor: accent,
+        body: `${target.definition.description} Stashed in your Pack.`,
+        id: `pack:${target.id}:${nextEffectId}`,
+        remainingSeconds: 3.6,
+        target: {
+          itemId: target.definition.id,
+          page: "Pack",
+        },
+        title: `Pack Find · ${target.definition.name}${qtyLabel}`,
+      },
+    },
+    lootId: target.id,
+    remaining: added.remaining,
+  };
 }
 
 /**

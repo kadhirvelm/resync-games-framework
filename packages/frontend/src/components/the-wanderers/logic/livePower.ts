@@ -11,13 +11,88 @@ import {
   executeRecipeCast,
 } from "./powerLab/simulationAdapter";
 import type { WorldCollisionAdapter } from "./powerLab/types";
-import type { GridPoint, WandererState } from "./wandererSimulation";
+import type {
+  GridPoint,
+  WandererConfig,
+  WandererState,
+} from "./wandererSimulation";
+import { computeScaledCooldownSeconds } from "./weaponGems/scaling";
 import {
   getSurfaceAt,
+  getTowerFloorCorridorBoundsForX,
   resolveWorldPosition,
   resolveWorldSegment,
   type WorldMapData,
 } from "./worldMap";
+
+/** Cooldown multiplier applied to dodge & Space movement abilities when out of combat (90% CDR). */
+export const SAFE_ZONE_DODGE_COOLDOWN_MULT = 0.1;
+
+/**
+ * Returns true when no living enemies remain in the current map (or in the
+ * player's current Tower floor corridor when `world.hasLinearWalls` is true).
+ * @param game - Current gameplay state containing active enemies
+ * @param world - Active world map (Haven Town or Tower Wilds)
+ * @param playerPos - Current player world position for Tower floor scoping
+ * @returns `true` when safe-zone 90% dodge cooldown reduction applies
+ */
+export function isSafeZoneForFastDodge(
+  game: Pick<GameplayState, "enemies">,
+  world: Pick<WorldMapData, "hasLinearWalls">,
+  playerPos: GridPoint,
+): boolean {
+  if (!world.hasLinearWalls) {
+    return !game.enemies.some((enemy) => enemy.health > 0);
+  }
+  const floor = getTowerFloorCorridorBoundsForX(playerPos.x);
+  return !game.enemies.some(
+    (enemy) =>
+      enemy.health > 0 &&
+      enemy.position.x >= floor.minX &&
+      enemy.position.x <= floor.maxX,
+  );
+}
+
+/**
+ * Returns the effective dodge/movement cooldown multiplier (`0.1` in town or
+ * cleared maps/floors, `1` while living enemies remain).
+ * @param game - Current gameplay state containing active enemies
+ * @param world - Active world map
+ * @param playerPos - Current player world position
+ * @returns Cooldown multiplier in `(0, 1]`
+ */
+export function getEffectiveDodgeCooldownMultiplier(
+  game: Pick<GameplayState, "enemies">,
+  world: Pick<WorldMapData, "hasLinearWalls">,
+  playerPos: GridPoint,
+): number {
+  return isSafeZoneForFastDodge(game, world, playerPos)
+    ? SAFE_ZONE_DODGE_COOLDOWN_MULT
+    : 1;
+}
+
+/**
+ * Returns a `WandererConfig` with the safe-zone 90% dodge cooldown reduction
+ * applied when in town or after clearing all enemies on the current map/floor.
+ * @param game - Current gameplay state
+ * @param world - Active world map
+ * @param playerPos - Current player world position
+ * @param baseConfig - Base simulation config
+ * @returns Config with effective `dodgeCooldownSeconds`
+ */
+export function getEffectiveDodgeConfig(
+  game: Pick<GameplayState, "enemies">,
+  world: Pick<WorldMapData, "hasLinearWalls">,
+  playerPos: GridPoint,
+  baseConfig: WandererConfig,
+): WandererConfig {
+  const mult = getEffectiveDodgeCooldownMultiplier(game, world, playerPos);
+  if (mult === 1) return baseConfig;
+  return {
+    ...baseConfig,
+    dodgeCooldownSeconds: baseConfig.dodgeCooldownSeconds * mult,
+  };
+}
 
 /** Use the actual terrain for both hotbar and explicit in-run lab casts. */
 export function liveCollision(
@@ -140,7 +215,10 @@ export function castLivePower(
       ? exec.gameplay.abilityCooldowns
       : {
           ...exec.gameplay.abilityCooldowns,
-          [slotAbility.id]: slotAbility.cooldownSeconds,
+          [slotAbility.id]: computeScaledCooldownSeconds(
+            slotAbility.cooldownSeconds,
+            exec.gameplay.stats,
+          ),
         };
     return {
       domainEvents: exec.domainEvents,
@@ -258,17 +336,39 @@ export function castEquippedMovementAbility(
   if (Math.abs(resolvedAim.x) > 0.01) {
     nextFacing = resolvedAim.x > 0 ? 1 : -1;
   }
+  const safeMult = getEffectiveDodgeCooldownMultiplier(
+    game,
+    world,
+    actor.position,
+  );
   const nextCharges = chargeState
-    ? {
-        ...exec.gameplay.abilityCharges,
-        [movementAbility.id]: consumeAbilityCharge(chargeState),
-      }
+    ? (() => {
+        const consumed = consumeAbilityCharge(chargeState);
+        const startedRechargeFromFull =
+          chargeState.rechargeRemainingSeconds <= 0 &&
+          consumed.rechargeRemainingSeconds > 0;
+        const scaledRecharge = startedRechargeFromFull
+          ? {
+              ...consumed,
+              rechargeRemainingSeconds:
+                consumed.rechargeRemainingSeconds * safeMult,
+            }
+          : consumed;
+        return {
+          ...exec.gameplay.abilityCharges,
+          [movementAbility.id]: scaledRecharge,
+        };
+      })()
     : exec.gameplay.abilityCharges;
   const nextCooldowns = chargeState
     ? exec.gameplay.abilityCooldowns
     : {
         ...exec.gameplay.abilityCooldowns,
-        [movementAbility.id]: movementAbility.cooldownSeconds,
+        [movementAbility.id]:
+          computeScaledCooldownSeconds(
+            movementAbility.cooldownSeconds,
+            exec.gameplay.stats,
+          ) * safeMult,
       };
   return {
     castSucceeded: true,

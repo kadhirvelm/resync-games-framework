@@ -162,6 +162,21 @@
   object-fit: contain;
 }
 
+.portraitStrip {
+  border-radius: 14px;
+  height: 176px;
+  overflow: hidden;
+  position: relative;
+  width: 176px;
+}
+
+.portraitStripSheet {
+  display: block;
+  height: 100%;
+  max-width: none;
+  object-fit: fill;
+}
+
 .stageFloorPad {
   background: #294f494a;
   border: 2px solid #294f4933;
@@ -802,7 +817,8 @@
   }
 
   .portraitSvg,
-  .portraitImage {
+  .portraitImage,
+  .portraitStrip {
     height: 112px;
     width: 112px;
   }

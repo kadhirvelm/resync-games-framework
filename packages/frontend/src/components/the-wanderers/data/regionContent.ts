@@ -22,7 +22,7 @@ export const EVOLUTION_CHOICES: readonly EvolutionChoiceOption[] = [
     color: "#f97316",
     id: "ember",
     mechanicalNote:
-      "+22% Base ATK & Burn DoT (0.35× Base ATK/s), trade-off: -0.2 Speed.",
+      "A living hearth of roaring cinders—slow to step, devastating when it lands.",
     name: "Ember Giant",
     scaleLabel: "Heavy (118%)",
     tagline: "Towering apex bruiser",
@@ -33,7 +33,7 @@ export const EVOLUTION_CHOICES: readonly EvolutionChoiceOption[] = [
     color: "#38bdf8",
     id: "frost",
     mechanicalNote:
-      "Attacks Chill (-45% enemy speed) + 0.25× Base ATK shatter & +0.45 Speed.",
+      "Light as drifting snow and sharp as icicles, dancing just beyond every swing.",
     name: "Frost Wisp",
     scaleLabel: "Nimble (88%)",
     tagline: "Swift crystal-ringed striker",
@@ -44,7 +44,7 @@ export const EVOLUTION_CHOICES: readonly EvolutionChoiceOption[] = [
     color: "#22c55e",
     id: "verdant",
     mechanicalNote:
-      "Attacks siphon life (+4 HP on hit, scaling with Base ATK) & +25 Max HP.",
+      "Antlered spirit of the deep meadow whose roots drink life straight from every foe.",
     name: "Earth Warden",
     scaleLabel: "Sturdy (106%)",
     tagline: "Antlered meadow guardian",
@@ -167,7 +167,11 @@ export interface WorldConstructEnemySpawn {
     | "moss-slime"
     | "frost-slime"
     | "ember-slime"
-    | "alpha-bramble-sprite";
+    | "alpha-bramble-sprite"
+    | "mushroom-archer"
+    | "rootcaller"
+    | "loam-burrower"
+    | "stoneback-mimic";
   /** Optional explicit base XP reward override (doubled automatically when `isAlpha` is true). */
   xpRewardOverride?: number;
 }
@@ -558,7 +562,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: 79, y: 5.5 },
       presetId: "preset-fuse-bomber",
       ring: 1,
-      xpRewardOverride: 730,
+      xpRewardOverride: 810,
     },
     {
       accentColorOverride: "#f97316",
@@ -570,7 +574,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       presetId: "preset-fuse-bomber",
       ring: 1,
       visualSetKey: "ember-slime",
-      xpRewardOverride: 730,
+      xpRewardOverride: 810,
     },
     {
       accentColorOverride: "#dc2626",
@@ -581,7 +585,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: 92, y: -8.5 },
       presetId: "preset-cinder-hopper",
       ring: 1,
-      xpRewardOverride: 800,
+      xpRewardOverride: 880,
     },
     // Room 3C · Magma Tunnels (120..150, y ∈ [-22..22])
     {
@@ -593,7 +597,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: 126, y: 8.5 },
       presetId: "preset-burrow-mole",
       ring: 2,
-      xpRewardOverride: 850,
+      xpRewardOverride: 930,
     },
     {
       accentColorOverride: "#c2410c",
@@ -604,7 +608,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: 134, y: -11.5 },
       presetId: "preset-burrow-mole",
       ring: 2,
-      xpRewardOverride: 850,
+      xpRewardOverride: 930,
     },
     {
       accentColorOverride: "#dc2626",
@@ -615,7 +619,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: 141, y: 11.5 },
       presetId: "preset-cinder-hopper",
       ring: 2,
-      xpRewardOverride: 890,
+      xpRewardOverride: 970,
     },
     {
       accentColorOverride: "#f97316",
@@ -627,7 +631,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       presetId: "preset-fuse-bomber",
       ring: 2,
       visualSetKey: "ember-slime",
-      xpRewardOverride: 810,
+      xpRewardOverride: 890,
     },
     // Room 3E · Brimstone Crucible (172..200, y ∈ [-22..22])
     {
@@ -639,7 +643,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: 179, y: 12.5 },
       presetId: "preset-voidstone-warden",
       ring: 3,
-      xpRewardOverride: 1020,
+      xpRewardOverride: 1100,
     },
     {
       accentColorOverride: "#b91c1c",
@@ -650,7 +654,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: 186, y: -14.5 },
       presetId: "preset-voidstone-warden",
       ring: 3,
-      xpRewardOverride: 1020,
+      xpRewardOverride: 1100,
     },
     {
       accentColorOverride: "#dc2626",
@@ -661,7 +665,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: 193, y: 8.0 },
       presetId: "preset-cinder-hopper",
       ring: 3,
-      xpRewardOverride: 950,
+      xpRewardOverride: 1030,
     },
     {
       accentColorOverride: "#c2410c",
@@ -672,7 +676,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: 195, y: -11.5 },
       presetId: "preset-burrow-mole",
       ring: 3,
-      xpRewardOverride: 940,
+      xpRewardOverride: 1020,
     },
     {
       accentColorOverride: "#991b1b",
@@ -685,7 +689,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       presetId: "preset-cinder-hopper",
       ring: 3,
       scaleOverride: 1.28,
-      xpRewardOverride: 840,
+      xpRewardOverride: 920,
     },
 
     // === Act 2 · Frost (Frostspire Reach, Lv. 10–20, x ∈ [-76, 72]) ===
@@ -699,7 +703,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: -69, y: -9.5 },
       presetId: "preset-blink-assassin",
       ring: 1,
-      xpRewardOverride: 420,
+      xpRewardOverride: 475,
     },
     {
       accentColorOverride: "#38bdf8",
@@ -711,7 +715,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       presetId: "preset-blink-assassin",
       ring: 1,
       visualSetKey: "frost-slime",
-      xpRewardOverride: 420,
+      xpRewardOverride: 475,
     },
     {
       accentColorOverride: "#1d4ed8",
@@ -722,7 +726,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: -55, y: 8.5 },
       presetId: "preset-aegis-charger",
       ring: 1,
-      xpRewardOverride: 480,
+      xpRewardOverride: 535,
     },
     // Room 2C · Glacial Crossing (-28..2, y ∈ [-22..22])
     {
@@ -734,7 +738,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: -23, y: -6.5 },
       presetId: "preset-prism-sentinel",
       ring: 2,
-      xpRewardOverride: 510,
+      xpRewardOverride: 565,
     },
     {
       accentColorOverride: "#0ea5e9",
@@ -745,7 +749,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: -18, y: 5.5 },
       presetId: "preset-prism-sentinel",
       ring: 2,
-      xpRewardOverride: 510,
+      xpRewardOverride: 565,
     },
     {
       accentColorOverride: "#1d4ed8",
@@ -756,7 +760,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: -5, y: 4.5 },
       presetId: "preset-aegis-charger",
       ring: 2,
-      xpRewardOverride: 540,
+      xpRewardOverride: 595,
     },
     {
       accentColorOverride: "#38bdf8",
@@ -768,7 +772,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       presetId: "preset-blink-assassin",
       ring: 2,
       visualSetKey: "frost-slime",
-      xpRewardOverride: 490,
+      xpRewardOverride: 545,
     },
     // Room 2E · Permafrost Bastion (22..46, y ∈ [-22..20])
     {
@@ -780,7 +784,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: 28, y: 6.5 },
       presetId: "preset-voidstone-warden",
       ring: 3,
-      xpRewardOverride: 630,
+      xpRewardOverride: 685,
     },
     {
       accentColorOverride: "#0369a1",
@@ -791,7 +795,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: 39, y: 8.5 },
       presetId: "preset-voidstone-warden",
       ring: 3,
-      xpRewardOverride: 630,
+      xpRewardOverride: 685,
     },
     {
       accentColorOverride: "#1d4ed8",
@@ -802,7 +806,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: 41, y: -9.5 },
       presetId: "preset-aegis-charger",
       ring: 3,
-      xpRewardOverride: 580,
+      xpRewardOverride: 635,
     },
     {
       accentColorOverride: "#38bdf8",
@@ -813,7 +817,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: 29, y: -12.0 },
       presetId: "preset-blink-assassin",
       ring: 3,
-      xpRewardOverride: 530,
+      xpRewardOverride: 585,
     },
     {
       accentColorOverride: "#075985",
@@ -826,7 +830,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       presetId: "preset-aegis-charger",
       ring: 3,
       scaleOverride: 1.28,
-      xpRewardOverride: 470,
+      xpRewardOverride: 525,
     },
 
     // === Act 1 · Earth (Mossroot Hollow, Lv. 1–10, x ∈ [-224, -76]) ===
@@ -840,6 +844,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: -171, y: -8.5 },
       presetId: "preset-thorn-skirmisher",
       ring: 2,
+      visualSetKey: "mushroom-archer",
       xpRewardOverride: 210,
     },
     {
@@ -851,6 +856,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: -163, y: 10.5 },
       presetId: "preset-thorn-skirmisher",
       ring: 2,
+      visualSetKey: "mushroom-archer",
       xpRewardOverride: 210,
     },
     {
@@ -862,6 +868,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: -158, y: -11.5 },
       presetId: "preset-brood-caller",
       ring: 2,
+      visualSetKey: "rootcaller",
       xpRewardOverride: 240,
     },
     {
@@ -873,6 +880,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: -152, y: 9.5 },
       presetId: "preset-burrow-mole",
       ring: 2,
+      visualSetKey: "loam-burrower",
       xpRewardOverride: 250,
     },
     // Room 1E · Hollow Ambush (-128..-102, y ∈ [-22..20])
@@ -885,6 +893,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: -122, y: -12.5 },
       presetId: "preset-chest-mimic",
       ring: 3,
+      visualSetKey: "stoneback-mimic",
       xpRewardOverride: 310,
     },
     {
@@ -896,6 +905,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: -118, y: 14.0 },
       presetId: "preset-brood-caller",
       ring: 3,
+      visualSetKey: "rootcaller",
       xpRewardOverride: 270,
     },
     {
@@ -907,6 +917,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: -110, y: -11.5 },
       presetId: "preset-burrow-mole",
       ring: 3,
+      visualSetKey: "loam-burrower",
       xpRewardOverride: 280,
     },
     {
@@ -918,6 +929,7 @@ export const REGION_CONSTRUCT_ENEMY_SPAWNS: readonly WorldConstructEnemySpawn[] 
       point: { x: -106, y: 6.5 },
       presetId: "preset-thorn-skirmisher",
       ring: 3,
+      visualSetKey: "mushroom-archer",
       xpRewardOverride: 260,
     },
   ];
@@ -935,8 +947,8 @@ export const REGION_CONSTRUCT_BOSS_SPAWNS: readonly WorldConstructBossSpawn[] =
       nameOverride: "Mossroot Golem",
       point: { x: -89, y: 0 },
       presetId: "boss-preset-krabken",
-      rewardId: "Frostspire Gate Unsealed",
-      subtitleOverride: "Lv. 10 Ancient Root Titan",
+      rewardId: "Floor 2 Stairs Unsealed",
+      subtitleOverride: "Lv. 10 Floor 1 Guardian",
       victoryPolicy: "encounter-reward",
       visualSetKey: "mossroot-golem",
       xpRewardOverride: 500,
@@ -951,8 +963,8 @@ export const REGION_CONSTRUCT_BOSS_SPAWNS: readonly WorldConstructBossSpawn[] =
       nameOverride: "Frostbound Monolith",
       point: { x: 59, y: 0 },
       presetId: "boss-preset-erma",
-      rewardId: "Ember Caldera Gate Unsealed",
-      subtitleOverride: "Lv. 20 Glacial Sentinel",
+      rewardId: "Floor 3 Stairs Unsealed",
+      subtitleOverride: "Lv. 20 Floor 2 Guardian",
       victoryPolicy: "encounter-reward",
       xpRewardOverride: 1080,
     },
@@ -966,8 +978,8 @@ export const REGION_CONSTRUCT_BOSS_SPAWNS: readonly WorldConstructBossSpawn[] =
       nameOverride: "Cinder Wyrm",
       point: { x: 214, y: 0 },
       presetId: "boss-preset-elder-wyrm",
-      rewardId: "Astral Threshold Unsealed",
-      subtitleOverride: "Lv. 30 Caldera Sovereign",
+      rewardId: "Summit Stairs Unsealed",
+      subtitleOverride: "Lv. 30 Floor 3 Guardian",
       victoryPolicy: "encounter-reward",
       xpRewardOverride: 2100,
     },
@@ -981,8 +993,8 @@ export const REGION_CONSTRUCT_BOSS_SPAWNS: readonly WorldConstructBossSpawn[] =
       nameOverride: "Astral Archon",
       point: { x: 247, y: 0 },
       presetId: "boss-preset-radiance",
-      rewardId: "Haven Return Gate Unsealed",
-      subtitleOverride: "Lv. 30 Sovereign of the Ink",
+      rewardId: "Tower Summit Cleared",
+      subtitleOverride: "Lv. 30 Tower Summit Sovereign",
       victoryPolicy: "region-victory",
       xpRewardOverride: 3000,
     },
@@ -1082,30 +1094,30 @@ export const REGION_FORAGE_SPOTS: readonly ForageSpot[] = [
 export const REGION_LORE_SPOTS: readonly LoreSpot[] = [
   {
     id: "lore-sanctuary-compass",
-    point: { x: -230, y: -2.5 },
+    point: { x: -232.5, y: -4.5 },
     radius: 2.1,
-    text: "Head east. Compare gear with G and socket gems with V. Hunt to evolve at levels 10, 20 and 30.",
-    title: "Sanctuary Compass",
+    text: "Climb the Ascending Staircase ahead to reach Floor 1. Defeat each floor's guardian to unseal the stairs leading higher.",
+    title: "Tower Entry Plaque",
   },
   {
     id: "lore-fire-marker",
     point: { x: 135, y: 15.5 },
     radius: 2.6,
-    text: "A warped basalt survey stake melted at the base. A scorched tag reads: 'THERMAL VENT 03 — OUTPUT CLIMBING.'",
-    title: "Scorched Survey Marker",
+    text: "A heat-warped ceramic specimen tag melted into basalt. Stamped in faded ink: 'WANDERER COHORT 09 — FLUCTUATION TOLERANCE: PASS.'",
+    title: "Scorched Clinic Tag",
   },
   {
     id: "lore-frost-station",
     point: { x: -13, y: 4.5 },
     radius: 2.6,
-    text: "An ice-encased steel gauge frozen mid-swing. Etched beside the dial: 'COOLANT LEAK CONTAINED — STAY ON THE BRIDGE.'",
-    title: "Frozen Weather Station",
+    text: "A frosted brass transit dial bolted into tower masonry. Scratched along the rim: 'ELEVENTH EXODUS — CROSSING KEY LOST. DO NOT FOLLOW.'",
+    title: "Frozen Transit Dial",
   },
   {
     id: "lore-earth-monolith",
     point: { x: -162, y: 15.5 },
     radius: 2.6,
-    text: "Bent green sheet metal swallowed by creeping moss. Faded white block letters still read: 'SECTOR 01 — PERIMETER.'",
+    text: "Bent green highway steel swallowed by creeping roots inside the stonework. Faded reflective letters still read: 'EXIT 14 — SPIRE PERIMETER.'",
     title: "Moss-Swallowed Sign",
   },
 ];

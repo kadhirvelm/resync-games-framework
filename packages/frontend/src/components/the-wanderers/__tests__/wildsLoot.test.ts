@@ -7,6 +7,7 @@ import {
 import { addItemToBackpack, createEmptyBackpack } from "../logic/inventory";
 import {
   autoStackToStash,
+  collectNearestWorldLoot,
   createEmptyHomeStash,
   createWildsInitialLootPickups,
   depositAllToStash,
@@ -46,14 +47,15 @@ describe("Wilds Loot, Pack Haul & Haven Storage Chest", () => {
 
     const initialSpawns = createWildsInitialLootPickups(() => 0.35);
     expect(initialSpawns.length).toBeGreaterThanOrEqual(10);
+    expect(initialSpawns.every((spawn) => spawn.point.x > -224)).toBe(true);
   });
 
-  test("spawns world loot pickups in Haven Town and collects them into the Pack on walkover", () => {
+  test("leaves world loot pickups on the ground on walkover and collects them on explicit [G]", () => {
     let town = createHomeTownGameplayState();
     town = spawnWorldLootPickup(town, "sunstone-idol", { x: 0, y: 0 }, 2);
     expect(town.lootPickups?.length).toBe(1);
 
-    const step = stepGameplayLoop(
+    const walkover = stepGameplayLoop(
       town,
       { x: 0.2, y: 0.1 },
       false,
@@ -61,12 +63,31 @@ describe("Wilds Loot, Pack Haul & Haven Storage Chest", () => {
       (p) => p,
     );
 
-    expect(step.events).toContain("pickup");
-    expect(step.gameplay.lootPickups?.length).toBe(0);
-    const haul = summarizeBackpackHaul(step.gameplay.backpack);
+    expect(walkover.events).not.toContain("pickup");
+    expect(walkover.gameplay.lootPickups?.length).toBe(1);
+    expect(summarizeBackpackHaul(walkover.gameplay.backpack).itemCount).toBe(0);
+
+    const grabbed = collectNearestWorldLoot(walkover.gameplay, {
+      x: 0.2,
+      y: 0.1,
+    });
+    expect(grabbed.collected).toBe(true);
+    expect(grabbed.events).toContain("pickup");
+    expect(grabbed.gameplay.lootPickups?.length).toBe(0);
+    const haul = summarizeBackpackHaul(grabbed.gameplay.backpack);
     expect(haul.itemCount).toBe(2);
     expect(haul.stackCount).toBe(1);
     expect(haul.totalValue).toBe(240);
+  });
+
+  test("ignores loot pickups outside [G] reach radius", () => {
+    let town = createHomeTownGameplayState();
+    town = spawnWorldLootPickup(town, "sunstone-idol", { x: 10, y: 0 }, 1);
+
+    const grabbed = collectNearestWorldLoot(town, { x: 0, y: 0 });
+    expect(grabbed.collected).toBe(false);
+    expect(grabbed.lootId).toBeUndefined();
+    expect(grabbed.gameplay.lootPickups?.length).toBe(1);
   });
 
   test("spawns a random loot bundle around the player for Admin town testing", () => {
@@ -96,15 +117,20 @@ describe("Wilds Loot, Pack Haul & Haven Storage Chest", () => {
     };
     state = spawnWorldLootPickup(state, idol, { x: 0, y: 0 }, 1);
 
-    const step = stepGameplayLoop(
+    const walkover = stepGameplayLoop(
       state,
       { x: 0, y: 0 },
       false,
       0.016,
       (p) => p,
     );
-    expect(step.gameplay.lootPickups?.length).toBe(1);
-    expect(step.gameplay.toast?.title).toBe("Pack Full");
+    expect(walkover.gameplay.lootPickups?.length).toBe(1);
+    expect(walkover.gameplay.toast).toBeNull();
+
+    const grabbed = collectNearestWorldLoot(walkover.gameplay, { x: 0, y: 0 });
+    expect(grabbed.collected).toBe(false);
+    expect(grabbed.gameplay.lootPickups?.length).toBe(1);
+    expect(grabbed.gameplay.toast?.title).toBe("Pack Full");
   });
 
   test("transfers items between Pack and Haven Storage Chest and supports Store All", () => {

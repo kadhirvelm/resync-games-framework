@@ -16,7 +16,15 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { useEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  type MouseEvent as ReactMouseEvent,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import styles from "./CharacterAnimationPanel.module.scss";
 import {
   type AnimationBranchElement,
@@ -27,12 +35,22 @@ import {
   getShortAnimationName,
 } from "./characterAnimationTree";
 
+interface HoverLineageState {
+  activeLineage: ReadonlySet<string>;
+  hasHover: boolean;
+}
+
+const EMPTY_LINEAGE: ReadonlySet<string> = new Set();
+
+const HoverLineageContext = createContext<HoverLineageState>({
+  activeLineage: EMPTY_LINEAGE,
+  hasHover: false,
+});
+
 interface EvolutionNodeData extends Record<string, unknown> {
   accent: AnimationBranchElement | "base";
   asset: CharacterAnimationAsset;
   column: 0 | 1 | 2 | 3;
-  dimmed: boolean;
-  highlighted: boolean;
   onHover: (id: string | null) => void;
   onSelect: (asset: CharacterAnimationAsset) => void;
 }
@@ -60,22 +78,26 @@ const EDGE_COLORS: Record<
  * Custom React Flow node displaying a static transparent portrait card for one
  * character evolution form, with left/right ports and click-to-animate trigger.
  */
-function EvolutionNodeCard({ data }: NodeProps<EvolutionFlowNode>) {
+function EvolutionNodeCard({ data, id }: NodeProps<EvolutionFlowNode>) {
+  const { activeLineage, hasHover } = useContext(HoverLineageContext);
+  const highlighted = hasHover && activeLineage.has(id);
+  const dimmed = hasHover && !highlighted;
   const shortName = getShortAnimationName(data.asset.title);
   const levelBadge = getAnimationLevelBadge(data.asset.title);
 
   return (
     <button
-      className={styles.flowNodeCard}
+      className={`${styles.flowNodeCard} nopan nodrag`}
       data-accent={data.accent}
       data-column={data.column}
-      data-dimmed={data.dimmed}
-      data-highlighted={data.highlighted}
+      data-dimmed={dimmed}
+      data-highlighted={highlighted}
       onBlur={() => data.onHover(null)}
-      onClick={() => data.onSelect(data.asset)}
+      onClick={(event) => {
+        event.stopPropagation();
+        data.onSelect(data.asset);
+      }}
       onFocus={() => data.onHover(data.asset.id)}
-      onMouseEnter={() => data.onHover(data.asset.id)}
-      onMouseLeave={() => data.onHover(null)}
       title={`${data.asset.title} — click to play animations`}
       type="button"
     >
@@ -170,8 +192,14 @@ function CharacterEvolutionFlowInner({
     return () => window.cancelAnimationFrame(frame);
   }, [filterKey, fitView]);
 
+  const hoverState = useMemo<HoverLineageState>(
+    () => ({ activeLineage, hasHover: hoveredId !== null }),
+    [activeLineage, hoveredId],
+  );
+
+  // Keep flowNodes stable across hover changes so React Flow never wipes
+  // node.measured / flashes visibility:hidden on hover.
   const flowNodes = useMemo<AnyFlowNode[]>(() => {
-    const hasHover = hoveredId !== null;
     const headers: HeaderFlowNode[] = layout.columnHeaders.map((col, idx) => ({
       data: { label: col.label, sublabel: col.sublabel },
       draggable: false,
@@ -179,31 +207,27 @@ function CharacterEvolutionFlowInner({
       id: `col-header-${idx}`,
       position: { x: col.x, y: 8 },
       selectable: false,
+      style: { pointerEvents: "none" },
       type: "tierHeader",
     }));
 
-    const characterNodes: EvolutionFlowNode[] = layout.nodes.map((node) => {
-      const highlighted = hasHover && activeLineage.has(node.id);
-      return {
-        data: {
-          accent: node.accent,
-          asset: node.asset,
-          column: node.column,
-          dimmed: hasHover && !highlighted,
-          highlighted,
-          onHover: setHoveredId,
-          onSelect,
-        },
-        draggable: false,
-        id: node.id,
-        position: { x: node.x, y: node.y },
-        style: { height: node.height, width: node.width },
-        type: "evolutionNode",
-      };
-    });
+    const characterNodes: EvolutionFlowNode[] = layout.nodes.map((node) => ({
+      data: {
+        accent: node.accent,
+        asset: node.asset,
+        column: node.column,
+        onHover: setHoveredId,
+        onSelect,
+      },
+      draggable: false,
+      id: node.id,
+      position: { x: node.x, y: node.y },
+      style: { cursor: "pointer", height: node.height, width: node.width },
+      type: "evolutionNode",
+    }));
 
     return [...headers, ...characterNodes];
-  }, [activeLineage, hoveredId, layout, onSelect]);
+  }, [layout, onSelect]);
 
   const flowEdges = useMemo<Edge[]>(() => {
     const hasHover = hoveredId !== null;
@@ -228,6 +252,30 @@ function CharacterEvolutionFlowInner({
     });
   }, [activeLineage, hoveredId, layout.edges]);
 
+  const handleNodeClick = useCallback(
+    (_event: ReactMouseEvent, node: AnyFlowNode) => {
+      if (node.type !== "evolutionNode") return;
+      onSelect(node.data.asset);
+    },
+    [onSelect],
+  );
+
+  const handleNodeMouseEnter = useCallback(
+    (_event: ReactMouseEvent, node: AnyFlowNode) => {
+      if (node.type !== "evolutionNode") return;
+      setHoveredId(node.id);
+    },
+    [],
+  );
+
+  const handleNodeMouseLeave = useCallback(
+    (_event: ReactMouseEvent, node: AnyFlowNode) => {
+      if (node.type !== "evolutionNode") return;
+      setHoveredId((current) => (current === node.id ? null : current));
+    },
+    [],
+  );
+
   return (
     <div className={styles.flowContainer}>
       <div className={styles.graphHintBar}>
@@ -237,41 +285,46 @@ function CharacterEvolutionFlowInner({
         </span>
       </div>
       <div className={styles.flowStage}>
-        <ReactFlow
-          edges={flowEdges}
-          elementsSelectable={false}
-          fitView={true}
-          fitViewOptions={{ padding: 0.12 }}
-          maxZoom={2.2}
-          minZoom={0.22}
-          nodes={flowNodes}
-          nodesConnectable={false}
-          nodesDraggable={false}
-          nodeTypes={NODE_TYPES}
-          proOptions={{ hideAttribution: true }}
-        >
-          <Background
-            color="#d6d3d1"
-            gap={20}
-            size={1.3}
-            variant={BackgroundVariant.Dots}
-          />
-          <Controls position="bottom-left" showInteractive={false} />
-          <MiniMap
-            nodeColor={(node) => {
-              if (node.type === "tierHeader") return "transparent";
-              const accent = (node.data as EvolutionNodeData | undefined)
-                ?.accent;
-              if (accent === "fire") return "#fb923c";
-              if (accent === "frost") return "#38bdf8";
-              if (accent === "earth") return "#4ade80";
-              return "#263349";
-            }}
-            pannable={true}
-            position="bottom-right"
-            zoomable={true}
-          />
-        </ReactFlow>
+        <HoverLineageContext.Provider value={hoverState}>
+          <ReactFlow
+            edges={flowEdges}
+            elementsSelectable={false}
+            fitView={true}
+            fitViewOptions={{ padding: 0.12 }}
+            maxZoom={2.2}
+            minZoom={0.22}
+            nodes={flowNodes}
+            nodesConnectable={false}
+            nodesDraggable={false}
+            nodeTypes={NODE_TYPES}
+            onNodeClick={handleNodeClick}
+            onNodeMouseEnter={handleNodeMouseEnter}
+            onNodeMouseLeave={handleNodeMouseLeave}
+            proOptions={{ hideAttribution: true }}
+          >
+            <Background
+              color="#d6d3d1"
+              gap={20}
+              size={1.3}
+              variant={BackgroundVariant.Dots}
+            />
+            <Controls position="bottom-left" showInteractive={false} />
+            <MiniMap
+              nodeColor={(node) => {
+                if (node.type === "tierHeader") return "transparent";
+                const accent = (node.data as EvolutionNodeData | undefined)
+                  ?.accent;
+                if (accent === "fire") return "#fb923c";
+                if (accent === "frost") return "#38bdf8";
+                if (accent === "earth") return "#4ade80";
+                return "#263349";
+              }}
+              pannable={true}
+              position="bottom-right"
+              zoomable={true}
+            />
+          </ReactFlow>
+        </HoverLineageContext.Provider>
       </div>
     </div>
   );

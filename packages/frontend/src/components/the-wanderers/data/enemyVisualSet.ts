@@ -32,7 +32,14 @@ const BOSS_PIVOT = {
 
 /** Canonical keys for regular enemy visual sets (eagerly preloaded at mount). */
 export type RegularEnemyVisualKey =
-  "moss-slime" | "frost-slime" | "ember-slime";
+  | "acorn-sproutling"
+  | "moss-slime"
+  | "frost-slime"
+  | "ember-slime"
+  | "mushroom-archer"
+  | "rootcaller"
+  | "loam-burrower"
+  | "stoneback-mimic";
 
 /** Canonical keys for Alpha Relic Guardian visual sets (lazily preloaded on approach). */
 export type AlphaVisualKey = "alpha-bramble-sprite";
@@ -52,6 +59,14 @@ export interface EnemyVisualPathMap {
 
 /** Public static paths for each enemy/boss portrait and animation strips. */
 const ENEMY_PATHS: Record<EnemyVisualKey, EnemyVisualPathMap> = {
+  "acorn-sproutling": {
+    clips: {
+      attack: "/the-wanderers/enemies/acorn-sproutling/attack-strip.png",
+      hit: "/the-wanderers/enemies/acorn-sproutling/hit-strip.png",
+      idle: "/the-wanderers/enemies/acorn-sproutling/idle-strip.png",
+    },
+    portrait: "/the-wanderers/enemies/acorn-sproutling/portrait.png",
+  },
   "alpha-bramble-sprite": {
     clips: {
       "attack-bramble-snare":
@@ -83,6 +98,14 @@ const ENEMY_PATHS: Record<EnemyVisualKey, EnemyVisualPathMap> = {
     },
     portrait: "/the-wanderers/enemies/frost-slime/portrait.png",
   },
+  "loam-burrower": {
+    clips: {
+      attack: "/the-wanderers/enemies/loam-burrower/attack-strip.png",
+      hit: "/the-wanderers/enemies/loam-burrower/hit-strip.png",
+      idle: "/the-wanderers/enemies/loam-burrower/idle-strip.png",
+    },
+    portrait: "/the-wanderers/enemies/loam-burrower/portrait.png",
+  },
   "moss-slime": {
     clips: {
       attack: "/the-wanderers/enemies/moss-slime/attack-strip.png",
@@ -111,6 +134,31 @@ const ENEMY_PATHS: Record<EnemyVisualKey, EnemyVisualPathMap> = {
       walk: "/the-wanderers/enemies/mossroot-golem/walk-strip.png",
     },
     portrait: "/the-wanderers/enemies/mossroot-golem/portrait.png",
+  },
+  "mushroom-archer": {
+    clips: {
+      attack: "/the-wanderers/enemies/mushroom-archer/attack-strip.png",
+      hit: "/the-wanderers/enemies/mushroom-archer/hit-strip.png",
+      idle: "/the-wanderers/enemies/mushroom-archer/idle-strip.png",
+    },
+    portrait: "/the-wanderers/enemies/mushroom-archer/portrait.png",
+  },
+  rootcaller: {
+    clips: {
+      attack: "/the-wanderers/enemies/rootcaller/attack-strip.png",
+      hit: "/the-wanderers/enemies/rootcaller/hit-strip.png",
+      idle: "/the-wanderers/enemies/rootcaller/idle-strip.png",
+    },
+    portrait: "/the-wanderers/enemies/rootcaller/portrait.png",
+  },
+  "stoneback-mimic": {
+    clips: {
+      attack: "/the-wanderers/enemies/stoneback-mimic/attack-strip.png",
+      disguised: "/the-wanderers/enemies/stoneback-mimic/disguised.png",
+      hit: "/the-wanderers/enemies/stoneback-mimic/hit-strip.png",
+      idle: "/the-wanderers/enemies/stoneback-mimic/idle-strip.png",
+    },
+    portrait: "/the-wanderers/enemies/stoneback-mimic/portrait.png",
   },
 };
 
@@ -416,11 +464,51 @@ export const THE_WANDERERS_ENEMY_VISUALS: Record<
   EnemyVisualKey,
   VisualSetDefinition
 > = {
+  "acorn-sproutling": buildSlimeVisualSet(
+    "acorn-sproutling",
+    "Acorn Sproutling",
+  ),
   "alpha-bramble-sprite": buildAlphaBrambleSpriteVisualSet(),
   "ember-slime": buildSlimeVisualSet("ember-slime", "Ember Slime"),
   "frost-slime": buildSlimeVisualSet("frost-slime", "Frost Slime"),
+  "loam-burrower": buildSlimeVisualSet("loam-burrower", "Loam Burrower"),
   "moss-slime": buildSlimeVisualSet("moss-slime", "Moss Slime"),
   "mossroot-golem": buildMossrootGolemVisualSet(),
+  "mushroom-archer": buildSlimeVisualSet("mushroom-archer", "Mushroom Archer"),
+  rootcaller: buildSlimeVisualSet("rootcaller", "Rootcaller"),
+  "stoneback-mimic": (() => {
+    const base = buildSlimeVisualSet("stoneback-mimic", "Stoneback Mimic");
+    return {
+      ...base,
+      slots: [
+        ...base.slots,
+        {
+          allowMirrorX: true,
+          clipName: "disguised",
+          facing: "right",
+          frames: [
+            {
+              durationMs: 1000,
+              height: SLIME_FRAME_HEIGHT,
+              width: SLIME_FRAME_WIDTH,
+              x: 0,
+              y: 0,
+            },
+          ],
+          layer: "actor",
+          loop: false,
+          pivot: SLIME_PIVOT,
+          renditionId: "the-wanderers-enemy-stoneback-mimic-disguised",
+          slotId: "disguised",
+          sockets: {
+            center: { x: 0.5, y: 0.62 },
+            feet: SLIME_PIVOT,
+            head: { x: 0.5, y: 0.32 },
+          },
+        },
+      ],
+    };
+  })(),
 };
 
 /**
@@ -529,6 +617,9 @@ export function ensureEnemyVisualSetsRegistered(
         cache.getImage(url);
         if (!isLazy) count += 1;
       }
+    }
+    if (!isLazy) {
+      ensureBossParticlesRegistered(key, cache);
     }
   }
   return count;

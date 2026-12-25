@@ -49,6 +49,7 @@ import {
 } from "../../spatialFields";
 import { type ExtendedStatusId, STATUS_CATALOG } from "../../statusReactions";
 import type { GridPoint, WandererState } from "../../wandererSimulation";
+import { computeDefenseScaledBarrier } from "../../weaponGems/scaling";
 import { createInitialCompanionRelationState } from "../companions/runtime";
 import {
   createInitialPowerLabRuntime,
@@ -1869,7 +1870,10 @@ export function executeDefenseDelivery(
     });
   } else if (mode === "fortify") {
     nextBarrier = {
-      amount: Math.max(nextBarrier.amount, 20),
+      amount: Math.max(
+        nextBarrier.amount,
+        computeDefenseScaledBarrier(20, gameplay.stats),
+      ),
       remainingSeconds: Math.max(nextBarrier.remainingSeconds, 4.0),
       thornsDamage: nextBarrier.thornsDamage,
     };
@@ -1953,7 +1957,10 @@ export function executeDefenseDelivery(
     });
   } else if (mode === "frost-armor") {
     nextBarrier = {
-      amount: Math.max(nextBarrier.amount, 25),
+      amount: Math.max(
+        nextBarrier.amount,
+        computeDefenseScaledBarrier(25, gameplay.stats),
+      ),
       remainingSeconds: Math.max(nextBarrier.remainingSeconds, 5.0),
       thornsDamage: nextBarrier.thornsDamage,
     };
@@ -1997,7 +2004,10 @@ export function executeDefenseDelivery(
   } else if (mode === "denial-wave") {
     const waveRadius = 4.0;
     nextBarrier = {
-      amount: Math.max(nextBarrier.amount, 15),
+      amount: Math.max(
+        nextBarrier.amount,
+        computeDefenseScaledBarrier(15, gameplay.stats),
+      ),
       remainingSeconds: Math.max(nextBarrier.remainingSeconds, 3.0),
       thornsDamage: nextBarrier.thornsDamage,
     };
@@ -2301,7 +2311,11 @@ export function executeDefenseDelivery(
       remainingSeconds: 0.45,
     });
   } else {
-    const amount = Math.max(35, Math.round(gameplay.stats.maxHealth * 0.3));
+    const baseBarrier = Math.max(
+      35,
+      Math.round(gameplay.stats.maxHealth * 0.3),
+    );
+    const amount = computeDefenseScaledBarrier(baseBarrier, gameplay.stats);
     nextBarrier = {
       amount: Math.max(nextBarrier.amount, amount),
       remainingSeconds: Math.max(nextBarrier.remainingSeconds, 5.0),
@@ -3204,6 +3218,30 @@ function sweepPointWithCollision(
 }
 
 /**
+ * Resolves a blink/warp move (`delayed-warp`, `flicker-strike`) allowing
+ * passage across interior walls while STILL honoring outer tower boundaries
+ * and sealed boss gates via `resolveHardBoundary`.
+ */
+function resolveTeleportThroughInterior(
+  from: GridPoint,
+  to: GridPoint,
+  resolveCollision: (point: GridPoint) => GridPoint,
+  resolveHardBoundary?: (from: GridPoint, to: GridPoint) => GridPoint,
+): GridPoint {
+  if (!resolveHardBoundary) {
+    return sweepPointWithCollision(from, to, resolveCollision).position;
+  }
+  const hardPos = resolveHardBoundary(from, to);
+  const resolved = resolveCollision(hardPos);
+  if (Math.hypot(resolved.x - hardPos.x, resolved.y - hardPos.y) < 0.001) {
+    return hardPos;
+  }
+  // Destination fell inside an interior obstacle — keep the snapped spot only
+  // if it stays inside hard boundaries.
+  return resolveHardBoundary(from, resolved);
+}
+
+/**
  * Steps active B5 movement runtime entities (`activeLeap`, `movementTrailSegments`,
  * `dashClones`, and `pendingPerfectDodgeWindowSeconds`) inside `stepPowerLabTick`.
  */
@@ -3217,6 +3255,7 @@ export function stepMovementRuntimeForTick(
   rng: SeededRng,
   playerDamageTaken = 0,
   worldBounds?: { maxX: number; maxY: number; minX: number; minY: number },
+  resolveHardBoundary?: (from: GridPoint, to: GridPoint) => GridPoint,
 ): {
   activeBurrow: BurrowState | null;
   activeLeap: LeapState | null;
@@ -3229,10 +3268,12 @@ export function stepMovementRuntimeForTick(
   perfectDodgeNextHitBonusMult: number | undefined;
   playerHealFromPerfectDodge: number;
   playerPositionOverride?: GridPoint;
+  playerPositionOverrideIgnoresInterior?: boolean;
 } {
   let nextLeap = runtime.activeLeap ?? null;
   let nextBurrow = runtime.activeBurrow ?? null;
   let playerPositionOverride: GridPoint | undefined;
+  let playerPositionOverrideIgnoresInterior = false;
 
   // 1. Step active parabolic Leap arc & trigger landing slam AoE once on touchdown
   if (nextLeap?.active) {
@@ -3648,9 +3689,19 @@ export function stepMovementRuntimeForTick(
       const inRange = (e: (typeof arena.enemies)[number]): boolean =>
         Math.hypot(e.position.x - fx.lastPos.x, e.position.y - fx.lastPos.y) <=
         fx.maxHopRange;
-      const hasSweptLos = (e: (typeof arena.enemies)[number]): boolean =>
-        !sweepPointWithCollision(fx.lastPos, e.position, resolveCollision)
-          .blocked;
+      const hasSweptLos = (e: (typeof arena.enemies)[number]): boolean => {
+        if (resolveHardBoundary) {
+          const hard = resolveHardBoundary(fx.lastPos, e.position);
+          return (
+            Math.hypot(hard.x - e.position.x, hard.y - e.position.y) < 0.05
+          );
+        }
+        return !sweepPointWithCollision(
+          fx.lastPos,
+          e.position,
+          resolveCollision,
+        ).blocked;
+      };
       const unvisited = arena.enemies.filter(
         (e) =>
           !fx.visitedEnemyIds.includes(e.id) && inRange(e) && hasSweptLos(e),
@@ -3670,16 +3721,29 @@ export function stepMovementRuntimeForTick(
         x: target.position.x - 0.55,
         y: target.position.y,
       };
-      const flankSweep = sweepPointWithCollision(
-        fx.lastPos,
-        flankCandidate,
-        resolveCollision,
-      );
-      const hopPos = flankSweep.blocked
-        ? sweepPointWithCollision(fx.lastPos, target.position, resolveCollision)
-            .position
-        : flankSweep.position;
+      const hopPos = resolveHardBoundary
+        ? resolveTeleportThroughInterior(
+            fx.lastPos,
+            flankCandidate,
+            resolveCollision,
+            resolveHardBoundary,
+          )
+        : (() => {
+            const flankSweep = sweepPointWithCollision(
+              fx.lastPos,
+              flankCandidate,
+              resolveCollision,
+            );
+            return flankSweep.blocked
+              ? sweepPointWithCollision(
+                  fx.lastPos,
+                  target.position,
+                  resolveCollision,
+                ).position
+              : flankSweep.position;
+          })();
       playerPositionOverride = hopPos;
+      playerPositionOverrideIgnoresInterior = Boolean(resolveHardBoundary);
       pushVisualCue(
         arena.visualCues,
         arena.nextCueRef,
@@ -3894,15 +3958,17 @@ export function stepMovementRuntimeForTick(
         survivingEffects.push({ ...fx, elapsedSeconds: nextElapsed });
         continue;
       }
-      // Re-validate warp path at detonation time so changed walls/gates cannot be bypassed.
-      const arrivalSweep = sweepPointWithCollision(
+      // Allow delayed warp to pass through interior walls while still honoring
+      // outer tower boundaries and sealed boss gates.
+      const safeArrival = resolveTeleportThroughInterior(
         playerPos,
         fx.arrivalPos,
         resolveCollision,
+        resolveHardBoundary,
       );
-      const safeArrival = arrivalSweep.position;
       // Warp player & detonate lightning at BOTH departure and arrival!
       playerPositionOverride = safeArrival;
+      playerPositionOverrideIgnoresInterior = Boolean(resolveHardBoundary);
       const dmg = Math.max(1, Math.round(baseAttackDamage * fx.damageRatio));
       for (const [label, center] of [
         ["Depart", fx.originPos],
@@ -4141,6 +4207,7 @@ export function stepMovementRuntimeForTick(
     perfectDodgeNextHitBonusMult: nextPerfectBonusMult,
     playerHealFromPerfectDodge,
     playerPositionOverride,
+    playerPositionOverrideIgnoresInterior,
   };
 }
 

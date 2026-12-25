@@ -97,8 +97,10 @@ function readUnlockAbility(
 /** Reach radius (world units) for inspecting and selecting weapons, gems, and unlocked abilities with `[G]`. */
 export const GEAR_INTERACT_RADIUS = 1.35;
 
+import { WORLD_LOOT_INTERACT_RADIUS } from "../wildsLoot";
+
 /** Preview/selection radius (world units) for highlighting treasures, supplies, relics, boosts, and forage spots. */
-export const WORLD_PICKUP_PREVIEW_RADIUS = 2.6;
+export const WORLD_PICKUP_PREVIEW_RADIUS = WORLD_LOOT_INTERACT_RADIUS;
 
 /** Unified bottom-HUD prompt descriptor for non-gear world pickups. */
 export interface WorldPickupPrompt {

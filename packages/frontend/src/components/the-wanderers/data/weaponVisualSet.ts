@@ -1,10 +1,16 @@
 import type { ActiveAbilityDefinition } from "../logic/abilities";
+import type { MovementMechanicKind } from "../logic/movementMechanics";
 import type { WeaponBaseKey } from "../logic/weaponGems";
 import {
   type VisualMediaImageLike,
   type VisualSetMediaCache,
   wanderersMediaCache,
 } from "../views/canvas/visualSetResolver";
+import { resolveAbilityIconUrl } from "./abilityVisualSet";
+import {
+  getMovementIconSrc,
+  THE_WANDERERS_MOVEMENT_ICONS,
+} from "./movementVisualSet";
 
 /** Hand-drawn weapon art paths built via the Blueprint Workshop `weapon-attack` agent. */
 export interface WeaponVisualPaths {
@@ -15,30 +21,69 @@ export interface WeaponVisualPaths {
 }
 
 /**
- * Hand-drawn weapon assets currently available under
+ * Builds canonical root-relative asset paths for a hand-drawn weapon under
  * `packages/frontend/public/the-wanderers/weapons/<weaponKey>/`.
+ * @param weaponKey - Canonical weapon base key
+ * @param version - Optional cache-busting revision appended after regenerating art
+ * @returns Path map for icon, held, attack, and effect PNGs
+ */
+function createWeaponVisualPaths(
+  weaponKey: WeaponBaseKey,
+  version?: number,
+): WeaponVisualPaths {
+  const base = `/the-wanderers/weapons/${weaponKey}`;
+  const query = version ? `?v=${version}` : "";
+  return {
+    attack: `${base}/attack.png${query}`,
+    effect: `${base}/effect.png${query}`,
+    held: `${base}/held.png${query}`,
+    icon: `${base}/icon.png${query}`,
+  };
+}
+
+/**
+ * Hand-drawn weapon assets available under
+ * `packages/frontend/public/the-wanderers/weapons/<weaponKey>/` (all 32 base
+ * weapons across Melee, Ranged, and Beam).
  */
 export const THE_WANDERERS_WEAPON_VISUALS: Partial<
   Record<WeaponBaseKey, WeaponVisualPaths>
 > = {
-  "prism-staff": {
-    attack: "/the-wanderers/weapons/prism-staff/attack.png",
-    effect: "/the-wanderers/weapons/prism-staff/effect.png",
-    held: "/the-wanderers/weapons/prism-staff/held.png",
-    icon: "/the-wanderers/weapons/prism-staff/icon.png",
-  },
-  punch: {
-    attack: "/the-wanderers/weapons/punch/attack.png",
-    effect: "/the-wanderers/weapons/punch/effect.png",
-    held: "/the-wanderers/weapons/punch/held.png",
-    icon: "/the-wanderers/weapons/punch/icon.png",
-  },
-  spear: {
-    attack: "/the-wanderers/weapons/spear/attack.png",
-    effect: "/the-wanderers/weapons/spear/effect.png",
-    held: "/the-wanderers/weapons/spear/held.png",
-    icon: "/the-wanderers/weapons/spear/icon.png",
-  },
+  // Melee (13)
+  anchor: createWeaponVisualPaths("anchor"),
+  // Beam (5)
+  "arc-conduit": createWeaponVisualPaths("arc-conduit"),
+  // Ranged (14)
+  "arcane-bolt": createWeaponVisualPaths("arcane-bolt"),
+  bow: createWeaponVisualPaths("bow"),
+  chakram: createWeaponVisualPaths("chakram"),
+  claws: createWeaponVisualPaths("claws"),
+  crossbow: createWeaponVisualPaths("crossbow"),
+  "frost-ray": createWeaponVisualPaths("frost-ray"),
+  greatsword: createWeaponVisualPaths("greatsword"),
+  "grenade-launcher": createWeaponVisualPaths("grenade-launcher"),
+  "hand-cannon": createWeaponVisualPaths("hand-cannon"),
+  katana: createWeaponVisualPaths("katana"),
+  "machine-gun": createWeaponVisualPaths("machine-gun"),
+  nunchucks: createWeaponVisualPaths("nunchucks"),
+  pistol: createWeaponVisualPaths("pistol"),
+  polearm: createWeaponVisualPaths("polearm"),
+  "prism-staff": createWeaponVisualPaths("prism-staff"),
+  punch: createWeaponVisualPaths("punch", 2),
+  "repeater-crossbow": createWeaponVisualPaths("repeater-crossbow"),
+  scythe: createWeaponVisualPaths("scythe"),
+  shield: createWeaponVisualPaths("shield"),
+  shotgun: createWeaponVisualPaths("shotgun"),
+  "skull-cannon": createWeaponVisualPaths("skull-cannon"),
+  "sniper-rifle": createWeaponVisualPaths("sniper-rifle"),
+  "solar-lance": createWeaponVisualPaths("solar-lance"),
+  spear: createWeaponVisualPaths("spear"),
+  "throwing-cards": createWeaponVisualPaths("throwing-cards"),
+  torches: createWeaponVisualPaths("torches"),
+  "twin-daggers": createWeaponVisualPaths("twin-daggers"),
+  "void-siphon": createWeaponVisualPaths("void-siphon"),
+  warhammer: createWeaponVisualPaths("warhammer"),
+  whip: createWeaponVisualPaths("whip"),
 };
 
 /**
@@ -88,6 +133,14 @@ export function resolveAbilityWeaponIconUrl(
         if (fromNode) return fromNode;
       }
     }
+    if (node.featureId.startsWith("movement:")) {
+      const mKey = node.featureId.slice(
+        "movement:".length,
+      ) as MovementMechanicKind;
+      if (mKey in THE_WANDERERS_MOVEMENT_ICONS) {
+        return getMovementIconSrc(mKey);
+      }
+    }
   }
 
   if (ability.effect?.kind === "melee-cast") {
@@ -106,7 +159,7 @@ export function resolveAbilityWeaponIconUrl(
   if (ability.id === "default-punch") {
     return getWeaponIconSrc("punch");
   }
-  return undefined;
+  return resolveAbilityIconUrl(ability);
 }
 
 /**

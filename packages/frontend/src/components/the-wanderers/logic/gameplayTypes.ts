@@ -506,6 +506,20 @@ export interface CustomWorldPropRuntime {
   visualSet: VisualSetDefinition;
 }
 
+/** Physical Evolution Gem orb dropped near the player at Lv. 10, 20, or 30. */
+export interface WorldEvolutionGemPickup {
+  affinity: AffinityPath;
+  color: string;
+  /** Optional Tier-2 / Tier-3 branching form ID (undefined for Tier-1 Lv. 10 base forms). */
+  formId?: string;
+  id: string;
+  label: string;
+  /** Which circular orb sprite variation to display (`ember` | `frost` | `verdant`). */
+  orbVariant: AffinityPath;
+  point: GridPoint;
+  tier: 1 | 2 | 3;
+}
+
 /** Uncollected backpack treasure, supply, or consumable pickup dropped in the world. */
 export interface WorldLootPickup {
   definition: BackpackItemDefinition;
@@ -584,7 +598,14 @@ export interface ActiveAttackEffect {
   color: string;
   durationSeconds: number;
   id: string;
-  kind: "death" | "hit-spark" | "levelup" | "nova" | "player-hit" | "slash";
+  kind:
+    | "death"
+    | "evolution"
+    | "hit-spark"
+    | "levelup"
+    | "nova"
+    | "player-hit"
+    | "slash";
   origin: GridPoint;
   radius: number;
   remainingSeconds: number;
@@ -709,7 +730,12 @@ export type GameplayEvent =
   | "ability-cast"
   | "attack"
   | "boss-awakened"
+  | "boss-dash"
   | "boss-defeated"
+  | "boss-donut-ring"
+  | "boss-fissure"
+  | "boss-leap"
+  | "boss-roar"
   | "boss-slam"
   | "combo-finisher"
   | "crit"
@@ -858,6 +884,8 @@ export interface GameplayState {
   weaponPickups?: WorldWeaponPickup[];
   /** Uncollected gem pickups in the world. */
   gemPickups?: WorldGemPickup[];
+  /** Uncollected Evolution Gem orbs dropped near the player at Lv. 10, 20, and 30. */
+  evolutionGemPickups?: WorldEvolutionGemPickup[];
   /** Uncollected backpack treasures, supplies, and consumables dropped in the world. */
   lootPickups?: WorldLootPickup[];
   xp: number;
@@ -875,6 +903,7 @@ export interface GameplayStepResult {
   playerHealAmount: number;
   playerManaRefund?: number;
   playerPositionOverride?: GridPoint;
+  playerPositionOverrideIgnoresInterior?: boolean;
 }
 
 // Hades-inspired deliberate starting cadence (Jab 0.40s -> Cross 0.38s -> Haymaker 0.62s)

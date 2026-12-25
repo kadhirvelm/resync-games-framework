@@ -3,6 +3,7 @@ import type { AudioGenerationPayload } from "./audio";
 import type { CharacterAnimationGeneratePayload } from "./characterAnimation";
 import type { FrameInbetweenGeneratePayload } from "./frameInbetween";
 import type { ImageVariationGeneratePayload } from "./imageVariation";
+import type { NpcCharacterGeneratePayload } from "./npcCharacter";
 import type { StaticImageGeneratePayload } from "./staticImage";
 import type { ThreeDGenerationPayload } from "./threeD";
 import type { WeaponAttackGeneratePayload } from "./weaponAttack";
@@ -16,6 +17,7 @@ export const AGENT_ASSET_CLASSES = [
   "enemy",
   "frame-inbetween",
   "image-variation",
+  "npc-character",
   "playable-card",
   "sprite-sheet",
   "static-image",
@@ -35,6 +37,7 @@ export type PromptAgentAssetClass = Exclude<
   | "character-animation"
   | "frame-inbetween"
   | "image-variation"
+  | "npc-character"
   | "static-image"
   | "weapon-attack"
   | `three-d-${string}`
@@ -82,6 +85,13 @@ export interface ImageVariationAgentAssetGenerationRequest
   assetClass: "image-variation";
 }
 
+/** An NPC dialog portrait + full-body world character kit built from one shoulders-up drawing. */
+export interface NpcCharacterAgentAssetGenerationRequest
+  extends Partial<Pick<NpcCharacterGeneratePayload, "generationId">>,
+    Omit<NpcCharacterGeneratePayload, "generationId"> {
+  assetClass: "npc-character";
+}
+
 /** A 3D generation with its storage category encoded in the asset class. */
 export interface ThreeDAgentAssetGenerationRequest
   extends Partial<Pick<ThreeDGenerationPayload, "generationId">>,
@@ -102,6 +112,7 @@ export type AgentAssetGenerationRequest =
   | CharacterAnimationAgentAssetGenerationRequest
   | FrameInbetweenAgentAssetGenerationRequest
   | ImageVariationAgentAssetGenerationRequest
+  | NpcCharacterAgentAssetGenerationRequest
   | PromptAgentAssetGenerationRequest
   | StaticImageAgentAssetGenerationRequest
   | ThreeDAgentAssetGenerationRequest
@@ -218,6 +229,17 @@ export const AGENT_ASSET_CLASS_CATALOG: readonly AgentAssetClassDescriptor[] = [
     requiresProductNow: false,
     summary:
       "Analyzes 1–6 example images and generates a batch of distinct, style-matched variations of the same subject.",
+  },
+  {
+    assetClass: "npc-character",
+    medium: "2d",
+    notes:
+      "sourceImageDataUrl must be a base64 data:image/... URL of a shoulders-up NPC drawing (recommended 1024x1024 on flat white or transparent background). provider: gemini | open-ai (default gemini). Keeps the exact drawing as Frame 0 of the dialog portrait, animates blink/talk portrait strips, and generates a matching full-body animated in-world NPC sprite strip.",
+    optionalFields: ["generationId", "title", "prompt", "provider"],
+    requiredFields: ["sourceImageDataUrl"],
+    requiresProductNow: false,
+    summary:
+      "Converts one shoulders-up NPC drawing into animated dialog portrait strips (idle + speaking) plus a matching full-body animated in-world NPC sprite.",
   },
   {
     assetClass: "playable-card",

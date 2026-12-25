@@ -11,6 +11,7 @@ import {
   executeNpcService,
   findNearestInteractableNpc,
   getCurrencyBalance,
+  getDialogueTypewriterConfig,
   getTypewriterStepDelayMs,
   interactWithNearestNpc,
   isNpcAvailable,
@@ -24,6 +25,8 @@ import {
   resolveNpcPortraitShape,
   resolveNpcRoleBadge,
   resolveNpcStageTheme,
+  SIGNPOST_TYPEWRITER_CHARS_PER_STEP,
+  SIGNPOST_TYPEWRITER_DELAY_MS,
   selectNpcDialogueChoice,
   sellItemToNpc,
   setNpcEnabled,
@@ -32,6 +35,7 @@ import {
   spendCurrency,
   stepNpcs,
   TYPEWRITER_BASE_DELAY_MS,
+  TYPEWRITER_CHARS_PER_STEP,
   TYPEWRITER_CLAUSE_PAUSE_MS,
   TYPEWRITER_SENTENCE_PAUSE_MS,
 } from "../logic/npc";
@@ -551,6 +555,18 @@ describe("NPC Foundation — dialogue & modal presentation helpers", () => {
     expect(getTypewriterStepDelayMs("—")).toBe(TYPEWRITER_CLAUSE_PAUSE_MS);
     expect(getTypewriterStepDelayMs("!")).toBe(TYPEWRITER_SENTENCE_PAUSE_MS);
     expect(getTypewriterStepDelayMs(".")).toBe(TYPEWRITER_SENTENCE_PAUSE_MS);
+
+    const signConfig = getDialogueTypewriterConfig("signpost");
+    expect(signConfig.charsPerStep).toBe(SIGNPOST_TYPEWRITER_CHARS_PER_STEP);
+    expect(signConfig.charsPerStep).toBeGreaterThan(1);
+    expect(signConfig.initialDelayMs).toBe(0);
+    expect(signConfig.stepDelayMs(".")).toBe(SIGNPOST_TYPEWRITER_DELAY_MS);
+    expect(signConfig.stepDelayMs(".")).toBeLessThan(TYPEWRITER_BASE_DELAY_MS);
+
+    const npcConfig = getDialogueTypewriterConfig("character");
+    expect(npcConfig.charsPerStep).toBe(TYPEWRITER_CHARS_PER_STEP);
+    expect(npcConfig.initialDelayMs).toBe(0);
+    expect(npcConfig.stepDelayMs(".")).toBe(TYPEWRITER_SENTENCE_PAUSE_MS);
 
     expect(isSafePortraitUrl("https://example.com/npc.png")).toBe(true);
     expect(isSafePortraitUrl("/the-wanderers/mayor.svg")).toBe(true);

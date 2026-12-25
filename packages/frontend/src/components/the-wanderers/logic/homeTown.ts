@@ -6,6 +6,14 @@ import type {
 } from "@resync-game-framework/api";
 import { WANDERERS_PROGRESSION_SCHEMA_VERSION } from "@resync-game-framework/api";
 import {
+  THE_WANDERERS_MAYOR_PORTRAIT_IDLE_DURATIONS_MS,
+  THE_WANDERERS_MAYOR_PORTRAIT_IDLE_STRIP_SRC,
+  THE_WANDERERS_MAYOR_PORTRAIT_SRC,
+  THE_WANDERERS_MAYOR_PORTRAIT_TALK_DURATIONS_MS,
+  THE_WANDERERS_MAYOR_PORTRAIT_TALK_STRIP_SRC,
+  THE_WANDERERS_MAYOR_VISUAL_SET,
+} from "../data/npcVisualSet";
+import {
   type AffinityPath,
   type BoostAbilityId,
   REGION_BOOST_SPAWNS,
@@ -14,6 +22,7 @@ import {
   REGION_ENEMY_SPAWNS,
   REGION_ITEM_SPAWNS,
   REGION_ITEMS,
+  REGION_LORE_SPOTS,
 } from "../data/regionContent";
 import type { buildWanderersReleaseOverlay } from "./contentStudio";
 import {
@@ -26,6 +35,7 @@ import {
   applyItemPickupEffects,
   buildClassAbilityForEvolution,
   buildClassMovementAbilityForEvolution,
+  CLASS_ABILITY_SLOT_INDEX,
   computeDerivedStats,
   createInitialGameplayState,
   EMPTY_ALLOCATED_STATS,
@@ -33,6 +43,8 @@ import {
   type GameplayState,
   getUnlockedEvolutionTierForLevel,
   getXpForNextLevel,
+  HOTBAR_SLOT_INDICES,
+  isClassAbility,
   setEquippedAbilityAtSlot,
   setEquippedMovementAbility,
   withDefaultLoadout,
@@ -47,13 +59,18 @@ import {
   type WandererState,
 } from "./wandererSimulation";
 import {
-  compileWeaponToAbility,
   createInitialWeaponArsenal,
   getWeaponArsenal,
   type WeaponArsenalState,
+  weaponToHotbarAbility,
 } from "./weaponGems";
 import { summarizeBackpackHaul } from "./wildsLoot";
-import type { WorldMapData } from "./worldMap";
+import {
+  isTowerStaircaseUnlocked,
+  TOWER_STAIRCASE_PORTALS,
+  type TowerStaircasePortal,
+  type WorldMapData,
+} from "./worldMap";
 
 /** Default spawn point for the wanderer inside Haven Town. */
 export const HOME_TOWN_SPAWN: GridPoint = { x: 0, y: -2 };
@@ -72,6 +89,9 @@ export const ACTION_RETURN_HOME = "return-home";
 
 /** Action tag emitted by the Haven Town Storage Chest. */
 export const ACTION_OPEN_STASH = "open-stash";
+
+/** Action tag emitted when ascending a Tower Staircase Portal up to the next floor. */
+export const ACTION_ASCEND_TOWER_FLOOR = "ascend-tower-floor";
 
 /** Persistent meta flag recorded once the player greets Mayor Rowan. */
 export const META_FLAG_MET_MAYOR = "met_mayor";
@@ -95,7 +115,7 @@ export function generateHomeTownWorld(): WorldMapData {
     bounds: HOME_TOWN_BOUNDS,
     bridge: {
       height: 1.8,
-      width: 4.4,
+      width: 6.4,
       x: 7.8,
       y: -3.6,
     },
@@ -110,7 +130,7 @@ export function generateHomeTownWorld(): WorldMapData {
       {
         color: "#7c3aed",
         id: "wilds-gate",
-        name: "Wilds Gate",
+        name: "Tower Gate",
         point: { x: 0, y: 5.4 },
         radius: 3.2,
       },
@@ -185,32 +205,6 @@ export function generateHomeTownWorld(): WorldMapData {
       radiusY: 1.9,
     },
     props: [
-      // Stone pillars framing the approach to the Wilds Gate archway
-      {
-        collisionRadius: 0.55,
-        kind: "pillar",
-        scale: 1.1,
-        tint: "#b8b0c8",
-        x: -2.9,
-        y: 4.5,
-      },
-      {
-        collisionRadius: 0.55,
-        kind: "pillar",
-        scale: 1.1,
-        tint: "#b8b0c8",
-        x: 2.9,
-        y: 4.5,
-      },
-      // Village signpost by the square
-      {
-        collisionRadius: 0.3,
-        kind: "signpost",
-        scale: 1,
-        tint: "#c49a6c",
-        x: -2.4,
-        y: 1.8,
-      },
       // Garden flowers & bushes
       {
         collisionRadius: 0,
@@ -280,13 +274,13 @@ export function generateHomeTownWorld(): WorldMapData {
 export function createMayorNpcDefinition(runsCompleted = 0): NpcDefinition {
   const greetingText =
     runsCompleted > 0
-      ? `Hello, Wanderer! Welcome back to Haven Town (${runsCompleted} ${runsCompleted === 1 ? "run" : "runs"} completed). The Wilds Gate to the north is always open when you're ready for another expedition.`
-      : "Hello, Wanderer! Welcome to Haven Town. The Wilds Gate to the north leads out to the monster-filled wilds — whenever you return home, your run abilities reset back to zero so every expedition begins fresh.";
+      ? `Hello, Wanderer! Welcome back to Haven Town (${runsCompleted} ${runsCompleted === 1 ? "climb" : "climbs"} completed). The Tower Gate to the north is always open when you're ready for another ascent.`
+      : "Hello, Wanderer! Welcome to Haven Town. The Tower Gate to the north leads into the Spire — cull the floors, climb higher past each guardian, and return home with your haul whenever you're ready.";
 
   return {
     category: "character",
     collisionRadius: 0.55,
-    facing: -1,
+    facing: 1,
     hasCollision: true,
     id: "npc-mayor-rowan",
     interactionRadius: 2.8,
@@ -305,7 +299,7 @@ export function createMayorNpcDefinition(runsCompleted = 0): NpcDefinition {
               },
               {
                 id: "ask-loop",
-                label: "How do the Wilds work?",
+                label: "How does the Tower work?",
                 nextNodeId: "loop-tip",
               },
               {
@@ -328,7 +322,7 @@ export function createMayorNpcDefinition(runsCompleted = 0): NpcDefinition {
             ],
             id: "friendly-reply",
             speaker: "Mayor Rowan",
-            text: "Hello again! It's good to have a brave Wanderer in town. Step through the Wilds Gate up north whenever you're ready to fight monsters and explore.",
+            text: "Hello again! It's good to have a brave Wanderer in town. Step through the Tower Gate up north whenever you're ready to ascend.",
           },
           {
             choices: [
@@ -340,7 +334,7 @@ export function createMayorNpcDefinition(runsCompleted = 0): NpcDefinition {
             ],
             id: "loop-tip",
             speaker: "Mayor Rowan",
-            text: "Walk north to the glowing Wilds Gate and press [G] — or click Enter Wilds at the top. Anytime you return home to Haven Town, your run abilities and gear reset back to zero while your town progress is saved.",
+            text: "Walk north to the glowing Tower Gate and press [G] — or click Enter Tower in the menu. Defeat each floor's guardian to unseal the ascending stairs. Returning home saves your Pack while resetting your climb.",
           },
         ],
         startNodeId: "greeting",
@@ -351,11 +345,20 @@ export function createMayorNpcDefinition(runsCompleted = 0): NpcDefinition {
     promptLabel: "Talk to Mayor Rowan",
     title: "Mayor of Haven Town",
     visual: {
-      accentColor: "#d97706",
-      bobbing: true,
+      accentColor: "#16a34a",
+      bobbing: false,
+      iconUrl: THE_WANDERERS_MAYOR_PORTRAIT_SRC,
       labelColor: "#263349",
-      scale: 1.05,
+      portraitIdleDurationsMs: THE_WANDERERS_MAYOR_PORTRAIT_IDLE_DURATIONS_MS,
+      portraitIdleFrameCount: 4,
+      portraitIdleStripUrl: THE_WANDERERS_MAYOR_PORTRAIT_IDLE_STRIP_SRC,
+      portraitTalkDurationsMs: THE_WANDERERS_MAYOR_PORTRAIT_TALK_DURATIONS_MS,
+      portraitTalkFrameCount: 4,
+      portraitTalkStripUrl: THE_WANDERERS_MAYOR_PORTRAIT_TALK_STRIP_SRC,
+      scale: 1.55,
       shape: "figure",
+      slotName: "idle",
+      visualSet: THE_WANDERERS_MAYOR_VISUAL_SET,
     },
   };
 }
@@ -367,6 +370,11 @@ export function createMayorNpcDefinition(runsCompleted = 0): NpcDefinition {
 export function createWildsGateNpcDefinition(): NpcDefinition {
   return {
     category: "shrine",
+    collisionBox: {
+      halfWidth: 2.6,
+      maxYOffset: 4.5,
+      minYOffset: -0.25,
+    },
     collisionRadius: 0.7,
     facing: 1,
     hasCollision: true,
@@ -376,16 +384,16 @@ export function createWildsGateNpcDefinition(): NpcDefinition {
       {
         actionTag: ACTION_ENTER_WILDS,
         description:
-          "Step through the archway into the Wilds to battle monsters, gather treasures & supplies, and bring your haul back home.",
+          "Step through the Tower Gate to ascend floor by floor, defeat each guardian to unlock the stairs higher, and bring your haul back home.",
         id: "enter-wilds-portal",
         kind: "custom",
-        label: "Step into the Wilds",
-        title: "Wilds Gate",
+        label: "Ascend the Tower",
+        title: "Tower Gate",
       },
     ],
-    name: "Wilds Gate",
-    promptLabel: "Enter the Wilds",
-    title: "Archway to the Action World",
+    name: "Tower Gate",
+    promptLabel: "Enter the Tower",
+    title: "Entrance to the Spire",
     visual: {
       accentColor: "#7c3aed",
       bobbing: false,
@@ -470,7 +478,108 @@ export function createHomeChestNpcDefinition(): NpcDefinition {
 }
 
 /**
- * Instantiates Haven Town's default NPCs (Mayor Rowan, Storage Chest, and Wilds Gate).
+ * Builds the Haven Town Square signpost interactable (`[G]` opens the
+ * storybook modal with town & Tower directions).
+ * @returns Reusable signpost NPC definition
+ */
+export function createHomeSignpostNpcDefinition(): NpcDefinition {
+  return {
+    category: "signpost",
+    collisionRadius: 0.32,
+    facing: 1,
+    hasCollision: true,
+    id: "npc-haven-signpost",
+    interactionRadius: 2.5,
+    interactions: [
+      {
+        id: "read-haven-signpost",
+        kind: "dialogue",
+        nodes: [
+          {
+            choices: [
+              {
+                close: true,
+                id: "close-haven-signpost",
+                label: "Got it",
+              },
+            ],
+            id: "notice",
+            speaker: "Haven Town Square",
+            text: "North: The Tower Gate — ascend floor by floor and defeat each guardian to unlock the stairs higher. West: Mayor Rowan's Garden. East: Stillwater Pond.",
+          },
+        ],
+        startNodeId: "notice",
+        title: "Village Signpost",
+      },
+    ],
+    name: "Village Signpost",
+    promptLabel: "Read Sign",
+    title: "Directions & Notices",
+    visual: {
+      accentColor: "#9f7a4d",
+      bobbing: false,
+      iconUrl: "/the-wanderers/terrain/sanctum/prop-signpost.webp",
+      labelColor: "#263349",
+      scale: 1.05,
+      shape: "sign",
+    },
+  };
+}
+
+/**
+ * Instantiates all Tower lore signs (`REGION_LORE_SPOTS`) as interactable
+ * signposts with proximity highlight and `[G]` storybook modal reading.
+ * @returns Live signpost NPC instances
+ */
+export function createTowerLoreSignNpcs(): NpcInstance[] {
+  return REGION_LORE_SPOTS.map((spot) => {
+    const def: NpcDefinition = {
+      category: "signpost",
+      collisionRadius: 0.32,
+      facing: 1,
+      hasCollision: true,
+      id: `sign-${spot.id}`,
+      interactionRadius: 2.6,
+      interactions: [
+        {
+          id: `read-${spot.id}`,
+          kind: "dialogue",
+          nodes: [
+            {
+              choices: [
+                {
+                  close: true,
+                  id: `close-${spot.id}`,
+                  label: "Close",
+                },
+              ],
+              id: "inscription",
+              speaker: spot.title,
+              text: spot.text,
+            },
+          ],
+          startNodeId: "inscription",
+          title: spot.title,
+        },
+      ],
+      name: spot.title,
+      promptLabel: "Read Sign",
+      title: "Weathered Sign",
+      visual: {
+        accentColor: "#9f7a4d",
+        bobbing: false,
+        iconUrl: "/the-wanderers/terrain/sanctum/prop-signpost.webp",
+        labelColor: "#263349",
+        scale: 1.05,
+        shape: "sign",
+      },
+    };
+    return createNpcInstance(def, { ...spot.point });
+  });
+}
+
+/**
+ * Instantiates Haven Town's default NPCs (Mayor Rowan, Storage Chest, Signpost, and Tower Gate).
  * @param runsCompleted - Lifetime completed runs for Mayor dialogue
  * @returns Live town NPC instances
  */
@@ -484,6 +593,10 @@ export function createHomeTownNpcs(runsCompleted = 0): NpcInstance[] {
       x: -2.6,
       y: -0.6,
     }),
+    createNpcInstance(createHomeSignpostNpcDefinition(), {
+      x: -2.4,
+      y: 1.8,
+    }),
     createNpcInstance(createWildsGateNpcDefinition(), {
       x: 0,
       y: 5.4,
@@ -492,8 +605,124 @@ export function createHomeTownNpcs(runsCompleted = 0): NpcInstance[] {
 }
 
 /**
- * Instantiates the Sanctum entrance portal (`x = -85.5`) and the far-right
- * victory exit portal (`x = 87.2`, behind the Stage 3 final boss gate).
+ * Builds the 5 Ascending Staircase Portal NPCs connecting the Tower Base
+ * through Floors 1–4 and the Summit Sanctuary.
+ * @returns Live staircase portal NPC instances
+ */
+export function createTowerStaircaseNpcs(): NpcInstance[] {
+  return TOWER_STAIRCASE_PORTALS.map((portal) => {
+    const def: NpcDefinition = {
+      availability: portal.requiredEncounterId
+        ? { requiresDefeatedEncounters: [portal.requiredEncounterId] }
+        : undefined,
+      category: "shrine",
+      collisionRadius: 0.7,
+      facing: 1,
+      hasCollision: false,
+      id: portal.id,
+      interactionRadius: 3.6,
+      interactions: [
+        {
+          actionTag: ACTION_ASCEND_TOWER_FLOOR,
+          data: { portalId: portal.id },
+          description: `Climb the ascending staircase to rise one level higher to ${portal.destinationFloorLabel}.`,
+          id: "ascend-tower-stairs",
+          kind: "custom",
+          label: portal.promptLabel,
+          title: portal.title,
+        },
+      ],
+      name: portal.title,
+      promptLabel: portal.promptLabel,
+      title: portal.destinationFloorLabel,
+      visual: {
+        accentColor: portal.accentColor,
+        bobbing: false,
+        labelColor: "#263349",
+        scale: 1.55,
+        shape: "tower-stairs-portal",
+      },
+    };
+    return createNpcInstance(def, { ...portal.position });
+  });
+}
+
+/**
+ * Ascends one Tower Floor via an unsealed `TowerStaircasePortal`, relocating
+ * the player and companions to the next floor's arrival landing and emitting
+ * a floor-ascent banner toast.
+ * @param gameplay - Current gameplay state
+ * @param wanderer - Current wanderer state
+ * @param portalId - Target staircase portal ID
+ * @returns Updated states and matched portal descriptor (`ok: false` when locked/missing)
+ */
+export function ascendTowerStaircasePortal(
+  gameplay: GameplayState,
+  wanderer: WandererState,
+  portalId: string,
+): {
+  gameplay: GameplayState;
+  ok: boolean;
+  portal: TowerStaircasePortal | null;
+  wanderer: WandererState;
+} {
+  const portal =
+    TOWER_STAIRCASE_PORTALS.find((entry) => entry.id === portalId) ?? null;
+  if (
+    !portal ||
+    !isTowerStaircaseUnlocked(portal, gameplay.defeatedEncounterIds)
+  ) {
+    return { gameplay, ok: false, portal, wanderer };
+  }
+  const dest = { ...portal.destinationPoint };
+  const nextWanderer: WandererState = {
+    ...wanderer,
+    activity: "idle",
+    dodgeRemainingSeconds: 0,
+    facing: 1,
+    lungeRemainingSeconds: 0,
+    mode: "paused",
+    position: dest,
+    target: dest,
+    trail: [dest],
+    velocity: { x: 0, y: 0 },
+  };
+  const nextCompanions = gameplay.companions.map((comp, idx) => {
+    const angle = (idx / Math.max(1, gameplay.companions.length)) * Math.PI * 2;
+    return {
+      ...comp,
+      position: {
+        x: dest.x + Math.cos(angle) * 1.4,
+        y: dest.y + Math.sin(angle) * 1.4,
+      },
+    };
+  });
+  const nextGameplay: GameplayState = {
+    ...gameplay,
+    activeNpcInteraction: null,
+    companions: nextCompanions,
+    toast: {
+      accentColor: portal.accentColor,
+      body:
+        portal.destinationFloorNumber >= 5
+          ? "You have reached the Summit Sanctuary of the Tower."
+          : `Ascended one level higher into ${portal.destinationFloorLabel}.`,
+      id: `tower-ascend:${portal.id}:${Date.now()}`,
+      remainingSeconds: 4.5,
+      title: `▲ ${portal.destinationFloorLabel}`,
+    },
+  };
+  return {
+    gameplay: nextGameplay,
+    ok: true,
+    portal,
+    wanderer: nextWanderer,
+  };
+}
+
+/**
+ * Instantiates the Sanctum entrance portal (`x = -243.5`), the 5 Ascending
+ * Staircase Portals across the Tower floors, and the Summit victory exit portal.
  * @returns Live portal NPC instance list
  */
 export function createWildsReturnNpcs(): NpcInstance[] {
@@ -502,19 +731,22 @@ export function createWildsReturnNpcs(): NpcInstance[] {
     id: "npc-exit-waystone",
     name: "Haven Victory Gate",
     promptLabel: "Return to Haven Town",
-    title: "Gauntlet Exit Portal",
+    title: "Tower Summit Return Portal",
   };
   return [
     createNpcInstance(createHomeWaystoneNpcDefinition(), {
       x: -243.5,
       y: 0,
     }),
+    ...createTowerStaircaseNpcs(),
+    ...createTowerLoreSignNpcs(),
     createNpcInstance(exitDef, { ...WILDS_EXIT_PORTAL_POS }),
   ];
 }
 
 /**
- * Synchronizes all equipped weapons inside `arsenal` onto hotbar slots (`LMB`, `Q`, `E`).
+ * Synchronizes all equipped weapons inside `arsenal` onto their saved hotbar
+ * slots (`LMB`, `RMB`, `Q`, `E`) without overwriting a required class ability.
  */
 function syncPreservedArsenalOntoHotbar(
   gameplay: GameplayState,
@@ -525,11 +757,14 @@ function syncPreservedArsenalOntoHotbar(
     weaponArsenal: arsenal,
   };
   for (const weapon of arsenal.weapons) {
-    if (weapon.equippedSlot === null || weapon.equippedSlot === 1) continue;
+    if (weapon.equippedSlot === null) continue;
+    if (isClassAbility(next.equippedAbilitySlotMap?.[weapon.equippedSlot])) {
+      continue;
+    }
     next = setEquippedAbilityAtSlot(
       next,
       weapon.equippedSlot,
-      compileWeaponToAbility(weapon),
+      weaponToHotbarAbility(weapon),
     );
   }
   return next;
@@ -560,7 +795,7 @@ export function createHomeTownGameplayState(
   const arrivalBody =
     haul.itemCount > 0
       ? `Brought home ${haul.itemCount} ${haul.itemCount === 1 ? "item" : "items"} (~${haul.totalValue}g). Open the Storage Chest [G] to stash your haul!`
-      : "Talk to Mayor Rowan [G], check your Storage Chest [G], or walk north through the Wilds Gate.";
+      : "Talk to Mayor Rowan [G], check your Storage Chest [G], or walk north through the Tower Gate.";
   const townState: GameplayState = {
     ...base,
     activeAuras: [],
@@ -578,6 +813,7 @@ export function createHomeTownGameplayState(
     equippedAbilities: [],
     equippedAbilitySlotMap: undefined,
     equippedMovementAbility: undefined,
+    evolutionGemPickups: [],
     evolutionTier: 0,
     floatingTexts: [],
     foragePickups: [],
@@ -974,13 +1210,15 @@ export function hydrateActiveRunSnapshot(
     }
   }
 
+  const claimedWeaponSlots = new Set<number>();
   if (restoredArsenal) {
     for (const weapon of restoredArsenal.weapons) {
-      if (weapon.equippedSlot === null || weapon.equippedSlot === 1) continue;
+      if (weapon.equippedSlot === null) continue;
+      claimedWeaponSlots.add(weapon.equippedSlot);
       gameplay = setEquippedAbilityAtSlot(
         gameplay,
         weapon.equippedSlot,
-        compileWeaponToAbility(weapon),
+        weaponToHotbarAbility(weapon),
       );
     }
   }
@@ -988,9 +1226,13 @@ export function hydrateActiveRunSnapshot(
     affinityPath &&
     (evolutionTier === 1 || evolutionTier === 2 || evolutionTier === 3)
   ) {
+    const classSlot = claimedWeaponSlots.has(CLASS_ABILITY_SLOT_INDEX)
+      ? (HOTBAR_SLOT_INDICES.find((slot) => !claimedWeaponSlots.has(slot)) ??
+        CLASS_ABILITY_SLOT_INDEX)
+      : CLASS_ABILITY_SLOT_INDEX;
     gameplay = setEquippedAbilityAtSlot(
       gameplay,
-      1,
+      classSlot,
       buildClassAbilityForEvolution(
         affinityPath,
         evolutionTier,

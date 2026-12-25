@@ -108,10 +108,12 @@ export function createSwarmerMinionBlueprint(
   summoner: EnemyConstructBlueprint,
 ): EnemyConstructBlueprint {
   const add = cloneEnemyConstruct(summoner);
+  const isBroodCaller = summoner.id === "preset-brood-caller";
   add.id = `${summoner.id}-swarmer`;
-  add.name = "Swarmer Add";
+  add.name = isBroodCaller ? "Acorn Sproutling" : "Swarmer Add";
   add.baseKind = "slime";
-  add.scale = 0.7;
+  add.bodyShape = "slime";
+  add.scale = isBroodCaller ? 0.78 : 0.7;
   add.role = "swarmer";
   add.movementBehavior = "chase";
   add.interactionTraits = [];
@@ -122,19 +124,19 @@ export function createSwarmerMinionBlueprint(
         abilityFamily: "melee",
         meleeKeys: [],
       },
-      label: "Bite",
+      label: isBroodCaller ? "Acorn Headbutt" : "Bite",
     },
   ];
   add.stats = {
-    aggroRadius: 11,
-    attackCooldownSeconds: 1.3,
+    aggroRadius: 14,
+    attackCooldownSeconds: 1.15,
     attackDamage: Math.max(4, Math.round(summoner.stats.attackDamage * 0.55)),
-    attackRange: 1.6,
-    leashRadius: 16,
-    maxHealth: 16,
-    moveSpeed: 3.3,
-    telegraphSeconds: 0.45,
-    xpReward: 4,
+    attackRange: 1.5,
+    leashRadius: 18,
+    maxHealth: isBroodCaller ? 22 : 16,
+    moveSpeed: 3.45,
+    telegraphSeconds: 0.42,
+    xpReward: 0,
   };
   return add;
 }

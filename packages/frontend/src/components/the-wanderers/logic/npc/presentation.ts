@@ -1,16 +1,37 @@
-import type { NpcFallbackShape, NpcInstance, NpcInteraction } from "./types";
+import type {
+  NpcCategory,
+  NpcFallbackShape,
+  NpcInstance,
+  NpcInteraction,
+} from "./types";
 
 /** Scenic backdrop palette variants for the NPC portrait stage. */
 export type NpcStageTheme = "hearth" | "meadow" | "twilight";
 
-/** Base millisecond delay per character during dialogue typewriter reveal. */
-export const TYPEWRITER_BASE_DELAY_MS = 16;
+/** Characters revealed per typewriter tick for character/NPC dialogue. */
+export const TYPEWRITER_CHARS_PER_STEP = 3;
+
+/** Base millisecond delay per tick during dialogue typewriter reveal. */
+export const TYPEWRITER_BASE_DELAY_MS = 12;
 
 /** Pause duration in milliseconds after sentence-ending punctuation. */
-export const TYPEWRITER_SENTENCE_PAUSE_MS = 110;
+export const TYPEWRITER_SENTENCE_PAUSE_MS = 55;
 
 /** Pause duration in milliseconds after clause-separating punctuation. */
-export const TYPEWRITER_CLAUSE_PAUSE_MS = 55;
+export const TYPEWRITER_CLAUSE_PAUSE_MS = 28;
+
+/** Characters revealed per typewriter tick when reading a signpost. */
+export const SIGNPOST_TYPEWRITER_CHARS_PER_STEP = 6;
+
+/** Millisecond delay between typewriter ticks when reading a signpost. */
+export const SIGNPOST_TYPEWRITER_DELAY_MS = 8;
+
+/** Typewriter pacing configuration for an NPC dialogue reveal. */
+export interface DialogueTypewriterConfig {
+  charsPerStep: number;
+  initialDelayMs: number;
+  stepDelayMs: (prevChar: string) => number;
+}
 
 /**
  * Resolves a friendly, storybook-style ribbon label for an NPC and its active interaction.
@@ -114,6 +135,30 @@ export function getTypewriterStepDelayMs(char: string): number {
     return TYPEWRITER_CLAUSE_PAUSE_MS;
   }
   return TYPEWRITER_BASE_DELAY_MS;
+}
+
+/**
+ * Returns typewriter reveal pacing for the given NPC category. Signposts
+ * stream characters much faster without punctuation pauses so lore plaques and
+ * trail signs feel crisp to read.
+ * @param category - NPC category being read
+ * @returns Typewriter step size, initial delay, and per-step delay resolver
+ */
+export function getDialogueTypewriterConfig(
+  category?: NpcCategory,
+): DialogueTypewriterConfig {
+  if (category === "signpost") {
+    return {
+      charsPerStep: SIGNPOST_TYPEWRITER_CHARS_PER_STEP,
+      initialDelayMs: 0,
+      stepDelayMs: () => SIGNPOST_TYPEWRITER_DELAY_MS,
+    };
+  }
+  return {
+    charsPerStep: TYPEWRITER_CHARS_PER_STEP,
+    initialDelayMs: 0,
+    stepDelayMs: getTypewriterStepDelayMs,
+  };
 }
 
 /**

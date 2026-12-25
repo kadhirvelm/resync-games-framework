@@ -33,6 +33,7 @@ import {
 } from "../logic/inventory";
 import { summarizeBackpackHaul } from "../logic/wildsLoot";
 import styles from "./HomeChestModal.module.scss";
+import { isDragLeavingCurrentTarget } from "./weaponForgeDrag";
 
 type ContainerSide = "pack" | "stash";
 type FilterCategory = "all" | BackpackItemCategory;
@@ -114,7 +115,7 @@ function ContainerSlotGrid({
   dragActive: boolean;
   filter: FilterCategory;
   onDragEnd: () => void;
-  onDragLeave: () => void;
+  onDragLeave: (event: DragEvent<HTMLElement>) => void;
   onDragOver: (event: DragEvent<HTMLElement>) => void;
   onDragStart: (event: DragEvent<HTMLButtonElement>, slotIndex: number) => void;
   onDrop: (event: DragEvent<HTMLElement>) => void;
@@ -438,7 +439,13 @@ export function HomeChestModal({
                 setDraggingFrom(null);
                 setDropHoverSide(null);
               }}
-              onDragLeave={() => setDropHoverSide(null)}
+              onDragLeave={(e) => {
+                if (
+                  isDragLeavingCurrentTarget(e.currentTarget, e.relatedTarget)
+                ) {
+                  setDropHoverSide(null);
+                }
+              }}
               onDragOver={(e) => {
                 if (draggingFrom?.side === "stash") {
                   e.preventDefault();
@@ -574,7 +581,13 @@ export function HomeChestModal({
                 setDraggingFrom(null);
                 setDropHoverSide(null);
               }}
-              onDragLeave={() => setDropHoverSide(null)}
+              onDragLeave={(e) => {
+                if (
+                  isDragLeavingCurrentTarget(e.currentTarget, e.relatedTarget)
+                ) {
+                  setDropHoverSide(null);
+                }
+              }}
               onDragOver={(e) => {
                 if (draggingFrom?.side === "pack") {
                   e.preventDefault();

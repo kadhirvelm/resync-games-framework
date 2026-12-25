@@ -10,7 +10,7 @@ import {
   type ListCharacterAnimationsResponse,
 } from "@resync-game-framework/api";
 import { ChevronDown, ChevronUp, Pause, Play, Upload, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Dialog, Flex } from "@/lib/radix";
 import { useClientServiceCallers } from "@/services/clientServiceCallers";
 import sharedStyles from "./Assets.module.scss";
@@ -146,12 +146,12 @@ export function CharacterAnimationPanel({
   const showComposer =
     composerOpen || submitting || (!isLoading && allAssets.length === 0);
 
-  const handleOpenAsset = (asset: CharacterAnimationAsset) => {
+  const handleOpenAsset = useCallback((asset: CharacterAnimationAsset) => {
     setSelected(asset);
     setActiveClipKey("walk");
     setScrubIndex(0);
     setIsPlaying(true);
-  };
+  }, []);
 
   const handlePickFile = async (files: FileList | null) => {
     const file = files?.[0];

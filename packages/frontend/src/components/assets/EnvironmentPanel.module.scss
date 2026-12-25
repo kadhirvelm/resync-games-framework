@@ -1,0 +1,260 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+}
+
+.headerRow {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+.summary {
+  color: #52525b;
+  font-size: 13px;
+  margin: 0;
+}
+
+.filterRow {
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+}
+
+.filterPill {
+  background: #fff;
+  border: 1px solid #d4d4d8;
+  border-radius: 999px;
+  color: #3f3f46;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+
+  &:hover {
+    border-color: #18181b;
+  }
+
+  &[data-active="true"] {
+    background: #18181b;
+    border-color: #18181b;
+    color: #fff;
+  }
+}
+
+.sectionHeading {
+  align-items: baseline;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  margin: 0;
+
+  h3 {
+    color: #18181b;
+    font-size: 14px;
+    font-weight: 700;
+    margin: 0;
+  }
+
+  span {
+    color: #71717a;
+    font-size: 12px;
+  }
+}
+
+.cardGrid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+}
+
+.card {
+  background: #fff;
+  border: 1px solid #e4e4e7;
+  border-radius: 16px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  text-align: left;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    transform 150ms ease;
+
+  &:hover {
+    border-color: #a1a1aa;
+    box-shadow: 0 8px 24px rgb(24 24 27 / 8%);
+    transform: translateY(-2px);
+  }
+}
+
+.stage {
+  align-items: center;
+  display: flex;
+  height: 160px;
+  justify-content: center;
+  padding: 16px;
+  position: relative;
+  width: 100%;
+
+  &[data-backdrop="parchment"] {
+    background: radial-gradient(circle at 50% 45%, #fffdf8, #efe6d4);
+  }
+
+  &[data-backdrop="checker"] {
+    background-color: #f4f4f5;
+    background-image:
+      linear-gradient(45deg, #e4e4e7 25%, transparent 25%),
+      linear-gradient(-45deg, #e4e4e7 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #e4e4e7 75%),
+      linear-gradient(-45deg, transparent 75%, #e4e4e7 75%);
+    background-position:
+      0 0,
+      0 8px,
+      8px -8px,
+      -8px 0;
+    background-size: 16px 16px;
+  }
+
+  &[data-backdrop="dark"] {
+    background: radial-gradient(circle at 50% 45%, #27272a, #09090b);
+  }
+}
+
+.previewImage {
+  max-height: 100%;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.categoryBadge {
+  background: rgb(24 24 27 / 78%);
+  border-radius: 999px;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  left: 10px;
+  letter-spacing: 0.04em;
+  padding: 3px 8px;
+  position: absolute;
+  text-transform: uppercase;
+  top: 10px;
+}
+
+.cardBody {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+}
+
+.cardTitle {
+  color: #18181b;
+  font-size: 13px;
+  font-weight: 700;
+  margin: 0;
+}
+
+.cardSubtitle {
+  color: #71717a;
+  font-size: 11px;
+  margin: 0;
+}
+
+.pendingList {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+
+.pendingCard {
+  background: #fafafa;
+  border: 1px dashed #d4d4d8;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+}
+
+.pendingTitle {
+  color: #27272a;
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.pendingDetail {
+  color: #71717a;
+  font-size: 11px;
+  margin: 0;
+}
+
+.dialogContent {
+  max-width: 560px;
+  width: min(92vw, 560px);
+}
+
+.dialogStage {
+  align-items: center;
+  border: 1px solid #e4e4e7;
+  border-radius: 14px;
+  display: flex;
+  height: 320px;
+  justify-content: center;
+  padding: 24px;
+  width: 100%;
+
+  &[data-backdrop="parchment"] {
+    background: radial-gradient(circle at 50% 45%, #fffdf8, #efe6d4);
+  }
+
+  &[data-backdrop="checker"] {
+    background-color: #f4f4f5;
+    background-image:
+      linear-gradient(45deg, #e4e4e7 25%, transparent 25%),
+      linear-gradient(-45deg, #e4e4e7 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #e4e4e7 75%),
+      linear-gradient(-45deg, transparent 75%, #e4e4e7 75%);
+    background-position:
+      0 0,
+      0 8px,
+      8px -8px,
+      -8px 0;
+    background-size: 16px 16px;
+  }
+
+  &[data-backdrop="dark"] {
+    background: radial-gradient(circle at 50% 45%, #27272a, #09090b);
+  }
+}
+
+.dialogImage {
+  max-height: 100%;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.pathBox {
+  background: #f4f4f5;
+  border: 1px solid #e4e4e7;
+  border-radius: 8px;
+  color: #3f3f46;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  padding: 8px 10px;
+}

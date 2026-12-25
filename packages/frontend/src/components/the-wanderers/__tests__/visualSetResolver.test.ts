@@ -238,10 +238,10 @@ describe("VisualSetMediaCache", () => {
       ),
     ).not.toBeNull();
     expect(
-      cache.getImage(assetUrl("/the-wanderers/weapons/punch/attack.png")),
+      cache.getImage(assetUrl("/the-wanderers/weapons/punch/attack.png?v=2")),
     ).not.toBeNull();
     expect(
-      cache.getImage(assetUrl("/the-wanderers/weapons/punch/effect.png")),
+      cache.getImage(assetUrl("/the-wanderers/weapons/punch/effect.png?v=2")),
     ).not.toBeNull();
   });
 

@@ -20,6 +20,8 @@ Mastra agents live in `packages/backend/src/mastra/agents/<name>/` and shared to
 | `sprite-sheet`        | Paints pixel-art anchor + 4×6 sheet (idle/attack/defend/hurt on white) for backend keying/splitting                                          |
 | `frame-inbetween`     | Generates in-between animation frames between keyframes                                                                                      |
 | `image-variation`     | Studies 1–6 example images and generates a batch of distinct, style-matched variations                                                       |
+| `character-animation` | Turns one full-body character drawing into 7 poses plus portrait/idle/walk/dodge/hit strips                                                  |
+| `npc-character`       | Turns one shoulders-up NPC drawing into animated dialog portrait strips (idle + speaking) plus a matching full-body world NPC sprite         |
 | `static-image`        | Paints one reusable icon, cutout, texture, illustration, or backdrop (optional reference drawings to flesh out)                              |
 | `weapon-attack`       | Converts one static weapon drawing into horizontal held/attack/effect sprites and a 3-frame attack strip                                     |
 | `audio`               | Renders one SFX, ambience loop, or instrumental bed via ElevenLabs                                                                           |

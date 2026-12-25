@@ -34,6 +34,7 @@ import {
   createInitialBehaviorRuntime,
   type EnemyConstructBlueprint,
 } from "./enemyLab";
+import { type ActiveEvolutionTier, getEvolutionTierSpec } from "./evolutions";
 import {
   applyItemPickupEffects,
   BOSS_REVEAL_DURATION_SECONDS,
@@ -277,6 +278,7 @@ export function buildLocalCoopPlayerState(
     activity,
     affinityPath: game.affinityPath,
     dodgeRemainingSeconds: Math.max(0, actor.dodgeRemainingSeconds),
+    evolutionFormId: game.evolutionFormId ?? null,
     evolutionTier: game.evolutionTier ?? 0,
     facing: actor.facing,
     health: isDowned ? 0 : Math.max(0, Math.round(actor.health)),
@@ -1274,6 +1276,8 @@ export function stepCoopPeersAndRevives(
       activity: peer.state.activity,
       affinityPath: peer.state.affinityPath,
       color,
+      evolutionFormId: peer.state.evolutionFormId ?? null,
+      evolutionTier: peer.state.evolutionTier,
       facing: peer.state.facing,
       health: peer.state.health,
       id: peer.state.id,
@@ -1582,12 +1586,66 @@ export function applyIncomingCoopFrame(
         frame.player.status === "downed"
           ? Math.max(existing.state.reviveProgress, frame.player.reviveProgress)
           : frame.player.reviveProgress;
+      const nextRenderPos = existing?.renderPosition ?? {
+        ...frame.player.position,
+      };
       session.remotePlayers[frame.player.id] = {
-        renderPosition: existing?.renderPosition ?? {
-          ...frame.player.position,
-        },
+        renderPosition: nextRenderPos,
         state: { ...frame.player, reviveProgress: nextReviveProgress },
       };
+
+      // Broadcast hand-drawn in-world Evolution burst VFX when a teammate evolves!
+      const evolvedTierUp =
+        existing !== undefined &&
+        frame.player.evolutionTier > existing.state.evolutionTier &&
+        frame.player.affinityPath !== null;
+      const evolvedFormChange =
+        existing !== undefined &&
+        Boolean(frame.player.evolutionFormId) &&
+        frame.player.evolutionFormId !== existing.state.evolutionFormId &&
+        frame.player.affinityPath !== null;
+      if ((evolvedTierUp || evolvedFormChange) && frame.player.affinityPath) {
+        const tier = Math.max(
+          1,
+          Math.min(3, frame.player.evolutionTier || 1),
+        ) as ActiveEvolutionTier;
+        const spec = getEvolutionTierSpec(
+          frame.player.affinityPath,
+          tier,
+          frame.player.evolutionFormId,
+        );
+        const fxId = workingGame.nextEffectId;
+        workingGame = {
+          ...workingGame,
+          activeEffects: [
+            ...workingGame.activeEffects,
+            {
+              affinity: frame.player.affinityPath,
+              angle: 0,
+              color: spec.color,
+              durationSeconds: 1.65,
+              id: `coop-evo-${frame.player.id}-${fxId}`,
+              kind: "evolution",
+              origin: { ...nextRenderPos },
+              radius: 4.8,
+              remainingSeconds: 1.65,
+            },
+          ],
+          floatingTexts: [
+            ...workingGame.floatingTexts,
+            {
+              color: spec.color,
+              durationSeconds: 1.5,
+              emphasis: "heavy",
+              id: `coop-evo-txt-${frame.player.id}-${fxId + 1}`,
+              point: { x: nextRenderPos.x, y: nextRenderPos.y + 0.65 },
+              remainingSeconds: 1.5,
+              text: `${frame.player.name} EVOLVED · ${spec.name.toUpperCase()}!`,
+            },
+          ],
+          nextEffectId: fxId + 2,
+        };
+      }
     }
   }
 

@@ -31,6 +31,7 @@ import {
   type WandererState,
 } from "../logic/wandererSimulation";
 import { spawnWorldWeaponPickup } from "../logic/weaponGems";
+import { collectNearestWorldLoot } from "../logic/wildsLoot";
 import { generateSketchWorld, resolveWorldPosition } from "../logic/worldMap";
 
 const world = generateSketchWorld();
@@ -444,11 +445,11 @@ describe("Co-op Full Wilds 60fps Simulation & Synchronization Audit", () => {
     expect(host.game.enemies.find((e) => e.id === "slime-1")).toBeUndefined();
     expect(ally.game.enemies.find((e) => e.id === "slime-1")).toBeUndefined();
 
-    // 80 XP crosses the first threshold once, leaving 30 XP on both peers.
-    expect(host.game.level).toBe(2);
-    expect(ally.game.level).toBe(2);
-    expect(host.game.xp).toBe(30);
-    expect(ally.game.xp).toBe(30);
+    // Single slime-1 awards half of the doubled pair's 80 XP (40 XP), synced identically on both peers.
+    expect(host.game.level).toBe(1);
+    expect(ally.game.level).toBe(1);
+    expect(host.game.xp).toBe(40);
+    expect(ally.game.xp).toBe(40);
   });
 
   test("4. Weapon drop & pickup sync: spawned Spear & Prism Staff appear for ally and vanish on pickup", () => {
@@ -573,8 +574,8 @@ describe("Co-op Full Wilds 60fps Simulation & Synchronization Audit", () => {
     expect(host.game.runStatus).toBe("dead");
     expect(ally.game.runStatus).toBe("dead");
 
-    // Packet size budget audit: every single sync packet stays compact (< 16 KiB across 39 multi-room enemies)
-    expect(sim.maxPacketBytes).toBeLessThan(16 * 1024);
+    // Packet size budget audit: every single sync packet stays compact (< 32 KiB across 76 multi-room enemies)
+    expect(sim.maxPacketBytes).toBeLessThan(32 * 1024);
   });
 
   test("6. Boss Arena awakening & shared two-player boss fight: non-host enters Mossroot Golem arena, awakens boss for party, and both players' damage combines accurately", () => {
@@ -671,11 +672,20 @@ describe("Co-op Full Wilds 60fps Simulation & Synchronization Audit", () => {
     expect(ally.game.weaponPickups?.length).toBe(15);
     expect(ally.game.gemPickups?.length).toBe(15);
 
-    // 1. Ally walks over a world treasure pickup -> BOTH Host and Ally receive a copy in their Pack!
+    // 1. Ally walks over a world treasure pickup -> stays on ground until [G], then BOTH Host and Ally receive a copy!
     const firstLoot = ally.game.lootPickups?.[0];
     expect(firstLoot).toBeDefined();
     if (!firstLoot) return;
     ally.actor = { ...ally.actor, position: { ...firstLoot.point } };
+    sim.stepFrames(10);
+    expect(ally.game.lootPickups?.some((l) => l.id === firstLoot.id)).toBe(
+      true,
+    );
+    expect((ally.game.backpack?.slots ?? []).filter(Boolean).length).toBe(0);
+
+    const grabbed = collectNearestWorldLoot(ally.game, ally.actor.position);
+    expect(grabbed.collected).toBe(true);
+    ally.game = grabbed.gameplay;
     sim.stepFrames(20);
 
     const allySlotCount = (ally.game.backpack?.slots ?? []).filter(
