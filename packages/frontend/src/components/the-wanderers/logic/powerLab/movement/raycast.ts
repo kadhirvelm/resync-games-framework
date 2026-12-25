@@ -289,6 +289,65 @@ export function resolveTeleportLanding(
 }
 
 /**
+ * Resolves a blink-like teleport destination allowing passage through interior
+ * walls, rocks, and ponds while STILL respecting hard boundaries (outer tower
+ * floor walls and sealed boss gates). If the landing spot falls inside an
+ * interior obstacle, snaps cleanly to the nearest legal walkable tile without
+ * crossing any hard boundary.
+ *
+ * @param from - Starting world coordinate
+ * @param to - Desired teleport target
+ * @param ctx - Validation context
+ * @returns Safe landing result
+ */
+export function resolveWallPhaseTeleport(
+  from: GridPoint,
+  to: GridPoint,
+  ctx: MovementValidationContext,
+): SafeLandingResult {
+  const bounds = ctx.collision.bounds;
+  const clampedTarget = clampToBounds(to, bounds);
+  const clamped =
+    Math.hypot(clampedTarget.x - to.x, clampedTarget.y - to.y) >
+    LANDING_EPSILON;
+
+  const hardPos = ctx.collision.resolveHardBoundary
+    ? ctx.collision.resolveHardBoundary(from, clampedTarget)
+    : clampedTarget;
+  const hardBlocked =
+    Math.hypot(hardPos.x - clampedTarget.x, hardPos.y - clampedTarget.y) >
+    LANDING_EPSILON;
+
+  const nonPhaseCtx: MovementValidationContext = { ...ctx, phaseActive: false };
+  const rayBlocked = resolveMovementRay(from, hardPos, nonPhaseCtx).blocked;
+
+  if (checkLandingValidity(hardPos, nonPhaseCtx, false).valid) {
+    return {
+      blocked: hardBlocked,
+      blockedReason: hardBlocked
+        ? "collision"
+        : clamped
+          ? "out-of-bounds"
+          : undefined,
+      clamped,
+      phaseBypassed: rayBlocked,
+      position: hardPos,
+      surface: ctx.collision.getSurface(hardPos),
+    };
+  }
+
+  const nearest = resolveNearestWalkableLanding(hardPos, nonPhaseCtx, 4.0);
+  return {
+    blocked: hardBlocked || nearest.blocked,
+    blockedReason: hardBlocked ? "collision" : nearest.blockedReason,
+    clamped: clamped || nearest.clamped,
+    phaseBypassed: true,
+    position: nearest.position,
+    surface: nearest.surface,
+  };
+}
+
+/**
  * Searches expanding rings around `point` for the nearest legal walkable landing
  * spot inside bounds (used when `phase` or a wall-passing `transformation` ends).
  *

@@ -725,75 +725,123 @@
   }
 }
 
-/* Bottom-right Minimap */
-.minimapCard {
-  background: rgb(255 253 248 / 96%);
-  border: 1.5px solid rgb(104 92 70 / 28%);
-  border-radius: 16px;
-  bottom: 20px;
-  box-shadow: 0 12px 28px rgb(31 41 55 / 14%);
-  overflow: hidden;
-  padding: 6px;
-  position: absolute;
-  right: 20px;
-}
-
-.minimapHeader {
+/* Bottom-right compact circular compass radar minimap */
+.minimapRadarDock {
   align-items: center;
+  bottom: max(18px, env(safe-area-inset-bottom));
   display: flex;
-  justify-content: space-between;
-  padding: 0 4px 5px;
-}
-
-.minimapRegion {
-  color: #44403c;
-  font-size: 10px;
-  font-weight: 750;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.minimapMeta {
-  align-items: center;
-  display: inline-flex;
+  flex-direction: column;
   gap: 5px;
+  pointer-events: none;
+  position: absolute;
+  right: max(18px, env(safe-area-inset-right));
 }
 
-.minimapExplored {
-  color: #6b655c;
+.minimapRadarButton {
+  background: #fffaf0;
+  border: 2.5px solid #263349;
+  border-radius: 50%;
+  box-shadow:
+    0 3px #263349,
+    0 8px 18px rgb(24 33 50 / 18%);
+  cursor: pointer;
+  display: grid;
+  height: 122px;
+  padding: 2px;
+  place-items: center;
+  pointer-events: auto;
+  position: relative;
+  transition:
+    box-shadow 120ms ease,
+    transform 100ms ease;
+  width: 122px;
+
+  &:hover {
+    box-shadow:
+      0 4px #263349,
+      0 10px 22px rgb(24 33 50 / 24%);
+    transform: translateY(-1px) scale(1.03);
+  }
+
+  &:active {
+    box-shadow: 0 1px #263349;
+    transform: translateY(1px) scale(0.98);
+  }
+
+  &:focus-visible {
+    outline: 3px solid #f5c542;
+    outline-offset: 3px;
+  }
+}
+
+.minimapRadarCanvas {
+  background: #141926;
+  border: 1px solid rgb(38 51 73 / 35%);
+  border-radius: 50%;
+  display: block;
+  height: 100%;
+  width: 100%;
+}
+
+.minimapNorthPip {
+  align-items: center;
+  background: #263349;
+  border: 1.5px solid #fffaf0;
+  border-radius: 999px;
+  color: #ffe494;
+  display: inline-flex;
+  font-size: 8.5px;
+  font-weight: 900;
+  height: 15px;
+  justify-content: center;
+  left: 50%;
+  letter-spacing: 0;
+  line-height: 1;
+  pointer-events: none;
+  position: absolute;
+  top: -7px;
+  transform: translateX(-50%);
+  width: 15px;
+  z-index: 2;
+}
+
+.minimapKeyBadge {
+  align-items: center;
+  background: #263349;
+  border: 1.5px solid #fffaf0;
+  border-radius: 6px;
+  bottom: 2px;
+  box-shadow: 0 1px 2px rgb(24 33 50 / 32%);
+  color: #ffe494;
+  display: inline-flex;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 9px;
-  font-weight: 700;
+  font-weight: 900;
+  height: 18px;
+  justify-content: center;
+  line-height: 1;
+  pointer-events: none;
+  position: absolute;
+  right: 0;
+  width: 18px;
+  z-index: 2;
 }
 
-.minimapCompass {
-  background: #ebe5d5;
+.minimapRegionPill {
+  background: rgb(255 250 240 / 92%);
+  border: 1.5px solid #263349;
   border-radius: 999px;
-  color: #57534e;
-  font-size: 9px;
+  box-shadow: 0 2px #263349;
+  color: #263349;
+  font-size: 9.5px;
   font-weight: 800;
-  padding: 1px 5px;
-}
-
-.minimapCanvas {
-  background: #000;
-  border: 1px solid rgb(104 92 70 / 22%);
-  border-radius: 10px;
-  cursor: pointer;
-  display: block;
-  height: auto;
-  max-width: 100%;
-}
-
-.minimapButton {
-  background: transparent;
-  border: 0;
-  cursor: pointer;
-  display: block;
-  font: inherit;
-  padding: 0;
-  text-align: left;
-  width: 100%;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+  max-width: 132px;
+  overflow: hidden;
+  padding: 2px 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .minimapModal {
@@ -827,15 +875,25 @@
 .minimapModalHeader {
   align-items: center;
   display: flex;
+  gap: 12px;
   justify-content: space-between;
 
   h2 {
     color: #263349;
-    font-size: 20px;
-    font-weight: 900;
-    letter-spacing: -0.02em;
+    font-family: var(--wanderers-font-display);
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    line-height: 1.1;
     margin: 0;
   }
+}
+
+.minimapModalHint {
+  color: #625b54;
+  font-size: 12px;
+  font-weight: 600;
+  margin: 2px 0 0;
 }
 
 .minimapModalClose {
@@ -1439,10 +1497,63 @@
     #f8f4e6;
   border-radius: 21px 0 0 21px;
   border-right: 3px solid #263349;
-  display: grid;
-  grid-template-rows: auto 1fr auto;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   position: relative;
+}
+
+.inspectEvoCard {
+  background: var(--evo-bg, #fff7ed);
+  border-top: 2.5px solid #263349;
+  display: grid;
+  gap: 7px;
+  padding: 10px 14px 12px;
+}
+
+.inspectEvoHeader {
+  align-items: center;
+  display: flex;
+  gap: 7px;
+}
+
+.inspectEvoBadge {
+  background: #263349;
+  border-radius: 999px;
+  color: #ffe494;
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  padding: 2px 7px;
+  text-transform: uppercase;
+}
+
+.inspectEvoTagline {
+  color: #263349;
+  font-size: 11px;
+  font-weight: 800;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspectEvoChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.inspectEvoChip {
+  background: #fffdf8;
+  border: 1.5px solid var(--evo-accent, #263349);
+  border-radius: 999px;
+  color: #263349;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  line-height: 1.1;
+  padding: 3px 7px;
 }
 
 .inspectIdentity {
@@ -1473,18 +1584,21 @@
 
 .inspectStageSub,
 .inspectPathBadge {
+  align-items: center;
+  border-radius: 10px;
+  display: inline-flex;
   font-size: 13px;
   font-weight: 700;
-}
-
-.inspectPathBadge {
-  border-radius: 10px;
-  padding: 2px 8px;
+  gap: 5px;
+  justify-content: center;
+  line-height: 1.2;
+  padding: 3px 10px;
 }
 
 .stageFigureWrap {
   display: grid;
-  min-height: 260px;
+  flex: 1;
+  min-height: 200px;
   place-items: center;
   position: relative;
 }
@@ -1671,7 +1785,7 @@
   display: grid;
   gap: 13px;
   grid-template-columns: 42px minmax(0, 1fr) auto auto;
-  padding: 12px 0;
+  padding: 12px 10px;
 
   &:last-child {
     border-bottom: 1px dashed #cec1a7;
@@ -1679,6 +1793,7 @@
 
   &:has(button:is(:hover, :focus-visible)) {
     background: linear-gradient(90deg, transparent, #fff0b8);
+    border-radius: 0 10px 10px 0;
   }
 }
 
@@ -1705,6 +1820,7 @@
 .statRowLabel {
   display: grid;
   gap: 2px;
+  min-width: 0;
 
   strong {
     font-size: 16px;
@@ -1725,6 +1841,8 @@
   font-variant-numeric: tabular-nums;
   font-weight: 900;
   gap: 6px;
+  justify-content: flex-end;
+  white-space: nowrap;
 
   span {
     align-items: center;
@@ -1732,7 +1850,7 @@
     display: flex;
     font-size: 17px;
     gap: 5px;
-    min-width: 58px;
+    min-width: 66px;
   }
 }
 
@@ -1916,10 +2034,13 @@
   border: 2px solid #263349;
   border-radius: 11px;
   box-shadow: 0 3px #263349;
+  box-sizing: border-box;
   color: #263349;
   cursor: pointer;
   display: grid;
+  flex-shrink: 0;
   height: 36px;
+  padding: 0;
   place-items: center;
   width: 36px;
 
@@ -2249,14 +2370,14 @@
     }
   }
 
-  .minimapCard {
+  .minimapRadarDock {
     bottom: 12px;
     right: 12px;
   }
 
-  .minimapCanvas {
-    height: auto;
-    max-width: 180px;
+  .minimapRadarButton {
+    height: 102px;
+    width: 102px;
   }
 }
 
@@ -2281,12 +2402,15 @@
     border-radius: 14px;
   }
 
-  .minimapCard {
-    width: 134px;
+  .minimapRadarButton {
+    height: 92px;
+    width: 92px;
   }
 
-  .minimapRegion {
-    font-size: 9px;
+  .minimapRegionPill {
+    font-size: 8.5px;
+    max-width: 106px;
+    padding: 1px 6px;
   }
 }
 

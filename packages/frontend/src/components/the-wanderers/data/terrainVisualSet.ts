@@ -29,6 +29,27 @@ export interface SanctumTerrainImages {
 
 const MOSSROOT_TERRAIN_ROOT = "/the-wanderers/terrain/mossroot";
 const SANCTUM_TERRAIN_ROOT = "/the-wanderers/terrain/sanctum";
+const TOWER_TERRAIN_ROOT = "/the-wanderers/terrain/tower";
+
+/** Loaded runtime terrain artwork for Tower Ascension staircases, floor pillars, and spire gate. */
+export interface TowerTerrainImages {
+  ascendingStairs: HTMLImageElement | null;
+  astralGatePillar: HTMLImageElement | null;
+  fireGatePillar: HTMLImageElement | null;
+  frostGatePillar: HTMLImageElement | null;
+  towerPortal: HTMLImageElement | null;
+  wallStoneTile: HTMLImageElement | null;
+}
+
+/** Public asset URLs for Tower Ascension architecture and floor transition stairs. */
+export const TOWER_TERRAIN_PATHS = {
+  ascendingStairs: `${TOWER_TERRAIN_ROOT}/ascending-stairs.webp`,
+  astralGatePillar: `${TOWER_TERRAIN_ROOT}/astral-gate-pillar.webp`,
+  fireGatePillar: `${TOWER_TERRAIN_ROOT}/fire-gate-pillar.webp`,
+  frostGatePillar: `${TOWER_TERRAIN_ROOT}/frost-gate-pillar.webp`,
+  towerPortal: "/the-wanderers/ui/tower-portal.png",
+  wallStoneTile: `${TOWER_TERRAIN_ROOT}/wall-stone-tile.webp`,
+} as const;
 
 /** Public WebP asset URLs for Sanctum terrain layers, walls, props, NPCs, and floor decals. */
 export const SANCTUM_TERRAIN_PATHS = {
@@ -349,8 +370,92 @@ export function getSanctumWallPattern(
   return pattern ? { image: img, pattern } : null;
 }
 
+let cachedTowerImages: TowerTerrainImages | null = null;
+let cachedTowerSnapshot: TowerTerrainImages | null = null;
+let cachedTowerSnapshotVersion = -1;
+const towerWallPatternCache = new WeakMap<
+  CanvasRenderingContext2D,
+  CanvasPattern | null
+>();
+
+const EMPTY_TOWER_IMAGES: TowerTerrainImages = {
+  ascendingStairs: null,
+  astralGatePillar: null,
+  fireGatePillar: null,
+  frostGatePillar: null,
+  towerPortal: null,
+  wallStoneTile: null,
+};
+
 /**
- * Monotonic counter bumped whenever any Mossroot or Sanctum terrain image finishes loading
+ * Starts loading the hand-drawn Tower Ascension artwork (ascending stairs,
+ * elemental floor pillars, moss-free stone wall tile, and Haven Town Tower Gate spire)
+ * once in the browser and returns the currently decoded images (`null` while loading).
+ * @returns Loaded Tower terrain image slots
+ */
+export function getTowerTerrainImages(): TowerTerrainImages {
+  if (typeof Image === "undefined") {
+    return EMPTY_TOWER_IMAGES;
+  }
+  if (!cachedTowerImages) {
+    cachedTowerImages = {
+      ascendingStairs: loadImage(TOWER_TERRAIN_PATHS.ascendingStairs),
+      astralGatePillar: loadImage(TOWER_TERRAIN_PATHS.astralGatePillar),
+      fireGatePillar: loadImage(TOWER_TERRAIN_PATHS.fireGatePillar),
+      frostGatePillar: loadImage(TOWER_TERRAIN_PATHS.frostGatePillar),
+      towerPortal: loadImage(TOWER_TERRAIN_PATHS.towerPortal),
+      wallStoneTile: loadImage(TOWER_TERRAIN_PATHS.wallStoneTile),
+    };
+  }
+  if (cachedTowerSnapshot && cachedTowerSnapshotVersion === loadedVersion) {
+    return cachedTowerSnapshot;
+  }
+  cachedTowerSnapshotVersion = loadedVersion;
+  cachedTowerSnapshot = {
+    ascendingStairs: isReady(cachedTowerImages.ascendingStairs)
+      ? cachedTowerImages.ascendingStairs
+      : null,
+    astralGatePillar: isReady(cachedTowerImages.astralGatePillar)
+      ? cachedTowerImages.astralGatePillar
+      : null,
+    fireGatePillar: isReady(cachedTowerImages.fireGatePillar)
+      ? cachedTowerImages.fireGatePillar
+      : null,
+    frostGatePillar: isReady(cachedTowerImages.frostGatePillar)
+      ? cachedTowerImages.frostGatePillar
+      : null,
+    towerPortal: isReady(cachedTowerImages.towerPortal)
+      ? cachedTowerImages.towerPortal
+      : null,
+    wallStoneTile: isReady(cachedTowerImages.wallStoneTile)
+      ? cachedTowerImages.wallStoneTile
+      : null,
+  };
+  return cachedTowerSnapshot;
+}
+
+/**
+ * Returns a cached seamless, moss-free limestone `CanvasPattern` for Tower walls
+ * so horizontal segments, vertical segments, and 90° corners flow together continuously
+ * in world space without any seam or interior moss.
+ * @param ctx - Active 2D rendering context
+ * @returns Cached repeating pattern and source image, or `null` while loading
+ */
+export function getTowerWallPattern(
+  ctx: CanvasRenderingContext2D,
+): { image: HTMLImageElement; pattern: CanvasPattern } | null {
+  const img = getTowerTerrainImages().wallStoneTile;
+  if (!img) return null;
+  let pattern = towerWallPatternCache.get(ctx);
+  if (pattern === undefined) {
+    pattern = ctx.createPattern(img, "repeat");
+    towerWallPatternCache.set(ctx, pattern);
+  }
+  return pattern ? { image: img, pattern } : null;
+}
+
+/**
+ * Monotonic counter bumped whenever any Mossroot, Sanctum, or Tower terrain image finishes loading
  * so the canvas renderer knows when to invalidate its static terrain cache.
  * @returns Current loaded-image version number
  */

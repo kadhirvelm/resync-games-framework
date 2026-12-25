@@ -10,11 +10,16 @@ import {
   type RegularEnemyVisualKey,
   THE_WANDERERS_ENEMY_VISUALS,
 } from "../data/enemyVisualSet";
+import { ENEMY_STARTER_PRESETS } from "../logic/enemyLab/catalog";
+import { createSwarmerMinionBlueprint } from "../logic/enemyLab/runtime";
 import {
   BOSS_REVEAL_DURATION_SECONDS,
   createInitialGameplayState,
+  spawnEnemyConstruct,
+  stepGameplayLoop,
   triggerBasicAttack,
 } from "../logic/gameplayLoop";
+import { dealWildsEnemies, enemyKillXp } from "../logic/wildsRun";
 import { VisualSetMediaCache } from "../views/canvas/visualSetResolver";
 
 const ENEMIES_PUBLIC_ROOT = join(
@@ -219,7 +224,7 @@ describe("enemyVisualSet", () => {
     const regularCount = Object.keys(THE_WANDERERS_ENEMY_VISUALS).filter(
       (k) => !LAZY_ENEMY_VISUAL_KEYS.has(k as RegularEnemyVisualKey),
     ).length;
-    expect(count).toBe(regularCount * 4);
+    expect(count).toBe(regularCount * 4 + 1);
     expect(
       requested.some((u) => u.includes("mossroot-golem/intro-strip.png")),
     ).toBe(false);
@@ -257,9 +262,62 @@ describe("enemyVisualSet", () => {
     );
   });
 
-  it("binds moss, frost, and ember slime visual sets to spawns across all three acts", () => {
+  it("ships normalized 256×256 portraits, 6-frame idle strips, 4-frame attack strips, and 3-frame hit strips for Acorn Sproutling, Mushroom Archer and Mossroot trio", () => {
+    for (const key of [
+      "acorn-sproutling",
+      "mushroom-archer",
+      "rootcaller",
+      "loam-burrower",
+      "stoneback-mimic",
+    ]) {
+      const dir = join(ENEMIES_PUBLIC_ROOT, key);
+      expect(readPngDimensions(join(dir, "portrait.png"))).toEqual({
+        height: 256,
+        width: 256,
+      });
+      expect(readPngDimensions(join(dir, "idle-strip.png"))).toEqual({
+        height: 256,
+        width: 256 * 6,
+      });
+      expect(readPngDimensions(join(dir, "attack-strip.png"))).toEqual({
+        height: 256,
+        width: 256 * 4,
+      });
+      expect(readPngDimensions(join(dir, "hit-strip.png"))).toEqual({
+        height: 256,
+        width: 256 * 3,
+      });
+    }
+  });
+
+  it("binds moss, frost, ember slimes and Mossroot trio visual sets to their spawns", () => {
     const state = createInitialGameplayState(undefined, 1, null, 77);
     const byId = new Map(state.enemies.map((e) => [e.id, e]));
+
+    expect(byId.get("earth-caller-1")?.visualSet?.id).toBe(
+      "the-wanderers-enemy-rootcaller",
+    );
+    expect(byId.get("earth-caller-2")?.visualSet?.id).toBe(
+      "the-wanderers-enemy-rootcaller",
+    );
+    expect(byId.get("earth-burrower-1")?.visualSet?.id).toBe(
+      "the-wanderers-enemy-loam-burrower",
+    );
+    expect(byId.get("earth-burrower-2")?.visualSet?.id).toBe(
+      "the-wanderers-enemy-loam-burrower",
+    );
+    expect(byId.get("earth-mimic-1")?.visualSet?.id).toBe(
+      "the-wanderers-enemy-stoneback-mimic",
+    );
+    for (const id of [
+      "earth-skirmisher-1",
+      "earth-skirmisher-2",
+      "earth-skirmisher-3",
+    ]) {
+      expect(byId.get(id)?.visualSet?.id).toBe(
+        "the-wanderers-enemy-mushroom-archer",
+      );
+    }
 
     for (const id of ["slime-1", "slime-2", "slime-3"]) {
       expect(byId.get(id)?.visualSet?.id).toBe(
@@ -303,5 +361,93 @@ describe("enemyVisualSet", () => {
       );
       expect(swung.gameplay.enemies[0]?.health).toBe(golem.maxHealth);
     }
+  });
+
+  it("never falls back to procedural cultist SVG on Rootcaller summons, Enemy Lab spawns, or Briar Sniper swaps", () => {
+    const callerPreset = ENEMY_STARTER_PRESETS.find(
+      (p) => p.id === "preset-brood-caller",
+    );
+    expect(callerPreset).toBeDefined();
+    if (!callerPreset) return;
+
+    const swarmer = createSwarmerMinionBlueprint(callerPreset);
+    expect(swarmer.baseKind).toBe("slime");
+    expect(swarmer.bodyShape).toBe("slime");
+    expect(swarmer.name).toBe("Acorn Sproutling");
+    expect(swarmer.stats.xpReward).toBe(0);
+
+    const spawned = spawnEnemyConstruct(
+      createInitialGameplayState(),
+      callerPreset,
+      { x: -160, y: 0 },
+    );
+    const spawnedCaller = spawned.enemies[spawned.enemies.length - 1];
+    expect(spawnedCaller?.visualSet?.id).toBe("the-wanderers-enemy-rootcaller");
+
+    const spawnedSwarmer = spawnEnemyConstruct(spawned, swarmer, {
+      x: -158,
+      y: 0,
+    });
+    const sprout = spawnedSwarmer.enemies[spawnedSwarmer.enemies.length - 1];
+    expect(sprout?.visualSet?.id).toBe("the-wanderers-enemy-acorn-sproutling");
+    if (sprout) {
+      expect(enemyKillXp(sprout)).toBe(0);
+    }
+
+    // Rootcaller actually summons Acorn Sproutlings in the full Tower (even with 35+ enemies present!)
+    // and killing a summon grants 0 XP while killing Rootcaller grants full XP.
+    const fullWorld = createInitialGameplayState();
+    const caller = fullWorld.enemies.find((e) => e.id === "earth-caller-1");
+    expect(caller).toBeDefined();
+    expect(fullWorld.enemies.length).toBeGreaterThan(12);
+    if (caller) {
+      expect(enemyKillXp(caller)).toBeGreaterThan(0);
+      const readyCaller = {
+        ...caller,
+        attackCooldownSeconds: 0,
+        telegraphRemainingSeconds: 0,
+      };
+      const nearPlayer = { x: caller.position.x + 2.5, y: caller.position.y };
+      let sim = {
+        ...fullWorld,
+        enemies: [
+          ...fullWorld.enemies.filter((e) => e.id !== caller.id),
+          readyCaller,
+        ],
+      };
+      for (let i = 0; i < 40; i += 1) {
+        const res = stepGameplayLoop(sim, nearPlayer, false, 0.05);
+        sim = res.gameplay;
+        if (sim.enemies.some((e) => e.id.startsWith("summon-"))) break;
+      }
+      const summons = sim.enemies.filter((e) => e.id.startsWith("summon-"));
+      expect(summons.length).toBeGreaterThanOrEqual(2);
+      const firstSummon = summons[0];
+      expect(firstSummon).toBeDefined();
+      if (firstSummon) {
+        expect(firstSummon.visualSet?.id).toBe(
+          "the-wanderers-enemy-acorn-sproutling",
+        );
+        expect(enemyKillXp(firstSummon)).toBe(0);
+        // Verify summoned sproutlings actively move toward the player to attack
+        const firstSummonStartX = firstSummon.position.x;
+        const chased = stepGameplayLoop(sim, nearPlayer, false, 0.25);
+        const movedSummon = chased.gameplay.enemies.find(
+          (e) => e.id === firstSummon.id,
+        );
+        expect(movedSummon).toBeDefined();
+        if (movedSummon) {
+          expect(Math.abs(movedSummon.position.x - nearPlayer.x)).toBeLessThan(
+            Math.abs(firstSummonStartX - nearPlayer.x),
+          );
+        }
+      }
+    }
+
+    const swapped = dealWildsEnemies(() => 0.1).find(
+      (s) => s.id === "earth-caller-2",
+    );
+    expect(swapped?.presetId).toBe("preset-thorn-skirmisher");
+    expect(swapped?.visualSetKey).toBe("mushroom-archer");
   });
 });

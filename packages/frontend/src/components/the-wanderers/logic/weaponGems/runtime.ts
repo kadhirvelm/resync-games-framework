@@ -496,6 +496,25 @@ export function checkGemUnslotSafety(
 }
 
 /**
+ * Returns the hotbar ability representing `weapon`, keeping an un-gemmed
+ * starter `Punch` bound to `DEFAULT_PUNCH_ABILITY` so it retains its 3-hit
+ * jab-cross-haymaker combo, Dash-Strike cancel, and attack buffering.
+ * @param weapon - Weapon instance to bind to a hotbar slot
+ * @returns Hotbar `ActiveAbilityDefinition`
+ */
+export function weaponToHotbarAbility(
+  weapon: WeaponInstance,
+): ActiveAbilityDefinition {
+  if (
+    weapon.baseId === STARTER_WEAPON_BASE_ID &&
+    getInstalledGemCount(weapon) === 0
+  ) {
+    return DEFAULT_PUNCH_ABILITY;
+  }
+  return compileWeaponToAbility(weapon);
+}
+
+/**
  * Synchronizes an equipped weapon's compiled ability onto its bound hotbar slot.
  */
 function syncWeaponToHotbarIfEquipped(
@@ -503,7 +522,7 @@ function syncWeaponToHotbarIfEquipped(
   weapon: WeaponInstance,
 ): GameplayState {
   if (weapon.equippedSlot === null) return gameplay;
-  const ability = compileWeaponToAbility(weapon);
+  const ability = weaponToHotbarAbility(weapon);
   return setEquippedAbilityAtSlot(gameplay, weapon.equippedSlot, ability);
 }
 
@@ -707,7 +726,7 @@ export function equipWeaponToSlot(
   return setEquippedAbilityAtSlot(
     nextGameplay,
     slotIndex,
-    compileWeaponToAbility(updatedTarget),
+    weaponToHotbarAbility(updatedTarget),
   );
 }
 
@@ -848,7 +867,7 @@ export function moveOrSwapWeaponHotbarSlot(
     nextGameplay = setEquippedAbilityAtSlot(
       nextGameplay,
       toSlot,
-      compileWeaponToAbility(updatedFrom),
+      weaponToHotbarAbility(updatedFrom),
     );
   } else if (fromAbility) {
     nextGameplay = setEquippedAbilityAtSlot(nextGameplay, toSlot, fromAbility);
@@ -860,7 +879,7 @@ export function moveOrSwapWeaponHotbarSlot(
     nextGameplay = setEquippedAbilityAtSlot(
       nextGameplay,
       fromSlot,
-      compileWeaponToAbility(updatedTo),
+      weaponToHotbarAbility(updatedTo),
     );
   } else if (toAbility) {
     nextGameplay = setEquippedAbilityAtSlot(nextGameplay, fromSlot, toAbility);

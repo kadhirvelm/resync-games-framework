@@ -1,10 +1,13 @@
+import { getAbilityVfxImage } from "../../data/abilityVisualSet";
 import {
+  drawGroundGlow,
   drawPaintedLaneDecal,
   drawPaintedRingDecal,
   drawSoftContactShadow,
   drawTimingSweepRing,
   extractBossVisualKey,
   getBossParticleImage,
+  getSharedEnemyVfxImage,
 } from "../../data/bossParticleSet";
 import {
   type AlphaVisualKey,
@@ -12,7 +15,10 @@ import {
   ensureBossVisualSetRegistered,
   LAZY_ENEMY_VISUAL_KEYS,
 } from "../../data/enemyVisualSet";
-import { getHeroVisualSetForAffinity } from "../../data/heroVisualSet";
+import {
+  ensureBranchHeroVisualSetRegistered,
+  getHeroVisualSetForEvolution,
+} from "../../data/heroVisualSet";
 import { ENEMY_ARCHETYPES } from "../../data/regionContent";
 import { computeBossIntroCutsceneState } from "../../logic/bossIntroCutscene";
 import {
@@ -56,6 +62,33 @@ import {
 import { drawExtendedEnemyShape } from "../enemyBodyShapes";
 import { drawWorldLabel } from "./canvasHelpers";
 import { drawVisualSetSlot, type VisualMotionState } from "./visualSetResolver";
+
+/**
+ * Visual-only scale multipliers applied to hand-drawn enemy sprites so every
+ * silhouette reads proportionally against the Egg Hero (`~1.44` world units)
+ * without altering combat hitboxes or collision radii.
+ */
+function getEnemyVisualScaleMultiplier(
+  visualSetId: string | undefined,
+  isAlpha: boolean,
+): number {
+  switch (visualSetId) {
+    case "the-wanderers-enemy-alpha-bramble-sprite":
+      return isAlpha ? 2.05 : 1.35;
+    case "the-wanderers-enemy-mushroom-archer":
+      return 1.52;
+    case "the-wanderers-enemy-rootcaller":
+      return 1.68;
+    case "the-wanderers-enemy-stoneback-mimic":
+      return 1.24;
+    case "the-wanderers-enemy-loam-burrower":
+      return 1.2;
+    case "the-wanderers-enemy-acorn-sproutling":
+      return 1.15;
+    default:
+      return 1;
+  }
+}
 
 /**
  * Draws the sketchbook silhouette for an enemy archetype centered around `sp`.
@@ -595,34 +628,53 @@ function drawEnemyRedCircle(
   timeSeconds: number,
   phaseOffset: number,
   isAlpha = false,
+  isThreatActive = false,
 ): void {
-  const pulse = 1 + Math.sin(timeSeconds * 4.2 + phaseOffset) * 0.045;
-  const rx = r * (isBoss ? 1.18 : isAlpha ? 1.24 : 1.14) * pulse;
-  const ry = r * (isBoss ? 0.56 : isAlpha ? 0.58 : 0.52) * pulse;
+  const pulse =
+    1 +
+    Math.sin(timeSeconds * (isThreatActive ? 4.8 : 2.6) + phaseOffset) *
+      (isThreatActive ? 0.045 : 0.02);
+  let rxScale = 1.08;
+  let ryScale = 0.48;
+  if (isBoss) {
+    rxScale = 1.18;
+    ryScale = 0.56;
+  } else if (isAlpha) {
+    rxScale = 1.24;
+    ryScale = 0.58;
+  }
+  const rx = r * rxScale * pulse;
+  const ry = r * ryScale * pulse;
 
   if (isAlpha && !isBoss) {
-    // Outer rotating dashed gold aura ring
+    // Soft amber ground aura + subtle rotating gold elite crest
+    drawGroundGlow(
+      ctx,
+      sp.x,
+      sp.y + 3,
+      rx * 1.18,
+      ry * 1.18,
+      "245, 158, 11",
+      0.24,
+    );
     ctx.save();
-    ctx.strokeStyle = "rgba(250, 204, 21, 0.85)";
-    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = "rgba(250, 204, 21, 0.72)";
+    ctx.lineWidth = 2.0;
     ctx.setLineDash([10, 7]);
-    ctx.lineDashOffset = -timeSeconds * 28;
+    ctx.lineDashOffset = -timeSeconds * 24;
     ctx.beginPath();
-    ctx.ellipse(sp.x, sp.y + 3, rx * 1.18, ry * 1.18, 0, 0, Math.PI * 2);
+    ctx.ellipse(sp.x, sp.y + 3, rx * 1.14, ry * 1.14, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Inner amber threat fill + crisp gold-ink border
-    ctx.fillStyle = "rgba(245, 158, 11, 0.24)";
-    ctx.strokeStyle = "#b45309";
-    ctx.lineWidth = 4.2;
+    ctx.strokeStyle = "rgba(180, 83, 9, 0.75)";
+    ctx.lineWidth = 3.2;
     ctx.beginPath();
     ctx.ellipse(sp.x, sp.y + 3, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
     ctx.stroke();
 
     ctx.strokeStyle = "#facc15";
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.ellipse(sp.x, sp.y + 3, rx, ry, 0, 0, Math.PI * 2);
     ctx.stroke();
@@ -630,16 +682,16 @@ function drawEnemyRedCircle(
     // 4 cardinal diamond ticks anchoring the elite ring
     for (let i = 0; i < 4; i += 1) {
       const a = (i * Math.PI) / 2 + timeSeconds * 0.45;
-      const tx = sp.x + Math.cos(a) * rx * 1.09;
-      const ty = sp.y + 3 + Math.sin(a) * ry * 1.09;
+      const tx = sp.x + Math.cos(a) * rx * 1.08;
+      const ty = sp.y + 3 + Math.sin(a) * ry * 1.08;
       ctx.fillStyle = "#fde047";
       ctx.strokeStyle = "#263349";
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 1.3;
       ctx.beginPath();
-      ctx.moveTo(tx, ty - 4.5);
-      ctx.lineTo(tx + 4.5, ty);
-      ctx.lineTo(tx, ty + 4.5);
-      ctx.lineTo(tx - 4.5, ty);
+      ctx.moveTo(tx, ty - 4);
+      ctx.lineTo(tx + 4, ty);
+      ctx.lineTo(tx, ty + 4);
+      ctx.lineTo(tx - 4, ty);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
@@ -648,21 +700,51 @@ function drawEnemyRedCircle(
     return;
   }
 
-  ctx.fillStyle = isBoss ? "rgba(220, 38, 38, 0.24)" : "rgba(239, 68, 68, 0.2)";
-  ctx.strokeStyle = "#dc2626";
-  ctx.lineWidth = isBoss ? 3.2 : 2.6;
-  ctx.beginPath();
-  ctx.ellipse(sp.x, sp.y + 3, rx, ry, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
+  // Subtle modern RPG hostile indicator (inspired by Hades / Death's Door):
+  // feathered warm-crimson radial wash beneath feet + delicate hairline rim
+  // that only sharpens when aggroed, attacking, or on bosses — keeping true
+  // bright-red danger reserved for actual attack telegraphs.
+  const glowAlpha = isBoss ? 0.22 : isThreatActive ? 0.2 : 0.12;
+  drawGroundGlow(
+    ctx,
+    sp.x,
+    sp.y + 3,
+    rx * 1.12,
+    ry * 1.12,
+    "185, 28, 28",
+    glowAlpha,
+  );
 
+  ctx.save();
   if (isBoss) {
-    ctx.strokeStyle = "rgba(239, 68, 68, 0.52)";
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = "rgba(185, 28, 28, 0.56)";
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.ellipse(sp.x, sp.y + 3, rx * 1.14, ry * 1.14, 0, 0, Math.PI * 2);
+    ctx.ellipse(sp.x, sp.y + 3, rx, ry, 0, 0, Math.PI * 2);
     ctx.stroke();
+
+    ctx.strokeStyle = "rgba(220, 38, 38, 0.28)";
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([8, 6]);
+    ctx.lineDashOffset = -timeSeconds * 16;
+    ctx.beginPath();
+    ctx.ellipse(sp.x, sp.y + 3, rx * 1.13, ry * 1.13, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else {
+    ctx.strokeStyle = isThreatActive
+      ? "rgba(220, 38, 38, 0.62)"
+      : "rgba(153, 27, 27, 0.34)";
+    ctx.lineWidth = isThreatActive ? 1.9 : 1.4;
+    if (!isThreatActive) {
+      ctx.setLineDash([5, 4]);
+    }
+    ctx.beginPath();
+    ctx.ellipse(sp.x, sp.y + 3, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
+  ctx.restore();
 }
 
 /**
@@ -761,21 +843,21 @@ export function drawEnemy(
           1 - Math.min(1, revealLeft / BOSS_REVEAL_DURATION_SECONDS),
         )
       : 1;
-  const alphaGuardianScale =
-    enemy.visualSet?.id === "the-wanderers-enemy-alpha-bramble-sprite"
-      ? 1.62
-      : 1;
+  const visualScaleMultiplier = getEnemyVisualScaleMultiplier(
+    enemy.visualSet?.id,
+    enemy.isAlpha,
+  );
   const r =
     arch.radius *
     ppu *
     (enemy.isAlpha ? 1.38 : 1) *
-    alphaGuardianScale *
+    visualScaleMultiplier *
     (construct ? construct.scale : 1) *
     (0.55 + 0.45 * revealProgress);
   const bounce = Math.abs(Math.sin(timeSeconds * 5 + enemy.position.x)) * 4;
   const baseBodyColor = construct ? construct.accentColor : arch.bodyColor;
 
-  // Burrowing underground visual: rumbling earth mound & dust rings, no above-ground body
+  // Burrowing underground visual: hand-painted rumbling mound + painted telegraph & erupt ring
   if (bState && (bState.phase === "burrowing" || bState.phase === "emerging")) {
     ctx.save();
     const isEmerging = bState.phase === "emerging";
@@ -784,37 +866,77 @@ export function drawEnemy(
         Math.max(0, bState.phaseRemainingSeconds) /
           Math.max(0.05, bState.phaseDurationSeconds)
       : 0.45;
-    const moundR = r * (isEmerging ? 1.25 + progress * 0.5 : 0.95);
+    const moundR = r * (isEmerging ? 1.38 + progress * 0.42 : 1.18);
     const tremorX = Math.sin(timeSeconds * 48) * (isEmerging ? 3.5 : 1.8);
-    ctx.fillStyle = "rgba(120, 72, 34, 0.55)";
-    ctx.strokeStyle = isEmerging
-      ? "rgba(220, 38, 38, 0.85)"
-      : "rgba(92, 56, 28, 0.8)";
-    ctx.lineWidth = isEmerging ? 2.6 : 2;
-    ctx.beginPath();
-    ctx.ellipse(
-      sp.x + tremorX,
-      sp.y + 2,
-      moundR,
-      moundR * 0.48,
-      0,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
-    ctx.stroke();
 
     if (isEmerging) {
       const eruptR = 2.35 * ppu;
-      ctx.fillStyle = `rgba(220, 38, 38, ${0.12 + progress * 0.22})`;
-      ctx.strokeStyle = "rgba(239, 68, 68, 0.9)";
-      ctx.lineWidth = 2.2;
+      if (
+        !drawPaintedRingDecal(
+          ctx,
+          sp.x,
+          sp.y,
+          eruptR,
+          "telegraph-ring",
+          0.42 + progress * 0.34,
+        )
+      ) {
+        ctx.fillStyle = `rgba(220, 38, 38, ${0.12 + progress * 0.22})`;
+        ctx.strokeStyle = "rgba(239, 68, 68, 0.85)";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, eruptR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      drawTimingSweepRing(ctx, sp.x, sp.y, eruptR, progress, "#fef08a");
+
+      const eruptImg = getSharedEnemyVfxImage("burrow-erupt-burst");
+      if (eruptImg && progress > 0.35) {
+        const burstP = (progress - 0.35) / 0.65;
+        const burstSize = eruptR * (1.2 + burstP * 1.15);
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.15, burstP * 0.92);
+        ctx.drawImage(
+          eruptImg,
+          sp.x - burstSize / 2,
+          sp.y - burstSize * 0.42,
+          burstSize,
+          burstSize * 0.84,
+        );
+        ctx.restore();
+      }
+    }
+
+    const moundImg = getSharedEnemyVfxImage("burrow-mound");
+    if (moundImg) {
+      const mw = moundR * 2.3;
+      const mh = mw * 0.78;
+      drawSoftContactShadow(ctx, sp.x, sp.y + 4, mw * 0.42, mh * 0.24, 0.28);
+      ctx.drawImage(
+        moundImg,
+        sp.x + tremorX - mw / 2,
+        sp.y - mh * 0.68,
+        mw,
+        mh,
+      );
+    } else {
+      ctx.fillStyle = "rgba(120, 72, 34, 0.55)";
+      ctx.strokeStyle = isEmerging
+        ? "rgba(220, 38, 38, 0.85)"
+        : "rgba(92, 56, 28, 0.8)";
+      ctx.lineWidth = isEmerging ? 2.6 : 2;
       ctx.beginPath();
-      ctx.arc(sp.x, sp.y, eruptR, 0, Math.PI * 2);
+      ctx.ellipse(
+        sp.x + tremorX,
+        sp.y + 2,
+        moundR,
+        moundR * 0.48,
+        0,
+        0,
+        Math.PI * 2,
+      );
       ctx.fill();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(sp.x, sp.y, eruptR * progress, 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.restore();
@@ -857,38 +979,46 @@ export function drawEnemy(
     ctx.restore();
   }
 
-  // Disguised Mimic: translucent camouflaged shimmer + subtle ambush glint (or closed chest if mimic-chest!)
+  // Disguised Mimic: hand-drawn sprite crouching still (or camouflaged fallback when unauthored)
   const bodyShape = construct ? resolveEnemyBodyShape(construct) : undefined;
   if (bState?.phase === "disguised") {
     ctx.save();
-    ctx.globalAlpha =
-      bodyShape === "mimic-chest"
-        ? 0.94
-        : 0.42 + Math.sin(timeSeconds * 3.5) * 0.08;
-    drawEnemyBody(
-      ctx,
-      enemy.kind,
-      enemy.facing,
-      sp,
-      r * 0.94,
-      0,
-      timeSeconds,
-      bodyShape === "mimic-chest" ? baseBodyColor : "#78716c",
-      enemy.isBoss,
-      false,
-      bodyShape,
-      true,
-    );
-    ctx.globalAlpha = 0.85;
-    ctx.fillStyle = "#f59e0b";
-    ctx.font = "900 12px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("?", sp.x, sp.y - r * 1.15);
+    drawSoftContactShadow(ctx, sp.x, sp.y + 4, r * 0.92, r * 0.38, 0.3);
+    const drewSprite = drawVisualSetSlot(ctx, enemy.visualSet, "disguised", {
+      defaultSlot: "idle",
+      elapsedMs: 0,
+      facingDirX: enemy.facing,
+      ppu,
+      scaleWorldUnits: (r * 2.15) / Math.max(1, ppu),
+      screenX: sp.x,
+      screenY: sp.y,
+      timeSeconds: 0,
+    });
+    if (!drewSprite) {
+      ctx.globalAlpha =
+        bodyShape === "mimic-chest"
+          ? 0.94
+          : 0.42 + Math.sin(timeSeconds * 3.5) * 0.08;
+      drawEnemyBody(
+        ctx,
+        enemy.kind,
+        enemy.facing,
+        sp,
+        r * 0.94,
+        0,
+        timeSeconds,
+        bodyShape === "mimic-chest" ? baseBodyColor : "#78716c",
+        enemy.isBoss,
+        false,
+        bodyShape,
+        true,
+      );
+    }
     ctx.restore();
     return;
   }
 
-  // Kamikaze self-destruct expanding warning ring
+  // Kamikaze self-destruct painted warning ring + fiery explosion core preview
   if (bState?.phase === "arming-detonate") {
     const prog =
       1 -
@@ -896,16 +1026,32 @@ export function drawEnemy(
         Math.max(0.05, bState.phaseDurationSeconds);
     const blastR = 2.65 * ppu;
     ctx.save();
-    ctx.fillStyle = `rgba(239, 68, 68, ${0.18 + prog * 0.32})`;
-    ctx.strokeStyle = "rgba(220, 38, 38, 0.95)";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(sp.x, sp.y, blastR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(sp.x, sp.y, blastR * prog, 0, Math.PI * 2);
-    ctx.stroke();
+    if (
+      !drawPaintedRingDecal(
+        ctx,
+        sp.x,
+        sp.y,
+        blastR,
+        "telegraph-ring",
+        0.46 + prog * 0.38,
+      )
+    ) {
+      ctx.fillStyle = `rgba(239, 68, 68, ${0.18 + prog * 0.32})`;
+      ctx.strokeStyle = "rgba(220, 38, 38, 0.95)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, blastR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    drawTimingSweepRing(ctx, sp.x, sp.y, blastR, prog, "#fef08a");
+    const blastImg = getSharedEnemyVfxImage("explosion-burst");
+    if (blastImg && prog > 0.5) {
+      const bp = (prog - 0.5) / 0.5;
+      const bSize = blastR * (0.45 + bp * 1.1);
+      ctx.globalAlpha = 0.25 + bp * 0.55;
+      ctx.drawImage(blastImg, sp.x - bSize / 2, sp.y - bSize / 2, bSize, bSize);
+    }
     ctx.restore();
   }
 
@@ -1073,18 +1219,34 @@ export function drawEnemy(
       );
       const snareR = (enemy.telegraphRadius ?? 2.2) * ppu;
       ctx.save();
-      ctx.fillStyle = `rgba(101, 163, 13, ${0.14 + progress * 0.22})`;
-      ctx.strokeStyle = `rgba(77, 124, 15, ${0.65 + progress * 0.3})`;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(centerPx.x, centerPx.y, snareR, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = `rgba(245, 158, 11, ${0.5 + progress * 0.45})`;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(centerPx.x, centerPx.y, snareR * progress, 0, Math.PI * 2);
-      ctx.stroke();
+      const zoneImg = getAbilityVfxImage("verdant-zone");
+      if (zoneImg) {
+        ctx.globalAlpha = 0.28 + progress * 0.36;
+        ctx.drawImage(
+          zoneImg,
+          centerPx.x - snareR,
+          centerPx.y - snareR * 0.72,
+          snareR * 2,
+          snareR * 1.44,
+        );
+        ctx.globalAlpha = 1;
+      } else {
+        ctx.fillStyle = `rgba(101, 163, 13, ${0.14 + progress * 0.22})`;
+        ctx.strokeStyle = `rgba(77, 124, 15, ${0.65 + progress * 0.3})`;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(centerPx.x, centerPx.y, snareR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      drawTimingSweepRing(
+        ctx,
+        centerPx.x,
+        centerPx.y,
+        snareR,
+        progress,
+        "#fef08a",
+      );
       ctx.restore();
     } else if (enemy.telegraphKind === "thorn-lunge") {
       const dx = enemy.telegraphTarget.x - enemy.position.x;
@@ -1097,20 +1259,25 @@ export function drawEnemy(
       };
       const endPx = worldToScreen(endWorld, camera, width, height);
       ctx.save();
-      ctx.strokeStyle = `rgba(220, 38, 38, ${0.32 + progress * 0.36})`;
-      ctx.lineWidth = Math.max(22, r * 1.35);
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(sp.x, sp.y - r * 0.2);
-      ctx.lineTo(endPx.x, endPx.y);
-      ctx.stroke();
-      ctx.strokeStyle = `rgba(250, 204, 21, ${0.65 + progress * 0.3})`;
-      ctx.lineWidth = 3;
-      ctx.setLineDash([8, 6]);
-      ctx.beginPath();
-      ctx.moveTo(sp.x, sp.y - r * 0.2);
-      ctx.lineTo(endPx.x, endPx.y);
-      ctx.stroke();
+      if (
+        !drawPaintedLaneDecal(
+          ctx,
+          sp.x,
+          sp.y - r * 0.2,
+          endPx.x,
+          endPx.y,
+          Math.max(26, r * 1.35),
+          0.42 + progress * 0.44,
+        )
+      ) {
+        ctx.strokeStyle = `rgba(220, 38, 38, ${0.32 + progress * 0.36})`;
+        ctx.lineWidth = Math.max(22, r * 1.35);
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(sp.x, sp.y - r * 0.2);
+        ctx.lineTo(endPx.x, endPx.y);
+        ctx.stroke();
+      }
       ctx.restore();
     } else if (arch.projectileSpeed > 0) {
       const targetPx = worldToScreen(
@@ -1270,8 +1437,13 @@ export function drawEnemy(
     ctx.stroke();
   }
 
-  // Prominent ground indicator ring underneath grounded enemies (hidden while airborne in a leap)
+  // Subtle hostile ground indicator underneath grounded enemies (hidden while airborne in a leap)
   if (leapOffsetY <= 1) {
+    const isThreatActive =
+      enemy.telegraphRemainingSeconds > 0 ||
+      enemy.hitFlashSeconds > 0 ||
+      Boolean(bState?.enraged) ||
+      Math.hypot(enemy.velocity.x, enemy.velocity.y) > 0.8;
     drawEnemyRedCircle(
       ctx,
       sp,
@@ -1280,6 +1452,7 @@ export function drawEnemy(
       timeSeconds,
       enemy.homePoint.x + enemy.homePoint.y,
       enemy.isAlpha,
+      isThreatActive,
     );
   }
 
@@ -1810,12 +1983,12 @@ export function drawDyingEnemy(
   const ppu = camera.pixelsPerUnit * camera.zoom;
   const arch = ENEMY_ARCHETYPES[dying.kind];
   const isAlphaGuardian = Boolean(dying.isAlpha && !dying.isBoss);
-  const alphaGuardianScale =
-    dying.visualSet?.id === "the-wanderers-enemy-alpha-bramble-sprite"
-      ? 1.62
-      : 1;
+  const visualScaleMultiplier = getEnemyVisualScaleMultiplier(
+    dying.visualSet?.id,
+    isAlphaGuardian,
+  );
   const r =
-    arch.radius * ppu * (isAlphaGuardian ? 1.38 : 1) * alphaGuardianScale;
+    arch.radius * ppu * (isAlphaGuardian ? 1.38 : 1) * visualScaleMultiplier;
   const progress = Math.min(
     1,
     Math.max(
@@ -2156,8 +2329,14 @@ export function drawTeammate(
   ctx.ellipse(sp.x, sp.y + 2, ppu * 0.44, ppu * 0.2, 0, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Hand-drawn animated hero visual set (falls back to procedural circle while loading)
-  const heroSet = getHeroVisualSetForAffinity(teammate.affinityPath);
+  // Hand-drawn animated hero visual set (including Lv. 20 / Lv. 30 branch forms)
+  if (teammate.evolutionFormId) {
+    ensureBranchHeroVisualSetRegistered(teammate.evolutionFormId);
+  }
+  const heroSet = getHeroVisualSetForEvolution(
+    teammate.affinityPath,
+    teammate.evolutionFormId,
+  );
   const spriteSize = Math.max(66, Math.min(118, ppu * 1.44));
   let slotName = "idle";
   if (isDowned) {

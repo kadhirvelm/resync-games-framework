@@ -7,6 +7,7 @@ export * from "./characterAnimation";
 export * from "./enemy";
 export * from "./frameInbetween";
 export * from "./imageVariation";
+export * from "./npcCharacter";
 export * from "./playableCard";
 export * from "./spriteSheet";
 export * from "./staticImage";

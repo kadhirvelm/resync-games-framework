@@ -32,8 +32,11 @@ export const BOSS_ATTACK_GEOMETRY = {
   crossLaserLength: 7.6,
   crossLaserSweepArcRad: Math.PI / 2,
   curtainCount: 12,
-  dashPassDistance: 5.8,
-  dashWidth: 1.55,
+  dashHitRadius: 1.2,
+  dashPassDistance: 6.2,
+  dashPassDurationSeconds: 0.34,
+  dashReaimWindupSeconds: 0.44,
+  dashWidth: 2.4,
   donutInnerSafeRadius: 2.0,
   donutOuterRadius: 7.4,
   fissureLength: 9.6,
@@ -761,6 +764,15 @@ export function evaluateBossIncomingHit(
   };
 }
 
+/** Boss audio/impact events emitted for SFX and screen shake hooks. */
+export type BossCombatAudioEvent =
+  | "boss-dash"
+  | "boss-donut-ring"
+  | "boss-fissure"
+  | "boss-leap"
+  | "boss-roar"
+  | "boss-slam";
+
 /** Concrete outputs produced by stepping a boss encounter for `dt` seconds. */
 export interface StepBossEncounterResult {
   aoeBursts: Array<{
@@ -781,6 +793,7 @@ export interface StepBossEncounterResult {
   bossRuntime: BossEncounterRuntime;
   effects: ActiveAttackEffect[];
   enemyConstruct: EnemyConstructBlueprint;
+  events: BossCombatAudioEvent[];
   facing: -1 | 1;
   groundHazards: GroundHazard[];
   health: number;
@@ -812,6 +825,7 @@ export function executeBossAttackSlot(
   aoeBursts: StepBossEncounterResult["aoeBursts"];
   beamStrikes: StepBossEncounterResult["beamStrikes"];
   effects: ActiveAttackEffect[];
+  events: BossCombatAudioEvent[];
   groundHazards: GroundHazard[];
   projectiles: EnemyProjectile[];
   spawnPylonCount: number;
@@ -825,6 +839,7 @@ export function executeBossAttackSlot(
     aoeBursts: [] as StepBossEncounterResult["aoeBursts"],
     beamStrikes: [] as StepBossEncounterResult["beamStrikes"],
     effects: [] as ActiveAttackEffect[],
+    events: [] as BossCombatAudioEvent[],
     groundHazards: [] as GroundHazard[],
     projectiles: [] as EnemyProjectile[],
     spawnPylonCount: 0,
@@ -882,13 +897,14 @@ export function executeBossAttackSlot(
   }
 
   if (slot.bossSignature === "triple-dash-chain") {
+    out.events.push("boss-dash");
     out.activeMechanic = {
       currentPass: 1,
       damage: dmg,
       dashDir: dir,
       kind: "triple-dash-chain",
       passPhase: "dashing",
-      passRemainingSeconds: 0.34,
+      passRemainingSeconds: BOSS_ATTACK_GEOMETRY.dashPassDurationSeconds,
       totalPasses: 3,
       trailGroupId: `bdash-${nextIdRef.value++}-p1`,
     };
@@ -1072,6 +1088,7 @@ export function executeBossAttackSlot(
   }
 
   if (slot.bossSignature === "leap-slam") {
+    out.events.push("boss-leap");
     const dx = targetPos.x - bossPos.x;
     const dy = targetPos.y - bossPos.y;
     const dist = Math.hypot(dx, dy);
@@ -1293,6 +1310,9 @@ export function executeBossAttackSlot(
     nextIdRef,
     patternStep,
   );
+  if (!slot.bossSignature) {
+    out.events.push("boss-slam");
+  }
   out.aoeBursts.push(...exec.aoeBursts);
   out.beamStrikes.push(...exec.beamStrikes);
   out.effects.push(...exec.effects);
@@ -1314,6 +1334,7 @@ function triggerPhaseTransitionBeat(
   out: {
     aoeBursts: StepBossEncounterResult["aoeBursts"];
     effects: ActiveAttackEffect[];
+    events: BossCombatAudioEvent[];
     groundHazards: GroundHazard[];
     invulnerableSeconds: number;
     spawnPylonCount: number;
@@ -1364,6 +1385,7 @@ function triggerPhaseTransitionBeat(
   }
 
   // Default & accompaniment: Phase Roar Shockwave
+  out.events.push("boss-roar");
   out.invulnerableSeconds = Math.max(out.invulnerableSeconds, 1.0);
   if (!boss.warnBeforeRoar)
     out.aoeBursts.push({
@@ -1485,6 +1507,7 @@ export function stepBossEncounter(params: {
   const aoeBursts: StepBossEncounterResult["aoeBursts"] = [];
   const beamStrikes: StepBossEncounterResult["beamStrikes"] = [];
   const effects: ActiveAttackEffect[] = [];
+  const events: BossCombatAudioEvent[] = [];
   const groundHazards: GroundHazard[] = [];
   const projectiles: EnemyProjectile[] = [];
   let playerPullDisplacement: GridPoint = { x: 0, y: 0 };
@@ -1535,6 +1558,7 @@ export function stepBossEncounter(params: {
     const transOut = {
       aoeBursts,
       effects,
+      events,
       groundHazards,
       invulnerableSeconds: 1.3,
       spawnPylonCount: 0,
@@ -1575,6 +1599,7 @@ export function stepBossEncounter(params: {
       const transOut = {
         aoeBursts,
         effects,
+        events,
         groundHazards,
         invulnerableSeconds: 0,
         spawnPylonCount: 0,
@@ -1612,6 +1637,7 @@ export function stepBossEncounter(params: {
   }
   if (runtime.chargingRoar && runtime.invulnerableTransitionSeconds < 1e-6) {
     runtime.chargingRoar = false;
+    events.push("boss-slam");
     aoeBursts.push({
       center: { ...pos },
       color: boss.accentColor,
@@ -1694,6 +1720,7 @@ export function stepBossEncounter(params: {
       bossRuntime: runtime,
       effects,
       enemyConstruct,
+      events,
       facing,
       groundHazards,
       health,
@@ -1814,7 +1841,11 @@ export function stepBossEncounter(params: {
     } else if (mech.kind === "triple-dash-chain") {
       mech.passRemainingSeconds -= dt;
       if (mech.passPhase === "dashing") {
-        const dashSpeed = enemyConstruct.stats.moveSpeed * 4.8;
+        // Derive speed directly from the telegraphed pass distance so the boss
+        // never slides past its own telegraph lane in faster phases.
+        const dashSpeed =
+          BOSS_ATTACK_GEOMETRY.dashPassDistance /
+          BOSS_ATTACK_GEOMETRY.dashPassDurationSeconds;
         const intended = {
           x: pos.x + mech.dashDir.x * dashSpeed * dt,
           y: pos.y + mech.dashDir.y * dashSpeed * dt,
@@ -1823,12 +1854,15 @@ export function stepBossEncounter(params: {
         const crashed =
           Math.hypot(resolved.x - intended.x, resolved.y - intended.y) > 0.04;
         pos = resolved;
-        if (Math.hypot(playerPos.x - pos.x, playerPos.y - pos.y) <= 1.55) {
+        if (
+          Math.hypot(playerPos.x - pos.x, playerPos.y - pos.y) <=
+          BOSS_ATTACK_GEOMETRY.dashHitRadius
+        ) {
           aoeBursts.push({
             center: { ...pos },
             color: boss.accentColor,
             damage: mech.damage,
-            radius: 1.55,
+            radius: BOSS_ATTACK_GEOMETRY.dashHitRadius,
           });
         }
         const shouldEmitTrailNode =
@@ -1870,7 +1904,8 @@ export function stepBossEncounter(params: {
             mech.lastTrailPos = undefined;
             mech.trailGroupId = `bdash-${nextIdRef.value++}-p${mech.currentPass}`;
             mech.passPhase = "windup";
-            mech.passRemainingSeconds = 0.18;
+            mech.passRemainingSeconds =
+              BOSS_ATTACK_GEOMETRY.dashReaimWindupSeconds;
             mech.dashDir = normalizeVec(
               playerPos.x - pos.x,
               playerPos.y - pos.y,
@@ -1879,7 +1914,9 @@ export function stepBossEncounter(params: {
         }
       } else if (mech.passRemainingSeconds <= 0) {
         mech.passPhase = "dashing";
-        mech.passRemainingSeconds = 0.34;
+        mech.passRemainingSeconds =
+          BOSS_ATTACK_GEOMETRY.dashPassDurationSeconds;
+        events.push("boss-dash");
       }
     } else if (mech.kind === "gravity-singularity") {
       mech.remainingSeconds -= dt;
@@ -2050,6 +2087,7 @@ export function stepBossEncounter(params: {
       mech.remainingSeconds -= dt;
       if (mech.remainingSeconds <= 0 && !mech.detonated) {
         mech.detonated = true;
+        events.push("boss-donut-ring");
         const d = Math.hypot(
           playerPos.x - mech.center.x,
           playerPos.y - mech.center.y,
@@ -2151,6 +2189,7 @@ export function stepBossEncounter(params: {
       for (const [bIdx, b] of batches.entries()) {
         if (elapsed >= b.triggerAt && !mech.detonatedBatches.includes(bIdx)) {
           mech.detonatedBatches.push(bIdx);
+          events.push("boss-fissure");
           for (const lane of b.lanes) {
             const start = {
               x:
@@ -2326,6 +2365,7 @@ export function stepBossEncounter(params: {
       }
       if (mech.remainingSeconds <= 0 && !mech.detonated) {
         mech.detonated = true;
+        events.push("boss-slam");
         aoeBursts.push({
           center: { ...pos },
           color: boss.accentColor,
@@ -2390,6 +2430,7 @@ export function stepBossEncounter(params: {
       bossRuntime: runtime,
       effects,
       enemyConstruct,
+      events,
       facing,
       groundHazards,
       health,
@@ -2409,9 +2450,12 @@ export function stepBossEncounter(params: {
   if (telegraphRemaining > 0) {
     telegraphRemaining -= dt;
     const pendingSlot = getActiveBossAttackSlot(boss, runtime);
-    // Track the player's live position until the final 0.18s commit window so
-    // lazily circling the boss no longer dodges every directional attack.
-    if (telegraphRemaining > 0.18) {
+    // Track the player's live position until the final commit window so lazily
+    // circling doesn't auto-dodge, while fast dash chains lock slightly earlier
+    // so Pass 1 is cleanly sidesteppable.
+    const aimLockSeconds =
+      pendingSlot?.bossSignature === "triple-dash-chain" ? 0.3 : 0.18;
+    if (telegraphRemaining > aimLockSeconds) {
       telegraphTarget = { ...playerPos };
       if (Math.abs(playerPos.x - pos.x) > 0.05) {
         facing = playerPos.x - pos.x > 0 ? 1 : -1;
@@ -2449,6 +2493,7 @@ export function stepBossEncounter(params: {
         aoeBursts.push(...exec.aoeBursts);
         beamStrikes.push(...exec.beamStrikes);
         effects.push(...exec.effects);
+        events.push(...exec.events);
         groundHazards.push(...exec.groundHazards);
         projectiles.push(...exec.projectiles);
         spawnPylonCount += exec.spawnPylonCount;
@@ -2474,6 +2519,7 @@ export function stepBossEncounter(params: {
       bossRuntime: runtime,
       effects,
       enemyConstruct,
+      events,
       facing,
       groundHazards,
       health,
@@ -2533,6 +2579,7 @@ export function stepBossEncounter(params: {
       bossRuntime: runtime,
       effects,
       enemyConstruct,
+      events,
       facing,
       groundHazards,
       health,
@@ -2598,6 +2645,7 @@ export function stepBossEncounter(params: {
     bossRuntime: runtime,
     effects,
     enemyConstruct,
+    events,
     facing,
     groundHazards,
     health,

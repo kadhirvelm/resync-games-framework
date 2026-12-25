@@ -1,10 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { getEvolutionBranchOptions } from "../logic/evolutions";
 import {
+  getEvolutionBranchOptions,
+  getEvolutionTierSpec,
+} from "../logic/evolutions";
+import {
+  advanceToNextEvolutionMilestone,
   CLASS_ABILITY_SLOT_INDEX,
   castEquippedAbility,
   createInitialGameplayState,
   EVOLUTION_MILESTONE_LEVELS,
+  ensureEvolutionGemOrbsSpawned,
   getEquippedAbilityInSlot,
   getEquippedMovementAbility,
   getNextEvolutionMilestoneLevel,
@@ -372,5 +377,214 @@ describe("Egg Critter Evolutions (Lv. 10 / 20 / 30) & Class RMB Slot", () => {
     expect(tank.stats.defense).toBeGreaterThan(striker.stats.defense);
     expect(striker.stats.moveSpeed).toBeGreaterThan(tank.stats.moveSpeed);
     expect(striker.stats.attackDamage).toBeGreaterThan(tank.stats.attackDamage);
+  });
+
+  test("spawns 3 Evolution Gem orbs near the player at Lv. 10, 20, and 30 and clears them when accepted", () => {
+    const origin = { x: -120, y: 4 };
+    let state = createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1);
+    state = ensureEvolutionGemOrbsSpawned(
+      { ...state, level: 10, pendingEvolutionChoice: true },
+      origin,
+    );
+    expect(state.evolutionGemPickups).toHaveLength(3);
+    expect(state.evolutionGemPickups?.map((g) => g.affinity)).toEqual([
+      "ember",
+      "frost",
+      "verdant",
+    ]);
+    for (const orb of state.evolutionGemPickups ?? []) {
+      expect(
+        Math.hypot(orb.point.x - origin.x, orb.point.y - origin.y),
+      ).toBeLessThan(3);
+      expect(orb.tier).toBe(1);
+    }
+
+    // Accepting one orb clears all 3 Tier-1 orbs
+    state = selectEvolutionChoice(state, "frost", origin).gameplay;
+    expect(state.evolutionGemPickups).toHaveLength(0);
+
+    // Reaching Lv. 20 drops 3 Tier-2 branch orbs for Frost
+    state = ensureEvolutionGemOrbsSpawned(
+      { ...state, level: 20, pendingEvolutionChoice: true },
+      origin,
+    );
+    expect(state.evolutionGemPickups).toHaveLength(3);
+    expect(
+      state.evolutionGemPickups?.every(
+        (g) => g.tier === 2 && g.affinity === "frost" && Boolean(g.formId),
+      ),
+    ).toBe(true);
+    const chosenTier2 = state.evolutionGemPickups?.[0]?.formId;
+    state = selectEvolutionChoice(state, "frost", origin, chosenTier2).gameplay;
+    expect(state.evolutionGemPickups).toHaveLength(0);
+
+    // Reaching Lv. 30 drops 3 Tier-3 apex orbs for that Tier-2 parent
+    state = ensureEvolutionGemOrbsSpawned(
+      { ...state, level: 30, pendingEvolutionChoice: true },
+      origin,
+    );
+    expect(state.evolutionGemPickups).toHaveLength(3);
+    expect(
+      state.evolutionGemPickups?.every(
+        (g) => g.tier === 3 && Boolean(g.formId),
+      ),
+    ).toBe(true);
+  });
+
+  test("players can drag offered ability/movement into chosen slots or forgo both while keeping evolution stats", () => {
+    const origin = { x: -120, y: 0 };
+    let base = createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1);
+    base = { ...base, level: 10, pendingEvolutionChoice: true };
+    const beforeSlot0 = getEquippedAbilityInSlot(base, 0);
+    const beforeSlot1 = getEquippedAbilityInSlot(base, 1);
+    const beforeSlot2 = getEquippedAbilityInSlot(base, 2);
+    const beforeSlot3 = getEquippedAbilityInSlot(base, 3);
+    const beforeMove = getEquippedMovementAbility(base);
+
+    // 1. Forgoing both ability & movement keeps current loadout intact while still evolving + granting stats
+    const kept = selectEvolutionChoice(base, "ember", origin, null, {
+      classAbilitySlot: null,
+      equipMovement: false,
+    });
+    expect(kept.gameplay.affinityPath).toBe("ember");
+    expect(kept.gameplay.evolutionTier).toBe(1);
+    expect(kept.gameplay.stats.maxHealth).toBeGreaterThan(base.stats.maxHealth);
+    expect(kept.gameplay.stats.defense).toBeGreaterThan(base.stats.defense);
+    expect(kept.gameplay.stats.attackDamage).toBeGreaterThan(
+      base.stats.attackDamage,
+    );
+    expect(getEquippedAbilityInSlot(kept.gameplay, 0)?.id).toBe(
+      beforeSlot0?.id,
+    );
+    expect(getEquippedAbilityInSlot(kept.gameplay, 1)?.id).toBe(
+      beforeSlot1?.id,
+    );
+    expect(getEquippedAbilityInSlot(kept.gameplay, 2)?.id).toBe(
+      beforeSlot2?.id,
+    );
+    expect(getEquippedAbilityInSlot(kept.gameplay, 3)?.id).toBe(
+      beforeSlot3?.id,
+    );
+    expect(getEquippedMovementAbility(kept.gameplay)?.id).toBe(beforeMove?.id);
+
+    // 2. Dragging offered ability into Q (slot 2) and movement into SPACE equips both where dropped
+    const equipped = selectEvolutionChoice(base, "frost", origin, null, {
+      classAbilitySlot: 2,
+      equipMovement: true,
+    });
+    expect(equipped.gameplay.affinityPath).toBe("frost");
+    expect(getEquippedAbilityInSlot(equipped.gameplay, 2)?.id).toBe(
+      "evo-class-frost-1",
+    );
+    expect(getEquippedAbilityInSlot(equipped.gameplay, 1)?.id).toBe(
+      beforeSlot1?.id,
+    );
+    expect(getEquippedMovementAbility(equipped.gameplay)?.name).toContain(
+      "Crystal Blink",
+    );
+  });
+
+  test("every Tier-1 evolution grants meaningful stat upgrades beyond visuals", () => {
+    for (const affinity of ["ember", "frost", "verdant"] as const) {
+      const spec = getEvolutionTierSpec(affinity, 1);
+      expect(spec.baseAttackMult).toBeGreaterThan(1);
+      expect(spec.maxHealthBonus).toBeGreaterThan(0);
+      expect(spec.defenseBonus).toBeGreaterThan(0);
+    }
+  });
+
+  test("floor enemy XP reaches Lv. 10, Lv. 20, and Lv. 30 right before each boss fight", async () => {
+    const { getXpForNextLevel } = await import("../logic/gameplayLoop");
+    const { ENEMY_ARCHETYPES } = await import("../data/regionContent");
+
+    const cumXpTo = (targetLevel: number): number => {
+      let total = 0;
+      for (let lv = 1; lv < targetLevel; lv += 1) {
+        total += getXpForNextLevel(lv);
+      }
+      return total;
+    };
+
+    const g = createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1);
+    const enemyXpOf = (e: (typeof g.enemies)[number]): number => {
+      if (e.encounterRewardXp !== undefined) return e.encounterRewardXp;
+      if (e.bossConstruct) return e.bossConstruct.stats.xpReward;
+      if (e.construct) return e.construct.stats.xpReward;
+      return ENEMY_ARCHETYPES[e.kind].xpReward;
+    };
+
+    const f1Enemies = g.enemies
+      .filter((e) => !e.isBoss && e.position.x > -224 && e.position.x < -75)
+      .reduce((sum, e) => sum + enemyXpOf(e), 0);
+    const f1Boss = g.enemies
+      .filter((e) => e.isBoss && e.position.x > -224 && e.position.x < -75)
+      .reduce((sum, e) => sum + enemyXpOf(e), 0);
+
+    const f2Enemies = g.enemies
+      .filter((e) => !e.isBoss && e.position.x >= -75 && e.position.x < 75)
+      .reduce((sum, e) => sum + enemyXpOf(e), 0);
+    const f2Boss = g.enemies
+      .filter((e) => e.isBoss && e.position.x >= -75 && e.position.x < 75)
+      .reduce((sum, e) => sum + enemyXpOf(e), 0);
+
+    const f3Enemies = g.enemies
+      .filter((e) => !e.isBoss && e.position.x >= 75 && e.position.x < 228)
+      .reduce((sum, e) => sum + enemyXpOf(e), 0);
+
+    // Before Boss 1 (Mossroot Golem): hits Lv. 10 (2,250 XP)
+    expect(f1Enemies).toBeGreaterThanOrEqual(cumXpTo(10));
+    expect(f1Enemies).toBeLessThan(cumXpTo(11));
+
+    // Before Boss 2 (Frostbound Monolith): hits Lv. 20 (9,500 XP)
+    const beforeBoss2 = f1Enemies + f1Boss + f2Enemies;
+    expect(beforeBoss2).toBeGreaterThanOrEqual(cumXpTo(20));
+    expect(beforeBoss2).toBeLessThan(cumXpTo(21));
+
+    // Before Boss 3 (Cinder Wyrm): hits Lv. 30 (21,750 XP)
+    const beforeBoss3 = beforeBoss2 + f2Boss + f3Enemies;
+    expect(beforeBoss3).toBeGreaterThanOrEqual(cumXpTo(30));
+  });
+
+  test("advanceToNextEvolutionMilestone jumps cleanly to Lv. 10 -> 20 -> 30 and spawns Evolution Gems", () => {
+    const origin = { x: -120, y: 0 };
+    let state = createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1);
+    expect(state.level).toBe(1);
+
+    const to10 = advanceToNextEvolutionMilestone(state, origin);
+    expect(to10.targetLevel).toBe(10);
+    expect(to10.gameplay.level).toBe(10);
+    expect(to10.gameplay.pendingEvolutionChoice).toBe(true);
+    expect(to10.gameplay.evolutionGemPickups).toHaveLength(3);
+    expect(to10.gameplay.unspentStatPoints).toBe(18);
+
+    // Pick Tier 1, then advance to Lv. 20
+    state = selectEvolutionChoice(to10.gameplay, "ember", origin).gameplay;
+    const to20 = advanceToNextEvolutionMilestone(state, origin);
+    expect(to20.targetLevel).toBe(20);
+    expect(to20.gameplay.level).toBe(20);
+    expect(to20.gameplay.pendingEvolutionChoice).toBe(true);
+    expect(to20.gameplay.evolutionGemPickups).toHaveLength(3);
+    expect(
+      to20.gameplay.evolutionGemPickups?.every(
+        (g) => g.tier === 2 && g.affinity === "ember",
+      ),
+    ).toBe(true);
+
+    // Pick Tier 2, then advance to Lv. 30
+    const t2FormId = to20.gameplay.evolutionGemPickups?.[0]?.formId;
+    state = selectEvolutionChoice(
+      to20.gameplay,
+      "ember",
+      origin,
+      t2FormId,
+    ).gameplay;
+    const to30 = advanceToNextEvolutionMilestone(state, origin);
+    expect(to30.targetLevel).toBe(30);
+    expect(to30.gameplay.level).toBe(30);
+    expect(to30.gameplay.pendingEvolutionChoice).toBe(true);
+    expect(to30.gameplay.evolutionGemPickups).toHaveLength(3);
+    expect(to30.gameplay.evolutionGemPickups?.every((g) => g.tier === 3)).toBe(
+      true,
+    );
   });
 });

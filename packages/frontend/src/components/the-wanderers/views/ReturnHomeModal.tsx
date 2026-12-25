@@ -174,7 +174,7 @@ export function ReturnHomeModal({
   return (
     <div className={styles.backdrop}>
       <button
-        aria-label="Stay in the Wilds"
+        aria-label="Stay in the Tower"
         className={styles.dismiss}
         onClick={onCancel}
         tabIndex={-1}
@@ -219,7 +219,7 @@ export function ReturnHomeModal({
               </button>
             ) : null}
             <button
-              aria-label="Stay in the Wilds"
+              aria-label="Stay in the Tower"
               className={styles.closeBtn}
               onClick={onCancel}
               type="button"
@@ -235,7 +235,7 @@ export function ReturnHomeModal({
                 <div>
                   <strong>Your Pack is empty right now</strong>
                   <span>
-                    Explore the Wilds or defeat monsters to collect treasures,
+                    Ascend the Tower and defeat monsters to collect treasures,
                     ore, and supplies that come home with you.
                   </span>
                 </div>

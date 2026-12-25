@@ -14,6 +14,8 @@ import {
   FrameInbetweenServiceDefinition,
   ImageVariationServiceApi,
   ImageVariationServiceDefinition,
+  NpcCharacterServiceApi,
+  NpcCharacterServiceDefinition,
   PlayableCardServiceApi,
   PlayableCardServiceDefinition,
   SpriteSheetServiceApi,
@@ -70,6 +72,7 @@ export type AvailableServices = {
   enemy: EnemyServiceApi;
   frameInbetween: FrameInbetweenServiceApi;
   imageVariation: ImageVariationServiceApi;
+  npcCharacter: NpcCharacterServiceApi;
   playableCard: PlayableCardServiceApi;
   player: PlayerServiceApi;
   productNowLore: ProductNowLoreServiceApi;
@@ -95,6 +98,7 @@ export const AVAILABLE_SERVICES: AvailableServicesDefinition = {
   enemy: EnemyServiceDefinition,
   frameInbetween: FrameInbetweenServiceDefinition,
   imageVariation: ImageVariationServiceDefinition,
+  npcCharacter: NpcCharacterServiceDefinition,
   playableCard: PlayableCardServiceDefinition,
   player: PlayerServiceDefinition,
   productNowLore: ProductNowLoreServiceDefinition,

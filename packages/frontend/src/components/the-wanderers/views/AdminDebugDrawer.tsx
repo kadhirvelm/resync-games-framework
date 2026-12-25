@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import type { MutableRefObject } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { getMovementIconSrc } from "../data/movementVisualSet";
 import { type EnemyArchetype } from "../data/regionContent";
 import { getWeaponIconSrc } from "../data/weaponVisualSet";
 import {
@@ -451,11 +452,18 @@ function lockProps(reason?: string) {
     : {};
 }
 
+function formatNextEvolutionButtonLabel(level: number): string {
+  if (level < 10) return "Level → 10";
+  if (level < 20) return "Level → 20";
+  return "Level → 30";
+}
+
 interface AdminDebugDrawerProps {
   world: import("../logic/worldMap").WorldMapData;
   previewOnly?: boolean;
   gameplayRef: MutableRefObject<GameplayState>;
   onClose: () => void;
+  onLevelToNextEvolution?: () => void;
   onOpenEvolution?: () => void;
   onOpenPack?: () => void;
   onOpenWeaponForge?: () => void;
@@ -478,6 +486,7 @@ export function AdminDebugDrawer({
   world,
   gameplayRef,
   onClose,
+  onLevelToNextEvolution,
   onOpenEvolution,
   onOpenPack,
   onOpenWeaponForge,
@@ -1074,6 +1083,20 @@ export function AdminDebugDrawer({
           >
             <Heart aria-hidden="true" size={13} /> Restore HP/MP
           </button>
+          {onLevelToNextEvolution ? (
+            <button
+              className={styles.debugMiniBtn}
+              disabled={previewOnly}
+              onClick={() => {
+                onLevelToNextEvolution();
+              }}
+              title="Level up straight to the next evolution milestone (Lv. 10 / 20 / 30) and spawn its 3 Evolution Gems nearby"
+              type="button"
+            >
+              <Zap aria-hidden="true" size={13} />{" "}
+              {formatNextEvolutionButtonLabel(gameplayRef.current.level)}
+            </button>
+          ) : null}
           {onOpenEvolution ? (
             <button
               className={styles.debugMiniBtn}
@@ -1792,8 +1815,22 @@ export function AdminDebugDrawer({
                               movementMechanicKeys: [mKey],
                             })
                           }
+                          style={{
+                            alignItems: "center",
+                            display: "inline-flex",
+                            gap: 6,
+                          }}
                           type="button"
                         >
+                          {/* biome-ignore lint/performance/noImgElement: compact movement mechanic icon inside Power Lab */}
+                          <img
+                            alt=""
+                            aria-hidden="true"
+                            height={18}
+                            src={getMovementIconSrc(mKey)}
+                            style={{ objectFit: "contain" }}
+                            width={18}
+                          />
                           {meta.label}
                         </button>
                       );

@@ -681,10 +681,10 @@ export function ensureBranchHeroVisualSetRegistered(
     publicUrl: resolveFrontendAssetUrl(`${base}/walk-strip.png`),
   });
   cache.registerRendition(`${prefix}-dodge`, {
-    publicUrl: resolveFrontendAssetUrl(`${base}/dodge-strip.png`),
+    publicUrl: resolveFrontendAssetUrl(`${base}/dodge-strip.png?v=2`),
   });
   cache.registerRendition(`${prefix}-hit`, {
-    publicUrl: resolveFrontendAssetUrl(`${base}/hit-strip.png`),
+    publicUrl: resolveFrontendAssetUrl(`${base}/hit-strip.png?v=2`),
   });
   return cache.preloadVisualSet(getBranchHeroVisualSet(formId));
 }

@@ -7,21 +7,27 @@ import type { DiscoveryToast } from "../logic/gameplayTypes";
 import { createHomeTownGameplayState } from "../logic/homeTown";
 import {
   appendNotification,
-  countUnreadNotifications,
   formatNotificationAge,
   getNotificationTargetLabel,
-  markAllNotificationsRead,
+  LIVE_TOAST_DURATION_MS,
   pushActiveNotification,
+  resolveNotificationBellToggle,
 } from "../logic/notifications";
 import {
   spawnWorldWeaponPickup,
   WEAPON_BASE_CATALOG,
 } from "../logic/weaponGems";
 import { nearbyGear, takeGear } from "../logic/weaponGems/loot";
-import { spawnWorldLootPickup } from "../logic/wildsLoot";
+import {
+  collectNearestWorldLoot,
+  spawnWorldLootPickup,
+} from "../logic/wildsLoot";
 
 describe("Notification Center helpers & gameplay targets", () => {
-  test("appends notifications, deduplicates consecutive identical toasts, and tracks unread count", () => {
+  test("uses a rapid live toast duration and deduplicates consecutive identical toasts", () => {
+    expect(LIVE_TOAST_DURATION_MS).toBeGreaterThan(0);
+    expect(LIVE_TOAST_DURATION_MS).toBeLessThanOrEqual(2500);
+
     const toastA: DiscoveryToast = {
       accentColor: "#eab308",
       body: "+2 Stat Points",
@@ -42,7 +48,7 @@ describe("Notification Center helpers & gameplay targets", () => {
     const first = appendNotification([], toastA, 1000, "n1");
     expect(first.record?.id).toBe("n1");
     expect(first.history).toHaveLength(1);
-    expect(countUnreadNotifications(first.history)).toBe(1);
+    expect("read" in (first.record ?? {})).toBe(false);
 
     // Consecutive duplicate signature is ignored
     const dup = appendNotification(first.history, toastA, 1100, "n2");
@@ -53,11 +59,6 @@ describe("Notification Center helpers & gameplay targets", () => {
     const second = appendNotification(dup.history, toastB, 2000, "n3");
     expect(second.record?.id).toBe("n3");
     expect(second.history.map((e) => e.id)).toEqual(["n3", "n1"]);
-    expect(countUnreadNotifications(second.history)).toBe(2);
-
-    // Marking all read resets unread count
-    const readHistory = markAllNotificationsRead(second.history);
-    expect(countUnreadNotifications(readHistory)).toBe(0);
   });
 
   test("caps active toast stack and formats relative timestamps & target labels", () => {
@@ -91,17 +92,31 @@ describe("Notification Center helpers & gameplay targets", () => {
     expect(getNotificationTargetLabel(undefined)).toBeNull();
   });
 
+  test("bell toggle hides everything if any notification UI is visible, otherwise opens history", () => {
+    expect(resolveNotificationBellToggle(false, 0)).toEqual({
+      clearActiveToasts: false,
+      isOpen: true,
+    });
+    expect(resolveNotificationBellToggle(true, 0)).toEqual({
+      clearActiveToasts: true,
+      isOpen: false,
+    });
+    expect(resolveNotificationBellToggle(false, 2)).toEqual({
+      clearActiveToasts: true,
+      isOpen: false,
+    });
+    expect(resolveNotificationBellToggle(true, 2)).toEqual({
+      clearActiveToasts: true,
+      isOpen: false,
+    });
+  });
+
   test("pack pickups emit a Pack-targeted toast even for common loot", () => {
     let town = createHomeTownGameplayState();
     town = spawnWorldLootPickup(town, "monster-fang", { x: 0, y: 0 }, 1);
-    const step = stepGameplayLoop(
-      town,
-      { x: 0.1, y: 0.1 },
-      false,
-      0.016,
-      (p) => p,
-    );
-    expect(step.gameplay.toast?.target).toEqual({
+    const collected = collectNearestWorldLoot(town, { x: 0.1, y: 0.1 });
+    expect(collected.collected).toBe(true);
+    expect(collected.gameplay.toast?.target).toEqual({
       itemId: "monster-fang",
       page: "Pack",
     });

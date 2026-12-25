@@ -7,7 +7,7 @@ import {
   Store,
   WandSparkles,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   isSafePortraitUrl,
   type NpcFallbackShape,
@@ -499,6 +499,90 @@ function ProceduralNpcPortrait({
   );
 }
 
+const DEFAULT_PORTRAIT_IDLE_DURATIONS_MS = [1850, 420, 145, 380] as const;
+const DEFAULT_PORTRAIT_TALK_DURATIONS_MS = [150, 130, 110, 145] as const;
+
+/** Picks the active animated portrait strip URL based on speaking state and load errors. */
+function resolveActivePortraitStripUrl({
+  failedUrls,
+  idleStripUrl,
+  isSpeaking,
+  talkStripUrl,
+}: {
+  failedUrls: Record<string, boolean>;
+  idleStripUrl: string | undefined;
+  isSpeaking: boolean;
+  talkStripUrl: string | undefined;
+}): string | undefined {
+  if (
+    isSpeaking &&
+    isSafePortraitUrl(talkStripUrl) &&
+    !failedUrls[talkStripUrl]
+  ) {
+    return talkStripUrl;
+  }
+  if (isSafePortraitUrl(idleStripUrl) && !failedUrls[idleStripUrl]) {
+    return idleStripUrl;
+  }
+  return undefined;
+}
+
+/**
+ * Plays a horizontal NPC dialog portrait sprite strip (idle blink/breathing or
+ * speaking mouth), holding frame 0 when `prefers-reduced-motion` is active.
+ */
+function AnimatedNpcPortraitStrip({
+  alt,
+  durationsMs,
+  frameCount,
+  onError,
+  stripUrl,
+}: {
+  alt: string;
+  durationsMs: readonly number[];
+  frameCount: number;
+  onError: () => void;
+  stripUrl: string;
+}) {
+  const [frameIndex, setFrameIndex] = useState(0);
+  const [reducedMotion, setReducedMotion] = useState(false);
+
+  useEffect(() => {
+    const query = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    if (!query) return;
+    setReducedMotion(query.matches);
+    const handleChange = (event: MediaQueryListEvent) =>
+      setReducedMotion(event.matches);
+    query.addEventListener("change", handleChange);
+    return () => query.removeEventListener("change", handleChange);
+  }, []);
+
+  useEffect(() => {
+    if (reducedMotion || frameCount <= 1) return;
+    const delay = durationsMs[frameIndex] ?? durationsMs[0] ?? 240;
+    const timer = window.setTimeout(() => {
+      setFrameIndex((prev) => (prev + 1) % frameCount);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [durationsMs, frameCount, frameIndex, reducedMotion]);
+
+  return (
+    <div aria-label={alt} className={styles.portraitStrip} role="img">
+      {/* biome-ignore lint/performance/noImgElement: dynamic horizontal portrait strip URL from NPC config */}
+      <img
+        alt=""
+        className={styles.portraitStripSheet}
+        onError={onError}
+        src={stripUrl}
+        style={{
+          transform: `translateX(${-(frameIndex * 100) / frameCount}%)`,
+          width: `${frameCount * 100}%`,
+        }}
+      />
+    </div>
+  );
+}
+
 /**
  * Illustrated scenic stage for the left pane of `NpcInteractionModal`,
  * mirroring `CharacterVisualStage` in `CharacterSheetModal` with a grounded
@@ -511,13 +595,36 @@ export function NpcVisualStage({
   isSpeaking,
   npc,
 }: NpcVisualStageProps) {
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const accentColor = npc.definition.visual?.accentColor ?? "#d97706";
+  const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
+  const visual = npc.definition.visual;
+  const accentColor = visual?.accentColor ?? "#d97706";
   const shape = resolveNpcPortraitShape(npc);
   const theme = resolveNpcStageTheme(npc);
   const palette = THEME_PALETTES[theme];
-  const iconUrl = npc.definition.visual?.iconUrl;
-  const showCustomImage = isSafePortraitUrl(iconUrl) && failedUrl !== iconUrl;
+  const iconUrl = visual?.iconUrl;
+  const idleStripUrl = visual?.portraitIdleStripUrl;
+  const talkStripUrl = visual?.portraitTalkStripUrl;
+
+  const activeStripUrl = resolveActivePortraitStripUrl({
+    failedUrls,
+    idleStripUrl,
+    isSpeaking,
+    talkStripUrl,
+  });
+  const isTalkStrip =
+    activeStripUrl !== undefined && activeStripUrl === talkStripUrl;
+  const activeFrameCount = isTalkStrip
+    ? (visual?.portraitTalkFrameCount ?? 4)
+    : (visual?.portraitIdleFrameCount ?? 4);
+  const activeDurations = isTalkStrip
+    ? (visual?.portraitTalkDurationsMs ?? DEFAULT_PORTRAIT_TALK_DURATIONS_MS)
+    : (visual?.portraitIdleDurationsMs ?? DEFAULT_PORTRAIT_IDLE_DURATIONS_MS);
+  const showCustomImage =
+    !activeStripUrl && isSafePortraitUrl(iconUrl) && !failedUrls[iconUrl];
+
+  const markFailed = (url: string) => {
+    setFailedUrls((prev) => ({ ...prev, [url]: true }));
+  };
 
   return (
     <div
@@ -578,13 +685,22 @@ export function NpcVisualStage({
       />
 
       <div className={styles.stageSprite} data-speaking={isSpeaking}>
-        {showCustomImage ? (
+        {activeStripUrl ? (
+          <AnimatedNpcPortraitStrip
+            alt={npc.definition.name}
+            durationsMs={activeDurations}
+            frameCount={activeFrameCount}
+            key={activeStripUrl}
+            onError={() => markFailed(activeStripUrl)}
+            stripUrl={activeStripUrl}
+          />
+        ) : showCustomImage && iconUrl ? (
           // biome-ignore lint/performance/noImgElement: dynamic runtime portrait URL from NPC config
           <img
             alt={npc.definition.name}
             className={styles.portraitImage}
             height={176}
-            onError={() => setFailedUrl(iconUrl)}
+            onError={() => markFailed(iconUrl)}
             src={iconUrl}
             width={176}
           />

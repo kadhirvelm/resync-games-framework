@@ -430,7 +430,7 @@ function buildWeaponGemCatalog(): Record<string, WeaponGemDefinition> {
       color: meta.color,
       compatibleFamilies: ALL_FAMILIES,
       cut: GEM_CUT_BY_KIND.status,
-      description: `Infuses hits with ${meta.label}: ${meta.hint}. Mixes for Elemental Reactions!`,
+      description: `Infuses hits with ${meta.label}: ${meta.hint}.`,
       featureId: `status:${statusKey}`,
       id,
       key: statusKey,

@@ -50,6 +50,7 @@ import {
   resolveMovementRay,
   resolveNearestWalkableLanding,
   resolveTeleportLanding,
+  resolveWallPhaseTeleport,
   type SweptFieldCrossingDescriptor,
 } from "./raycast";
 
@@ -439,7 +440,7 @@ export function executeMovementMechanic(
     case "blink": {
       const distance = Math.max(0.5, params.distance ?? 3.8);
       const desired = computeBlinkDestination(from, aim, distance);
-      const landing = resolveTeleportLanding(from, desired, ctx);
+      const landing = resolveWallPhaseTeleport(from, desired, ctx);
       const dist = Math.hypot(
         landing.position.x - from.x,
         landing.position.y - from.y,
@@ -875,7 +876,7 @@ export function executeMovementMechanic(
           req.actorHealth <= 0 ? "actor-incapacitated" : "no-rewind-history",
         );
       }
-      const landing = resolveTeleportLanding(from, safeRewind.position, ctx);
+      const landing = resolveWallPhaseTeleport(from, safeRewind.position, ctx);
       const dist = Math.hypot(
         landing.position.x - from.x,
         landing.position.y - from.y,
@@ -952,18 +953,23 @@ export function executeMovementMechanic(
         ],
       };
       let chosen = candidates[0] ?? req.targetPosition;
-      let directRay: ReturnType<typeof resolveMovementRay> | null = null;
+      let chosenLanding: ReturnType<typeof resolveWallPhaseTeleport> | null =
+        null;
       for (const candidate of candidates) {
         if (!checkLandingValidity(candidate, stepCtx, true).valid) continue;
-        const ray = resolveMovementRay(from, candidate, stepCtx);
-        if (!ray.blocked) {
+        const candidateLanding = resolveWallPhaseTeleport(
+          from,
+          candidate,
+          stepCtx,
+        );
+        if (!candidateLanding.blocked) {
           chosen = candidate;
-          directRay = ray;
+          chosenLanding = candidateLanding;
           break;
         }
       }
       const landing =
-        directRay ?? resolveTeleportLanding(from, chosen, stepCtx);
+        chosenLanding ?? resolveWallPhaseTeleport(from, chosen, stepCtx);
 
       const dist = Math.hypot(
         landing.position.x - from.x,
@@ -1527,7 +1533,7 @@ export function executeMovementMechanic(
     case "delayed-warp": {
       const distance = Math.max(1.0, params.distance ?? 4.6);
       const desired = computeBlinkDestination(from, aim, distance);
-      const landing = resolveTeleportLanding(from, desired, {
+      const landing = resolveWallPhaseTeleport(from, desired, {
         ...ctx,
         occupied: undefined,
       });

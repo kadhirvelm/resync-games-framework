@@ -2,7 +2,10 @@ import {
   drawGroundGlow,
   drawSoftContactShadow,
 } from "../../data/bossParticleSet";
-import { getSanctumTerrainImages } from "../../data/terrainVisualSet";
+import {
+  getSanctumTerrainImages,
+  getTowerTerrainImages,
+} from "../../data/terrainVisualSet";
 import {
   DEFAULT_NPC_INTERACT_KEY_LABEL,
   getNpcPromptLabel,
@@ -294,12 +297,231 @@ function drawNpcFallbackShape(
   timeSeconds: number,
   npcId?: string,
   isHighlighted = false,
+  isSealed = false,
 ): void {
   const s = ppu * scale;
   ctx.save();
   ctx.translate(x, y);
 
+  if (shape === "tower-stairs-portal") {
+    const stairsImg = getTowerTerrainImages().ascendingStairs;
+    const drawH = s * 2.55;
+    const aspect = stairsImg
+      ? stairsImg.naturalWidth / Math.max(1, stairsImg.naturalHeight)
+      : 1.25;
+    const drawW = drawH * aspect;
+
+    // 1. Unlocked state: clean step-in ripple ring, rising spark motes,
+    // and a bobbing ▲ chevron above the upper landing (no tinted light wash).
+    if (!isSealed) {
+      const entryX = -drawW * 0.12;
+      const entryY = drawH * 0.04;
+
+      ctx.save();
+      // Animated expanding "step here" ring ripple at the entrance
+      const ripplePhase = (timeSeconds * 0.65) % 1;
+      const rippleAlpha = (1 - ripplePhase) * (isHighlighted ? 0.88 : 0.62);
+      ctx.strokeStyle = "#ffe494";
+      ctx.lineWidth = isHighlighted ? 2.6 : 1.9;
+      ctx.globalAlpha = rippleAlpha;
+      ctx.beginPath();
+      ctx.ellipse(
+        entryX,
+        entryY,
+        drawW * (0.18 + ripplePhase * 0.28),
+        drawH * (0.075 + ripplePhase * 0.115),
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.stroke();
+
+      // Crisp inner anchor ring so the entry target reads clearly even mid-ripple
+      ctx.globalAlpha = isHighlighted ? 0.92 : 0.65;
+      ctx.strokeStyle = "#fffaf0";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(
+        entryX,
+        entryY,
+        drawW * 0.2,
+        drawH * 0.082,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    drawSoftContactShadow(
+      ctx,
+      0,
+      8,
+      drawW * 0.46,
+      drawH * 0.22,
+      isSealed ? 0.36 : 0.28,
+    );
+
+    if (stairsImg) {
+      ctx.save();
+      if (isSealed) {
+        ctx.globalAlpha = 0.56;
+      }
+      drawInteractableSprite(
+        ctx,
+        stairsImg,
+        -drawW * 0.5,
+        -drawH * 0.78,
+        drawW,
+        drawH,
+        !isSealed && isHighlighted,
+        timeSeconds,
+      );
+      ctx.restore();
+    }
+
+    if (isSealed) {
+      // Locked state: crossed dark-ink/accent barrier bands + central padlock icon
+      const pulse = 0.78 + 0.22 * Math.sin(timeSeconds * 3.1);
+      const centerY = -drawH * 0.36;
+      ctx.save();
+      ctx.globalAlpha = 0.9 * pulse;
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 6;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(-drawW * 0.25, centerY - drawH * 0.12);
+      ctx.lineTo(drawW * 0.25, centerY + drawH * 0.12);
+      ctx.moveTo(drawW * 0.25, centerY - drawH * 0.12);
+      ctx.lineTo(-drawW * 0.25, centerY + drawH * 0.12);
+      ctx.stroke();
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+
+      // Padlock badge so "locked" reads immediately without reading text
+      ctx.fillStyle = "#263349";
+      ctx.strokeStyle = "#fffaf0";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(-8, centerY - 2, 16, 13, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = "#ffe494";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, centerY - 2, 5, Math.PI, 0, false);
+      ctx.stroke();
+
+      ctx.fillStyle = "#ffe494";
+      ctx.beginPath();
+      ctx.arc(0, centerY + 3.5, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else {
+      // Rising spark motes drifting up the flight of stairs toward the light beam
+      ctx.save();
+      for (let i = 0; i < 8; i += 1) {
+        const t = (timeSeconds * 0.38 + i / 8) % 1;
+        const driftX = Math.sin(timeSeconds * 2.2 + i * 1.9) * (drawW * 0.06);
+        const mx = -drawW * 0.18 + t * (drawW * 0.36) + driftX;
+        const my = drawH * 0.02 - t * (drawH * 0.92);
+        const alpha = Math.sin(t * Math.PI) * (isHighlighted ? 0.95 : 0.78);
+        const r = i % 3 === 0 ? 3.2 : 2.1;
+        ctx.fillStyle =
+          i % 2 === 0
+            ? `rgba(255, 228, 148, ${alpha})`
+            : `rgba(255, 253, 248, ${alpha})`;
+        ctx.beginPath();
+        ctx.arc(mx, my, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Bobbing golden ▲ chevron above the top landing signaling "ascend up!"
+      const chevronX = drawW * 0.14;
+      const chevronY =
+        -drawH * 0.88 + Math.sin(timeSeconds * 3.8) * (isHighlighted ? 5.5 : 4);
+      const chevronScale = isHighlighted ? 1.18 : 1;
+      ctx.save();
+      ctx.translate(chevronX, chevronY);
+      ctx.scale(chevronScale, chevronScale);
+      ctx.fillStyle = "#ffe494";
+      ctx.strokeStyle = "#263349";
+      ctx.lineWidth = 2.4;
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      ctx.moveTo(0, -10);
+      ctx.lineTo(10, 4);
+      ctx.lineTo(4.2, 4);
+      ctx.lineTo(4.2, 10);
+      ctx.lineTo(-4.2, 10);
+      ctx.lineTo(-4.2, 4);
+      ctx.lineTo(-10, 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.restore();
+    return;
+  }
+
   if (shape === "portal-arch") {
+    const towerSpire =
+      npcId === "npc-wilds-gate" ? getTowerTerrainImages().towerPortal : null;
+    if (towerSpire) {
+      // Luminous cosmic threshold pad under the colossal Tower Spire entrance
+      const groundGrad = ctx.createRadialGradient(
+        0,
+        s * 0.1,
+        s * 0.1,
+        0,
+        s * 0.1,
+        s * 1.55,
+      );
+      groundGrad.addColorStop(0, `${accentColor}60`);
+      groundGrad.addColorStop(0.55, `${accentColor}24`);
+      groundGrad.addColorStop(1, `${accentColor}00`);
+      ctx.fillStyle = groundGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, s * 0.1, s * 1.55, s * 0.46, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Scale so the colossal stone Tower shaft ALWAYS rises well past the top of the viewport (screenY < -80)
+      const minSpireH = Math.max(s * 8.6, y + 120);
+      const drawH = minSpireH;
+      const drawW =
+        drawH *
+        (towerSpire.naturalWidth / Math.max(1, towerSpire.naturalHeight));
+      drawSoftContactShadow(ctx, 0, 10, drawW * 0.46, drawW * 0.14, 0.38);
+      drawInteractableSprite(
+        ctx,
+        towerSpire,
+        -drawW * 0.5,
+        -drawH + s * 0.24,
+        drawW,
+        drawH,
+        isHighlighted,
+        timeSeconds,
+      );
+
+      // Gentle rising cosmic motes drifting into the Tower Gate archway
+      for (let m = 0; m < 8; m += 1) {
+        const progress = (timeSeconds * 0.38 + m * 0.125) % 1;
+        const mx = Math.sin(timeSeconds * 1.6 + m * 2.1) * drawW * 0.14;
+        const my = -progress * s * 2.8 + s * 0.05;
+        ctx.fillStyle = `rgba(255, 250, 240, ${(1 - progress) * 0.85})`;
+        ctx.beginPath();
+        ctx.arc(mx, my, Math.max(2, s * 0.032), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
     drawPortalArchway(ctx, s, accentColor, timeSeconds, isHighlighted);
     ctx.restore();
     return;
@@ -336,6 +558,24 @@ function drawNpcFallbackShape(
       img,
       -drawW / 2,
       -drawH + s * 0.08 + bobOffset,
+      drawW,
+      drawH,
+      isHighlighted,
+      timeSeconds,
+    );
+    ctx.restore();
+    return;
+  }
+  if (shape === "sign" && sanctumArt.propSignpost) {
+    const img = sanctumArt.propSignpost;
+    const drawH = s * 1.18;
+    const drawW = drawH * (img.naturalWidth / Math.max(1, img.naturalHeight));
+    drawSoftContactShadow(ctx, 0, 4, drawW * 0.36, drawW * 0.14, 0.3);
+    drawInteractableSprite(
+      ctx,
+      img,
+      -drawW / 2,
+      -drawH + s * 0.08,
       drawW,
       drawH,
       isHighlighted,
@@ -520,6 +760,8 @@ export function drawNpc(
   timeSeconds: number,
   isHighlighted: boolean,
   interactKeyLabel: string = DEFAULT_NPC_INTERACT_KEY_LABEL,
+  isSealed = false,
+  sealedLabel?: string,
 ): void {
   if (npc.disabled) return;
 
@@ -537,6 +779,8 @@ export function drawNpc(
   const usesHudPromptOnly =
     npcShape === "portal-arch" ||
     npcShape === "chest" ||
+    npcShape === "sign" ||
+    npcShape === "tower-stairs-portal" ||
     npc.id === "npc-mayor-rowan";
   if (isHighlighted && usesHudPromptOnly) {
     // Soft warm golden highlight glow behind interactable Storage Chest, Mayor, and Portals
@@ -616,10 +860,25 @@ export function drawNpc(
       timeSeconds,
       npc.id,
       isHighlighted,
+      isSealed,
     );
   }
 
   const shape = resolveNpcFallbackShape(npc);
+  if (shape === "tower-stairs-portal") {
+    // When unlocked, rely strictly on the bottom HUD `[G]` pill above the hotbar.
+    if (isSealed) {
+      drawWorldLabel(
+        ctx,
+        sp.x,
+        sp.y + ppu * 0.62,
+        `SEALED · ${sealedLabel ?? "Defeat Floor Guardian"}`,
+        "#cbd5e1",
+        "#1e293b",
+      );
+    }
+    return;
+  }
   let labelOffset = ppu * scale * 1.32;
   if (shape === "stall") {
     labelOffset = ppu * scale * 1.48;

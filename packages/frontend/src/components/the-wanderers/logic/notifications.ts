@@ -7,15 +7,14 @@ export const MAX_NOTIFICATION_HISTORY = 40;
 export const MAX_VISIBLE_TOASTS = 3;
 
 /** Default lifetime (ms) for a live top-right toast card before auto-dismiss. */
-export const LIVE_TOAST_DURATION_MS = 4500;
+export const LIVE_TOAST_DURATION_MS = 2200;
 
-/** Persistent entry stored in the notification history log. */
+/** Entry stored in the notification history log. */
 export interface NotificationRecord {
   accentColor: string;
   body: string;
   createdAt: number;
   id: string;
-  read: boolean;
   signature: string;
   target?: ToastTarget;
   title: string;
@@ -60,7 +59,6 @@ export function appendNotification(
     body: toast.body,
     createdAt: now,
     id: uid,
-    read: false,
     signature,
     target: toast.target,
     title: toast.title,
@@ -89,35 +87,22 @@ export function pushActiveNotification(
 }
 
 /**
- * Marks all entries in the notification history as read.
- * @param history - Existing notification history
- * @returns Updated history with `read: true` on every entry
+ * Computes the next visibility state when the player clicks the notification
+ * bell. If any notification UI is currently visible (history popover or live
+ * toast stack), clicking hides everything immediately; otherwise it opens the
+ * history popover.
+ * @param isOpen - Whether the history popover is currently open
+ * @param activeToastCount - Number of live toasts currently visible
+ * @returns Next `isOpen` state and whether live toasts should be cleared
  */
-export function markAllNotificationsRead(
-  history: readonly NotificationRecord[],
-): NotificationRecord[] {
-  let changed = false;
-  const next = history.map((entry) => {
-    if (entry.read) return entry;
-    changed = true;
-    return { ...entry, read: true };
-  });
-  return changed ? next : [...history];
-}
-
-/**
- * Counts how many notifications in history are still unread.
- * @param history - Notification history list
- * @returns Unread notification count
- */
-export function countUnreadNotifications(
-  history: readonly NotificationRecord[],
-): number {
-  let count = 0;
-  for (const entry of history) {
-    if (!entry.read) count += 1;
+export function resolveNotificationBellToggle(
+  isOpen: boolean,
+  activeToastCount: number,
+): { clearActiveToasts: boolean; isOpen: boolean } {
+  if (isOpen || activeToastCount > 0) {
+    return { clearActiveToasts: true, isOpen: false };
   }
-  return count;
+  return { clearActiveToasts: false, isOpen: true };
 }
 
 /**

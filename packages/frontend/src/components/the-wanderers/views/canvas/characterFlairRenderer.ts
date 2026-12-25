@@ -440,40 +440,22 @@ export function drawCharacterEvolutionFlair(
     ctx.restore();
   }
 
-  // Animated golden ping above the character when an Evolution choice or Stat Points are waiting
-  const needsEvolution = gameplay.pendingEvolutionChoice;
+  // Animated golden ping above the character when Stat Points are waiting
   const needsStats = gameplay.unspentStatPoints > 0;
   const pingPhase = (timeSeconds * 1.35) % 1;
   const bob = Math.sin(timeSeconds * 5.2) * 4;
-  let indicatorOffset = 26;
-
-  if (needsEvolution) {
-    const pingY = headY - indicatorOffset + bob;
-    ctx.save();
-    ctx.globalAlpha = Math.max(0, (1 - pingPhase) * 0.85);
-    ctx.strokeStyle = "#facc15";
-    ctx.lineWidth = 3 * (1 - pingPhase * 0.5);
-    ctx.beginPath();
-    ctx.arc(sp.x, pingY, 10 + pingPhase * 22, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-
-    drawWorldLabel(ctx, sp.x, pingY, "✦ EVOLVE [T]", "#fef08a", "#d97706");
-    indicatorOffset += 28;
-  }
+  const indicatorOffset = 26;
 
   if (needsStats) {
     const statY = headY - indicatorOffset + bob;
-    if (!needsEvolution) {
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, (1 - pingPhase) * 0.8);
-      ctx.strokeStyle = "#facc15";
-      ctx.lineWidth = 2.6 * (1 - pingPhase * 0.5);
-      ctx.beginPath();
-      ctx.arc(sp.x, statY, 8 + pingPhase * 20, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, (1 - pingPhase) * 0.8);
+    ctx.strokeStyle = "#facc15";
+    ctx.lineWidth = 2.6 * (1 - pingPhase * 0.5);
+    ctx.beginPath();
+    ctx.arc(sp.x, statY, 8 + pingPhase * 20, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
     const unit = gameplay.unspentStatPoints === 1 ? "PT" : "PTS";
     drawWorldLabel(
       ctx,

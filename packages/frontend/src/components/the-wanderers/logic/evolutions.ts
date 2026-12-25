@@ -157,18 +157,20 @@ export const EVOLUTION_CLASS_CATALOG: Record<
             magnitude: 6,
           },
         },
+        iconUrl: "/the-wanderers/abilities/evo-ember.png",
         id: "evo-class-ember-1",
         manaCost: 18,
         name: "Cinder Eruption I",
         rankLabel: "I",
       },
       color: "#f97316",
-      defenseBonus: 0,
+      defenseBonus: 2,
       frostRatio: 0,
       leechMin: 0,
       leechRatio: 0,
-      maxHealthBonus: 0,
-      mechanicalNote: "Higher attack & burning strikes, slightly slower.",
+      maxHealthBonus: 15,
+      mechanicalNote:
+        "A living hearth of roaring cinders—slow to step, devastating when it lands.",
       movementAbility: {
         color: "#f97316",
         cooldownSeconds: 2.2,
@@ -230,7 +232,7 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       leechRatio: 0,
       maxHealthBonus: 20,
       mechanicalNote:
-        "Big attack boost, +20 Max HP, +2 Defense & stronger Burn.",
+        "Forged in molten armor, trading haste for crushing weight and scorching wrath.",
       movementAbility: {
         color: "#ea580c",
         cooldownSeconds: 1.8,
@@ -292,7 +294,7 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       leechRatio: 0,
       maxHealthBonus: 45,
       mechanicalNote:
-        "Huge attack boost, +45 Max HP, +5 Defense & fierce Burn.",
+        "A walking sun wearing a crown of white-hot flame, turning every skirmish to ash.",
       movementAbility: {
         color: "#dc2626",
         cooldownSeconds: 1.45,
@@ -323,7 +325,7 @@ export const EVOLUTION_CLASS_CATALOG: Record<
     1: {
       accentBg: "#e0f2fe",
       affinity: "frost",
-      baseAttackMult: 1.0,
+      baseAttackMult: 1.1,
       burnRatio: 0,
       characterScale: 0.88,
       classAbility: {
@@ -360,19 +362,20 @@ export const EVOLUTION_CLASS_CATALOG: Record<
             },
           ],
         },
+        iconUrl: "/the-wanderers/abilities/evo-frost.png",
         id: "evo-class-frost-1",
         manaCost: 16,
         name: "Glacial Shatter I",
         rankLabel: "I",
       },
       color: "#38bdf8",
-      defenseBonus: 0,
+      defenseBonus: 1,
       frostRatio: 0.25,
       leechMin: 0,
       leechRatio: 0,
-      maxHealthBonus: 0,
+      maxHealthBonus: 10,
       mechanicalNote:
-        "Faster movement, attacks slow foes & deal bonus shatter damage.",
+        "Light as drifting snow and sharp as icicles, dancing just beyond every swing.",
       movementAbility: {
         color: "#38bdf8",
         cooldownSeconds: 2.0,
@@ -442,7 +445,7 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       leechRatio: 0,
       maxHealthBonus: 15,
       mechanicalNote:
-        "Even faster movement, +12% Attack & stronger ice shatter.",
+        "A phantom swept along the winter gale—blinking in, shattering foes, gone before they turn.",
       movementAbility: {
         color: "#0284c7",
         cooldownSeconds: 1.6,
@@ -511,7 +514,8 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       leechMin: 0,
       leechRatio: 0,
       maxHealthBonus: 35,
-      mechanicalNote: "Top speed, +26% Attack & devastating ice shatter.",
+      mechanicalNote:
+        "Ruler of the silent tundra, commanding storms that turn the battlefield to glass.",
       movementAbility: {
         color: "#0369a1",
         cooldownSeconds: 1.45,
@@ -534,7 +538,7 @@ export const EVOLUTION_CLASS_CATALOG: Record<
     1: {
       accentBg: "#dcfce7",
       affinity: "verdant",
-      baseAttackMult: 1.0,
+      baseAttackMult: 1.08,
       burnRatio: 0,
       characterScale: 1.06,
       classAbility: {
@@ -556,18 +560,20 @@ export const EVOLUTION_CLASS_CATALOG: Record<
           tickIntervalSeconds: 0.5,
           zoneKind: "poison",
         },
+        iconUrl: "/the-wanderers/abilities/evo-verdant.png",
         id: "evo-class-verdant-1",
         manaCost: 16,
         name: "Bramble Surge I",
         rankLabel: "I",
       },
       color: "#22c55e",
-      defenseBonus: 0,
+      defenseBonus: 3,
       frostRatio: 0,
       leechMin: 3,
       leechRatio: 0.25,
       maxHealthBonus: 25,
-      mechanicalNote: "+25 Max HP and your attacks heal you on hit.",
+      mechanicalNote:
+        "Antlered spirit of the deep meadow whose roots drink life straight from every foe.",
       movementAbility: {
         color: "#22c55e",
         cooldownSeconds: 2.4,
@@ -632,7 +638,7 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       leechRatio: 0.35,
       maxHealthBonus: 55,
       mechanicalNote:
-        "+55 Max HP, +3 Defense, +10% Attack & stronger heal on hit.",
+        "Wreathed in stubborn thorns and living bark, refusing to fall as the grove fights beside it.",
       movementAbility: {
         color: "#16a34a",
         cooldownSeconds: 2.0,
@@ -695,7 +701,8 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       leechMin: 8,
       leechRatio: 0.48,
       maxHealthBonus: 95,
-      mechanicalNote: "+95 Max HP, +7 Defense, +22% Attack & huge heal on hit.",
+      mechanicalNote:
+        "The ancient pulse of the wilds awakened—towering, relentless, and endlessly renewing.",
       movementAbility: {
         color: "#15803d",
         cooldownSeconds: 1.6,
@@ -805,7 +812,7 @@ export const EVOLUTION_BRANCH_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 10,
     mechanicalNote:
-      "+0.65 Speed, +16% ATK & rapid fire dashes canceling Ember's slowdown.",
+      "All of Ember's fury compressed into a shooting star that never stops moving.",
     movementAbility: {
       color: "#dc2626",
       cooldownSeconds: 1.35,
@@ -879,7 +886,7 @@ export const EVOLUTION_BRANCH_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 75,
     mechanicalNote:
-      "Unstoppable volcano tank compounding +70 Max HP, +6 DEF & +16% ATK.",
+      "An unstoppable volcano given legs, shrugging off blows while the earth melts beneath it.",
     movementAbility: {
       color: "#dc2626",
       cooldownSeconds: 1.5,
@@ -964,7 +971,7 @@ export const EVOLUTION_BRANCH_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 30,
     mechanicalNote:
-      "Soaring glass-cannon apex compounding +26% ATK, +0.5 Speed & splitting flames.",
+      "Reborn on burning wings, tearing across the sky in a dazzling torrent of sparks.",
     movementAbility: {
       color: "#ea580c",
       cooldownSeconds: 1.2,
@@ -1043,7 +1050,7 @@ export const EVOLUTION_BRANCH_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 15,
     mechanicalNote:
-      "+22% ATK, piercing fireball volley & blistering Burn on Ember Giant.",
+      "A fire-tongued mystic who turns open ground into a roaring sea of embers.",
     movementAbility: {
       color: "#f59e0b",
       cooldownSeconds: 1.75,
@@ -1119,7 +1126,7 @@ export const EVOLUTION_BRANCH_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 45,
     mechanicalNote:
-      "Apex solar crown compounding every previous Fire bonus (+20% ATK, +35 HP, +3 DEF).",
+      "The pinnacle of flame—crowned in solar fire where every strike echoes like a sunrise.",
     movementAbility: {
       color: "#f59e0b",
       cooldownSeconds: 1.4,
@@ -1194,7 +1201,7 @@ export const EVOLUTION_BRANCH_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 35,
     mechanicalNote:
-      "+35 Max HP, +4 DEF, +14% ATK & stronger Burn layered on Ember Giant.",
+      "Hardened in magma stone, marching through hits that would flatten lesser forms.",
     movementAbility: {
       color: "#ea580c",
       cooldownSeconds: 1.85,
@@ -1268,7 +1275,7 @@ export const EVOLUTION_BRANCH_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 40,
     mechanicalNote:
-      "+40 Max HP, +5 DEF & chilling frost nova stacked on Frost Wisp.",
+      "Wrapped in glacial plate that turns your swift spirit into an unbreakable crystal wall.",
     movementAbility: {
       color: "#0891b2",
       cooldownSeconds: 1.8,
@@ -1347,7 +1354,7 @@ export const EVOLUTION_BRANCH_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 40,
     mechanicalNote:
-      "Regal crown compounding +40 HP, +4 DEF, +16% ATK & 7-lance shatter volley.",
+      "Crowned in eternal frost, commanding a regal fan of shattering crystal lances.",
     movementAbility: {
       color: "#0369a1",
       cooldownSeconds: 1.45,
@@ -1415,7 +1422,7 @@ export const EVOLUTION_BRANCH_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 20,
     mechanicalNote:
-      "+25% Frost Shatter, +18% ATK & Blizzard Zone stacked on Frost Wisp.",
+      "Hears the song of coming blizzards and calls down biting snowstorms across the arena.",
     movementAbility: {
       color: "#3b82f6",
       cooldownSeconds: 1.65,
@@ -1494,7 +1501,7 @@ export const EVOLUTION_BRANCH_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 10,
     mechanicalNote:
-      "+0.45 Speed, +16% ATK & rapid crystal blinks stacked on Frost Wisp.",
+      "A razor-keen flicker in the blizzard, striking from blind spots before vanishing in mist.",
     movementAbility: {
       color: "#0284c7",
       cooldownSeconds: 1.4,
@@ -1560,7 +1567,7 @@ export const EVOLUTION_BRANCH_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 50,
     mechanicalNote:
-      "Winged crystal champion compounding +50 HP, +5 DEF & +0.4 Speed.",
+      "Soaring on shimmering aurora wings, descending with the bright fury of northern light.",
     movementAbility: {
       color: "#38bdf8",
       cooldownSeconds: 1.45,
@@ -1628,7 +1635,7 @@ export const EVOLUTION_BRANCH_FORMS: Record<
     leechRatio: 0,
     maxHealthBonus: 20,
     mechanicalNote:
-      "Lethal storm wraith compounding +24% ATK, +0.45 Speed & deep-freeze vortex.",
+      "The stillness at the end of winter—freezing breath, air, and motion into silence.",
     movementAbility: {
       color: "#1d4ed8",
       cooldownSeconds: 1.38,
@@ -1699,7 +1706,7 @@ export const EVOLUTION_BRANCH_FORMS: Record<
     leechRatio: 0.35,
     maxHealthBonus: 50,
     mechanicalNote:
-      "+18% ATK, +0.3 Speed & poison spore volley stacked on Earth Warden.",
+      "Playful toadstool mystic drifting through the thicket on clouds of glowing venom spores.",
     movementAbility: {
       color: "#65a30d",
       cooldownSeconds: 1.75,
@@ -1775,7 +1782,7 @@ export const EVOLUTION_BRANCH_FORMS: Record<
     leechRatio: 0.31,
     maxHealthBonus: 80,
     mechanicalNote:
-      "+55 Max HP, +6 DEF & heavy bedrock shockwave on Earth Warden.",
+      "A walking monument of moss and carved stone whose footsteps tremble like bedrock.",
     movementAbility: {
       color: "#a16207",
       cooldownSeconds: 2.1,
@@ -1853,7 +1860,7 @@ export const EVOLUTION_BRANCH_FORMS: Record<
     leechRatio: 0.37,
     maxHealthBonus: 60,
     mechanicalNote:
-      "+35 Max HP, +3 DEF & richer lifesteal stacked on Earth Warden.",
+      "Sworn protector of the wildwood, turning every wound into fresh roots and vigor.",
     movementAbility: {
       color: "#16a34a",
       cooldownSeconds: 2.0,
@@ -1939,7 +1946,7 @@ export const EVOLUTION_BRANCH_FORMS: Record<
     leechRatio: 0.42,
     maxHealthBonus: 70,
     mechanicalNote:
-      "Mystic archdruid compounding +22% ATK, +0.4 Speed & splitting venom spores.",
+      "Keeper of forbidden woodland blooms, filling the air with swirling emerald spores.",
     movementAbility: {
       color: "#4d7c0f",
       cooldownSeconds: 1.4,
@@ -2014,7 +2021,7 @@ export const EVOLUTION_BRANCH_FORMS: Record<
     leechRatio: 0.35,
     maxHealthBonus: 120,
     mechanicalNote:
-      "Fortress monarch compounding +85 Max HP, +7 DEF & colossal quake slam.",
+      "A sovereign shaped from living ridges, answering every challenge with shaking earth.",
     movementAbility: {
       color: "#b45309",
       cooldownSeconds: 1.65,
@@ -2094,7 +2101,7 @@ export const EVOLUTION_BRANCH_FORMS: Record<
     leechRatio: 0.48,
     maxHealthBonus: 95,
     mechanicalNote:
-      "Living ancient avatar compounding massive lifesteal, +55 Max HP & +4 DEF.",
+      "Ancient heart of the forest reborn, anchoring the field with boundless renewal.",
     movementAbility: {
       color: "#15803d",
       cooldownSeconds: 1.55,

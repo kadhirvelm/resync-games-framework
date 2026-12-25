@@ -2,12 +2,17 @@ import { describe, expect, it } from "bun:test";
 import { buildEnemyAnimationCatalog } from "../enemyAnimationCatalog";
 
 describe("enemyAnimationCatalog", () => {
-  it("lists Mossroot Golem first, Alpha Bramble Sprite, and all three biome slimes with live strips and spawn rooms", () => {
+  it("lists Mossroot Golem first, Alpha Bramble Sprite, Mossroot trio, and all three biome slimes with live strips and spawn rooms", () => {
     const catalog = buildEnemyAnimationCatalog();
     expect(catalog.animated.map((e) => e.id)).toEqual([
       "mossroot-golem",
+      "acorn-sproutling",
       "alpha-bramble-sprite",
+      "loam-burrower",
       "moss-slime",
+      "mushroom-archer",
+      "rootcaller",
+      "stoneback-mimic",
       "frost-slime",
       "ember-slime",
     ]);

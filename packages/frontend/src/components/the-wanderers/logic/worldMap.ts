@@ -386,12 +386,18 @@ export interface DividerGateDescriptor {
   accentColor: string;
   /** Vertical world Y center of this doorway opening (staggered so exits never align in a straight line). */
   centerY: number;
+  /** Display label of the next Tower floor reached by ascending these stairs. */
+  destinationFloorLabel?: string;
   /** Stage biome before this gate (undefined for Sanctum entry). */
   fromBiome?: BiomeElement;
   /** Half-width (in world units along `Y`) of the doorway opening. */
   halfWidth: number;
   /** Unique gate identifier. */
   id: string;
+  /** Marks a solid inter-floor Tower wall crossed strictly via a Staircase Portal. */
+  isFloorBoundary?: boolean;
+  /** Marks a boss-guarded ascending staircase leading higher in the Tower. */
+  isStaircase?: boolean;
   /** Label shown on a sealed boss barrier explaining which boss unseals it. */
   lockLabel: string;
   /** Maximum Y extent of this vertical divider wall (spanning the taller of the two adjacent rooms). */
@@ -406,6 +412,269 @@ export interface DividerGateDescriptor {
   wallColor: string;
   /** World X coordinate of the vertical divider wall hosting this gate. */
   wallX: number;
+}
+
+/** Metadata describing which vertical Tower floor corresponds to a world X coordinate. */
+export interface TowerFloorInfo {
+  accentColor: string;
+  floorNumber: number;
+  levelRange: string;
+  name: string;
+  shortLabel: string;
+  themeLabel: string;
+}
+
+/**
+ * Resolves the Tower floor metadata for a given world X coordinate along the ascent.
+ * @param x - World X coordinate inside the Tower
+ * @returns Tower floor descriptor for HUD badges and ascent transitions
+ */
+export function getTowerFloorForX(x: number): TowerFloorInfo {
+  if (x <= WILDS_SANCTUM_MAX_X) {
+    return {
+      accentColor: "#a78bfa",
+      floorNumber: 0,
+      levelRange: "Safe",
+      name: "Tower Base",
+      shortLabel: "BASE",
+      themeLabel: "Entry Hall",
+    };
+  }
+  if (x <= WILDS_STAGE_1_MAX_X) {
+    return {
+      accentColor: "#22c55e",
+      floorNumber: 1,
+      levelRange: "Lv. 1–10",
+      name: "Mossroot Hollow",
+      shortLabel: "FLOOR 1",
+      themeLabel: "Earth",
+    };
+  }
+  if (x <= WILDS_STAGE_2_MAX_X) {
+    return {
+      accentColor: "#38bdf8",
+      floorNumber: 2,
+      levelRange: "Lv. 10–20",
+      name: "Frostspire Reach",
+      shortLabel: "FLOOR 2",
+      themeLabel: "Frost",
+    };
+  }
+  if (x <= WILDS_STAGE_3_MAX_X) {
+    return {
+      accentColor: "#f97316",
+      floorNumber: 3,
+      levelRange: "Lv. 20–30",
+      name: "Ember Caldera",
+      shortLabel: "FLOOR 3",
+      themeLabel: "Fire",
+    };
+  }
+  if (x <= WILDS_FINALE_MAX_X) {
+    return {
+      accentColor: "#a855f7",
+      floorNumber: 4,
+      levelRange: "Lv. 30",
+      name: "Astral Threshold",
+      shortLabel: "FLOOR 4",
+      themeLabel: "Summit",
+    };
+  }
+  return {
+    accentColor: "#10b981",
+    floorNumber: 5,
+    levelRange: "Cleared",
+    name: "Summit Sanctuary",
+    shortLabel: "SUMMIT",
+    themeLabel: "Return Gate",
+  };
+}
+
+/**
+ * Returns the exact stone-wall X/Y corridor envelope of the active Tower Floor
+ * containing `x` so adjacent floors never bleed onto screen or minimap.
+ * @param x - World X coordinate inside the Tower
+ * @returns Walkable corridor bounds of the active Tower Floor
+ */
+export function getTowerFloorCorridorBoundsForX(x: number): GridBounds {
+  if (x <= WILDS_SANCTUM_MAX_X) {
+    return {
+      maxX: WILDS_SANCTUM_MAX_X,
+      maxY: 16,
+      minX: WILDS_CORRIDOR_BOUNDS.minX,
+      minY: -16,
+    };
+  }
+  if (x <= WILDS_STAGE_1_MAX_X) {
+    return {
+      maxX: WILDS_STAGE_1_MAX_X,
+      maxY: 22,
+      minX: WILDS_SANCTUM_MAX_X,
+      minY: -22,
+    };
+  }
+  if (x <= WILDS_STAGE_2_MAX_X) {
+    return {
+      maxX: WILDS_STAGE_2_MAX_X,
+      maxY: 22,
+      minX: WILDS_STAGE_1_MAX_X,
+      minY: -22,
+    };
+  }
+  if (x <= WILDS_STAGE_3_MAX_X) {
+    return {
+      maxX: WILDS_STAGE_3_MAX_X,
+      maxY: 22,
+      minX: WILDS_STAGE_2_MAX_X,
+      minY: -22,
+    };
+  }
+  if (x <= WILDS_FINALE_MAX_X) {
+    return {
+      maxX: WILDS_FINALE_MAX_X,
+      maxY: 22,
+      minX: WILDS_STAGE_3_MAX_X,
+      minY: -22,
+    };
+  }
+  return {
+    maxX: WILDS_CORRIDOR_BOUNDS.maxX,
+    maxY: 16,
+    minX: WILDS_FINALE_MAX_X,
+    minY: -16,
+  };
+}
+
+/**
+ * Returns camera-clamp bounds for the active Tower Floor (including a modest
+ * exterior stone-wall / sky-void margin) so the camera stays locked to one floor.
+ * @param x - World X coordinate inside the Tower
+ * @returns Camera bounds for `stepCamera`
+ */
+export function getTowerFloorCameraBoundsForX(x: number): GridBounds {
+  const floor = getTowerFloorCorridorBoundsForX(x);
+  return {
+    maxX: floor.maxX + 5.5,
+    maxY: floor.maxY + 5.5,
+    minX: floor.minX - 5.5,
+    minY: floor.minY - 5.5,
+  };
+}
+
+/** Descriptor for an Ascending Staircase Portal connecting one Tower Floor to the next. */
+export interface TowerStaircasePortal {
+  accentColor: string;
+  destinationFloorLabel: string;
+  destinationFloorNumber: number;
+  destinationPoint: GridPoint;
+  fromFloorNumber: number;
+  id: string;
+  lockLabel?: string;
+  position: GridPoint;
+  promptLabel: string;
+  requiredEncounterId?: string;
+  title: string;
+}
+
+/**
+ * Five Ascending Staircase Portals carrying players vertically from the Tower Base
+ * through Floor 1 (Earth), Floor 2 (Frost), Floor 3 (Fire), Floor 4 (Astral), and the Summit.
+ */
+export const TOWER_STAIRCASE_PORTALS: readonly TowerStaircasePortal[] = [
+  {
+    accentColor: "#22c55e",
+    destinationFloorLabel: "Floor 1 · Mossroot Hollow",
+    destinationFloorNumber: 1,
+    destinationPoint: { x: -220.2, y: 4.5 },
+    fromFloorNumber: 0,
+    id: "npc-stairs-floor-1",
+    position: { x: -227.4, y: 0 },
+    promptLabel: "Ascend · Floor 1 · Mossroot Hollow",
+    title: "Floor 1 Staircase",
+  },
+  {
+    accentColor: "#38bdf8",
+    destinationFloorLabel: "Floor 2 · Frostspire Reach",
+    destinationFloorNumber: 2,
+    destinationPoint: { x: -72.2, y: 4.5 },
+    fromFloorNumber: 1,
+    id: "npc-stairs-floor-2",
+    lockLabel: "Defeat Mossroot Golem (Lv. 10)",
+    position: { x: -79.4, y: 0 },
+    promptLabel: "Ascend · Floor 2 · Frostspire Reach",
+    requiredEncounterId: "boss-meadow-golem",
+    title: "Floor 2 Staircase",
+  },
+  {
+    accentColor: "#f97316",
+    destinationFloorLabel: "Floor 3 · Ember Caldera",
+    destinationFloorNumber: 3,
+    destinationPoint: { x: 75.8, y: -8.0 },
+    fromFloorNumber: 2,
+    id: "npc-stairs-floor-3",
+    lockLabel: "Defeat Frostbound Monolith (Lv. 20)",
+    position: { x: 68.6, y: 0 },
+    promptLabel: "Ascend · Floor 3 · Ember Caldera",
+    requiredEncounterId: "boss-frost-colossus",
+    title: "Floor 3 Staircase",
+  },
+  {
+    accentColor: "#a855f7",
+    destinationFloorLabel: "Floor 4 · Astral Threshold",
+    destinationFloorNumber: 4,
+    destinationPoint: { x: 231.8, y: 0 },
+    fromFloorNumber: 3,
+    id: "npc-stairs-floor-4",
+    lockLabel: "Defeat Cinder Wyrm (Lv. 30)",
+    position: { x: 224.6, y: 0 },
+    promptLabel: "Ascend · Floor 4 · Astral Threshold",
+    requiredEncounterId: "boss-ember-wyrm",
+    title: "Summit Threshold Stairs",
+  },
+  {
+    accentColor: "#10b981",
+    destinationFloorLabel: "Tower Summit · Return Gate",
+    destinationFloorNumber: 5,
+    destinationPoint: { x: 270.2, y: 0 },
+    fromFloorNumber: 4,
+    id: "npc-stairs-summit",
+    lockLabel: "Defeat Astral Archon (Lv. 30)",
+    position: { x: 262.6, y: 0 },
+    promptLabel: "Ascend · Tower Summit",
+    requiredEncounterId: "boss-final-archon",
+    title: "Summit Sanctuary Stairs",
+  },
+];
+
+/**
+ * Returns true when a `TowerStaircasePortal` is unsealed and ready to ascend.
+ * @param portal - Staircase portal descriptor
+ * @param defeatedEncounterIds - Defeated boss encounter IDs in the current run
+ * @returns True if unlocked
+ */
+export function isTowerStaircaseUnlocked(
+  portal: TowerStaircasePortal,
+  defeatedEncounterIds?: readonly string[],
+): boolean {
+  if (!portal.requiredEncounterId) return true;
+  if (!defeatedEncounterIds || defeatedEncounterIds.length === 0) return false;
+  return defeatedEncounterIds.includes(portal.requiredEncounterId);
+}
+
+/**
+ * Formats a biome/region name with its Tower Floor prefix for UI headers
+ * without altering the canonical biome name used by audio routing.
+ * @param regionName - Canonical region name from `getRegionName`
+ * @returns Tower-formatted display label
+ */
+export function formatTowerRegionLabel(regionName: string): string {
+  if (regionName === "Origin Clearing") return "Tower Base · Entry Hall";
+  if (regionName === "Mossroot Hollow") return "Floor 1 · Mossroot Hollow";
+  if (regionName === "Frostspire Reach") return "Floor 2 · Frostspire Reach";
+  if (regionName === "Ember Caldera") return "Floor 3 · Ember Caldera";
+  if (regionName === "Astral Threshold") return "Floor 4 · Astral Threshold";
+  if (regionName === "Haven Return Gate") return "Tower Summit · Return Gate";
+  return regionName;
 }
 
 function getBiomeGateColors(biome?: BiomeElement): {
@@ -434,14 +703,33 @@ export const WILDS_DIVIDER_GATES: readonly DividerGateDescriptor[] =
     const minY = Math.min(room.minY, nextRoom?.minY ?? room.minY);
     const maxY = Math.max(room.maxY, nextRoom?.maxY ?? room.maxY);
 
+    if (wallX === WILDS_SANCTUM_MAX_X) {
+      return {
+        accentColor: "#22c55e",
+        centerY,
+        destinationFloorLabel: "Floor 1 · Mossroot Hollow",
+        halfWidth: WILDS_GATE_HALF_WIDTH,
+        id: "gate-sanctum-to-earth",
+        isFloorBoundary: true,
+        lockLabel: "Ascend Floor 1 Staircase Portal",
+        maxY,
+        minY,
+        toBiome: "earth",
+        wallColor: "#6d785b",
+        wallX,
+      };
+    }
     if (wallX === WILDS_STAGE_1_MAX_X) {
       return {
         accentColor: "#38bdf8",
         centerY,
+        destinationFloorLabel: "Floor 2 · Frostspire Reach",
         fromBiome: "earth",
         halfWidth: WILDS_GATE_HALF_WIDTH,
         id: "gate-earth-to-frost",
-        lockLabel: "Defeat Mossroot Golem (Lv. 10)",
+        isFloorBoundary: true,
+        isStaircase: true,
+        lockLabel: "Defeat Mossroot Golem (Lv. 10) to Ascend",
         maxY,
         minY,
         requiredEncounterId: "boss-meadow-golem",
@@ -454,10 +742,13 @@ export const WILDS_DIVIDER_GATES: readonly DividerGateDescriptor[] =
       return {
         accentColor: "#ea580c",
         centerY,
+        destinationFloorLabel: "Floor 3 · Ember Caldera",
         fromBiome: "frost",
         halfWidth: WILDS_GATE_HALF_WIDTH,
         id: "gate-frost-to-fire",
-        lockLabel: "Defeat Frostbound Monolith (Lv. 20)",
+        isFloorBoundary: true,
+        isStaircase: true,
+        lockLabel: "Defeat Frostbound Monolith (Lv. 20) to Ascend",
         maxY,
         minY,
         requiredEncounterId: "boss-frost-colossus",
@@ -470,10 +761,13 @@ export const WILDS_DIVIDER_GATES: readonly DividerGateDescriptor[] =
       return {
         accentColor: "#7c3aed",
         centerY,
+        destinationFloorLabel: "Floor 4 · Astral Threshold",
         fromBiome: "fire",
         halfWidth: WILDS_GATE_HALF_WIDTH,
         id: "gate-fire-to-finale",
-        lockLabel: "Defeat Cinder Wyrm (Lv. 30)",
+        isFloorBoundary: true,
+        isStaircase: true,
+        lockLabel: "Defeat Cinder Wyrm (Lv. 30) to Ascend",
         maxY,
         minY,
         requiredEncounterId: "boss-ember-wyrm",
@@ -485,9 +779,12 @@ export const WILDS_DIVIDER_GATES: readonly DividerGateDescriptor[] =
       return {
         accentColor: "#10b981",
         centerY,
+        destinationFloorLabel: "Tower Summit Sanctuary",
         halfWidth: WILDS_GATE_HALF_WIDTH,
         id: "gate-finale-to-exit",
-        lockLabel: "Defeat Astral Archon (Lv. 30 Final Boss)",
+        isFloorBoundary: true,
+        isStaircase: true,
+        lockLabel: "Defeat Astral Archon (Lv. 30) to Ascend",
         maxY,
         minY,
         requiredEncounterId: "boss-final-archon",
@@ -1110,72 +1407,90 @@ export function generateSketchWorld(): WorldMapData {
     },
   ];
 
-  // Winding dungeon trail snaking around chicanes and connecting every staggered doorway!
-  const windingWaypoints: GridPoint[] = [
-    { x: -243.5, y: 0 },
-    { x: -224, y: -5.5 },
-    { x: -211, y: 11.5 },
-    { x: -198, y: 8.0 },
-    { x: -187, y: -5.0 },
-    { x: -176, y: -12.0 },
-    { x: -166, y: 9.0 },
-    { x: -157, y: -9.5 },
-    { x: -148, y: 11.5 },
-    { x: -138, y: 5.0 },
-    { x: -128, y: 0 },
-    { x: -115, y: -13.5 },
-    { x: -102, y: -8 },
-    { x: -89, y: 0 },
-    { x: -76, y: -8.5 },
-    { x: -63, y: -12.5 },
-    { x: -50, y: 10.0 },
-    { x: -39, y: 2.0 },
-    { x: -28, y: -7.5 },
-    { x: -22, y: 11.5 },
-    { x: -4, y: 11.5 },
-    { x: 2, y: 11.5 },
-    { x: 12, y: 4.0 },
-    { x: 22, y: -5.0 },
-    { x: 34, y: -12 },
-    { x: 46, y: -8 },
-    { x: 59, y: 0 },
-    { x: 72, y: 8.5 },
-    { x: 85, y: -13.0 },
-    { x: 98, y: -9.5 },
-    { x: 109, y: 2.0 },
-    { x: 120, y: 11.5 },
-    { x: 130, y: -10.5 },
-    { x: 140, y: 10.5 },
-    { x: 150, y: -11.0 },
-    { x: 161, y: -3.5 },
-    { x: 172, y: 0 },
-    { x: 186, y: -11 },
-    { x: 200, y: -8 },
-    { x: 214, y: 0 },
-    { x: 228, y: 6.0 },
-    { x: 247, y: 0 },
-    { x: 266, y: -6.5 },
-    { x: 277.5, y: 0 },
-  ];
-
+  // Separate per-floor trails leading from each floor's arrival landing to its Staircase Portal!
   const paths: WorldPath[] = [
     {
-      points: windingWaypoints,
+      points: [
+        { x: -243.5, y: 0 },
+        { x: -227.4, y: 0 },
+      ],
+      width: 2.7,
+    },
+    {
+      points: [
+        { x: -220.2, y: 4.5 },
+        { x: -211, y: 11.5 },
+        { x: -198, y: 8.0 },
+        { x: -187, y: -5.0 },
+        { x: -176, y: -12.0 },
+        { x: -166, y: 9.0 },
+        { x: -157, y: -9.5 },
+        { x: -148, y: 11.5 },
+        { x: -138, y: 5.0 },
+        { x: -128, y: 0 },
+        { x: -115, y: -13.5 },
+        { x: -102, y: -8 },
+        { x: -89, y: 0 },
+        { x: -79.4, y: 0 },
+      ],
+      width: 2.7,
+    },
+    {
+      points: [
+        { x: -72.2, y: 4.5 },
+        { x: -63, y: -12.5 },
+        { x: -50, y: 10.0 },
+        { x: -39, y: 2.0 },
+        { x: -28, y: -7.5 },
+        { x: -22, y: 11.5 },
+        { x: -4, y: 11.5 },
+        { x: 2, y: 11.5 },
+        { x: 12, y: 4.0 },
+        { x: 22, y: -5.0 },
+        { x: 34, y: -12 },
+        { x: 46, y: -8 },
+        { x: 59, y: 0 },
+        { x: 68.6, y: 0 },
+      ],
+      width: 2.7,
+    },
+    {
+      points: [
+        { x: 75.8, y: -8.0 },
+        { x: 85, y: -13.0 },
+        { x: 98, y: -9.5 },
+        { x: 109, y: 2.0 },
+        { x: 120, y: 11.5 },
+        { x: 130, y: -10.5 },
+        { x: 140, y: 10.5 },
+        { x: 150, y: -11.0 },
+        { x: 161, y: -3.5 },
+        { x: 172, y: 0 },
+        { x: 186, y: -11 },
+        { x: 200, y: -8 },
+        { x: 214, y: 0 },
+        { x: 224.6, y: 0 },
+      ],
+      width: 2.7,
+    },
+    {
+      points: [
+        { x: 231.8, y: 0 },
+        { x: 247, y: 0 },
+        { x: 262.6, y: 0 },
+      ],
+      width: 2.7,
+    },
+    {
+      points: [
+        { x: 270.2, y: 0 },
+        { x: 277.5, y: 0 },
+      ],
       width: 2.7,
     },
   ];
 
-  const props: WorldProp[] = [
-    {
-      biome: "earth",
-      collisionRadius: 0.35,
-      kind: "signpost",
-      scale: 1,
-      tint: "#3f7d3a",
-      x: -229,
-      y: -3.2,
-    },
-  ];
+  const props: WorldProp[] = [];
 
   const bossClearings: GridPoint[] = [
     BIOME_BOSS_CENTERS.earth,
@@ -1217,6 +1532,19 @@ export function generateSketchWorld(): WorldMapData {
 
     for (const arena of bossClearings) {
       if (Math.hypot(x - arena.x, y - arena.y) < 11.5) return true;
+    }
+    for (const portal of TOWER_STAIRCASE_PORTALS) {
+      if (Math.hypot(x - portal.position.x, y - portal.position.y) < 4.5) {
+        return true;
+      }
+      if (
+        Math.hypot(
+          x - portal.destinationPoint.x,
+          y - portal.destinationPoint.y,
+        ) < 4.5
+      ) {
+        return true;
+      }
     }
     for (const path of paths) {
       for (let i = 1; i < path.points.length; i += 1) {
@@ -1353,10 +1681,12 @@ export function generateSketchWorld(): WorldMapData {
 }
 
 const DIVIDER_GATE_JAMB_PILLARS: readonly GridPoint[] =
-  WILDS_DIVIDER_GATES.flatMap((gate) => [
-    { x: gate.wallX, y: gate.centerY - gate.halfWidth },
-    { x: gate.wallX, y: gate.centerY + gate.halfWidth },
-  ]);
+  WILDS_DIVIDER_GATES.filter((gate) => !gate.isFloorBoundary).flatMap(
+    (gate) => [
+      { x: gate.wallX, y: gate.centerY - gate.halfWidth },
+      { x: gate.wallX, y: gate.centerY + gate.halfWidth },
+    ],
+  );
 
 const PROP_BUCKET_WIDTH = 8;
 const MAX_INDEXED_ACTOR_RADIUS = 2.5;
@@ -1448,7 +1778,9 @@ function resolveLinearWalls(
   }
 
   for (const gate of WILDS_DIVIDER_GATES) {
-    const unlocked = isDividerGateUnlocked(gate, defeatedEncounterIds);
+    const unlocked =
+      !gate.isFloorBoundary &&
+      isDividerGateUnlocked(gate, defeatedEncounterIds);
     const inDoorway =
       unlocked &&
       Math.abs(y - gate.centerY) <= gate.halfWidth - actorRadius * 0.2;
@@ -1521,7 +1853,9 @@ function isPointInLinearWalls(
   }
 
   for (const gate of WILDS_DIVIDER_GATES) {
-    const unlocked = isDividerGateUnlocked(gate, defeatedEncounterIds);
+    const unlocked =
+      !gate.isFloorBoundary &&
+      isDividerGateUnlocked(gate, defeatedEncounterIds);
     const inDoorway =
       unlocked &&
       Math.abs(point.y - gate.centerY) <= gate.halfWidth - actorRadius * 0.2;
@@ -1683,7 +2017,12 @@ function isPointInHardWalls(
   }
 
   for (const gate of WILDS_DIVIDER_GATES) {
-    if (isDividerGateUnlocked(gate, defeatedEncounterIds)) continue;
+    if (
+      !gate.isFloorBoundary &&
+      isDividerGateUnlocked(gate, defeatedEncounterIds)
+    ) {
+      continue;
+    }
     if (Math.abs(point.x - gate.wallX) < pad) return true;
   }
 
@@ -1715,7 +2054,12 @@ function clampPointToHardWalls(
   y = Math.min(corr.maxY - pad, Math.max(corr.minY + pad, y));
 
   for (const gate of WILDS_DIVIDER_GATES) {
-    if (isDividerGateUnlocked(gate, defeatedEncounterIds)) continue;
+    if (
+      !gate.isFloorBoundary &&
+      isDividerGateUnlocked(gate, defeatedEncounterIds)
+    ) {
+      continue;
+    }
     const dx = x - gate.wallX;
     if (Math.abs(dx) < pad) {
       x = gate.wallX + (dx >= 0 ? pad : -pad);

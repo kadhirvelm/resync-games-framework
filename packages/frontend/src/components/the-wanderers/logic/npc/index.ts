@@ -1,4 +1,6 @@
 export {
+  type DialogueTypewriterConfig,
+  getDialogueTypewriterConfig,
   getTypewriterStepDelayMs,
   isSafePortraitUrl,
   type NpcStageTheme,
@@ -6,7 +8,10 @@ export {
   resolveNpcPortraitShape,
   resolveNpcRoleBadge,
   resolveNpcStageTheme,
+  SIGNPOST_TYPEWRITER_CHARS_PER_STEP,
+  SIGNPOST_TYPEWRITER_DELAY_MS,
   TYPEWRITER_BASE_DELAY_MS,
+  TYPEWRITER_CHARS_PER_STEP,
   TYPEWRITER_CLAUSE_PAUSE_MS,
   TYPEWRITER_SENTENCE_PAUSE_MS,
 } from "./presentation";

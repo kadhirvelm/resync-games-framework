@@ -51,6 +51,7 @@ function getNonStarterWeapons() {
 
 /** One reward rule for direct hits, forge damage, status ticks and shared kills. */
 export function enemyKillXp(enemy: EnemyInstance): number {
+  if (enemy.id.startsWith("summon-") || enemy.encounterRewardXp === 0) return 0;
   if (enemy.encounterRewardXp !== undefined) return enemy.encounterRewardXp;
   const base =
     enemy.construct?.stats.xpReward ?? ENEMY_ARCHETYPES[enemy.kind].xpReward;
@@ -476,6 +477,7 @@ export function dealWildsEnemies(rng: () => number) {
     if (spawn.id === "earth-caller-2" && rng() < 0.5) {
       spawn.presetId = "preset-thorn-skirmisher";
       spawn.nameOverride = "Briar Sniper";
+      spawn.visualSetKey = "mushroom-archer";
       spawn.healthScale = 4.75;
       spawn.damageScale = 2.45;
     }

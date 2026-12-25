@@ -463,13 +463,13 @@
   grid-template-columns: 58px minmax(0, 1fr);
   height: 100%;
   padding: 6px 10px 6px 6px;
+  pointer-events: auto;
   position: relative;
   text-align: left;
   transition:
     border-color 140ms ease,
     box-shadow 140ms ease,
-    opacity 140ms ease,
-    transform 140ms ease;
+    opacity 140ms ease;
   width: 100%;
 
   &[data-accent="fire"] {
@@ -505,7 +505,6 @@
       0 0 0 2px var(--node-accent),
       0 8px 20px rgb(0 0 0 / 10%);
     outline: none;
-    transform: translateY(-1px);
   }
 }
 

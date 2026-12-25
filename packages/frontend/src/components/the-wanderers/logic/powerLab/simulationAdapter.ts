@@ -9,11 +9,11 @@ import {
 import { consumeAbilityCharge } from "../cooldownLoops";
 import {
   BASIC_ATTACK_RANGE,
+  COMBO_WINDOW_SECONDS,
   castEquippedAbility,
   commandCompanions,
   computeDerivedStats,
   type EnemyInstance,
-  EVOLUTION_MODAL_KEY_LABEL,
   fuseActiveCompanions,
   type GameplayEvent,
   type GameplayState,
@@ -87,6 +87,10 @@ import {
   type WandererState,
 } from "../wandererSimulation";
 import {
+  computeDefenseScaledBarrier,
+  computeScaledCooldownSeconds,
+} from "../weaponGems/scaling";
+import {
   compilePowerRecipe,
   parseComboWeaponConfigFromRecipe,
   validateRecipeCompatibility,
@@ -159,6 +163,7 @@ function executeSingleComboWeaponStep(
   rng: SeededRng,
   simultaneousTargets?: readonly EnemyInstance[],
   showMovementTrail = true,
+  playerDefense = 0,
 ): {
   barrierDelta: number;
   movedTo: GridPoint;
@@ -347,7 +352,11 @@ function executeSingleComboWeaponStep(
           strikeStatuses.push("stun");
         }
         if (sig.bonusBarrierAmount > 0 && hitIdx === 0) {
-          barrierDelta += sig.bonusBarrierAmount;
+          barrierDelta += computeDefenseScaledBarrier(
+            sig.bonusBarrierAmount,
+            { defense: playerDefense },
+            0.6,
+          );
         }
         const knockbackDist =
           hitIdx === entry.strikeHits - 1
@@ -1301,7 +1310,7 @@ export function executeRecipeCast(
       nextCelebration = Math.max(nextCelebration, 4.5);
       nextToast = {
         accentColor: "#eab308",
-        body: `Tier ${unlockedTier} Evolution unlocked! Press [${EVOLUTION_MODAL_KEY_LABEL}] or click the Evolution banner to evolve.`,
+        body: `Tier ${unlockedTier} Evolution unlocked! Walk up to one of the 3 Evolution Orbs and press [G] to evolve.`,
         remainingSeconds: 6,
         title: `EVOLUTION READY — Level ${xpProg.level}!`,
       };
@@ -1553,13 +1562,52 @@ export function executeRecipeCast(
       0,
       effectiveSpec.critChance - baseSpec.critChance,
     );
-    const meleeCastDamage = Math.round(effectiveCastDamage * chargeDamageScale);
     const isChargedHeavy = chargeRatio >= 0.45;
+    const isPunchCombo =
+      effectiveSpec.weaponKind === "punch" &&
+      !effectiveSpec.fullCircle &&
+      !isChargedHeavy;
+    const activeComboStep: 1 | 2 | 3 =
+      isPunchCombo && workingGameplay.comboResetSeconds > 0
+        ? workingGameplay.comboStep
+        : 1;
+    let comboDmgMult = 1;
+    let comboLungeMult = 1;
+    let comboReachBonus = 0;
+    let comboSweepDirection: -1 | 1 = 1;
+    let comboVariant: "combo-1" | "combo-2" | "finisher" | undefined;
+    if (isPunchCombo) {
+      if (activeComboStep === 2) {
+        comboVariant = "combo-2";
+        comboSweepDirection = -1;
+        comboDmgMult = 1.15;
+        comboLungeMult = 1.15;
+      } else if (activeComboStep === 3) {
+        comboVariant = "finisher";
+        comboSweepDirection = 1;
+        comboDmgMult = 1.5;
+        comboLungeMult = 1.35;
+        comboReachBonus = 0.25;
+      } else {
+        comboVariant = "combo-1";
+        comboSweepDirection = 1;
+      }
+      const nextComboStep: 1 | 2 | 3 =
+        activeComboStep === 1 ? 2 : activeComboStep === 2 ? 3 : 1;
+      workingGameplay = {
+        ...workingGameplay,
+        comboResetSeconds: COMBO_WINDOW_SECONDS,
+        comboStep: nextComboStep,
+      };
+    }
+    const meleeCastDamage = Math.round(
+      effectiveCastDamage * chargeDamageScale * comboDmgMult,
+    );
     const weaponDef = MELEE_WEAPON_CATALOG[effectiveSpec.weaponKind];
     const baseReach =
-      compiled.effectiveRange > 0
+      (compiled.effectiveRange > 0
         ? compiled.effectiveRange
-        : BASIC_ATTACK_RANGE * baseSpec.rangeMultiplier;
+        : BASIC_ATTACK_RANGE * baseSpec.rangeMultiplier) + comboReachBonus;
     const reach = baseReach * (1 + chargeRatio * 0.45);
     const aimAngle = Math.atan2(normalizedAim.y, normalizedAim.x);
 
@@ -1571,7 +1619,7 @@ export function executeRecipeCast(
       const lunge = computeWeaponLungeEndpoint(
         effectivePlayerPos,
         normalizedAim,
-        weaponDef.lungeDistance,
+        weaponDef.lungeDistance * comboLungeMult,
         workingGameplay.enemies.map((e) => ({
           position: e.position,
           radius: ENEMY_ARCHETYPES[e.kind].radius * (e.isAlpha ? 1.28 : 1),
@@ -1595,7 +1643,9 @@ export function executeRecipeCast(
     );
     const immediateOffsets = strikeOffsets.filter((o) => o.delaySeconds <= 0);
     const delayedOffsets = strikeOffsets.filter((o) => o.delaySeconds > 0);
-    const arena = createArena(["attack"]);
+    const arena = createArena(
+      comboVariant === "finisher" ? ["attack", "combo-finisher"] : ["attack"],
+    );
 
     if (effectiveSpec.fullCircle) {
       arena.activeEffects.push({
@@ -1613,18 +1663,21 @@ export function executeRecipeCast(
       arena.nextEffectIdRef.value += 1;
     } else {
       for (const offset of immediateOffsets) {
+        const isFinisherStrike = isChargedHeavy || comboVariant === "finisher";
         arena.activeEffects.push({
           affinity: workingGameplay.affinityPath,
           angle: offset.angle,
           color: recipe.presentation.accentColor,
-          durationSeconds: isChargedHeavy ? 0.3 : 0.24,
+          durationSeconds: isFinisherStrike ? 0.3 : 0.24,
           id: `slash-${arena.nextEffectIdRef.value}`,
           kind: "slash",
           origin: { ...effectivePlayerPos },
           radius: reach,
-          remainingSeconds: isChargedHeavy ? 0.3 : 0.24,
-          sweepDirection: offset.sweepDirection,
-          variant: isChargedHeavy ? "finisher" : undefined,
+          remainingSeconds: isFinisherStrike ? 0.3 : 0.24,
+          sweepDirection: isPunchCombo
+            ? comboSweepDirection
+            : offset.sweepDirection,
+          variant: isChargedHeavy ? "finisher" : comboVariant,
           weaponKind: effectiveSpec.weaponKind,
         });
         arena.nextEffectIdRef.value += 1;
@@ -1780,13 +1833,17 @@ export function executeRecipeCast(
         }
 
         if (sigEval.bonusBarrierAmount > 0 && hitIdx === 0) {
+          const scaledBarrier = computeDefenseScaledBarrier(
+            sigEval.bonusBarrierAmount,
+            workingGameplay.stats,
+            0.6,
+          );
           workingGameplay = {
             ...workingGameplay,
             playerBarrier: {
               amount: Math.min(
                 workingGameplay.stats.maxHealth,
-                workingGameplay.playerBarrier.amount +
-                  sigEval.bonusBarrierAmount,
+                workingGameplay.playerBarrier.amount + scaledBarrier,
               ),
               remainingSeconds: Math.max(
                 workingGameplay.playerBarrier.remainingSeconds,
@@ -1795,7 +1852,7 @@ export function executeRecipeCast(
               thornsDamage: workingGameplay.playerBarrier.thornsDamage,
             },
           };
-          resourceBarrierDelta += sigEval.bonusBarrierAmount;
+          resourceBarrierDelta += scaledBarrier;
         }
 
         const rawKnockback = hasLaunch
@@ -2096,6 +2153,7 @@ export function stepPowerLabTick(
   playerHealAmount?: number;
   playerManaRefund?: number;
   playerPositionOverride?: GridPoint;
+  playerPositionOverrideIgnoresInterior?: boolean;
   playerShieldAmount?: number;
   runtime: PowerLabRuntimeState;
   spawnedPendingProjectiles?: PendingProjectileSpawn[];
@@ -2609,6 +2667,7 @@ export function stepPowerLabTick(
     rng,
     context?.playerDamageTaken ?? 0,
     worldAdapter.bounds,
+    worldAdapter.resolveHardBoundary,
   );
   const effectiveStepPlayerPos = moveStep.playerPositionOverride ?? playerPos;
   const hasLockingMovement = Boolean(
@@ -2789,6 +2848,10 @@ export function stepPowerLabTick(
       moveStep.playerHealFromPerfectDodge,
     playerManaRefund: moveStep.manaRefund,
     playerPositionOverride: finalPositionOverride,
+    playerPositionOverrideIgnoresInterior:
+      moveStep.playerPositionOverrideIgnoresInterior &&
+      !formStep.relocated &&
+      !comboPosOverride,
     playerShieldAmount: spatialStep.playerShieldAmount + comboBarrierAmount,
     runtime: nextRuntime,
     spawnedPendingProjectiles:
@@ -3235,7 +3298,10 @@ export function executePowerCommand(
       ? exec.gameplay.abilityCooldowns
       : {
           ...exec.gameplay.abilityCooldowns,
-          [slotAbility.id]: slotAbility.cooldownSeconds,
+          [slotAbility.id]: computeScaledCooldownSeconds(
+            slotAbility.cooldownSeconds,
+            exec.gameplay.stats,
+          ),
         };
     deltas.manaSpent = exec.manaSpent ?? slotAbility.manaCost;
     deltas.hpSpent = exec.hpSpent ?? 0;

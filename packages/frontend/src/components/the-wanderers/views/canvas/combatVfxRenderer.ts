@@ -1,7 +1,13 @@
+import { getAbilityVfxImage } from "../../data/abilityVisualSet";
 import {
   drawGroundGlow,
   getBossParticleImage,
+  getSharedEnemyVfxImage,
 } from "../../data/bossParticleSet";
+import {
+  getEvolutionBurstKey,
+  getLoadedEvolutionVfxImage,
+} from "../../data/evolutionVfxSet";
 import { getWeaponVisualImage } from "../../data/weaponVisualSet";
 import type { GroundHazard } from "../../logic/abilities";
 import type { AuraInstance } from "../../logic/auras";
@@ -24,6 +30,41 @@ import {
   groupGroundHazardsForRender,
 } from "./groundTrailRenderer";
 import { drawVisualSetSlot } from "./visualSetResolver";
+
+/** Returns the elemental color palette used by the Evolution transformation VFX. */
+function getEvolutionVfxPalette(affinity: ActiveAttackEffect["affinity"]): {
+  core: string;
+  mid: string;
+  primary: string;
+  rgb: string;
+  spark: string;
+} {
+  if (affinity === "ember") {
+    return {
+      core: "#fffbeb",
+      mid: "#fb923c",
+      primary: "#f97316",
+      rgb: "249, 115, 22",
+      spark: "#fef08a",
+    };
+  }
+  if (affinity === "frost") {
+    return {
+      core: "#f0f9ff",
+      mid: "#7dd3fc",
+      primary: "#38bdf8",
+      rgb: "56, 189, 248",
+      spark: "#e0f2fe",
+    };
+  }
+  return {
+    core: "#f0fdf4",
+    mid: "#4ade80",
+    primary: "#22c55e",
+    rgb: "34, 197, 94",
+    spark: "#fef08a",
+  };
+}
 
 /**
  * Draws persistent ground hazards (flame pools, toxic slime puddles, cobwebs)
@@ -52,10 +93,11 @@ export function drawGroundHazards(
     if (!first) continue;
     const style: GroundTrailStyle =
       first.trailStyle ?? (first.kind === "poison" ? "poison" : "fire");
-    const stampImage = getBossParticleImage(
-      first.visualSourceKey,
-      first.visualParticleSlot,
-    );
+    const stampImage =
+      getBossParticleImage(first.visualSourceKey, first.visualParticleSlot) ??
+      (style === "poison"
+        ? getAbilityVfxImage("verdant-zone")
+        : getSharedEnemyVfxImage("mortar-hazard"));
     drawGroundTrailRibbon(ctx, chain, camera, width, height, {
       stampImage,
       style,
@@ -80,14 +122,32 @@ export function drawGroundHazards(
 
     ctx.save();
     ctx.globalAlpha = fade * 0.85;
-    const hazardSprite = getBossParticleImage(
-      hazard.visualSourceKey,
-      hazard.visualParticleSlot ??
-        (hazard.kind === "web" ? "bramble-web-zone" : undefined),
-    );
+    let hazardSprite: CanvasImageSource | null = null;
+    let isPaintedMortarHazard = false;
+    if (hazard.visualSourceKey === "player-ability") {
+      hazardSprite = getAbilityVfxImage(hazard.visualParticleSlot);
+    } else {
+      const bossOrCustom = getBossParticleImage(
+        hazard.visualSourceKey,
+        hazard.visualParticleSlot ??
+          (hazard.kind === "web" ? "bramble-web-zone" : undefined),
+      );
+      if (bossOrCustom) {
+        hazardSprite = bossOrCustom;
+      } else if (hazard.kind === "poison" || hazard.kind === "web") {
+        hazardSprite = getAbilityVfxImage("verdant-zone");
+      } else {
+        hazardSprite = getSharedEnemyVfxImage("mortar-hazard");
+        isPaintedMortarHazard = Boolean(hazardSprite);
+      }
+    }
     if (hazardSprite) {
       const slot = hazard.visualParticleSlot;
-      if (slot === "perimeter-hazard" || slot === "dash-trail-patch") {
+      if (
+        slot === "perimeter-hazard" ||
+        slot === "dash-trail-patch" ||
+        isPaintedMortarHazard
+      ) {
         // Gentle breathing ember glow underneath so active damaging earth reads immediately off the meadow
         const pulse =
           0.72 + Math.sin(timeSeconds * 6 + hazard.position.x) * 0.28;
@@ -98,7 +158,8 @@ export function drawGroundHazards(
           rx * 1.18,
           ry * 1.18,
           "249, 115, 22",
-          (slot === "perimeter-hazard" ? 0.36 : 0.24) * pulse,
+          (slot === "perimeter-hazard" || isPaintedMortarHazard ? 0.3 : 0.24) *
+            pulse,
         );
       }
       ctx.drawImage(hazardSprite, sp.x - rx, sp.y - ry, rx * 2, ry * 2);
@@ -503,6 +564,81 @@ function drawNonPunchWeaponSlash(
     ctx.moveTo(tipX + 8, 0);
     ctx.lineTo(tipX - 32, 14);
     ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  // Hand-drawn custom melee animation for all other registered weapons
+  // (`anchor`, `claws`, `greatsword`, `katana`, `nunchucks`, `polearm`,
+  // `scythe`, `shield`, `twin-daggers`, `warhammer`, `whip`).
+  const customWeapon =
+    getWeaponVisualImage(weapon, "attack") ??
+    getWeaponVisualImage(weapon, "held");
+  const customWeaponFx = getWeaponVisualImage(weapon, "effect");
+  if (customWeapon) {
+    const isCharged = effect.variant === "finisher";
+    const isThrust = weapon === "polearm";
+    const isSlam =
+      weapon === "warhammer" ||
+      weapon === "anchor" ||
+      weapon === "shield" ||
+      weapon === "nunchucks";
+    const drawW = Math.max(
+      isCharged ? 128 : 88,
+      reachPx * (isCharged ? 1.38 : 1.12),
+    );
+    const drawH = drawW * 0.5;
+    if (isThrust) {
+      const snap = Math.min(1, progress / 0.28);
+      const recoil = progress > 0.34 ? (progress - 0.34) * 0.12 : 0;
+      const thrustShift = reachPx * (0.28 + snap * 0.56 - recoil);
+      if (customWeaponFx && progress > 0.1) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, 1 - progress) * 0.85;
+        ctx.drawImage(
+          customWeaponFx as CanvasImageSource,
+          thrustShift - drawW * 0.14,
+          -drawH * 0.52,
+          drawW * 0.92,
+          drawH * 1.04,
+        );
+        ctx.restore();
+      }
+      ctx.drawImage(
+        customWeapon as CanvasImageSource,
+        thrustShift - drawW * 0.5,
+        -drawH * 0.5,
+        drawW,
+        drawH,
+      );
+      ctx.restore();
+      return;
+    }
+
+    const sweepAngle = isSlam
+      ? dir * (-0.55 + Math.min(1, progress / 0.35) * 0.72)
+      : dir * (-0.95 + Math.min(1, progress / 0.55) * 1.9);
+    ctx.rotate(sweepAngle);
+    const shiftX = reachPx * (isSlam ? 0.42 : 0.36);
+    if (customWeaponFx && progress > 0.08) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - progress) * 0.88;
+      ctx.drawImage(
+        customWeaponFx as CanvasImageSource,
+        shiftX - drawW * 0.12,
+        -drawH * 0.62,
+        drawW * 0.98,
+        drawH * 1.24,
+      );
+      ctx.restore();
+    }
+    ctx.drawImage(
+      customWeapon as CanvasImageSource,
+      shiftX - drawW * 0.35,
+      -drawH * 0.5,
+      drawW,
+      drawH,
+    );
     ctx.restore();
     return;
   }
@@ -942,10 +1078,10 @@ export function drawAttackEffects(
           ctx.globalAlpha = Math.max(0, 1 - progress) * (isHeavy ? 1 : 0.9);
           ctx.drawImage(
             customImpact as CanvasImageSource,
-            drawW * 0.08,
-            -drawH * (isHeavy ? 0.68 : 0.55),
-            drawW * (isHeavy ? 0.92 : 0.75),
-            drawH * (isHeavy ? 1.36 : 1.1),
+            drawW * 0.24,
+            -drawH * (isHeavy ? 0.7 : 0.58),
+            drawW * (isHeavy ? 0.88 : 0.72),
+            drawH * (isHeavy ? 1.4 : 1.16),
           );
         }
         ctx.restore();
@@ -1133,13 +1269,16 @@ export function drawAttackEffects(
         ctx.stroke();
       }
     } else if (effect.kind === "levelup") {
-      // 3-beat storybook level-up choreography: gather -> golden pillar + ground shockwaves + rising motes -> settle
+      // Hand-painted golden storybook level-up celebration:
+      // expanding starburst ground ring + rising halo ring + sunlit ribbon pillar
       const burstIn = Math.min(1, progress / 0.14);
       const settleFade =
         progress < 0.65 ? 1 : Math.max(0, 1 - (progress - 0.65) / 0.35);
       const easeOut = 1 - (1 - progress) ** 3;
+      const levelupRingImg = getAbilityVfxImage("levelup-ring");
+      const levelupPillarImg = getAbilityVfxImage("levelup-pillar");
 
-      // Ground-plane soft sunlit wash (perspective-flattened ellipse)
+      // Soft sunlit ground wash anchoring the painted burst
       const glowR = effect.radius * ppu * (0.28 + easeOut * 0.58);
       const groundGrad = ctx.createRadialGradient(
         sp.x,
@@ -1151,11 +1290,11 @@ export function drawAttackEffects(
       );
       groundGrad.addColorStop(
         0,
-        `rgba(254, 240, 138, ${(0.42 * burstIn * settleFade).toFixed(3)})`,
+        `rgba(254, 240, 138, ${(0.38 * burstIn * settleFade).toFixed(3)})`,
       );
       groundGrad.addColorStop(
         0.55,
-        `rgba(250, 204, 21, ${(0.2 * burstIn * settleFade).toFixed(3)})`,
+        `rgba(250, 204, 21, ${(0.18 * burstIn * settleFade).toFixed(3)})`,
       );
       groundGrad.addColorStop(1, "rgba(250, 204, 21, 0)");
       ctx.save();
@@ -1167,48 +1306,336 @@ export function drawAttackEffects(
       ctx.fill();
       ctx.restore();
 
-      // Primary & staggered secondary 3/4 perspective ground shockwave rings
-      const rings = [
+      if (levelupRingImg || levelupPillarImg) {
+        if (levelupRingImg) {
+          // Primary expanding starburst ground ring
+          const rEase = 1 - (1 - progress) ** 2.4;
+          const ringDiameter = effect.radius * ppu * (0.55 + rEase * 1.45);
+          ctx.save();
+          ctx.translate(sp.x, sp.y);
+          ctx.scale(1, 0.48);
+          ctx.rotate(progress * 0.65);
+          ctx.globalAlpha *= Math.max(0, 1 - progress * 0.85) * burstIn;
+          ctx.drawImage(
+            levelupRingImg,
+            -ringDiameter / 2,
+            -ringDiameter / 2,
+            ringDiameter,
+            ringDiameter,
+          );
+          ctx.restore();
+
+          // Rising golden starburst halo sweeping upward around the hero
+          if (progress < 0.78) {
+            const liftP = progress / 0.78;
+            const liftEase = 1 - (1 - liftP) ** 2;
+            const haloY = sp.y - liftEase * ppu * 1.85;
+            const haloD = ppu * (1.28 - liftEase * 0.28);
+            ctx.save();
+            ctx.translate(sp.x, haloY);
+            ctx.scale(1, 0.36);
+            ctx.rotate(-liftP * 0.9);
+            ctx.globalAlpha *= Math.sin(liftP * Math.PI) * 0.92;
+            ctx.drawImage(levelupRingImg, -haloD / 2, -haloD / 2, haloD, haloD);
+            ctx.restore();
+          }
+        }
+
+        if (levelupPillarImg) {
+          // Tall sunlit ribbon & sparkle beacon shooting straight up
+          const pillarFade =
+            progress < 0.12
+              ? progress / 0.12
+              : Math.max(0, 1 - (progress - 0.12) / 0.86);
+          if (pillarFade > 0.01) {
+            const stretchY =
+              progress < 0.18
+                ? 0.45 + (progress / 0.18) * 0.65
+                : 1.1 + (progress - 0.18) * 0.22;
+            const pillarH = ppu * 3.85 * stretchY;
+            const pillarW = pillarH * (205 / 512) * 1.18;
+            const swayX = Math.sin(progress * Math.PI * 3) * 2.5;
+            ctx.save();
+            ctx.globalAlpha *= pillarFade;
+            ctx.drawImage(
+              levelupPillarImg,
+              153,
+              0,
+              205,
+              512,
+              sp.x + swayX - pillarW / 2,
+              sp.y + ppu * 0.18 - pillarH,
+              pillarW,
+              pillarH,
+            );
+            ctx.restore();
+          }
+        }
+      } else {
+        // Pre-decode procedural fallback
+        const rings = [
+          {
+            color: "#facc15",
+            delay: 0,
+            maxR: effect.radius * ppu * 0.95,
+            w: 5.5,
+          },
+          {
+            color: "#fffaf0",
+            delay: 0.11,
+            maxR: effect.radius * ppu * 0.72,
+            w: 3.2,
+          },
+        ];
+        for (const ring of rings) {
+          const localP = Math.max(
+            0,
+            Math.min(1, (progress - ring.delay) / (1 - ring.delay)),
+          );
+          if (localP <= 0) continue;
+          const rEase = 1 - (1 - localP) ** 2.4;
+          const rx = ring.maxR * (0.15 + rEase * 0.85);
+          const ry = rx * 0.44;
+          ctx.save();
+          ctx.globalAlpha *= Math.max(0, 1 - localP * 0.95);
+          ctx.strokeStyle = ring.color;
+          ctx.lineWidth = ring.w * (1 - localP * 0.55);
+          ctx.beginPath();
+          ctx.ellipse(sp.x, sp.y, rx, ry, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        const pillarFade =
+          progress < 0.12
+            ? progress / 0.12
+            : Math.max(0, 1 - (progress - 0.12) / 0.78);
+        if (pillarFade > 0.01) {
+          const pillarW = ppu * (0.86 + Math.sin(progress * Math.PI) * 0.24);
+          const pillarH = ppu * (2.6 + easeOut * 1.35);
+          const pillarGrad = ctx.createLinearGradient(
+            sp.x,
+            sp.y,
+            sp.x,
+            sp.y - pillarH,
+          );
+          pillarGrad.addColorStop(
+            0,
+            `rgba(250, 204, 21, ${(0.48 * pillarFade).toFixed(3)})`,
+          );
+          pillarGrad.addColorStop(
+            0.5,
+            `rgba(254, 240, 138, ${(0.28 * pillarFade).toFixed(3)})`,
+          );
+          pillarGrad.addColorStop(1, "rgba(254, 240, 138, 0)");
+          ctx.fillStyle = pillarGrad;
+          ctx.beginPath();
+          ctx.moveTo(sp.x - pillarW * 0.5, sp.y);
+          ctx.lineTo(sp.x - pillarW * 0.3, sp.y - pillarH);
+          ctx.lineTo(sp.x + pillarW * 0.3, sp.y - pillarH);
+          ctx.lineTo(sp.x + pillarW * 0.5, sp.y);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+    } else if (effect.kind === "evolution") {
+      // High-impact 3-beat Evolution transformation:
+      // 1) Elemental screen flash + white-hot core ignition
+      // 2) Towering elemental pillar + 12 rotating starburst rays + 3 staggered shockwaves
+      // 3) 2 rising halo rings + 22 spiraling elemental & gold motes
+      const palette = getEvolutionVfxPalette(effect.affinity);
+
+      const burstIn = Math.min(1, progress / 0.1);
+      const settleFade =
+        progress < 0.62 ? 1 : Math.max(0, 1 - (progress - 0.62) / 0.38);
+      const easeOut = 1 - (1 - progress) ** 3;
+
+      // 1. Brief dramatic screen-wide radial energy flash on transformation ignition
+      if (progress < 0.28) {
+        const flashAlpha = (1 - progress / 0.28) ** 1.6 * 0.44;
+        const flashGrad = ctx.createRadialGradient(
+          sp.x,
+          sp.y - ppu * 0.45,
+          ppu * 0.25,
+          sp.x,
+          sp.y - ppu * 0.45,
+          Math.max(width, height) * 0.72,
+        );
+        flashGrad.addColorStop(
+          0,
+          `rgba(255, 255, 255, ${(flashAlpha * 1.15).toFixed(3)})`,
+        );
+        flashGrad.addColorStop(
+          0.35,
+          `rgba(${palette.rgb}, ${(flashAlpha * 0.8).toFixed(3)})`,
+        );
+        flashGrad.addColorStop(1, `rgba(${palette.rgb}, 0)`);
+        ctx.save();
+        ctx.fillStyle = flashGrad;
+        ctx.fillRect(0, 0, width, height);
+        ctx.restore();
+      }
+
+      // Ground-plane wide elemental radiant wash
+      const glowR = effect.radius * ppu * (0.34 + easeOut * 0.72);
+      const groundGrad = ctx.createRadialGradient(
+        sp.x,
+        sp.y,
+        0,
+        sp.x,
+        sp.y,
+        glowR,
+      );
+      groundGrad.addColorStop(
+        0,
+        `rgba(255, 255, 255, ${(0.55 * burstIn * settleFade).toFixed(3)})`,
+      );
+      groundGrad.addColorStop(
+        0.38,
+        `rgba(${palette.rgb}, ${(0.42 * burstIn * settleFade).toFixed(3)})`,
+      );
+      groundGrad.addColorStop(1, `rgba(${palette.rgb}, 0)`);
+      ctx.save();
+      ctx.translate(sp.x, sp.y);
+      ctx.scale(1, 0.44);
+      ctx.fillStyle = groundGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, glowR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Hand-drawn spinning golden alchemy rune circle on the ground plane
+      const runeImg = getLoadedEvolutionVfxImage("runeCircle");
+      if (runeImg) {
+        const runeSize = effect.radius * ppu * (0.72 + easeOut * 0.42);
+        ctx.save();
+        ctx.translate(sp.x, sp.y);
+        ctx.scale(1, 0.46);
+        ctx.rotate(progress * 2.1);
+        ctx.globalAlpha *= burstIn * settleFade * 0.92;
+        ctx.drawImage(
+          runeImg,
+          -runeSize * 0.5,
+          -runeSize * 0.5,
+          runeSize,
+          runeSize,
+        );
+        ctx.restore();
+      }
+
+      // Hand-drawn elemental burst wreath expanding behind the hero
+      const burstImg = getLoadedEvolutionVfxImage(
+        getEvolutionBurstKey(effect.affinity),
+      );
+      if (burstImg) {
+        const burstSize = effect.radius * ppu * (0.45 + easeOut * 1.05);
+        const burstAlpha =
+          progress < 0.12
+            ? progress / 0.12
+            : Math.max(0, 1 - (progress - 0.12) / 0.88);
+        ctx.save();
+        ctx.translate(sp.x, sp.y - ppu * 0.55);
+        ctx.rotate(-0.22 + progress * 0.45);
+        ctx.globalAlpha *= burstAlpha * 0.95;
+        ctx.drawImage(
+          burstImg,
+          -burstSize * 0.5,
+          -burstSize * 0.5,
+          burstSize,
+          burstSize,
+        );
+        ctx.restore();
+      }
+
+      // 2. 12 rotating starburst light rays flaring behind the newly evolved hero
+      const rayFade =
+        progress < 0.14
+          ? progress / 0.14
+          : Math.max(0, 1 - (progress - 0.14) / 0.62);
+      if (rayFade > 0.01) {
+        const rayOriginY = sp.y - ppu * 0.55;
+        const rayCount = 12;
+        ctx.save();
+        ctx.translate(sp.x, rayOriginY);
+        ctx.rotate(progress * 0.75);
+        for (let i = 0; i < rayCount; i += 1) {
+          const a = (i / rayCount) * Math.PI * 2;
+          const len =
+            ppu * (i % 2 === 0 ? 2.85 : 2.05) * (0.45 + easeOut * 0.65);
+          const halfSpread = i % 2 === 0 ? 0.11 : 0.07;
+          ctx.fillStyle =
+            i % 2 === 0
+              ? `rgba(${palette.rgb}, ${(0.34 * rayFade).toFixed(3)})`
+              : `rgba(254, 240, 138, ${(0.42 * rayFade).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(
+            Math.cos(a - halfSpread) * len,
+            Math.sin(a - halfSpread) * len,
+          );
+          ctx.lineTo(
+            Math.cos(a + halfSpread) * len,
+            Math.sin(a + halfSpread) * len,
+          );
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // 3 staggered 3/4-perspective elemental shockwave rings
+      const evoRings = [
+        {
+          color: palette.primary,
+          delay: 0,
+          maxR: effect.radius * ppu * 1.15,
+          w: 7.5,
+        },
+        {
+          color: palette.core,
+          delay: 0.08,
+          maxR: effect.radius * ppu * 0.92,
+          w: 4.8,
+        },
         {
           color: "#facc15",
-          delay: 0,
-          maxR: effect.radius * ppu * 0.95,
-          w: 5.5,
-        },
-        {
-          color: "#fffaf0",
-          delay: 0.11,
+          delay: 0.18,
           maxR: effect.radius * ppu * 0.72,
-          w: 3.2,
+          w: 3.6,
         },
       ];
-      for (const ring of rings) {
+      for (const ring of evoRings) {
         const localP = Math.max(
           0,
           Math.min(1, (progress - ring.delay) / (1 - ring.delay)),
         );
         if (localP <= 0) continue;
-        const rEase = 1 - (1 - localP) ** 2.4;
-        const rx = ring.maxR * (0.15 + rEase * 0.85);
+        const rEase = 1 - (1 - localP) ** 2.6;
+        const rx = ring.maxR * (0.12 + rEase * 0.88);
         const ry = rx * 0.44;
         ctx.save();
         ctx.globalAlpha *= Math.max(0, 1 - localP * 0.95);
+        ctx.strokeStyle = "#263349";
+        ctx.lineWidth = ring.w * (1 - localP * 0.5) + 2.2;
+        ctx.beginPath();
+        ctx.ellipse(sp.x, sp.y, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
         ctx.strokeStyle = ring.color;
-        ctx.lineWidth = ring.w * (1 - localP * 0.55);
+        ctx.lineWidth = ring.w * (1 - localP * 0.5);
         ctx.beginPath();
         ctx.ellipse(sp.x, sp.y, rx, ry, 0, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
 
-      // Tapered sunlit light pillar with bright cream core
+      // Towering elemental pillar with blazing cream-white core
       const pillarFade =
-        progress < 0.12
-          ? progress / 0.12
-          : Math.max(0, 1 - (progress - 0.12) / 0.78);
+        progress < 0.1
+          ? progress / 0.1
+          : Math.max(0, 1 - (progress - 0.1) / 0.76);
       if (pillarFade > 0.01) {
-        const pillarW = ppu * (0.86 + Math.sin(progress * Math.PI) * 0.24);
-        const pillarH = ppu * (2.6 + easeOut * 1.35);
+        const pillarW = ppu * (1.35 + Math.sin(progress * Math.PI) * 0.42);
+        const pillarH = ppu * (4.2 + easeOut * 2.2);
         const pillarGrad = ctx.createLinearGradient(
           sp.x,
           sp.y,
@@ -1217,90 +1644,169 @@ export function drawAttackEffects(
         );
         pillarGrad.addColorStop(
           0,
-          `rgba(250, 204, 21, ${(0.48 * pillarFade).toFixed(3)})`,
+          `rgba(${palette.rgb}, ${(0.62 * pillarFade).toFixed(3)})`,
         );
         pillarGrad.addColorStop(
-          0.5,
-          `rgba(254, 240, 138, ${(0.28 * pillarFade).toFixed(3)})`,
+          0.45,
+          `rgba(${palette.rgb}, ${(0.34 * pillarFade).toFixed(3)})`,
         );
-        pillarGrad.addColorStop(1, "rgba(254, 240, 138, 0)");
+        pillarGrad.addColorStop(1, `rgba(${palette.rgb}, 0)`);
+        ctx.save();
         ctx.fillStyle = pillarGrad;
         ctx.beginPath();
-        ctx.moveTo(sp.x - pillarW * 0.5, sp.y);
-        ctx.lineTo(sp.x - pillarW * 0.3, sp.y - pillarH);
-        ctx.lineTo(sp.x + pillarW * 0.3, sp.y - pillarH);
-        ctx.lineTo(sp.x + pillarW * 0.5, sp.y);
+        ctx.moveTo(sp.x - pillarW * 0.55, sp.y);
+        ctx.lineTo(sp.x - pillarW * 0.2, sp.y - pillarH);
+        ctx.lineTo(sp.x + pillarW * 0.2, sp.y - pillarH);
+        ctx.lineTo(sp.x + pillarW * 0.55, sp.y);
         ctx.closePath();
         ctx.fill();
 
-        // Warm inner cream ribbon
         const coreW = pillarW * 0.36;
         const coreGrad = ctx.createLinearGradient(
           sp.x,
           sp.y,
           sp.x,
-          sp.y - pillarH * 0.85,
+          sp.y - pillarH * 0.9,
         );
         coreGrad.addColorStop(
           0,
-          `rgba(255, 250, 240, ${(0.52 * pillarFade).toFixed(3)})`,
+          `rgba(255, 255, 255, ${(0.82 * pillarFade).toFixed(3)})`,
         );
-        coreGrad.addColorStop(1, "rgba(255, 250, 240, 0)");
+        coreGrad.addColorStop(
+          0.55,
+          `rgba(254, 240, 138, ${(0.38 * pillarFade).toFixed(3)})`,
+        );
+        coreGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
         ctx.fillStyle = coreGrad;
-        ctx.fillRect(
-          sp.x - coreW / 2,
-          sp.y - pillarH * 0.85,
-          coreW,
-          pillarH * 0.85,
-        );
+        ctx.beginPath();
+        ctx.moveTo(sp.x - coreW * 0.5, sp.y);
+        ctx.lineTo(sp.x - coreW * 0.14, sp.y - pillarH * 0.9);
+        ctx.lineTo(sp.x + coreW * 0.14, sp.y - pillarH * 0.9);
+        ctx.lineTo(sp.x + coreW * 0.5, sp.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
       }
 
-      // Rising golden halo ring sweeping upward around the hero
-      if (progress < 0.72) {
-        const liftP = progress / 0.72;
-        const liftEase = 1 - (1 - liftP) ** 2;
-        const ringY = sp.y - liftEase * ppu * 1.65;
-        const ringRx = ppu * (0.58 - liftEase * 0.14);
+      // White-hot core pop over the character during the first beat
+      if (progress < 0.32) {
+        const popP = progress / 0.32;
+        const popR = ppu * (0.45 + popP * 1.1);
+        const popAlpha = (1 - popP) ** 1.5;
+        const popGrad = ctx.createRadialGradient(
+          sp.x,
+          sp.y - ppu * 0.48,
+          0,
+          sp.x,
+          sp.y - ppu * 0.48,
+          popR,
+        );
+        popGrad.addColorStop(
+          0,
+          `rgba(255, 255, 255, ${(0.95 * popAlpha).toFixed(3)})`,
+        );
+        popGrad.addColorStop(
+          0.5,
+          `rgba(${palette.rgb}, ${(0.55 * popAlpha).toFixed(3)})`,
+        );
+        popGrad.addColorStop(1, `rgba(${palette.rgb}, 0)`);
         ctx.save();
-        ctx.globalAlpha *= (1 - liftP) * 0.9;
-        ctx.strokeStyle = "#fef08a";
-        ctx.lineWidth = 3 * (1 - liftP * 0.4);
+        ctx.fillStyle = popGrad;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y - ppu * 0.48, popR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 2 rising orbital energy rings sweeping up the hero
+      for (const ringDelay of [0, 0.14]) {
+        const liftP = Math.max(0, Math.min(1, (progress - ringDelay) / 0.68));
+        if (liftP <= 0 || liftP >= 1) continue;
+        const liftEase = 1 - (1 - liftP) ** 2;
+        const ringY = sp.y - liftEase * ppu * 2.4;
+        const ringRx = ppu * (0.95 - liftEase * 0.24);
+        ctx.save();
+        ctx.globalAlpha *= (1 - liftP) * 0.95;
+        ctx.strokeStyle = ringDelay === 0 ? palette.spark : palette.mid;
+        ctx.lineWidth = 4.2 * (1 - liftP * 0.45);
         ctx.beginPath();
         ctx.ellipse(sp.x, ringY, ringRx, ringRx * 0.34, 0, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
 
-      // 14 buoyant 4-point golden sparkle motes drifting upward
-      const moteCount = 14;
+      // 22 spiraling elemental & gold diamond motes soaring upward
+      const moteCount = 22;
       for (let i = 0; i < moteCount; i += 1) {
-        const delay = (i % 5) * 0.055;
+        const delay = (i % 6) * 0.045;
         const mP = Math.max(0, Math.min(1, (progress - delay) / (1 - delay)));
         if (mP <= 0) continue;
-        const angle = (i / moteCount) * Math.PI * 2 + mP * 0.9;
-        const orbitR = ppu * (0.28 + (i % 4) * 0.24) * (0.65 + mP * 0.55);
+        const angle = (i / moteCount) * Math.PI * 2 + mP * 2.1;
+        const orbitR = ppu * (0.35 + (i % 5) * 0.28) * (0.55 + mP * 0.75);
         const mx = sp.x + Math.cos(angle) * orbitR;
         const my =
-          sp.y - mP * ppu * (1.55 + (i % 3) * 0.55) + Math.sin(angle) * 6;
+          sp.y - mP * ppu * (2.3 + (i % 4) * 0.65) + Math.sin(angle) * 8;
         const twinkle =
-          Math.sin(mP * Math.PI) * (0.75 + 0.25 * Math.sin(mP * 18 + i));
-        const size = (4.2 + (i % 3) * 1.8) * Math.max(0.2, twinkle);
+          Math.sin(mP * Math.PI) * (0.78 + 0.22 * Math.sin(mP * 20 + i));
+        const size = (5.2 + (i % 3) * 2.2) * Math.max(0.2, twinkle);
         ctx.save();
         ctx.globalAlpha *= Math.max(0, twinkle);
-        ctx.fillStyle = i % 2 === 0 ? "#fef08a" : "#facc15";
+        let fill = palette.primary;
+        if (i % 3 === 0) fill = palette.spark;
+        else if (i % 3 === 1) fill = palette.mid;
+        ctx.fillStyle = fill;
         ctx.strokeStyle = "#263349";
-        ctx.lineWidth = 1;
+        ctx.lineWidth = 1.1;
         ctx.beginPath();
         ctx.moveTo(mx, my - size);
-        ctx.lineTo(mx + size * 0.55, my);
+        ctx.lineTo(mx + size * 0.58, my);
         ctx.lineTo(mx, my + size);
-        ctx.lineTo(mx - size * 0.55, my);
+        ctx.lineTo(mx - size * 0.58, my);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
         ctx.restore();
       }
     } else {
+      let abilitySprite: CanvasImageSource | null = null;
+      if (effect.visualSourceKey === "player-ability") {
+        abilitySprite = getAbilityVfxImage(effect.visualParticleSlot);
+      } else if (effect.id.startsWith("nova-")) {
+        abilitySprite = getAbilityVfxImage("ink-nova-ring");
+      } else if (effect.id.startsWith("esummon-")) {
+        abilitySprite = getAbilityVfxImage("verdant-zone");
+      } else if (
+        effect.id.startsWith("eburst-") ||
+        effect.id.startsWith("edburst-") ||
+        effect.id.includes("explode") ||
+        effect.id.includes("detonate") ||
+        effect.id.includes("boom") ||
+        effect.id.includes("erupt") ||
+        effect.id.includes("mortar")
+      ) {
+        const lowerColor = effect.color.toLowerCase();
+        const isEarthBurst =
+          effect.id.includes("erupt") ||
+          lowerColor === "#785a2e" ||
+          lowerColor === "#a16207" ||
+          lowerColor === "#3f6212";
+        abilitySprite = getSharedEnemyVfxImage(
+          isEarthBurst ? "burrow-erupt-burst" : "explosion-burst",
+        );
+      }
+      if (abilitySprite) {
+        const easeOut = 1 - (1 - progress) ** 3;
+        const drawR = effect.radius * ppu * (0.28 + easeOut * 0.88);
+        const w = drawR * 2;
+        const h = w * 0.82;
+        ctx.save();
+        ctx.translate(sp.x, sp.y);
+        ctx.rotate(progress * 0.32);
+        ctx.drawImage(abilitySprite, -w / 2, -h / 2, w, h);
+        ctx.restore();
+        ctx.restore();
+        continue;
+      }
       const effectSprite = getBossParticleImage(
         effect.visualSourceKey,
         effect.visualParticleSlot,
@@ -1391,13 +1897,14 @@ export function drawEnemyProjectiles(
       continue;
     }
     ctx.save();
-    const projSprite = getBossParticleImage(
-      proj.visualSourceKey,
-      proj.visualParticleSlot ??
-        (proj.spawnWebOnHit ? "bramble-web-projectile" : undefined),
-    );
+    const projSprite =
+      getBossParticleImage(
+        proj.visualSourceKey,
+        proj.visualParticleSlot ??
+          (proj.spawnWebOnHit ? "bramble-web-projectile" : undefined),
+      ) ?? getSharedEnemyVfxImage("thorn-dart-projectile");
     if (projSprite) {
-      const size = Math.max(24, proj.radius * ppu * 2.75);
+      const size = Math.max(26, proj.radius * ppu * 2.9);
       const screenAngle = Math.atan2(-proj.velocity.y, proj.velocity.x);
       ctx.translate(sp.x, sp.y - 6);
       ctx.rotate(screenAngle);
@@ -1504,6 +2011,57 @@ export function drawPlayerProjectiles(
 
     ctx.translate(sp.x, centerY);
     const rangedWeapon = proj.weaponKind ?? "arcane-bolt";
+    const isFrostShard =
+      rangedWeapon === "arcane-bolt" &&
+      ((proj.statusEffects?.some((st) => st.kind === "chill") ?? false) ||
+        proj.color.toLowerCase() === "#38bdf8" ||
+        proj.color.toLowerCase() === "#0284c7");
+    const frostShardImg = isFrostShard
+      ? getAbilityVfxImage("frost-shard")
+      : null;
+    if (frostShardImg) {
+      ctx.rotate(-proj.angle);
+      const w = Math.max(44, radiusPx * 4.2);
+      const h = w * (174 / 512);
+      ctx.drawImage(frostShardImg, 0, 169, 512, 174, -w * 0.56, -h * 0.5, w, h);
+      ctx.restore();
+      continue;
+    }
+    const isSpinningProj =
+      rangedWeapon === "chakram" ||
+      rangedWeapon === "throwing-cards" ||
+      rangedWeapon === "torches";
+    const customProj = isSpinningProj
+      ? (getWeaponVisualImage(rangedWeapon, "icon") ??
+        getWeaponVisualImage(rangedWeapon, "effect"))
+      : getWeaponVisualImage(rangedWeapon, "effect");
+    if (customProj) {
+      if (isSpinningProj) {
+        ctx.rotate(timeSeconds * 16);
+        const size = Math.max(26, radiusPx * 2.8);
+        ctx.drawImage(
+          customProj as CanvasImageSource,
+          -size / 2,
+          -size / 2,
+          size,
+          size,
+        );
+      } else {
+        ctx.rotate(-proj.angle);
+        const w = Math.max(38, radiusPx * 3.8);
+        const h = w * 0.5;
+        ctx.drawImage(
+          customProj as CanvasImageSource,
+          -w * 0.52,
+          -h * 0.5,
+          w,
+          h,
+        );
+      }
+      ctx.restore();
+      continue;
+    }
+
     if (rangedWeapon === "chakram") {
       ctx.rotate(timeSeconds * 18);
       ctx.fillStyle = proj.color;

@@ -114,7 +114,7 @@ describe("coopMultiplayer", () => {
   test("online hotbar maps LMB/RMB/Q/E consistently with Punch icon on LMB", () => {
     expect(ONLINE_HOTBAR_SLOTS[0].serverSlot).toBe("basic-melee");
     expect(ONLINE_HOTBAR_SLOTS[0].iconUrl).toBe(
-      "/the-wanderers/weapons/punch/icon.png",
+      "/the-wanderers/weapons/punch/icon.png?v=2",
     );
     expect(ONLINE_HOTBAR_SLOTS[1].serverSlot).toBe(0);
     expect(ONLINE_HOTBAR_SLOTS[2].serverSlot).toBe(1);

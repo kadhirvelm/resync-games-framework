@@ -71,6 +71,7 @@ import {
   type SpatialEntityKind,
 } from "../spatialFields";
 import { type ExtendedStatusId, STATUS_CATALOG } from "../statusReactions";
+import { computeScaledCooldownSeconds } from "../weaponGems/scaling";
 import { extractStatusSpecFromNode } from "./integration/statusesAndReactions";
 import {
   collectRecipeNodesRecursive,
@@ -1245,6 +1246,14 @@ export function compilePowerRecipe(
       shotCount: Math.max(1, Math.round(recipe.geometry.count)),
     };
   }
+
+  stats = {
+    ...stats,
+    cooldownSeconds: computeScaledCooldownSeconds(
+      stats.cooldownSeconds,
+      gameplay.stats,
+    ),
+  };
 
   return stats;
 }

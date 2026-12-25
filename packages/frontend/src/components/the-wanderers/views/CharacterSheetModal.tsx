@@ -27,9 +27,15 @@ import {
   previewStatPoint,
   type StatAllocationKey,
 } from "../logic/gameplayLoop";
-import { armorDamageReductionRatio } from "../logic/wildsRun";
+import {
+  armorDamageReductionRatio,
+  MAX_ARMOR_DAMAGE_REDUCTION,
+} from "../logic/wildsRun";
 import styles from "../TheWanderersExperience.module.scss";
-import { HeroIdleStageSprite } from "./EvolutionChoiceModal";
+import {
+  buildEvolutionStatChips,
+  HeroIdleStageSprite,
+} from "./EvolutionChoiceModal";
 import type { WandererHudSnapshot } from "./GridPlaneCanvas";
 
 interface CharacterSheetModalProps {
@@ -51,6 +57,54 @@ const STAT_ROWS = [
 /** Format fractional speed without hiding half steps. */
 function statValue(value: number) {
   return Number(value.toFixed(2));
+}
+
+/**
+ * Returns a plain-English description of what each core stat does, adding the
+ * per-point upgrade details only when the player has unspent points to allocate.
+ * @param stat - Core stat allocation key
+ * @param hud - Live HUD snapshot for current regen and cap-aware text
+ * @returns Short gray description shown beneath the stat name
+ */
+function getStatDescription(
+  stat: StatAllocationKey,
+  hud: WandererHudSnapshot,
+): string {
+  const hasPoints = hud.unspentStatPoints > 0;
+  const maxDrPct = Math.round(MAX_ARMOR_DAMAGE_REDUCTION * 100);
+
+  switch (stat) {
+    case "health":
+      return hasPoints
+        ? "Adds 25 max HP and heals 25 right now."
+        : "Maximum HP — how much damage you can take.";
+    case "mana":
+      return hasPoints
+        ? "Adds 25 max MP, refills 25, and gives +4 MP/s regen."
+        : `Fuels dodges and skills (${hud.manaRegenPerSecond} MP/s regen).`;
+    case "defense":
+      return hasPoints
+        ? `Adds 3 defense for less damage taken (diminishes, max ${maxDrPct}%).`
+        : `Reduces incoming damage (max ${maxDrPct}% reduction).`;
+    case "attack":
+      return hasPoints
+        ? "Adds 4 base damage to weapons, punches, and skills."
+        : "Boosts weapon, punch, and skill damage.";
+    case "speed": {
+      if (hud.moveSpeed >= 8.8) {
+        return "Move speed and attack speed are both at max.";
+      }
+      if (!hasPoints) {
+        return hud.allocatedStats.speed >= 5
+          ? "Increases movement speed. Attack speed is at max."
+          : "Increases movement speed and lowers attack cooldowns.";
+      }
+      const moveGain = hud.moveSpeed > 7.2 ? "0.12" : "0.35";
+      return hud.allocatedStats.speed >= 5
+        ? `Move +${moveGain} faster (max 8.8). Attack speed is at max.`
+        : `Move +${moveGain} faster (max 8.8) and cut cooldowns by 8%.`;
+    }
+  }
 }
 
 /**
@@ -161,6 +215,7 @@ export function CharacterSheetModal({
     hud.xpToNextLevel > 0
       ? Math.min(100, (hud.xp / hud.xpToNextLevel) * 100)
       : 0;
+  const evoChips = evoSpec ? buildEvolutionStatChips(evoSpec) : [];
 
   return (
     <div
@@ -184,6 +239,34 @@ export function CharacterSheetModal({
           characterSrc={characterSrc}
           evolutionFormId={hud.evolutionFormId}
         />
+
+        {evoSpec ? (
+          <div
+            className={styles.inspectEvoCard}
+            style={
+              {
+                "--evo-accent": evoSpec.color,
+                "--evo-bg": evoSpec.accentBg,
+              } as CSSProperties
+            }
+          >
+            <div className={styles.inspectEvoHeader}>
+              <span className={styles.inspectEvoBadge}>
+                Tier {["", "I", "II", "III"][evoSpec.tier]}
+              </span>
+              <span className={styles.inspectEvoTagline}>
+                {evoSpec.tagline}
+              </span>
+            </div>
+            <div className={styles.inspectEvoChips}>
+              {evoChips.map((chip) => (
+                <span className={styles.inspectEvoChip} key={chip}>
+                  {chip}
+                </span>
+              ))}
+            </div>
+          </div>
+        ) : null}
 
         <div className={styles.inspectBars}>
           <div className={styles.miniBarRow}>
@@ -272,6 +355,7 @@ export function CharacterSheetModal({
                     {label}
                     {defenseDrPct !== null ? ` (${defenseDrPct}% DR)` : ""}
                   </strong>
+                  <small>{getStatDescription(key, hud)}</small>
                 </div>
                 <div className={styles.statRowValue}>
                   <strong key={current}>{current}</strong>

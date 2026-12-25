@@ -42,6 +42,8 @@ export interface CoopPartyMember {
   activity?: "dodging" | "idle" | "walking";
   affinityPath: AffinityPath | null;
   color: string;
+  evolutionFormId?: string | null;
+  evolutionTier?: 0 | 1 | 2 | 3;
   facing: -1 | 1;
   health: number;
   id: string;

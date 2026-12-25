@@ -1,3 +1,11 @@
+import {
+  type AbilityVfxSlot,
+  getAbilityVfxImage,
+} from "../../data/abilityVisualSet";
+import {
+  drawPaintedRingDecal,
+  getSharedEnemyVfxImage,
+} from "../../data/bossParticleSet";
 import { getWeaponVisualImage } from "../../data/weaponVisualSet";
 import type { GameplayState } from "../../logic/gameplayLoop";
 import {
@@ -14,6 +22,393 @@ import {
   drawGroundTrailRibbon,
   type GroundTrailStyle,
 } from "./groundTrailRenderer";
+
+const TRAIL_CROP_RECTS: Readonly<
+  Partial<Record<AbilityVfxSlot, readonly [number, number, number, number]>>
+> = {
+  "burrow-trail": [0, 193, 512, 126],
+  "fire-trail": [0, 201, 512, 109],
+  "frost-blink-trail": [0, 201, 512, 109],
+};
+
+/**
+ * Draws a hand-painted horizontal trail sprite rotated and stretched smoothly
+ * between two screen-space points, returning `false` if the asset is not decoded yet.
+ */
+function drawPaintedTrailStrip(
+  ctx: CanvasRenderingContext2D,
+  slot: AbilityVfxSlot,
+  fromSp: GridPoint,
+  toSp: GridPoint,
+  thicknessPx: number,
+  alpha: number,
+): boolean {
+  const img = getAbilityVfxImage(slot);
+  if (!img) return false;
+  const dx = toSp.x - fromSp.x;
+  const dy = toSp.y - fromSp.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 4) return false;
+  const crop = TRAIL_CROP_RECTS[slot];
+  const angle = Math.atan2(dy, dx);
+  ctx.save();
+  ctx.translate(fromSp.x, fromSp.y);
+  ctx.rotate(angle);
+  ctx.globalAlpha = alpha;
+  if (crop) {
+    ctx.drawImage(
+      img,
+      crop[0],
+      crop[1],
+      crop[2],
+      crop[3],
+      -thicknessPx * 0.25,
+      -thicknessPx * 0.52,
+      len + thicknessPx * 0.5,
+      thicknessPx,
+    );
+  } else {
+    ctx.drawImage(
+      img,
+      -thicknessPx * 0.25,
+      -thicknessPx * 0.52,
+      len + thicknessPx * 0.5,
+      thicknessPx,
+    );
+  }
+  ctx.restore();
+  return true;
+}
+
+/** Resolves the best painted trail sprite slot for a trail cue color or element. */
+function resolvePaintedTrailSlot(
+  styleOrColor: string | undefined,
+): AbilityVfxSlot | null {
+  const key = (styleOrColor ?? "").toLowerCase();
+  if (
+    key === "fire" ||
+    key === "dash trail" ||
+    key === "#f97316" ||
+    key === "#ea580c" ||
+    key === "#ef4444" ||
+    key === "#f59e0b"
+  ) {
+    return "fire-trail";
+  }
+  if (
+    key === "frost" ||
+    key === "blink" ||
+    key === "#38bdf8" ||
+    key === "#0284c7" ||
+    key === "#06b6d4" ||
+    key === "#7dd3fc"
+  ) {
+    return "frost-blink-trail";
+  }
+  if (key === "earth-roots" || key === "burrow" || key === "#a16207") {
+    return "burrow-trail";
+  }
+  return null;
+}
+
+const BEAM_WEAPON_KEYS = [
+  "arc-conduit",
+  "frost-ray",
+  "prism-staff",
+  "solar-lance",
+  "void-siphon",
+] as const;
+
+type BeamWeaponAssetKey = (typeof BEAM_WEAPON_KEYS)[number];
+
+/** Resolves the specific beam weapon art key from a beam cue's name or color. */
+function resolveBeamWeaponKey(
+  label: string | undefined,
+  color: string | undefined,
+): BeamWeaponAssetKey {
+  const lower = (label ?? "").toLowerCase();
+  if (lower.includes("solar")) return "solar-lance";
+  if (lower.includes("glacier") || lower.includes("frost")) return "frost-ray";
+  if (lower.includes("arc") || lower.includes("conduit")) return "arc-conduit";
+  if (lower.includes("void") || lower.includes("siphon")) return "void-siphon";
+  if (lower.includes("prism")) return "prism-staff";
+
+  const hex = (color ?? "").toLowerCase();
+  if (hex === "#f59e0b" || hex === "#facc15" || hex === "#f97316") {
+    return "solar-lance";
+  }
+  if (hex === "#38bdf8" || hex === "#0284c7") return "frost-ray";
+  if (hex === "#06b6d4") return "arc-conduit";
+  if (hex === "#7c3aed" || hex === "#9333ea") return "void-siphon";
+  return "prism-staff";
+}
+
+/** Returns core + spark hex accents tailored to each of the 5 beam weapons. */
+function getBeamPalette(
+  key: BeamWeaponAssetKey,
+  fallbackColor: string,
+): {
+  core: string;
+  glow: string;
+  spark: string;
+} {
+  switch (key) {
+    case "solar-lance":
+      return { core: "#fffbeb", glow: "#f59e0b", spark: "#fef08a" };
+    case "frost-ray":
+      return { core: "#f0f9ff", glow: "#38bdf8", spark: "#bae6fd" };
+    case "arc-conduit":
+      return { core: "#ecfeff", glow: "#06b6d4", spark: "#fef08a" };
+    case "void-siphon":
+      return { core: "#faf5ff", glow: "#7c3aed", spark: "#e879f9" };
+    default:
+      return { core: "#f0fdfa", glow: fallbackColor, spark: "#a5f3fc" };
+  }
+}
+
+/** Draws a rotating spiky star flare used at beam muzzle & impact tips. */
+function drawStarFlare(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  rotation: number,
+  color: string,
+  coreColor: string,
+  spikes = 6,
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(rotation);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (let i = 0; i < spikes * 2; i += 1) {
+    const r = i % 2 === 0 ? radius : radius * 0.28;
+    const a = (i * Math.PI) / spikes;
+    if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+    else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = coreColor;
+  ctx.beginPath();
+  ctx.arc(0, 0, Math.max(2, radius * 0.34), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Draws a multi-layered animated beam attack with per-weapon hand-drawn art,
+ * 3-beat punch/hold/taper timing, scrolling energy bands, weapon recoil,
+ * muzzle source flare, spiky impact burst, and radiating energy sparks.
+ */
+function drawAnimatedBeamEffect(
+  ctx: CanvasRenderingContext2D,
+  originSp: GridPoint,
+  endSp: GridPoint,
+  beamPx: number,
+  alpha: number,
+  progressLife: number,
+  boost: number,
+  timeSeconds: number,
+  label: string | undefined,
+  color: string,
+  ppu: number,
+): void {
+  const beamDx = endSp.x - originSp.x;
+  const beamDy = endSp.y - originSp.y;
+  const beamLen = Math.hypot(beamDx, beamDy);
+  if (beamLen < 6) return;
+  const beamAngle = Math.atan2(beamDy, beamDx);
+  const weaponKey = resolveBeamWeaponKey(label, color);
+  const palette = getBeamPalette(weaponKey, color);
+  const customBeamRay =
+    getWeaponVisualImage(weaponKey, "effect") ??
+    getWeaponVisualImage("prism-staff", "effect");
+  const customStaff =
+    getWeaponVisualImage(weaponKey, "attack") ??
+    getWeaponVisualImage(weaponKey, "held") ??
+    getWeaponVisualImage("prism-staff", "attack") ??
+    getWeaponVisualImage("prism-staff", "held");
+
+  // 3-beat thickness envelope: snappy overshoot -> fluttering hold -> thin taper
+  let widthEnvelope = 1;
+  if (progressLife < 0.18) {
+    const p = progressLife / 0.18;
+    widthEnvelope = 0.55 + Math.sin(p * Math.PI * 0.5) * 0.72;
+  } else if (progressLife > 0.62) {
+    const p = (progressLife - 0.62) / 0.38;
+    widthEnvelope = Math.max(0.18, 1 - p * 0.82);
+  }
+  const flicker =
+    0.92 +
+    Math.sin(timeSeconds * 48 + beamLen * 0.05) * 0.08 +
+    Math.cos(timeSeconds * 72) * 0.04;
+  const dynamicW = beamPx * widthEnvelope * flicker * (1 + boost * 0.25);
+
+  const staffW = Math.max(76, ppu * 1.45);
+  const staffH = staffW * 0.5;
+  const recoilPx =
+    progressLife < 0.35 ? Math.sin((progressLife / 0.35) * Math.PI) * 9 : 0;
+  const muzzleOffset = Math.min(staffW * 0.36, beamLen * 0.24);
+  const rayLen = Math.max(12, beamLen - muzzleOffset);
+
+  ctx.save();
+  ctx.translate(originSp.x, originSp.y);
+  ctx.rotate(beamAngle);
+
+  // Layer 1: Outer elemental hit-corridor glow
+  ctx.lineCap = "round";
+  ctx.globalAlpha = alpha * (0.28 + boost * 0.18);
+  ctx.strokeStyle = palette.glow;
+  ctx.lineWidth = Math.max(beamPx * 1.1, dynamicW * 1.45);
+  ctx.beginPath();
+  ctx.moveTo(muzzleOffset, 0);
+  ctx.lineTo(beamLen, 0);
+  ctx.stroke();
+
+  // Layer 2: Per-weapon hand-drawn beam art with organic shimmer
+  if (customBeamRay) {
+    const rayH = Math.max(dynamicW * 2.25, 46 * widthEnvelope);
+    const waveY = Math.sin(timeSeconds * 54) * 1.8 * widthEnvelope;
+    ctx.globalAlpha = Math.min(1, alpha * 1.12);
+    ctx.drawImage(
+      customBeamRay as CanvasImageSource,
+      muzzleOffset - rayLen * 0.06,
+      -rayH * 0.5 + waveY,
+      rayLen * 1.1,
+      rayH,
+    );
+  }
+
+  // Layer 3: Additive hot core + fast scrolling energy pulses (muzzle -> tip)
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = alpha * (0.72 + boost * 0.2);
+  ctx.strokeStyle = palette.core;
+  ctx.lineWidth = Math.max(2.5, dynamicW * 0.34);
+  ctx.beginPath();
+  ctx.moveTo(muzzleOffset, 0);
+  ctx.lineTo(beamLen, 0);
+  ctx.stroke();
+
+  // Racing energy chevrons/streaks flowing down the beam
+  const pulseCount = Math.max(3, Math.min(9, Math.floor(rayLen / 54)));
+  for (let i = 0; i < pulseCount; i += 1) {
+    const rawT = (i / pulseCount + timeSeconds * 3.4) % 1;
+    const px = muzzleOffset + rawT * rayLen;
+    const segLen = Math.min(34, rayLen * 0.22) * (0.7 + rawT * 0.5);
+    const bandFade = Math.sin(rawT * Math.PI);
+    ctx.globalAlpha = alpha * bandFade * (0.65 + boost * 0.25);
+    ctx.strokeStyle = i % 2 === 0 ? palette.core : palette.spark;
+    ctx.lineWidth = Math.max(2, dynamicW * 0.28 * bandFade);
+    ctx.beginPath();
+    ctx.moveTo(Math.max(muzzleOffset, px - segLen), 0);
+    ctx.lineTo(Math.min(beamLen, px + segLen * 0.35), 0);
+    ctx.stroke();
+  }
+
+  // Ambient energy motes drifting along/off the beam
+  const moteCount = Math.max(4, Math.min(10, Math.floor(rayLen / 46)));
+  for (let i = 0; i < moteCount; i += 1) {
+    const t = (i / moteCount + timeSeconds * 1.9 + (i % 3) * 0.13) % 1;
+    const mx = muzzleOffset + t * rayLen;
+    const side = i % 2 === 0 ? 1 : -1;
+    const my =
+      side *
+      Math.sin(t * Math.PI * 2 + timeSeconds * 12 + i) *
+      (dynamicW * 0.85 + 8);
+    const r = (2.2 + (i % 3) * 1.1) * widthEnvelope;
+    ctx.globalAlpha = alpha * Math.sin(t * Math.PI) * 0.9;
+    ctx.fillStyle = i % 2 === 0 ? palette.spark : palette.core;
+    ctx.beginPath();
+    ctx.ellipse(mx, my, r * 2.1, r * 0.72, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Layer 4: Muzzle recoil ring + star flare (~0.65x impact size)
+  const muzzleR = Math.max(12, Math.max(dynamicW * 0.75, 22));
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = alpha * 0.85;
+  drawStarFlare(
+    ctx,
+    muzzleOffset,
+    0,
+    muzzleR,
+    timeSeconds * 8,
+    palette.glow,
+    palette.core,
+    6,
+  );
+  // Expanding recoil shockwave ring pushed off muzzle
+  const ringX = muzzleOffset + progressLife * 26;
+  const ringH = muzzleR * (0.75 + progressLife * 1.15);
+  ctx.globalAlpha = alpha * Math.max(0, 1 - progressLife * 1.15);
+  ctx.strokeStyle = palette.spark;
+  ctx.lineWidth = Math.max(1.8, 3.8 * (1 - progressLife * 0.6));
+  ctx.beginPath();
+  ctx.ellipse(ringX, 0, ringH * 0.24, ringH, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Layer 5: Spiky impact flare, shockwave ring & directional sparks at endpoint
+  const impactR = Math.max(18, muzzleR * 1.5);
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = Math.min(1, alpha * 1.05);
+  drawStarFlare(
+    ctx,
+    beamLen,
+    0,
+    impactR * (0.9 + Math.sin(timeSeconds * 38) * 0.14),
+    -timeSeconds * 11,
+    palette.glow,
+    palette.core,
+    8,
+  );
+  // Expanding tip shockwave
+  const tipRingR = impactR * (0.55 + progressLife * 1.25);
+  ctx.globalAlpha = alpha * Math.max(0, 1 - progressLife * 0.95);
+  ctx.strokeStyle = palette.spark;
+  ctx.lineWidth = Math.max(2, 4.2 * (1 - progressLife * 0.5));
+  ctx.beginPath();
+  ctx.arc(beamLen, 0, tipRingR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 7 fast radiating spark streaks exploding out from the impact
+  for (let i = 0; i < 7; i += 1) {
+    const spread =
+      ((i - 3) / 3) * 1.25 + Math.sin(i * 4.3 + timeSeconds * 8) * 0.18;
+    const dist =
+      impactR * (0.45 + ((progressLife * 1.5 + i * 0.19) % 1) * 1.35);
+    const sx = beamLen + Math.cos(spread) * dist;
+    const sy = Math.sin(spread) * dist;
+    ctx.globalAlpha = alpha * (0.55 + (i % 2) * 0.35);
+    ctx.strokeStyle = i % 2 === 0 ? palette.core : palette.spark;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx + Math.cos(spread) * 12, sy + Math.sin(spread) * 12);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Layer 6: Specific beam weapon sprite held at origin with snappy recoil kick
+  if (customStaff) {
+    ctx.globalAlpha = Math.min(1, alpha * 1.15);
+    ctx.drawImage(
+      customStaff as CanvasImageSource,
+      -staffW * 0.26 - recoilPx,
+      -staffH * 0.5,
+      staffW,
+      staffH,
+    );
+  }
+  ctx.restore();
+}
 
 /**
  * Draws a diegetic hold-to-charge telegraph for beam skills: a converging outer
@@ -816,76 +1211,156 @@ export function drawPowerLabVisualCues(
     const fromSp = worldToScreen(burrow.from, camera, width, height);
     const curSp = worldToScreen(burrow.position, camera, width, height);
     const toSp = worldToScreen(burrow.to, camera, width, height);
+    const tunnelDx = curSp.x - fromSp.x;
+    const tunnelDy = curSp.y - fromSp.y;
+    const tunnelLen = Math.hypot(tunnelDx, tunnelDy);
 
-    // Excavated dirt tunnel trail from dive point to current mound
-    ctx.lineCap = "round";
-    ctx.globalAlpha = 0.42;
-    ctx.strokeStyle = "#854d0e";
-    ctx.lineWidth = Math.max(10, burrow.passRadius * 1.15 * ppu);
-    ctx.beginPath();
-    ctx.moveTo(fromSp.x, fromSp.y);
-    ctx.lineTo(curSp.x, curSp.y);
-    ctx.stroke();
+    const craterImg = getSharedEnemyVfxImage("burrow-mound");
+    const ridgeImg = getAbilityVfxImage("burrow-ridge") ?? craterImg;
 
-    ctx.globalAlpha = 0.82;
-    ctx.strokeStyle = "#ca8a04";
-    ctx.lineWidth = 3;
-    ctx.setLineDash([6, 5]);
-    ctx.beginPath();
-    ctx.moveTo(fromSp.x, fromSp.y);
-    ctx.lineTo(curSp.x, curSp.y);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // Faint target eruption preview ring
-    ctx.globalAlpha = 0.32;
-    ctx.strokeStyle = "#a16207";
-    ctx.lineWidth = 1.8;
-    ctx.setLineDash([4, 4]);
-    ctx.beginPath();
-    ctx.arc(toSp.x, toSp.y, burrow.eruptRadius * ppu, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // Churning dirt mound at current underground position
-    ctx.globalAlpha = 0.95;
-    ctx.fillStyle = "#78350f";
-    ctx.strokeStyle = "#263349";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.ellipse(
-      curSp.x,
-      curSp.y + 2,
-      ppu * 0.56,
-      ppu * 0.28,
-      0,
-      Math.PI,
-      Math.PI * 2,
-    );
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Kicked-up pebbles around the moving mound
-    const phase = burrow.elapsedSeconds * 16;
-    ctx.fillStyle = "#b45309";
-    for (let i = 0; i < 4; i += 1) {
-      const angle = phase + (i * Math.PI) / 2;
-      const px = curSp.x + Math.cos(angle) * ppu * 0.42;
-      const py = curSp.y - 4 - Math.abs(Math.sin(angle * 1.3)) * ppu * 0.32;
+    // Hand-painted dug-earth furrow trail from dive point to moving crest
+    const trailH = Math.max(24, burrow.passRadius * 1.45 * ppu);
+    if (
+      !drawPaintedTrailStrip(
+        ctx,
+        "burrow-trail",
+        fromSp,
+        curSp,
+        trailH,
+        0.92,
+      ) &&
+      tunnelLen > 2
+    ) {
+      ctx.lineCap = "round";
+      ctx.globalAlpha = 0.42;
+      ctx.strokeStyle = "#854d0e";
+      ctx.lineWidth = Math.max(10, burrow.passRadius * 1.15 * ppu);
       ctx.beginPath();
-      ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+      ctx.moveTo(fromSp.x, fromSp.y);
+      ctx.lineTo(curSp.x, curSp.y);
+      ctx.stroke();
+
+      ctx.globalAlpha = 0.82;
+      ctx.strokeStyle = "#ca8a04";
+      ctx.lineWidth = 3;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.moveTo(fromSp.x, fromSp.y);
+      ctx.lineTo(curSp.x, curSp.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Entry crater mound where the hero dove underground
+    if (craterImg) {
+      const entryW = ppu * 1.35;
+      const entryH = entryW * 0.64;
+      ctx.save();
+      ctx.globalAlpha = 0.72;
+      ctx.drawImage(
+        craterImg,
+        fromSp.x - entryW * 0.5,
+        fromSp.y - entryH * 0.62,
+        entryW,
+        entryH,
+      );
+      ctx.restore();
+    }
+
+    // Hand-painted mossy target eruption preview ring
+    const eruptR = burrow.eruptRadius * ppu;
+    if (
+      !drawPaintedRingDecal(
+        ctx,
+        toSp.x,
+        toSp.y,
+        eruptR,
+        "safe-ring",
+        0.58,
+        burrow.elapsedSeconds * 0.65,
+        0.86,
+      )
+    ) {
+      ctx.globalAlpha = 0.32;
+      ctx.strokeStyle = "#a16207";
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(toSp.x, toSp.y, eruptR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Hand-painted bulging moving earth ridge at current underground position
+    const tremorX = Math.sin(burrow.elapsedSeconds * 44) * 2.4;
+    const heave = 1 + Math.sin(burrow.elapsedSeconds * 26) * 0.06;
+    if (ridgeImg) {
+      const ridgeW = ppu * 1.72 * heave;
+      const isClosedRidge = ridgeImg === getAbilityVfxImage("burrow-ridge");
+      const ridgeH = isClosedRidge ? ridgeW * (325 / 512) : ridgeW * 0.76;
+      ctx.save();
+      ctx.globalAlpha = 0.98;
+      if (isClosedRidge) {
+        ctx.drawImage(
+          ridgeImg,
+          0,
+          94,
+          512,
+          325,
+          curSp.x + tremorX - ridgeW * 0.5,
+          curSp.y - ridgeH * 0.68,
+          ridgeW,
+          ridgeH,
+        );
+      } else {
+        ctx.drawImage(
+          ridgeImg,
+          curSp.x + tremorX - ridgeW * 0.5,
+          curSp.y - ridgeH * 0.68,
+          ridgeW,
+          ridgeH,
+        );
+      }
+      ctx.restore();
+    } else {
+      ctx.globalAlpha = 0.95;
+      ctx.fillStyle = "#78350f";
+      ctx.strokeStyle = "#263349";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(
+        curSp.x + tremorX,
+        curSp.y + 2,
+        ppu * 0.56,
+        ppu * 0.28,
+        0,
+        Math.PI,
+        Math.PI * 2,
+      );
+      ctx.closePath();
       ctx.fill();
+      ctx.stroke();
+
+      const phase = burrow.elapsedSeconds * 16;
+      ctx.fillStyle = "#b45309";
+      for (let i = 0; i < 4; i += 1) {
+        const angle = phase + (i * Math.PI) / 2;
+        const px = curSp.x + Math.cos(angle) * ppu * 0.42;
+        const py = curSp.y - 4 - Math.abs(Math.sin(angle * 1.3)) * ppu * 0.32;
+        ctx.beginPath();
+        ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     if (!hideHud) {
       drawWorldLabel(
         ctx,
         curSp.x,
-        curSp.y - ppu * 0.85,
+        curSp.y - ppu * 0.95,
         "BURROW",
         "#fffaf0",
-        "#a16207",
+        "#78350f",
       );
     }
   }
@@ -1024,6 +1499,28 @@ export function drawPowerLabVisualCues(
       const candidate = seg.element as GroundTrailStyle | undefined;
       const style: GroundTrailStyle =
         candidate && validStyles.has(candidate) ? candidate : "fire";
+      const fromSp = worldToScreen(seg.from, camera, width, height);
+      const toSp = worldToScreen(seg.to, camera, width, height);
+      const fade = Math.max(
+        0,
+        Math.min(1, seg.remainingSeconds / Math.max(0.05, seg.durationSeconds)),
+      );
+      const pulse = 0.86 + Math.sin(timeSeconds * 10 + seg.from.x * 1.7) * 0.14;
+      const paintedSlot = resolvePaintedTrailSlot(style);
+      const trailThickness = Math.max(30, seg.radius * 2.25 * ppu);
+      if (
+        paintedSlot &&
+        drawPaintedTrailStrip(
+          ctx,
+          paintedSlot,
+          fromSp,
+          toSp,
+          trailThickness,
+          Math.min(1, fade * 0.95 * pulse),
+        )
+      ) {
+        continue;
+      }
       drawGroundTrailRibbon(
         ctx,
         [
@@ -1120,19 +1617,35 @@ export function drawPowerLabVisualCues(
         : lab.movementForm.transformKind === "spirit"
           ? "#818cf8"
           : "#4338ca";
-    ctx.globalAlpha = 0.25;
-    ctx.fillStyle = formColor;
-    ctx.beginPath();
-    ctx.arc(pSp.x, pSp.y - ppu * 0.25, ppu * 0.72, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.globalAlpha = 0.9;
-    ctx.strokeStyle = formColor;
-    ctx.lineWidth = 2.5;
-    ctx.setLineDash([6, 4]);
-    ctx.beginPath();
-    ctx.arc(pSp.x, pSp.y - ppu * 0.25, ppu * 0.78, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    const isBurrowForm =
+      !isPhase && lab.movementForm.transformKind === "burrow";
+    const drewBurrowForm =
+      isBurrowForm &&
+      drawPaintedRingDecal(
+        ctx,
+        pSp.x,
+        pSp.y,
+        ppu * 0.82,
+        "safe-ring",
+        0.72,
+        0,
+        0.86,
+      );
+    if (!drewBurrowForm) {
+      ctx.globalAlpha = 0.25;
+      ctx.fillStyle = formColor;
+      ctx.beginPath();
+      ctx.arc(pSp.x, pSp.y - ppu * 0.25, ppu * 0.72, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 0.9;
+      ctx.strokeStyle = formColor;
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.arc(pSp.x, pSp.y - ppu * 0.25, ppu * 0.78, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
     if (!hideHud) {
       const formLabel = isPhase
         ? "PHASE"
@@ -1172,108 +1685,28 @@ export function drawPowerLabVisualCues(
       );
     } else if (cue.kind === "beam" && cue.target) {
       const end = worldToScreen(cue.target, camera, width, height);
-      const beamPx = Math.max(3, (cue.radius ?? 0.1) * 2 * ppu);
+      const beamPx = Math.max(4, (cue.radius ?? 0.14) * 2 * ppu);
       const boost = Math.max(0, Math.min(1, cue.progress ?? 0));
-      const beamDx = end.x - originSp.x;
-      const beamDy = end.y - originSp.y;
-      const beamLen = Math.hypot(beamDx, beamDy);
-      const beamAngle = Math.atan2(beamDy, beamDx);
-      const customBeamRay = getWeaponVisualImage("prism-staff", "effect");
-      const customStaff =
-        getWeaponVisualImage("prism-staff", "attack") ??
-        getWeaponVisualImage("prism-staff", "held");
-
-      if (customBeamRay && beamLen > 8) {
-        const staffW = Math.max(76, ppu * 1.45);
-        const staffH = staffW * 0.5;
-        const muzzleOffset = staffW * 0.34;
-        const rayStart = Math.min(muzzleOffset, beamLen * 0.25);
-        const rayLen = Math.max(12, beamLen - rayStart);
-        const rayH = Math.max(beamPx * 2.1, 44);
-
-        ctx.save();
-        ctx.translate(originSp.x, originSp.y);
-        ctx.rotate(beamAngle);
-
-        // Subtle outer hit-corridor glow so collision width stays readable
-        ctx.globalAlpha = alpha * (0.22 + boost * 0.14);
-        ctx.strokeStyle = cue.color;
-        ctx.lineCap = "round";
-        ctx.lineWidth = beamPx;
-        ctx.beginPath();
-        ctx.moveTo(rayStart, 0);
-        ctx.lineTo(beamLen, 0);
-        ctx.stroke();
-
-        // Hand-drawn sketchbook beam ray stretched cleanly along the corridor
-        ctx.globalAlpha = alpha;
-        ctx.drawImage(
-          customBeamRay as CanvasImageSource,
-          rayStart - rayLen * 0.08,
-          -rayH * 0.5,
-          rayLen * 1.12,
-          rayH,
-        );
-
-        // Hand-drawn Prism Staff held at the origin pointing into the beam
-        if (customStaff) {
-          ctx.drawImage(
-            customStaff as CanvasImageSource,
-            -staffW * 0.26,
-            -staffH * 0.5,
-            staffW,
-            staffH,
-          );
-        }
-        ctx.restore();
-      } else {
-        ctx.lineCap = "round";
-
-        // Outer energy envelope matching exact hit corridor width
-        ctx.globalAlpha = alpha * (0.42 + boost * 0.16);
-        ctx.strokeStyle = cue.color;
-        ctx.lineWidth = beamPx;
-        ctx.beginPath();
-        ctx.moveTo(originSp.x, originSp.y);
-        ctx.lineTo(end.x, end.y);
-        ctx.stroke();
-
-        // Mid colored body
-        ctx.globalAlpha = alpha * (0.85 + boost * 0.1);
-        ctx.strokeStyle = cue.color;
-        ctx.lineWidth = Math.max(2, beamPx * 0.62);
-        ctx.beginPath();
-        ctx.moveTo(originSp.x, originSp.y);
-        ctx.lineTo(end.x, end.y);
-        ctx.stroke();
-
-        // Bright inner core
-        ctx.globalAlpha = alpha;
-        ctx.strokeStyle = "#f8fafc";
-        ctx.lineWidth = Math.max(1.5, beamPx * (0.28 + boost * 0.1));
-        ctx.beginPath();
-        ctx.moveTo(originSp.x, originSp.y);
-        ctx.lineTo(end.x, end.y);
-        ctx.stroke();
-
-        // Origin muzzle & tip impact flares
-        const muzzleR = Math.max(3, beamPx * (0.42 + boost * 0.22));
-        const tipR = Math.max(2.5, beamPx * (0.34 + boost * 0.18));
-        if (boost > 0.15) {
-          ctx.fillStyle = cue.color;
-          ctx.globalAlpha = alpha * (0.28 + boost * 0.2);
-          ctx.beginPath();
-          ctx.arc(originSp.x, originSp.y, muzzleR * 1.65, 0, Math.PI * 2);
-          ctx.arc(end.x, end.y, tipR * 1.55, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.fillStyle = "#f8fafc";
-        ctx.globalAlpha = alpha * 0.92;
-        ctx.beginPath();
-        ctx.arc(originSp.x, originSp.y, muzzleR, 0, Math.PI * 2);
-        ctx.arc(end.x, end.y, tipR, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      const progressLife = Math.max(
+        0,
+        Math.min(
+          1,
+          1 - cue.remainingSeconds / Math.max(0.05, cue.durationSeconds),
+        ),
+      );
+      drawAnimatedBeamEffect(
+        ctx,
+        originSp,
+        end,
+        beamPx,
+        alpha,
+        progressLife,
+        boost,
+        timeSeconds,
+        cue.label,
+        cue.color,
+        ppu,
+      );
     } else if (cue.kind === "conduct-arc" && cue.target) {
       const targetSp = worldToScreen(cue.target, camera, width, height);
       const midX = (originSp.x + targetSp.x) * 0.5;
@@ -1299,7 +1732,53 @@ export function drawPowerLabVisualCues(
       ctx.stroke();
     } else if (cue.kind === "trail-segment" && cue.target) {
       const end = worldToScreen(cue.target, camera, width, height);
+      const paintedSlot =
+        resolvePaintedTrailSlot(cue.label) ??
+        resolvePaintedTrailSlot(cue.color);
       const segPx = Math.max(4, (cue.radius ?? 0.22) * 2 * ppu);
+      if (paintedSlot) {
+        const paintedH = Math.max(30, Math.max(segPx * 1.5, ppu * 0.72));
+        const drewTrail = drawPaintedTrailStrip(
+          ctx,
+          paintedSlot,
+          originSp,
+          end,
+          paintedH,
+          alpha * 0.95,
+        );
+        if (drewTrail) {
+          let ringSlot: AbilityVfxSlot | null = null;
+          if (paintedSlot === "frost-blink-trail") {
+            ringSlot = "frost-nova-ring";
+          } else if (paintedSlot === "fire-trail") {
+            ringSlot = "ember-nova-ring";
+          }
+          const ringImg = ringSlot ? getAbilityVfxImage(ringSlot) : null;
+          if (ringImg) {
+            const departSize = ppu * (0.9 + (1 - alpha) * 0.45);
+            ctx.save();
+            ctx.globalAlpha = alpha * 0.78;
+            ctx.drawImage(
+              ringImg,
+              originSp.x - departSize * 0.5,
+              originSp.y - departSize * 0.42,
+              departSize,
+              departSize * 0.84,
+            );
+            const arriveSize = ppu * (0.75 + (1 - alpha) * 0.55);
+            ctx.globalAlpha = alpha * 0.88;
+            ctx.drawImage(
+              ringImg,
+              end.x - arriveSize * 0.5,
+              end.y - arriveSize * 0.42,
+              arriveSize,
+              arriveSize * 0.84,
+            );
+            ctx.restore();
+          }
+          continue;
+        }
+      }
       ctx.lineCap = "round";
       ctx.globalAlpha = alpha * 0.35;
       ctx.strokeStyle = cue.color;
@@ -1360,6 +1839,70 @@ export function drawPowerLabVisualCues(
       const progress =
         1 - cue.remainingSeconds / Math.max(0.05, cue.durationSeconds);
       const rPx = (cue.radius ?? 1.5) * ppu * (0.45 + progress * 0.55);
+
+      if (cue.kind === "aftershock-ring" || cue.kind === "ground-bounce-ring") {
+        const lowerLabel = (cue.label ?? "").toLowerCase();
+        const lowerColor = cue.color.toLowerCase();
+        const isExplosion =
+          lowerLabel.includes("explosion") ||
+          lowerLabel.includes("boom") ||
+          lowerLabel.includes("rebirth") ||
+          lowerLabel.includes("sacrifice") ||
+          lowerColor === "#f97316" ||
+          lowerColor === "#ea580c" ||
+          lowerColor === "#ef4444" ||
+          lowerColor === "#dc2626";
+        const isEarthOrBounce =
+          cue.kind === "ground-bounce-ring" ||
+          lowerLabel.includes("burrow") ||
+          lowerColor === "#a16207";
+        let burstImg: CanvasImageSource | null =
+          getAbilityVfxImage("ink-nova-ring");
+        if (isExplosion) {
+          burstImg = getSharedEnemyVfxImage("explosion-burst");
+        } else if (isEarthOrBounce) {
+          burstImg = getSharedEnemyVfxImage("burrow-erupt-burst");
+        }
+        if (burstImg) {
+          const easeOut = 1 - (1 - progress) ** 3;
+          const burstSize = (cue.radius ?? 1.5) * ppu * (0.72 + easeOut * 1.48);
+          ctx.save();
+          ctx.translate(originSp.x, originSp.y);
+          ctx.rotate(progress * 0.35);
+          ctx.globalAlpha = Math.min(1, alpha * 1.05);
+          ctx.drawImage(
+            burstImg,
+            -burstSize / 2,
+            -burstSize * 0.44,
+            burstSize,
+            burstSize * 0.88,
+          );
+          ctx.restore();
+          continue;
+        }
+      }
+
+      if (cue.kind === "field-ring") {
+        const isWarm =
+          cue.color.toLowerCase() === "#f97316" ||
+          cue.color.toLowerCase() === "#ef4444" ||
+          cue.color.toLowerCase() === "#dc2626";
+        if (
+          drawPaintedRingDecal(
+            ctx,
+            originSp.x,
+            originSp.y,
+            rPx,
+            isWarm ? "telegraph-ring" : "safe-ring",
+            alpha * 0.72,
+            progress * 0.45,
+            0.84,
+          )
+        ) {
+          continue;
+        }
+      }
+
       if (cue.kind === "aftershock-ring") {
         ctx.fillStyle = cue.color;
         ctx.globalAlpha = alpha * (0.28 * (1 - progress * 0.65));

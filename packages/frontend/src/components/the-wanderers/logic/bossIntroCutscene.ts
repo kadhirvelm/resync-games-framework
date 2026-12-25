@@ -170,9 +170,11 @@ export function computeBossIntroCutsceneState(
   );
   const roarElapsedMs = roarWindowProgress * BOSS_INTRO_ROAR_CLIP_MS;
 
-  // Bell-shaped shake peaking early in the roar and settling smoothly.
+  // Sharp initial roar jolt that peaks fast as the jaws snap open, then rumbles down smoothly.
+  const roarAttack = Math.min(1, roarShockwaveProgress / 0.14);
+  const roarDecay = (1 - roarShockwaveProgress) ** 0.7;
   const roarShakeIntensity = isRoaring
-    ? Math.sin(roarShockwaveProgress * Math.PI) * 7.5
+    ? Math.max(0, roarAttack * roarDecay * 12)
     : 0;
 
   return {

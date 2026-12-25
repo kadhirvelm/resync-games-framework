@@ -49,7 +49,14 @@ export type NpcCategory =
 
 /** Fallback procedural canvas silhouette when no `visualSet` sprite is provided. */
 export type NpcFallbackShape =
-  "chest" | "custom" | "figure" | "portal-arch" | "shrine" | "sign" | "stall";
+  | "chest"
+  | "custom"
+  | "figure"
+  | "portal-arch"
+  | "shrine"
+  | "sign"
+  | "stall"
+  | "tower-stairs-portal";
 
 /** Renderer-neutral visual configuration for an NPC or interactable world object. */
 export interface NpcVisualConfig {
@@ -57,6 +64,18 @@ export interface NpcVisualConfig {
   bobbing?: boolean;
   iconUrl?: string;
   labelColor?: string;
+  /** Optional frame durations (ms) for `portraitIdleStripUrl`. */
+  portraitIdleDurationsMs?: readonly number[];
+  /** Optional frame count for `portraitIdleStripUrl` (defaults to `4`). */
+  portraitIdleFrameCount?: number;
+  /** Optional horizontal sprite strip animating the dialog portrait while idle (blink/breathing). */
+  portraitIdleStripUrl?: string;
+  /** Optional frame durations (ms) for `portraitTalkStripUrl`. */
+  portraitTalkDurationsMs?: readonly number[];
+  /** Optional frame count for `portraitTalkStripUrl` (defaults to `4`). */
+  portraitTalkFrameCount?: number;
+  /** Optional horizontal sprite strip animating the dialog portrait while speaking. */
+  portraitTalkStripUrl?: string;
   scale?: number;
   shape?: NpcFallbackShape;
   slotName?: string;
@@ -82,6 +101,8 @@ export interface NpcAvailabilityRules {
   enabled?: boolean;
   hiddenByFlags?: readonly string[];
   minLevel?: number;
+  /** Optional boss `encounterId`s that must be defeated before this NPC/portal becomes active. */
+  requiresDefeatedEncounters?: readonly string[];
   requiresFlags?: readonly string[];
   /** Optional backpack items required for this NPC to appear/interact. */
   requiresItems?: readonly BackpackItemRequirement[];
@@ -327,6 +348,12 @@ export type NpcInteractionKind = NpcInteraction["kind"];
 export interface NpcDefinition {
   availability?: NpcAvailabilityRules;
   category: NpcCategory;
+  /** Optional axis-aligned rectangular solid footprint (relative to `npc.position`) overriding `collisionRadius`. */
+  collisionBox?: {
+    halfWidth: number;
+    maxYOffset: number;
+    minYOffset: number;
+  };
   collisionRadius?: number;
   facing?: -1 | 1;
   hasCollision?: boolean;

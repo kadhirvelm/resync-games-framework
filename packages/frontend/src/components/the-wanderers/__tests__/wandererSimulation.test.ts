@@ -362,14 +362,14 @@ describe("wandererSimulation", () => {
     const afterLunge = stepWanderer(lunging, 0.05, DEFAULT_WANDERER_CONFIG);
     expect(afterLunge.position.x).toBeGreaterThan(base.position.x);
 
-    // 4. Corner correction slips smoothly around the outer lip of an obstacle
+    // 4. Corner correction slips smoothly around the outer lip of a solid prop
     const world = generateSketchWorld();
-    const signpost = world.props.find((p) => p.kind === "signpost");
-    expect(signpost).toBeDefined();
-    if (!signpost) return;
-    const edgeY = signpost.y + signpost.collisionRadius + 0.34;
-    const from = { x: signpost.x - 0.8, y: edgeY };
-    const to = { x: signpost.x, y: edgeY };
+    const obstacle = world.props.find((p) => p.collisionRadius > 0);
+    expect(obstacle).toBeDefined();
+    if (!obstacle) return;
+    const edgeY = obstacle.y + obstacle.collisionRadius + 0.34;
+    const from = { x: obstacle.x - 0.8, y: edgeY };
+    const to = { x: obstacle.x, y: edgeY };
     const slipped = resolveWorldStep(from, to, world);
     expect(slipped.x).toBeCloseTo(to.x, 2);
     expect(slipped.y).toBeGreaterThan(edgeY);

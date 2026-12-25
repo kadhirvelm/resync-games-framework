@@ -19,6 +19,7 @@ import {
   type CharacterAnimationGeneratePayload,
   type FrameInbetweenGeneratePayload,
   type ImageVariationGeneratePayload,
+  type NpcCharacterGeneratePayload,
   type StaticImageGeneratePayload,
   type ThreeDAssetKind,
   type ThreeDGenerationPayload,
@@ -33,6 +34,7 @@ import { CharacterAnimationService } from "../character-animation/character-anim
 import { EnemyService } from "../enemy/enemy.service";
 import { FrameInbetweenService } from "../frame-inbetween/frame-inbetween.service";
 import { ImageVariationService } from "../image-variation/image-variation.service";
+import { NpcCharacterService } from "../npc-character/npc-character.service";
 import { PlayableCardService } from "../playable-card/playable-card.service";
 import { requireGenerationId } from "../shared/requireGenerationId";
 import { SpriteSheetService } from "../sprite-sheet/sprite-sheet.service";
@@ -54,6 +56,7 @@ export class AgentAssetGenerationService {
     private readonly enemy: EnemyService,
     private readonly frameInbetween: FrameInbetweenService,
     private readonly imageVariation: ImageVariationService,
+    private readonly npcCharacter: NpcCharacterService,
     private readonly playableCard: PlayableCardService,
     private readonly spriteSheet: SpriteSheetService,
     private readonly staticImage: StaticImageService,
@@ -148,6 +151,12 @@ export class AgentAssetGenerationService {
       );
       return;
     }
+    if (assetClass === "npc-character") {
+      await this.npcCharacter.enqueue(
+        payload as unknown as NpcCharacterGeneratePayload,
+      );
+      return;
+    }
     if (assetClass === "playable-card") {
       await this.playableCard.enqueue(
         payload as unknown as AssetGenerationPayload,
@@ -204,6 +213,7 @@ function validateRequestFields(
   if (
     assetClass === "image-variation" ||
     assetClass === "character-animation" ||
+    assetClass === "npc-character" ||
     assetClass === "weapon-attack"
   ) {
     if (input.prompt !== undefined && typeof input.prompt !== "string") {

@@ -2,36 +2,28 @@
 /** @jsxImportSource react */
 "use client";
 
-import { Compass, Sparkles, X } from "lucide-react";
+import { Compass, X } from "lucide-react";
 import Image from "next/image";
 import type { GameplayState } from "../logic/gameplayTypes";
-import { getBackpackState } from "../logic/inventory";
-import { summarizeBackpackHaul } from "../logic/wildsLoot";
 import styles from "./ReturnHomeModal.module.scss";
 
 interface EnterWildsModalProps {
-  /** Current gameplay state used to summarize carried Pack items before departing. */
+  /** Current gameplay state (kept on props contract for callers). */
   gameplay: GameplayState;
   /** Dismisses the modal and stays in Haven Town. */
   onCancel: () => void;
-  /** Commits departure and enters the Wilds. */
+  /** Commits departure and enters the Tower. */
   onConfirm: () => void;
 }
 
 /**
- * Confirmation dialog for stepping from Haven Town into the Wilds through
- * the violet Wilds Gate archway. Mirrors `ReturnHomeModal` with the hand-drawn
- * fuzzy-charcoal `wilds-portal.png` centerpiece and keeps the left pane clean.
- * @param props - Gameplay state and cancel/confirm callbacks
+ * Minimal confirmation dialog for stepping from Haven Town into the Tower:
+ * colossal Tower spire against the sky-to-cosmos backdrop on the left, close
+ * button and one large tactile "Enter the Tower" button on the right.
+ * @param props - Cancel/confirm callbacks
  * @returns Accessible confirmation dialog
  */
-export function EnterWildsModal({
-  gameplay,
-  onCancel,
-  onConfirm,
-}: EnterWildsModalProps) {
-  const haul = summarizeBackpackHaul(getBackpackState(gameplay));
-
+export function EnterWildsModal({ onCancel, onConfirm }: EnterWildsModalProps) {
   return (
     <div className={styles.backdrop}>
       <button
@@ -42,71 +34,43 @@ export function EnterWildsModal({
         type="button"
       />
       <div
-        aria-label="Enter the Wilds"
+        aria-label="Enter the Tower"
         aria-modal="true"
         className={styles.modal}
         role="dialog"
       >
-        <aside className={styles.leftPane}>
-          <div className={styles.stageFigureWrap}>
-            <div className={styles.stageSprite}>
-              <Image
-                alt="Wilds Gate Portal"
-                className={styles.archSvg}
-                height={210}
-                src="/the-wanderers/ui/wilds-portal.png?v=2"
-                unoptimized={true}
-                width={210}
-              />
-            </div>
-            <div aria-hidden="true" className={styles.stageFloorPad} />
+        <aside className={styles.towerLeftPane}>
+          <div className={styles.towerSpireStage}>
+            <Image
+              alt="Colossal Endless Tower Spire"
+              className={styles.towerSpireImg}
+              height={460}
+              src="/the-wanderers/ui/tower-portal.png?v=2"
+              unoptimized={true}
+              width={254}
+            />
+            <div aria-hidden="true" className={styles.towerSpirePad} />
           </div>
         </aside>
 
-        <div className={styles.rightPane}>
-          <div className={styles.topBar}>
-            <h3>Enter the Wilds?</h3>
-            <button
-              aria-label="Stay in Haven Town"
-              className={styles.closeBtn}
-              onClick={onCancel}
-              type="button"
-            >
-              <X aria-hidden="true" size={18} />
-            </button>
-          </div>
+        <div className={styles.towerRightPane}>
+          <button
+            aria-label="Stay in Haven Town"
+            className={`${styles.closeBtn} ${styles.towerCloseBtn}`}
+            onClick={onCancel}
+            type="button"
+          >
+            <X aria-hidden="true" size={18} />
+          </button>
 
-          <div className={styles.scrollBody}>
-            <div className={styles.emptyHaul}>
-              <Sparkles aria-hidden="true" size={20} />
-              <div>
-                <strong>Ready to head out?</strong>
-                <span>
-                  {haul.itemCount > 0
-                    ? `You are carrying ${haul.itemCount} ${haul.itemCount === 1 ? "item" : "items"} in your Pack (~${haul.totalValue}g). You can stash them in the Haven Chest first or head straight in.`
-                    : "Explore the Wilds, battle bosses, collect loot, and return through the Haven Portal whenever you're ready."}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className={styles.actions}>
-            <button
-              className={styles.chunkySecondaryBtn}
-              onClick={onCancel}
-              type="button"
-            >
-              Stay in Town
-            </button>
-            <button
-              className={styles.chunkyPrimaryBtn}
-              onClick={onConfirm}
-              type="button"
-            >
-              <Compass aria-hidden="true" size={16} />
-              Enter the Wilds
-            </button>
-          </div>
+          <button
+            className={styles.towerEnterBtn}
+            onClick={onConfirm}
+            type="button"
+          >
+            <Compass aria-hidden="true" size={24} strokeWidth={2.4} />
+            Enter the Tower
+          </button>
         </div>
       </div>
     </div>

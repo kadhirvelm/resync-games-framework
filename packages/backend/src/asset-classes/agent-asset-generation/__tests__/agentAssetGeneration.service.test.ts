@@ -7,6 +7,7 @@ import type {
   CharacterAnimationGeneratePayload,
   FrameInbetweenGeneratePayload,
   ImageVariationGeneratePayload,
+  NpcCharacterGeneratePayload,
   WeaponAttackGeneratePayload,
 } from "@resync-game-framework/api";
 import { AgentAssetGenerationService } from "../agentAssetGeneration.service";
@@ -53,6 +54,12 @@ function createHarness(status?: AgentAssetGenerationStatus) {
       calls.target = "image-variation";
     },
   };
+  const npcCharacter = {
+    enqueue: async (payload: NpcCharacterGeneratePayload) => {
+      calls.payload = payload;
+      calls.target = "npc-character";
+    },
+  };
   const weaponAttack = {
     enqueue: async (payload: WeaponAttackGeneratePayload) => {
       calls.payload = payload;
@@ -77,6 +84,7 @@ function createHarness(status?: AgentAssetGenerationStatus) {
       promptService("enemy") as never,
       frameInbetween as never,
       imageVariation as never,
+      npcCharacter as never,
       promptService("playable-card") as never,
       promptService("sprite-sheet") as never,
       promptService("static-image") as never,
@@ -95,7 +103,7 @@ describe("AgentAssetGenerationService", () => {
     expect(catalog.statusEndpointTemplate).toBe(
       "/agent/assets/generations/:jobId",
     );
-    expect(catalog.assetClasses.length).toBe(14);
+    expect(catalog.assetClasses.length).toBe(15);
     expect(
       catalog.assetClasses.find(
         (entry) => entry.assetClass === "frame-inbetween",
@@ -232,6 +240,25 @@ describe("AgentAssetGenerationService", () => {
       generationId: accepted.jobId,
       sourceImageDataUrl: "data:image/png;base64,iVBORw0KGgo=",
       title: "Egg Hero",
+    });
+  });
+
+  test("dispatches npc-character payloads with optional notes", async () => {
+    const { calls, service } = createHarness();
+    const accepted = await service.enqueue({
+      assetClass: "npc-character",
+      prompt: "Cozy herbalist wearing a mossy apron",
+      sourceImageDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      title: "Elder Fern",
+    });
+
+    expect(accepted.assetClass).toBe("npc-character");
+    expect(calls.target).toBe("npc-character");
+    expect(calls.payload).toEqual({
+      generationId: accepted.jobId,
+      prompt: "Cozy herbalist wearing a mossy apron",
+      sourceImageDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      title: "Elder Fern",
     });
   });
 

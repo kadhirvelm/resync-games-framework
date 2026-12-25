@@ -36,7 +36,8 @@ import {
   formatNpcCost,
   getAvailableDialogueChoices,
   getCurrencyBalance,
-  getTypewriterStepDelayMs,
+  getDialogueTypewriterConfig,
+  type NpcCategory,
   type NpcDialogueInteraction,
   type NpcDialogueNode,
   type NpcInstance,
@@ -150,11 +151,19 @@ function resolveServiceVisual(effect: NpcServiceEffect): {
 }
 
 /**
- * Typewriter reveal hook for NPC dialogue text with punctuation pacing,
- * click/key instant-finish, and reduced-motion support.
+ * Typewriter reveal hook for NPC dialogue text with category-tuned pacing
+ * (rapid reveal for signposts), click/key instant-finish, and reduced-motion
+ * support.
+ * @param text - Active dialogue text to reveal
+ * @param category - NPC category used to pick reveal speed
+ * @returns Revealed character count, typing flag, and instant-finish callback
  */
-function useDialogueTypewriter(text: string | null) {
+function useDialogueTypewriter(text: string | null, category?: NpcCategory) {
   const [revealedCount, setRevealedCount] = useState(0);
+  const config = useMemo(
+    () => getDialogueTypewriterConfig(category),
+    [category],
+  );
 
   useEffect(() => {
     if (!text) {
@@ -174,12 +183,22 @@ function useDialogueTypewriter(text: string | null) {
   useEffect(() => {
     if (!text || revealedCount >= text.length) return;
     const prevChar = revealedCount > 0 ? (text[revealedCount - 1] ?? "") : "";
-    const delay = revealedCount === 0 ? 30 : getTypewriterStepDelayMs(prevChar);
+    const delay =
+      revealedCount === 0
+        ? config.initialDelayMs
+        : config.stepDelayMs(prevChar);
+    const startedAt = performance.now();
     const timer = window.setTimeout(() => {
-      setRevealedCount((count) => Math.min(text.length, count + 1));
+      const elapsed = Math.max(delay, performance.now() - startedAt);
+      const stepScale = Math.max(1, Math.floor(elapsed / Math.max(1, delay)));
+      const advance = Math.min(
+        config.charsPerStep * stepScale,
+        config.charsPerStep * 4,
+      );
+      setRevealedCount((count) => Math.min(text.length, count + advance));
     }, delay);
     return () => window.clearTimeout(timer);
-  }, [revealedCount, text]);
+  }, [config, revealedCount, text]);
 
   const finishNow = useCallback(() => {
     if (text) setRevealedCount(text.length);
@@ -617,8 +636,10 @@ export function NpcInteractionModal({
 
   const activeDialogueText =
     interaction?.kind === "dialogue" && dialogueNode ? dialogueNode.text : null;
-  const { finishNow, isTyping, revealedCount } =
-    useDialogueTypewriter(activeDialogueText);
+  const { finishNow, isTyping, revealedCount } = useDialogueTypewriter(
+    activeDialogueText,
+    npc?.definition.category,
+  );
 
   const availableChoices = useMemo(() => {
     if (interaction?.kind !== "dialogue" || !dialogueNode) return [];
@@ -724,8 +745,8 @@ export function NpcInteractionModal({
             npc={npc}
           />
 
-          <div className={styles.npcFooterBar}>
-            {interaction.kind === "shop" ? (
+          {interaction.kind === "shop" ? (
+            <div className={styles.npcFooterBar}>
               <div className={styles.footerWallet}>
                 {shopCurrencyIds.map((currencyId) => {
                   const meta = interaction.currencyMeta?.find(
@@ -741,29 +762,8 @@ export function NpcInteractionModal({
                   );
                 })}
               </div>
-            ) : (
-              <div className={styles.footerHints}>
-                {interaction.kind === "dialogue" ? (
-                  <>
-                    <div className={styles.hintRow}>
-                      <kbd>Space</kbd>
-                      <span>{isTyping ? "Skip text" : "Continue"}</span>
-                    </div>
-                    {availableChoices.length > 0 ? (
-                      <div className={styles.hintRow}>
-                        <kbd>1–{availableChoices.length}</kbd>
-                        <span>Pick reply</span>
-                      </div>
-                    ) : null}
-                  </>
-                ) : null}
-                <div className={styles.hintRow}>
-                  <kbd>Esc</kbd>
-                  <span>Close</span>
-                </div>
-              </div>
-            )}
-          </div>
+            </div>
+          ) : null}
         </aside>
 
         {/* RIGHT PANE — Speech bubble, choices, shop wares, services, or portal CTA */}
@@ -796,13 +796,6 @@ export function NpcInteractionModal({
                   Sell
                 </button>
               </div>
-            ) : null}
-
-            {interaction.kind === "dialogue" && npc.interactionCount > 1 ? (
-              <span className={styles.statusChip}>
-                <Sparkles aria-hidden="true" size={14} />
-                Visit #{npc.interactionCount}
-              </span>
             ) : null}
 
             <button
