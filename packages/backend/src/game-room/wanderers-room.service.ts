@@ -210,6 +210,7 @@ export class WanderersRoomService implements OnModuleDestroy {
         const nextState = createWanderersRunState({
           allowLabMutations,
           contentReleasePin: parsedPin.pin,
+          initialZone: payload.initialZone,
           mode,
           players: members.map((member) => ({
             id: member.id,
@@ -579,7 +580,13 @@ export class WanderersRoomService implements OnModuleDestroy {
     if (!payload || typeof payload !== "object" || !payload.player) {
       return failAck("INVALID_REQUEST", "A co-op sync payload is required.");
     }
-    if (measureSerializedBytes(payload) >= WANDERERS_MAX_SNAPSHOT_BYTES) {
+    const needsSizeCheck =
+      Boolean(payload.world) ||
+      (Array.isArray(payload.events) && payload.events.length > 4);
+    if (
+      needsSizeCheck &&
+      measureSerializedBytes(payload) >= WANDERERS_MAX_SNAPSHOT_BYTES
+    ) {
       return failAck(
         "INVALID_REQUEST",
         "Co-op sync payload exceeded the 64 KiB budget.",
@@ -706,15 +713,34 @@ export class WanderersRoomService implements OnModuleDestroy {
             status: "alive",
           });
         }
+      } else if (ev.kind === "tower-vote") {
+        if (
+          entry.state.roomState.phase !== "playing" ||
+          entry.state.roomState.zone !== "home" ||
+          ev.actorId !== auth.member.id
+        ) {
+          continue;
+        }
+        const votes = new Set(entry.state.roomState.towerVotePlayerIds ?? []);
+        if (ev.vote === "enter") {
+          votes.add(auth.member.id);
+        } else {
+          votes.delete(auth.member.id);
+        }
+        entry.state.roomState.towerVotePlayerIds = [...votes].sort();
       }
       acceptedEvents.push(ev);
     }
 
-    // Only accept authoritative world checkpoints from the current room host.
+    const transitionedToWilds = reconcileCoopTowerVotes(entry);
+
+    // Only accept authoritative world checkpoints from the current room host
+    // once the party has entered the Tower (`zone !== "home"`).
     let acceptedWorld: WanderersCoopWorldCheckpoint | undefined;
     const now = Date.now();
     if (
       payload.world &&
+      entry.state.roomState.zone !== "home" &&
       auth.hostPlayerId === auth.member.id &&
       !isStaleCoopWorld(entry.coopWorld, payload.world, auth.member.id)
     ) {
@@ -736,7 +762,7 @@ export class WanderersRoomService implements OnModuleDestroy {
         defeatedEncounterIds: sanitizedEncounterIds,
         defeatedEnemyIds: (payload.world.defeatedEnemyIds ?? []).slice(-512),
         droppedPickups: (payload.world.droppedPickups ?? []).slice(-128),
-        enemies: (payload.world.enemies ?? []).slice(0, 64),
+        enemies: (payload.world.enemies ?? []).slice(0, 96),
         enemyHazards: payload.world.enemyHazards?.slice(0, 64),
         enemyProjectiles: (payload.world.enemyProjectiles ?? []).slice(0, 64),
         hostId: auth.member.id,
@@ -784,11 +810,16 @@ export class WanderersRoomService implements OnModuleDestroy {
       player: sanitizedPlayer,
       roomId: entry.roomId,
       runId: activeRunId,
+      towerVotePlayerIds: entry.state.roomState.towerVotePlayerIds,
       world: acceptedWorld,
+      zone: entry.state.roomState.zone,
     };
     this.broadcaster?.emitCoopFrame?.(entry.roomId, broadcastFrame, socketId);
 
-    if (entry.state.roomState.phase !== entry.lastPersistedPhase) {
+    if (
+      transitionedToWilds ||
+      entry.state.roomState.phase !== entry.lastPersistedPhase
+    ) {
       const previousPhase = entry.lastPersistedPhase;
       entry.lastPersistedPhase = entry.state.roomState.phase;
       entry.lastCheckpointAt = now;
@@ -796,7 +827,13 @@ export class WanderersRoomService implements OnModuleDestroy {
       if (!room) {
         entry.lastPersistedPhase = previousPhase;
       }
-      return { ok: true, room };
+      return {
+        ok: true,
+        room,
+        snapshot: transitionedToWilds
+          ? this.buildRecoverySnapshot(entry)
+          : undefined,
+      };
     }
 
     if (
@@ -989,6 +1026,12 @@ export class WanderersRoomService implements OnModuleDestroy {
       ].includes(playerId);
       if (!stillConnectedElsewhere) {
         markActorDisconnected(entry.state, playerId);
+        if (reconcileCoopTowerVotes(entry)) {
+          this.broadcaster?.emitSnapshot(
+            roomId,
+            this.buildRecoverySnapshot(entry),
+          );
+        }
       }
       if (entry.socketToPlayerId.size === 0) {
         entry.emptySince = Date.now();
@@ -1042,6 +1085,12 @@ export class WanderersRoomService implements OnModuleDestroy {
       return;
     }
     markActorDisconnected(entry.state, playerId);
+    if (reconcileCoopTowerVotes(entry)) {
+      this.broadcaster?.emitSnapshot(
+        normalizedRoomId,
+        this.buildRecoverySnapshot(entry),
+      );
+    }
     // Keep the saved seat & coopPlayers record intact for reconnect grace.
     const connected = Object.values(entry.state.actors).filter(
       (candidate) => candidate.connected,
@@ -1470,12 +1519,52 @@ function mergeCoopWorld(
         : undefined,
     defeatedEnemyIds: current.defeatedEnemyIds,
     droppedPickups: current.droppedPickups,
-    enemies: [...enemies.values()].slice(0, 64),
+    enemies: [...enemies.values()].slice(0, 96),
     enemyHazards: current.enemyHazards,
     // A partial stored before any full checkpoint must stay partial.
     partial: current.partial,
     spawnedEnemies: [...spawned.values()].slice(-32),
   };
+}
+
+/**
+ * Prunes disconnected actors from `towerVotePlayerIds` while a `coop-wilds`
+ * room is in Haven Town (`zone === "home"`), and transitions the entire room
+ * into the Tower (`zone = "wilds"`) once every connected player has agreed.
+ * @param entry - Active room entry
+ * @returns `true` when this reconciliation transitioned the room into `"wilds"`
+ */
+function reconcileCoopTowerVotes(entry: ActiveWanderersRoom): boolean {
+  const rs = entry.state.roomState;
+  if (
+    rs.mode !== "coop-wilds" ||
+    rs.phase !== "playing" ||
+    rs.zone !== "home"
+  ) {
+    return false;
+  }
+  const connectedIds = Object.values(entry.state.actors)
+    .filter((actor) => actor.connected)
+    .map((actor) => actor.id);
+  const connectedSet = new Set(connectedIds);
+  const validVotes = (rs.towerVotePlayerIds ?? [])
+    .filter((id) => connectedSet.has(id))
+    .sort();
+  rs.towerVotePlayerIds = validVotes;
+
+  if (
+    connectedIds.length > 0 &&
+    validVotes.length === connectedIds.length &&
+    connectedIds.every((id) => validVotes.includes(id))
+  ) {
+    rs.zone = "wilds";
+    rs.towerVotePlayerIds = [];
+    // Clear Haven Town coordinates so Wilds recovery starts cleanly in Sanctum.
+    entry.coopPlayers.clear();
+    entry.coopWorld = null;
+    return true;
+  }
+  return false;
 }
 
 function readRoomState(value: unknown): WanderersServerRoomState | null {

@@ -17,10 +17,16 @@ import {
 } from "react";
 import { resolveAbilityIconUrl } from "../data/abilityVisualSet";
 import {
+  type ActionKeybindTuple,
+  type ActionSlotOrder,
+  DEFAULT_ACTION_KEYBINDS,
+  DEFAULT_ACTION_SLOT_ORDER,
+  getActionKeyLabelForContent,
+} from "../logic/actionBindings";
+import {
   BASIC_ATTACK_RANGE,
   type GameplayState,
   getEquippedAbilityInSlot,
-  HOTBAR_SLOT_LABELS,
   type HotbarSlotIndex,
 } from "../logic/gameplayLoop";
 import { compilePowerRecipe } from "../logic/powerLab/compiler";
@@ -257,6 +263,8 @@ function buildGemEffectChips(
 }
 
 export function CompareFind({
+  actionKeybinds = DEFAULT_ACTION_KEYBINDS,
+  actionSlotOrder = DEFAULT_ACTION_SLOT_ORDER,
   game,
   find,
   position,
@@ -271,6 +279,8 @@ export function CompareFind({
   others,
   select,
 }: {
+  actionKeybinds?: ActionKeybindTuple;
+  actionSlotOrder?: ActionSlotOrder;
   game: GameplayState;
   find: Find;
   position: GridPoint;
@@ -414,7 +424,7 @@ export function CompareFind({
   const targetSummary =
     find.kind === "gem"
       ? `${weapon?.name ?? "Weapon"} · Socket ${target.socket + 1}`
-      : `${HOTBAR_SLOT_LABELS[target.slot]} Slot`;
+      : `${getActionKeyLabelForContent(actionSlotOrder, actionKeybinds, target.slot)} Slot`;
 
   let icon: ReactNode;
   if (find.kind === "gem") {

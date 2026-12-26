@@ -1521,6 +1521,7 @@ export function stepBossEncounter(params: {
       params.livingEnemyIds.has(id),
     );
     if (remainingPylons.length === 0) {
+      runtime.chargingRoar = false;
       runtime.invulnerableTransitionSeconds = 0;
       runtime.vulnerableRemainingSeconds = Math.max(
         runtime.vulnerableRemainingSeconds,
@@ -1552,6 +1553,7 @@ export function stepBossEncounter(params: {
     runtime.nextSlotIndex = 0;
     runtime.attacksSinceRecovery = 0;
     runtime.activeMechanic = null;
+    runtime.chargingRoar = false;
     telegraphRemaining = 0;
     telegraphTarget = null;
     health = Math.round(maxHealth * 0.6);

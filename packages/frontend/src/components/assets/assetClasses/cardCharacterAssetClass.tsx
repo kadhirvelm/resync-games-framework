@@ -40,6 +40,7 @@ export const CARD_CHARACTER_ASSET_CLASS: AssetClassDefinition = {
     submitLabel: "Generate 4 levels",
   },
   Gallery: CardCharacterGallery,
+  gameId: "towers-of-coreborn",
   generate: (callers, prompt, generationId) =>
     callers.cardCharacter.generate({ generationId, prompt }),
   generateButtonLabel: "+ Generate character",

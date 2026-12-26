@@ -148,7 +148,7 @@ export const MELEE_WEAPON_CATALOG: Record<
     lungeDistance: 0.68,
     rangeMultiplier: 1.38,
     signatureLabel:
-      "Draw Cut: snappy 0.68u forward lunge · crits inflict bleed",
+      "Draw Cut: snappy 0.68m forward lunge · crits inflict bleed",
     signatureTrait: "iaido-dash",
     speedMultiplier: 2.1,
     widthMultiplier: 0.94,
@@ -778,6 +778,41 @@ export function composeMeleeSpec(
     weaponKind,
     widthMultiplier,
   };
+}
+
+/**
+ * Resolves the effective melee spec for a recipe's node list by applying any
+ * `melee-weapon:*` and `melee-preset:*` modifiers on top of `baseSpec`.
+ * Matches `simulationAdapter.ts` so charge timing stays consistent with release scaling.
+ * @param baseSpec - Baseline melee skill spec from the player's global state
+ * @param nodes - Optional Power Recipe node list for the equipped melee ability
+ * @returns Effective composed melee skill spec
+ */
+export function resolveMeleeSpecFromRecipeNodes(
+  baseSpec: MeleeSkillSpec,
+  nodes?: ReadonlyArray<{ featureId: string }>,
+): MeleeSkillSpec {
+  if (!nodes || nodes.length === 0) return baseSpec;
+  const modifiers: MeleeModifier[] = [];
+  for (const node of nodes) {
+    if (node.featureId.startsWith("melee-weapon:")) {
+      modifiers.push({
+        kind: "weapon",
+        weaponKind: node.featureId.slice(
+          "melee-weapon:".length,
+        ) as MeleeWeaponKind,
+      });
+    } else if (node.featureId.startsWith("melee-preset:")) {
+      const key = node.featureId.slice(
+        "melee-preset:".length,
+      ) as MeleePresetKey;
+      const preset = MELEE_MODIFIER_PRESETS[key];
+      if (preset) modifiers.push(preset);
+    }
+  }
+  return modifiers.length > 0
+    ? composeMeleeSpec(baseSpec, modifiers)
+    : baseSpec;
 }
 
 /**

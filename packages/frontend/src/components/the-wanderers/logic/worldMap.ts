@@ -4,15 +4,15 @@ import type { GridBounds, GridPoint } from "./wandererSimulation";
 const WORLD_BOUNDS: GridBounds = {
   maxX: 296,
   maxY: 28,
-  minX: -258,
+  minX: -250,
   minY: -28,
 };
 
-/** Walkable outer envelope of the expanded West → East multi-room gauntlet (`538 × 44`). */
+/** Walkable outer envelope of the expanded West → East multi-room gauntlet (`530 × 44`). */
 export const WILDS_CORRIDOR_BOUNDS: GridBounds = {
   maxX: 288,
   maxY: 22,
-  minX: -250,
+  minX: -242,
   minY: -22,
 };
 
@@ -75,9 +75,9 @@ export const WILDS_ROOMS: readonly WorldRoomDescriptor[] = [
     id: "room-sanctum",
     kind: "sanctum",
     maxX: WILDS_SANCTUM_MAX_X,
-    maxY: 16,
+    maxY: 6.5,
     minX: WILDS_CORRIDOR_BOUNDS.minX,
-    minY: -16,
+    minY: -6.5,
     name: "Origin Clearing",
   },
   // === Act 1 · Mossroot Hollow (Earth, Lv. 1–10) ===
@@ -500,9 +500,9 @@ export function getTowerFloorCorridorBoundsForX(x: number): GridBounds {
   if (x <= WILDS_SANCTUM_MAX_X) {
     return {
       maxX: WILDS_SANCTUM_MAX_X,
-      maxY: 16,
+      maxY: 6.5,
       minX: WILDS_CORRIDOR_BOUNDS.minX,
-      minY: -16,
+      minY: -6.5,
     };
   }
   if (x <= WILDS_STAGE_1_MAX_X) {
@@ -1087,12 +1087,12 @@ const WORLD_LANDMARKS: WorldLandmark[] = [
     color: "#e89c3d",
     fillColor: ZONE_TERRAIN_THEMES.origin.baseFill,
     id: "origin-clearing",
-    labelPoint: { x: -237, y: 12 },
+    labelPoint: { x: -233, y: 5 },
     maxX: WILDS_SANCTUM_MAX_X,
     minX: WILDS_CORRIDOR_BOUNDS.minX,
     name: "Origin Clearing",
-    point: { x: -236, y: 0 },
-    radius: 13,
+    point: { x: -233, y: 0 },
+    radius: 9,
     zoneStyle: "origin",
   },
   {
@@ -1356,7 +1356,14 @@ export function generateSketchWorld(): WorldMapData {
   const rng = createSeededRng(4207);
 
   const meadowPatches: MeadowPatch[] = [
-    { color: "#fbf6e9", radiusX: 11, radiusY: 12, rotation: 0, x: -237, y: 0 },
+    {
+      color: "#fbf6e9",
+      radiusX: 8.5,
+      radiusY: 5.8,
+      rotation: 0,
+      x: -233,
+      y: 0,
+    },
     {
       color: "#9db97f",
       radiusX: 44,
@@ -1411,7 +1418,7 @@ export function generateSketchWorld(): WorldMapData {
   const paths: WorldPath[] = [
     {
       points: [
-        { x: -243.5, y: 0 },
+        { x: -238, y: 0 },
         { x: -227.4, y: 0 },
       ],
       width: 2.7,

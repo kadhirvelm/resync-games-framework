@@ -529,8 +529,13 @@ export class WanderersRoomClient {
     }
     if (!ack.ok) {
       this.recoverFromRejectedCoopFrame(ack.error.code);
-    } else if (ack.room) {
-      this.handleRoomState(ack.room);
+    } else {
+      if (ack.room) {
+        this.handleRoomState(ack.room);
+      }
+      if (ack.snapshot) {
+        this.applyIncomingSnapshot(ack.snapshot, false);
+      }
     }
     return ack;
   }

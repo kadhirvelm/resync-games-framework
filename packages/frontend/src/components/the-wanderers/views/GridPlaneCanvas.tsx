@@ -3,6 +3,13 @@
 import type { VisualSetDefinition } from "@resync-game-framework/api";
 import type { MutableRefObject } from "react";
 import { useEffect, useRef } from "react";
+import {
+  collectRelayablePartyCues,
+  playCombatEventSounds,
+  playEnemyAction,
+  playLivePowerCastSounds,
+  playMovementCastSound,
+} from "../audio/combatSounds";
 import type { FootstepContext } from "../audio/useTheWanderersAudio";
 import {
   THE_WANDERERS_AUDIO_IDS,
@@ -23,6 +30,7 @@ import {
   getTowerWallPattern,
 } from "../data/terrainVisualSet";
 import { resolveAbilityWeaponIconUrl } from "../data/weaponVisualSet";
+import type { GroundHazard } from "../logic/abilities";
 import { getTempBuffBonuses } from "../logic/abilities";
 import {
   type ActionKeybindTuple,
@@ -31,6 +39,8 @@ import {
   DEFAULT_ACTION_SLOT_ORDER,
   findActionButtonByKeyCode,
   findActionButtonByMouseButton,
+  resolveHotbarSlotByKeyCode,
+  resolveHotbarSlotByMouseButton,
 } from "../logic/actionBindings";
 import { createAdaptiveResolution } from "../logic/adaptiveResolution";
 import { computeAuraPlayerBonuses } from "../logic/auras";
@@ -57,8 +67,12 @@ import {
   type CoopWildsSession,
   drainQueuedCoopEvents,
   observeAndStepCoopTick,
+  queueEnemyAction,
+  queuePartySound,
   requeueCoopEvents,
 } from "../logic/coopWildsRuntime";
+import { usesMovementDirectionForCast } from "../logic/evolutionMovement";
+import { resolveEvolutionAbilityDescription } from "../logic/evolutionSkills";
 import {
   DEFAULT_FOG_REVEAL_RADIUS,
   type FogOfWarState,
@@ -75,7 +89,6 @@ import {
   type EnemyInstance,
   type EvolutionTier,
   firePassiveTriggers,
-  type GameplayEvent,
   type GameplayState,
   getEffectiveMeleeSpec,
   getEffectiveRangedSpec,
@@ -85,6 +98,7 @@ import {
   HOTBAR_SLOT_INDICES,
   type HotbarSlotIndex,
   INK_NOVA_MANA_COST,
+  isHotbarSlotUnlocked,
   isRunControllable,
   PLAYER_HURT_FLASH_SECONDS,
   type RunStats,
@@ -101,6 +115,7 @@ import {
   castEquippedMovementAbility,
   castLivePower,
   getEffectiveDodgeConfig,
+  isPlayerActivelyEvading,
   liveCollision,
 } from "../logic/livePower";
 import {
@@ -108,8 +123,12 @@ import {
   beginMeleeCharge,
   getMeleeChargeRatio,
   type MeleeChargeState,
+  resolveMeleeSpecFromRecipeNodes,
 } from "../logic/meleeSkills";
-import { canPhaseThroughObstacles } from "../logic/movementMechanics";
+import {
+  canPhaseThroughObstacles,
+  type LeapState,
+} from "../logic/movementMechanics";
 import {
   DEFAULT_NPC_INTERACT_KEY_CODE,
   DEFAULT_NPC_INTERACT_KEY_LABEL,
@@ -123,11 +142,18 @@ import {
 } from "../logic/npc";
 import { ONLINE_HOTBAR_SLOTS } from "../logic/onlineProjection";
 import {
+  releaseActiveBullRush,
+  releaseActiveLeap,
+  releaseActiveRammingRoll,
+} from "../logic/powerLab/integration/waveBRuntime";
+import {
   advanceRangedCharge,
   beginRangedCharge,
   getChargeRatio,
   type RangedChargeState,
+  resolveBoulderBarrierCollision,
 } from "../logic/rangedProjectiles";
+import type { ActiveRuneCitadel } from "../logic/runeCitadel";
 import {
   collectEnemyStatusBadges,
   collectPlayerStatusBadges,
@@ -188,6 +214,7 @@ import {
   drawActiveAuras,
   drawAttackEffects,
   drawBeamChargeTelegraph,
+  drawBeastShiftForm,
   drawBoostPickup,
   drawBossArenaZones,
   drawCharacterEvolutionFlair,
@@ -199,6 +226,7 @@ import {
   drawEnemy,
   drawEnemyProjectiles,
   drawEngravedOriginControls,
+  drawEvolutionEchoes,
   drawEvolutionGemPickup,
   drawFloatingTexts,
   drawForageSpot,
@@ -206,14 +234,21 @@ import {
   drawGroundHazards,
   drawItemPickup,
   drawLootPickup,
+  drawMonolithLeapGroundOverlay,
+  drawMonolithLeapSkyIndicator,
   drawNpc,
+  drawObeliskForm,
   drawPerfectDodgeEmpowerRing,
   drawPlayerHurtVignette,
   drawPlayerProjectiles,
   drawPowerLabVisualCues,
+  drawRuneCitadelPillar,
+  drawRuneCitadelsGround,
+  drawRuneCitadelWallEdge,
   drawTeammate,
   drawVisualSetSlot,
   drawWeaponPickup,
+  drawWorldtreeCanopy,
   resolveVisualSlot,
 } from "./gameplayCanvasRenderer";
 
@@ -268,6 +303,8 @@ export interface WandererHudSnapshot {
   backpackHaulCount?: number;
   backpackHaulStacks?: number;
   backpackHaulValue?: number;
+  barrierAmount?: number;
+  barrierRemainingSeconds?: number;
   boss: BossHudSnapshot | null;
   bossIntro: BossIntroCutsceneState | null;
   burnDamagePerSecond: number;
@@ -412,6 +449,28 @@ function readMoveInput(pressedKeys: ReadonlySet<string>): GridPoint {
  * hovered mouse cursor so punches concentrate where the mouse points, then
  * falling back to held WASD input or character facing.
  */
+/**
+ * Resolves the character's running direction without looking at the cursor:
+ * pressed movement keys first, then current velocity, then facing sign.
+ * @param moveVec - Currently held movement input vector
+ * @param velocity - Current character velocity vector
+ * @param facing - Character horizontal facing (`-1 | 1`)
+ * @returns Non-zero direction vector matching where the character is running
+ */
+function resolveRunDirection(
+  moveVec: GridPoint,
+  velocity: GridPoint,
+  facing: -1 | 1,
+): GridPoint {
+  if (moveVec.x !== 0 || moveVec.y !== 0) {
+    return moveVec;
+  }
+  if (Math.hypot(velocity.x, velocity.y) > 0.15) {
+    return velocity;
+  }
+  return { x: facing, y: 0 };
+}
+
 function resolveKeyboardAimDirection(
   moveVec: GridPoint,
   hover: GridPoint | null,
@@ -429,6 +488,22 @@ function resolveKeyboardAimDirection(
     return moveVec;
   }
   return { x: facing, y: 0 };
+}
+
+/**
+ * Checks whether an equipped ability uses melee channeling (`melee-behavior:channeling`).
+ * @param ability - Equipped hotbar ability definition
+ * @returns `true` if holding the button should channel repeated melee ticks
+ */
+function isChannelingMeleeAbility(
+  ability: ReturnType<typeof getEquippedAbilityInSlot>,
+): boolean {
+  return (
+    ability?.powerRecipe?.delivery === "melee" &&
+    ability.powerRecipe.nodes.some(
+      (node) => node.featureId === "melee-behavior:channeling",
+    )
+  );
 }
 
 /**
@@ -475,13 +550,26 @@ interface StaticTerrainCache {
 }
 
 type DynamicDrawable =
+  | {
+      citadel: ActiveRuneCitadel;
+      kind: "citadel-pillar";
+      pillar: GridPoint;
+      y: number;
+    }
+  | {
+      citadel: ActiveRuneCitadel;
+      edgeIndex: number;
+      kind: "citadel-wall";
+      y: number;
+    }
   | { entity: CompanionInstance; kind: "companion"; y: number }
   | { entity: CustomWorldProp; kind: "custom-prop"; y: number }
   | { entity: DyingEnemy; kind: "dying"; y: number }
   | { entity: EnemyInstance; kind: "enemy"; y: number }
   | { entity: NpcInstance; kind: "npc"; y: number }
   | { kind: "player"; y: number }
-  | { entity: CoopPartyMember; kind: "teammate"; y: number };
+  | { entity: CoopPartyMember; kind: "teammate"; y: number }
+  | { entity: GroundHazard; kind: "worldtree"; y: number };
 
 const MAX_TERRAIN_CACHE_PX = 2560;
 
@@ -3164,72 +3252,6 @@ function computeCharacterTilt(
   return 0;
 }
 
-/**
- * Plays distinct impact, kill, and player-hurt audio cues for emitted combat events.
- */
-function playCombatEventSounds(
-  events: readonly GameplayEvent[],
-  playSound?: (
-    id: TheWanderersAudioId,
-    options?: { pitchJitter?: number; volumeScale?: number },
-  ) => void,
-): void {
-  if (!playSound || events.length === 0) return;
-  if (events.includes("enemy-killed")) {
-    playSound(THE_WANDERERS_AUDIO_IDS.enemyKilled, {
-      pitchJitter: 0.08,
-      volumeScale: 1,
-    });
-  } else if (events.includes("enemy-hit")) {
-    playSound(THE_WANDERERS_AUDIO_IDS.enemyHit, {
-      pitchJitter: 0.1,
-      volumeScale: 0.95,
-    });
-  }
-  if (events.includes("player-hurt")) {
-    playSound(THE_WANDERERS_AUDIO_IDS.playerHurt, {
-      pitchJitter: 0.06,
-      volumeScale: 1,
-    });
-  }
-  if (events.includes("boss-roar")) {
-    playSound(THE_WANDERERS_AUDIO_IDS.golemRoar, {
-      pitchJitter: 0.04,
-      volumeScale: 1,
-    });
-  }
-  if (events.includes("boss-leap")) {
-    playSound(THE_WANDERERS_AUDIO_IDS.golemLeap, {
-      pitchJitter: 0.06,
-      volumeScale: 0.95,
-    });
-  }
-  if (events.includes("boss-slam")) {
-    playSound(THE_WANDERERS_AUDIO_IDS.golemSlam, {
-      pitchJitter: 0.06,
-      volumeScale: 1,
-    });
-  }
-  if (events.includes("boss-donut-ring")) {
-    playSound(THE_WANDERERS_AUDIO_IDS.golemDonutRing, {
-      pitchJitter: 0.05,
-      volumeScale: 1,
-    });
-  }
-  if (events.includes("boss-dash")) {
-    playSound(THE_WANDERERS_AUDIO_IDS.golemDash, {
-      pitchJitter: 0.08,
-      volumeScale: 0.95,
-    });
-  }
-  if (events.includes("boss-fissure")) {
-    playSound(THE_WANDERERS_AUDIO_IDS.golemFissure, {
-      pitchJitter: 0.06,
-      volumeScale: 0.95,
-    });
-  }
-}
-
 let hurtTintCanvas: HTMLCanvasElement | null = null;
 
 /**
@@ -3290,13 +3312,55 @@ function drawCharacter(
   timeSeconds = 0,
   dodgeDurationSeconds = DEFAULT_WANDERER_CONFIG.dodgeDurationSeconds,
   levelUpCelebrationSeconds = 0,
+  chargeVisual?: {
+    aimDir: GridPoint;
+    elapsedSeconds: number;
+    speedRatio: number;
+  },
+  quakeSlamProgress?: number,
+  leapVisual?: LeapState | null,
 ): void {
   const pos = worldToScreen(state.position, camera, width, height);
   const scale = camera.pixelsPerUnit * camera.zoom;
   const spriteSize = Math.max(66, Math.min(118, scale * 1.44)) * characterScale;
+  const isCharging = Boolean(chargeVisual);
   const isWalking =
     state.activity === "walking" || state.activity === "wandering";
   const isDodging = state.activity === "dodging";
+  const chargeFacing: -1 | 1 =
+    chargeVisual && Math.abs(chargeVisual.aimDir.x) > 0.05
+      ? chargeVisual.aimDir.x > 0
+        ? 1
+        : -1
+      : state.facing;
+  const chargeSpeedRatio = chargeVisual?.speedRatio ?? 0;
+  const chargeRumbleX =
+    !reducedMotion && isCharging
+      ? Math.sin((chargeVisual?.elapsedSeconds ?? 0) * 58) *
+        (1.2 + chargeSpeedRatio * 2.2)
+      : 0;
+  const isLeapCharging = Boolean(leapVisual?.active && leapVisual.charging);
+  const isLeapAirborne = Boolean(leapVisual?.active && !leapVisual.charging);
+  const isMonolithLeap = leapVisual?.visualTheme === "monolith";
+  const leapChargeRatio = Math.min(
+    1,
+    Math.max(0, leapVisual?.chargeRatio ?? 0),
+  );
+  const leapProgress = isLeapAirborne
+    ? Math.min(
+        1,
+        (leapVisual?.elapsedSeconds ?? 0) /
+          Math.max(0.05, leapVisual?.durationSeconds ?? 0.5),
+      )
+    : 0;
+  const leapLiftPx = isLeapAirborne
+    ? (leapVisual?.height ?? 0) * scale * (isMonolithLeap ? 0.92 : 0.68)
+    : 0;
+  const leapChargeSinkY = isLeapCharging ? 10 * leapChargeRatio : 0;
+  const leapRumbleX =
+    !reducedMotion && isLeapCharging
+      ? Math.sin(timeSeconds * 65) * (1.2 + leapChargeRatio * 3.8)
+      : 0;
   const hurtRatio =
     hurtFlashSeconds > 0
       ? Math.min(
@@ -3334,23 +3398,72 @@ function drawCharacter(
 
   const bobY =
     !reducedMotion && isWalking ? Math.abs(Math.sin(state.walkPhase)) * 8 : 0;
-  const dodgeLift = !reducedMotion && isDodging ? 10 : 0;
+  const dodgeLift = !reducedMotion && isDodging && !isCharging ? 10 : 0;
   const breath =
-    !reducedMotion && state.activity === "idle"
+    !reducedMotion && state.activity === "idle" && !isCharging
       ? Math.sin(state.idlePhase) * 0.035
       : 0;
+  const chargeLean = isCharging
+    ? chargeFacing * (0.08 + chargeSpeedRatio * 0.1)
+    : 0;
   const tilt =
-    computeCharacterTilt(state, isWalking, isDodging, reducedMotion) +
+    (isCharging
+      ? chargeLean
+      : computeCharacterTilt(state, isWalking, isDodging, reducedMotion)) +
     (!reducedMotion && hurtRatio > 0 ? hurtDir.x * 0.28 * hurtRatio : 0);
   const hurtSquashX =
     !reducedMotion && hurtRatio > 0 ? 1 + 0.24 * hurtRatio : 1;
   const hurtSquashY =
     !reducedMotion && hurtRatio > 0 ? Math.max(0.76, 1 - 0.22 * hurtRatio) : 1;
+  // Heavy ground-slam squash & springy settle when Bedrock Quake shatters beneath the character
+  let slamScaleX = 1;
+  let slamScaleY = 1;
+  if (!reducedMotion && quakeSlamProgress !== undefined) {
+    if (quakeSlamProgress < 0.32) {
+      // Snappy downward slam compression into the bedrock
+      const p = quakeSlamProgress / 0.32;
+      const slam = Math.sin(p * Math.PI * 0.5);
+      slamScaleX = 1 + 0.24 * slam;
+      slamScaleY = 1 - 0.22 * slam;
+    } else {
+      // Heavy rebound back to standing height
+      const p = (quakeSlamProgress - 0.32) / 0.68;
+      const decay = (1 - p) * (1 - p);
+      slamScaleX = 1 + 0.24 * decay * Math.cos(p * Math.PI * 1.15);
+      slamScaleY = 1 - 0.22 * decay * Math.cos(p * Math.PI * 1.15);
+    }
+  }
+  let leapScaleX = 1;
+  let leapScaleY = 1;
+  if (!reducedMotion && isLeapCharging) {
+    leapScaleX = 1 + 0.28 * leapChargeRatio;
+    leapScaleY = 1 - 0.26 * leapChargeRatio;
+  } else if (!reducedMotion && isLeapAirborne && isMonolithLeap) {
+    if (leapProgress < 0.34) {
+      // Rocket stretch shooting skyward above the screen
+      leapScaleX = 0.85;
+      leapScaleY = 1.24;
+    } else if (leapProgress > 0.54) {
+      // Heavy meteor dive stretch plunging downward
+      leapScaleX = 0.82;
+      leapScaleY = 1.3;
+    }
+  }
   const scaleX =
-    (isDodging ? 1.18 : 1 - breath * 0.6) * hurtSquashX * levelUpScaleX;
-  const scaleY = (isDodging ? 0.84 : 1 + breath) * hurtSquashY * levelUpScaleY;
-  const shadowScale =
-    1 - Math.min(0.32, (bobY + dodgeLift + levelUpLift) * 0.022);
+    (isDodging ? 1.18 : 1 - breath * 0.6) *
+    hurtSquashX *
+    levelUpScaleX *
+    slamScaleX *
+    leapScaleX;
+  const scaleY =
+    (isDodging ? 0.84 : 1 + breath) *
+    hurtSquashY *
+    levelUpScaleY *
+    slamScaleY *
+    leapScaleY;
+  const shadowScale = isLeapAirborne
+    ? Math.max(0.22, 1 - Math.min(0.78, leapLiftPx / 320))
+    : 1 - Math.min(0.32, (bobY + dodgeLift + levelUpLift) * 0.022);
   const hurtJoltX =
     !reducedMotion && hurtRatio > 0
       ? hurtDir.x * 7 * hurtRatio +
@@ -3360,8 +3473,35 @@ function drawCharacter(
     !reducedMotion && hurtRatio > 0 ? -hurtDir.y * 5 * hurtRatio : 0;
 
   ctx.save();
+  if (isLeapAirborne && isMonolithLeap && leapProgress > 0.54) {
+    // Blazing meteor drop streaks trailing behind the plummeting Monarch
+    const diveT = (leapProgress - 0.54) / 0.46;
+    const streakAlpha = 0.38 + diveT * 0.46;
+    const bodyX = pos.x + hurtJoltX;
+    const bodyY = pos.y - leapLiftPx;
+    const streakLen = Math.min(180, 68 + diveT * 110) * camera.zoom;
+    const streakGrad = ctx.createLinearGradient(
+      bodyX,
+      bodyY - streakLen - spriteSize * 0.35,
+      bodyX,
+      bodyY - spriteSize * 0.1,
+    );
+    streakGrad.addColorStop(0, "rgba(253, 224, 71, 0)");
+    streakGrad.addColorStop(0.55, `rgba(245, 158, 11, ${streakAlpha * 0.65})`);
+    streakGrad.addColorStop(1, `rgba(255, 251, 235, ${streakAlpha})`);
+    ctx.save();
+    ctx.fillStyle = streakGrad;
+    ctx.beginPath();
+    ctx.moveTo(bodyX - spriteSize * 0.36, bodyY - spriteSize * 0.18);
+    ctx.lineTo(bodyX + spriteSize * 0.36, bodyY - spriteSize * 0.18);
+    ctx.lineTo(bodyX, bodyY - streakLen - spriteSize * 0.45);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
   if (
     hurtRatio <= 0 &&
+    !isLeapAirborne &&
     invulnSeconds > 0 &&
     Math.floor(invulnSeconds * 18) % 2 === 0
   ) {
@@ -3467,11 +3607,21 @@ function drawCharacter(
     let playerSlotName = "idle";
     let playerMotionState: "attack" | "hit" | "idle" | "walk" = "idle";
     let playerSlotElapsedMs = timeSeconds * 1000;
+    const hasDedicatedChargeSlot = Boolean(
+      isCharging &&
+        playerVisualSet.slots.some((slot) => slot.slotId === "charge"),
+    );
     if (hurtRatio > 0) {
       playerSlotName = "hit";
       playerMotionState = "hit";
       playerSlotElapsedMs =
         Math.max(0, PLAYER_HURT_FLASH_SECONDS - hurtFlashSeconds) * 1000;
+    } else if (isCharging) {
+      playerSlotName = hasDedicatedChargeSlot ? "charge" : "dodge";
+      playerMotionState = "walk";
+      playerSlotElapsedMs =
+        (chargeVisual?.elapsedSeconds ?? 0) *
+        (1000 * (1 + chargeSpeedRatio * 0.45));
     } else if (isDodging) {
       playerSlotName = "dodge";
       playerMotionState = "walk";
@@ -3488,11 +3638,26 @@ function drawCharacter(
     );
     const hasMultiFrameStrip = (activeSlot?.frames.length ?? 0) > 1;
     ctx.save();
+    const totalLift = dodgeLift + levelUpLift + leapLiftPx - leapChargeSinkY;
+    const totalRumbleX = chargeRumbleX + leapRumbleX;
     if (inLevelUpHop) {
       const anchorX = pos.x + hurtJoltX;
-      const anchorY = pos.y - dodgeLift - levelUpLift + hurtJoltY;
+      const anchorY = pos.y - totalLift + hurtJoltY;
       ctx.translate(anchorX, anchorY);
       ctx.scale(levelUpScaleX, levelUpScaleY);
+      ctx.translate(-anchorX, -anchorY);
+    } else if (isCharging) {
+      // Crouch low into the ground as speed builds during a bull-rush charge
+      const anchorX = pos.x + hurtJoltX + totalRumbleX;
+      const anchorY = pos.y + hurtJoltY;
+      ctx.translate(anchorX, anchorY);
+      ctx.scale(1.06 + chargeSpeedRatio * 0.08, 0.94 - chargeSpeedRatio * 0.06);
+      ctx.translate(-anchorX, -anchorY);
+    } else if (isLeapCharging || (isLeapAirborne && isMonolithLeap)) {
+      const anchorX = pos.x + hurtJoltX + totalRumbleX;
+      const anchorY = pos.y - totalLift + hurtJoltY;
+      ctx.translate(anchorX, anchorY);
+      ctx.scale(leapScaleX, leapScaleY);
       ctx.translate(-anchorX, -anchorY);
     }
     const drewCustomPlayer = drawVisualSetSlot(
@@ -3502,15 +3667,20 @@ function drawCharacter(
       {
         defaultSlot: "idle",
         elapsedMs: playerSlotElapsedMs,
-        facingDirX: state.facing,
+        facingDirX: isCharging ? chargeFacing : state.facing,
         motionState: hasMultiFrameStrip ? undefined : playerMotionState,
         ppu: scale,
         reducedMotion,
-        rotationRad:
-          hasMultiFrameStrip && !isDodging && hurtRatio <= 0 ? 0 : tilt,
+        rotationRad: isCharging
+          ? hasDedicatedChargeSlot
+            ? chargeLean * 0.5
+            : chargeLean
+          : hasMultiFrameStrip && !isDodging && hurtRatio <= 0
+            ? 0
+            : tilt,
         scaleWorldUnits: spriteSize / Math.max(1, scale),
-        screenX: pos.x + hurtJoltX,
-        screenY: pos.y - dodgeLift - levelUpLift + hurtJoltY,
+        screenX: pos.x + hurtJoltX + totalRumbleX,
+        screenY: pos.y - totalLift + hurtJoltY,
         timeSeconds,
       },
     );
@@ -3522,8 +3692,14 @@ function drawCharacter(
   }
 
   ctx.translate(
-    pos.x + hurtJoltX,
-    pos.y - bobY - dodgeLift - levelUpLift + hurtJoltY,
+    pos.x + hurtJoltX + leapRumbleX,
+    pos.y -
+      bobY -
+      dodgeLift -
+      levelUpLift -
+      leapLiftPx +
+      leapChargeSinkY +
+      hurtJoltY,
   );
   ctx.rotate(tilt);
   ctx.scale(state.facing * scaleX, scaleY);
@@ -3597,6 +3773,7 @@ export function GridPlaneCanvas({
   const meleeChargeRef = useRef<MeleeChargeState | null>(null);
   const meleeChargeSlotRef = useRef<HotbarSlotIndex | null>(null);
   const channelingMouseButtonRef = useRef<number | null>(null);
+  const channelingKeySlotRef = useRef<HotbarSlotIndex | null>(null);
   const rangedChargeRef = useRef<RangedChargeState | null>(null);
   const beamChargeRef = useRef<{
     aimDir: GridPoint;
@@ -3606,6 +3783,10 @@ export function GridPlaneCanvas({
     slotIndex: HotbarSlotIndex;
     spec: BeamSkillSpec;
   } | null>(null);
+  const releaseMouseChargeRef = useRef<
+    | ((event: { button: number; clientX: number; clientY: number }) => void)
+    | null
+  >(null);
   const lookaheadRef = useRef<GridPoint>({ x: 0, y: 0 });
   const showCoordsRef = useRef(showCoordinates);
   const menuOpenRef = useRef(menuOpen);
@@ -3670,8 +3851,11 @@ export function GridPlaneCanvas({
     if (menuOpen) {
       pressedKeysRef.current.clear();
       meleeChargeRef.current = null;
+      meleeChargeSlotRef.current = null;
       rangedChargeRef.current = null;
       beamChargeRef.current = null;
+      channelingMouseButtonRef.current = null;
+      channelingKeySlotRef.current = null;
     }
   }, [menuOpen]);
 
@@ -3705,7 +3889,10 @@ export function GridPlaneCanvas({
       const target = event.target as HTMLElement | null;
       if (
         target &&
-        (target.tagName === "INPUT" || target.tagName === "TEXTAREA")
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
       ) {
         return;
       }
@@ -3731,54 +3918,77 @@ export function GridPlaneCanvas({
         pressedKeysRef.current.add(event.code);
         return;
       }
-      if (network.current && !coopSessionRef?.current && !event.repeat) {
-        const aim = resolveKeyboardAimDirection(
-          readMoveInput(pressedKeysRef.current),
-          hoverPointRef.current,
-          stateRef.current.position,
-          stateRef.current.facing,
+      const resolveMovementCastAim = () => {
+        const moveInput = readMoveInput(pressedKeysRef.current);
+        const equippedMovement = getEquippedMovementAbility(
+          gameplayRef.current,
         );
+        return {
+          equippedMovement,
+          movementAim: usesMovementDirectionForCast(equippedMovement?.id)
+            ? resolveRunDirection(
+                moveInput,
+                stateRef.current.velocity,
+                stateRef.current.facing,
+              )
+            : resolveKeyboardAimDirection(
+                moveInput,
+                hoverPointRef.current,
+                stateRef.current.position,
+                stateRef.current.facing,
+              ),
+        };
+      };
+      if (network.current && !coopSessionRef?.current && !event.repeat) {
         const onlineSlot =
           matchedActionContent !== null && matchedActionContent !== "movement"
             ? ONLINE_HOTBAR_SLOTS[matchedActionContent].serverSlot
-            : event.code === "KeyF" || event.code === "KeyJ"
+            : matchedActionBtn === null &&
+                (event.code === "KeyF" || event.code === "KeyJ")
               ? ONLINE_HOTBAR_SLOTS[0].serverSlot
-              : event.code === "KeyK"
+              : matchedActionBtn === null && event.code === "KeyK"
                 ? ONLINE_HOTBAR_SLOTS[1].serverSlot
                 : undefined;
         if (isMovementBind) {
-          void network.current.submitDodge(aim);
+          void network.current.submitDodge(
+            resolveMovementCastAim().movementAim,
+          );
         } else if (onlineSlot !== undefined) {
+          const aim = resolveKeyboardAimDirection(
+            readMoveInput(pressedKeysRef.current),
+            hoverPointRef.current,
+            stateRef.current.position,
+            stateRef.current.facing,
+          );
           void network.current.submitCastSlot(onlineSlot, aim);
         }
       }
-      if (isMovementBind && !event.repeat) {
+      if (isMovementBind) {
         event.preventDefault();
-        const moveInput = readMoveInput(pressedKeysRef.current);
+        pressedKeysRef.current.add(event.code);
+        if (event.repeat) return;
+        const { equippedMovement, movementAim } = resolveMovementCastAim();
         gameplayRef.current = resetComboOnDodge(gameplayRef.current);
-        if (getEquippedMovementAbility(gameplayRef.current)) {
+        if (equippedMovement) {
           const castRes = castEquippedMovementAbility(
             gameplayRef.current,
             stateRef.current,
-            moveInput,
+            movementAim,
             world,
           );
           if (castRes.castSucceeded) {
             gameplayRef.current = castRes.gameplay;
             stateRef.current = castRes.wanderer;
-            onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodge, {
-              pitchJitter: 0.06,
-            });
+            playMovementCastSound(
+              getEquippedMovementAbility(gameplayRef.current)?.id,
+              onPlaySoundRef.current,
+            );
             if (gameplayRef.current.passiveTriggers.length > 0) {
-              const aimDir =
-                Math.hypot(moveInput.x, moveInput.y) > 0.01
-                  ? moveInput
-                  : { x: stateRef.current.facing, y: 0 };
               const dodgeProc = firePassiveTriggers(
                 gameplayRef.current,
                 "on-dodge",
                 stateRef.current.position,
-                aimDir,
+                movementAim,
                 (point) =>
                   resolveWorldPosition(
                     point,
@@ -3794,7 +4004,7 @@ export function GridPlaneCanvas({
         }
         stateRef.current = requestDodge(
           stateRef.current,
-          moveInput,
+          movementAim,
           getEffectiveDodgeConfig(
             gameplayRef.current,
             world,
@@ -3804,7 +4014,11 @@ export function GridPlaneCanvas({
         );
         return;
       }
-      if ((event.code === "KeyJ" || event.code === "KeyF") && !event.repeat) {
+      if (
+        matchedActionBtn === null &&
+        (event.code === "KeyJ" || event.code === "KeyF") &&
+        !event.repeat
+      ) {
         event.preventDefault();
         const moveVec = readMoveInput(pressedKeysRef.current);
         const aimDir = resolveKeyboardAimDirection(
@@ -3855,15 +4069,6 @@ export function GridPlaneCanvas({
           };
         }
         stateRef.current = nextPlayer;
-        if (result.events.includes("attack")) {
-          const isHeavy =
-            result.events.includes("dash-strike") ||
-            result.events.includes("combo-finisher");
-          onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodge, {
-            pitchJitter: isHeavy ? 0.06 : 0.14,
-            volumeScale: isHeavy ? 0.72 : 0.5,
-          });
-        }
         playCombatEventSounds(result.events, onPlaySoundRef.current);
         return;
       }
@@ -3932,7 +4137,10 @@ export function GridPlaneCanvas({
         }
         return;
       }
-      if (event.code === "KeyK" && !event.repeat) {
+      if (zoneRef.current === "home") {
+        return;
+      }
+      if (matchedActionBtn === null && event.code === "KeyK" && !event.repeat) {
         event.preventDefault();
         const moveVec = readMoveInput(pressedKeysRef.current);
         const aimDir = resolveKeyboardAimDirection(
@@ -3948,10 +4156,12 @@ export function GridPlaneCanvas({
         return;
       }
       const slotIndex =
-        matchedActionContent !== null && matchedActionContent !== "movement"
-          ? matchedActionContent
-          : undefined;
-      if (slotIndex !== undefined && !event.repeat) {
+        matchedActionContent !== null ? matchedActionContent : undefined;
+      if (
+        slotIndex !== undefined &&
+        !event.repeat &&
+        isHotbarSlotUnlocked(gameplayRef.current, slotIndex)
+      ) {
         const equippedInSlot = getEquippedAbilityInSlot(
           gameplayRef.current,
           slotIndex,
@@ -3965,6 +4175,26 @@ export function GridPlaneCanvas({
             stateRef.current.position,
             stateRef.current.facing,
           );
+          if (isChannelingMeleeAbility(equippedInSlot)) {
+            const prevGameplay = gameplayRef.current;
+            const cast = castLivePower(
+              prevGameplay,
+              stateRef.current,
+              slotIndex,
+              aimDir,
+              world,
+            );
+            gameplayRef.current = cast.gameplay;
+            stateRef.current = cast.wanderer;
+            channelingKeySlotRef.current = slotIndex;
+            playLivePowerCastSounds(
+              equippedInSlot,
+              prevGameplay,
+              cast,
+              onPlaySoundRef.current,
+            );
+            return;
+          }
           const isChargeGemEquipped =
             equippedInSlot.powerRecipe?.delivery === "melee"
               ? equippedInSlot.powerRecipe.nodes.some(
@@ -3973,10 +4203,13 @@ export function GridPlaneCanvas({
               : equippedInSlot.id === DEFAULT_PUNCH_ABILITY.id &&
                 Boolean(getEffectiveMeleeSpec(gameplayRef.current).charge);
           if (isChargeGemEquipped) {
-            meleeChargeRef.current = beginMeleeCharge(
+            const meleeSpec = resolveMeleeSpecFromRecipeNodes(
               getEffectiveMeleeSpec(gameplayRef.current),
-              aimDir,
+              equippedInSlot.powerRecipe?.delivery === "melee"
+                ? equippedInSlot.powerRecipe.nodes
+                : undefined,
             );
+            meleeChargeRef.current = beginMeleeCharge(meleeSpec, aimDir);
             meleeChargeSlotRef.current = slotIndex;
             return;
           }
@@ -4032,8 +4265,9 @@ export function GridPlaneCanvas({
                 return;
               }
             }
+            const prevGameplay = gameplayRef.current;
             const cast = castLivePower(
-              gameplayRef.current,
+              prevGameplay,
               stateRef.current,
               slotIndex,
               aimDir,
@@ -4041,6 +4275,12 @@ export function GridPlaneCanvas({
             );
             gameplayRef.current = cast.gameplay;
             stateRef.current = cast.wanderer;
+            playLivePowerCastSounds(
+              equippedInSlot,
+              prevGameplay,
+              cast,
+              onPlaySoundRef.current,
+            );
             return;
           }
           const castRes = castEquippedAbility(
@@ -4068,16 +4308,26 @@ export function GridPlaneCanvas({
               mana: Math.max(0, stateRef.current.mana - castRes.manaSpent),
               maxHealth: castRes.gameplay.stats.maxHealth,
             };
-            onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodgeReady, {
-              pitchJitter: 0.08,
-              volumeScale: 0.85,
-            });
             playCombatEventSounds(castRes.events, onPlaySoundRef.current);
+            if (network.current && coopSessionRef?.current) {
+              for (const cue of collectRelayablePartyCues(castRes.events)) {
+                queuePartySound(
+                  coopSessionRef.current,
+                  cue,
+                  stateRef.current.position,
+                );
+              }
+            }
           }
           return;
         }
       }
-      if (event.code === "KeyQ" && !event.repeat) {
+      if (
+        (matchedActionBtn === null || matchedActionContent === 2) &&
+        event.code === "KeyQ" &&
+        !event.repeat &&
+        isHotbarSlotUnlocked(gameplayRef.current, 2)
+      ) {
         event.preventDefault();
         const result = requestInkNova(
           gameplayRef.current,
@@ -4102,11 +4352,16 @@ export function GridPlaneCanvas({
             mana: Math.max(0, stateRef.current.mana - result.manaSpent),
             maxHealth: result.gameplay.stats.maxHealth,
           };
-          onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodgeReady, {
-            pitchJitter: 0.08,
-            volumeScale: 0.9,
-          });
           playCombatEventSounds(result.events, onPlaySoundRef.current);
+          if (network.current && coopSessionRef?.current) {
+            for (const cue of collectRelayablePartyCues(result.events)) {
+              queuePartySound(
+                coopSessionRef.current,
+                cue,
+                stateRef.current.position,
+              );
+            }
+          }
         }
       }
     };
@@ -4123,10 +4378,39 @@ export function GridPlaneCanvas({
           },
         };
     };
+    const releaseBullRushHold = () => {
+      const afterBullRush = releaseActiveBullRush(gameplayRef.current.powerLab);
+      const afterLeap = releaseActiveLeap(afterBullRush);
+      const nextRuntime = releaseActiveRammingRoll(afterLeap);
+      if (nextRuntime && nextRuntime !== gameplayRef.current.powerLab) {
+        gameplayRef.current = {
+          ...gameplayRef.current,
+          powerLab: nextRuntime,
+        };
+      }
+    };
+
     const handleKeyUp = (event: KeyboardEvent) => {
-      if (event.code === "KeyQ" || event.code === "KeyE") {
-        stopChannel();
-        const releasedSlot: HotbarSlotIndex = event.code === "KeyQ" ? 2 : 3;
+      const releasedActionBtn = findActionButtonByKeyCode(
+        actionKeybindsRef.current,
+        event.code,
+      );
+      if (
+        releasedActionBtn !== null &&
+        actionSlotOrderRef.current[releasedActionBtn] === "movement"
+      ) {
+        releaseBullRushHold();
+      }
+      const releasedSlot = resolveHotbarSlotByKeyCode(
+        actionSlotOrderRef.current,
+        actionKeybindsRef.current,
+        event.code,
+      );
+      if (releasedSlot !== null) {
+        if (channelingKeySlotRef.current === releasedSlot) {
+          channelingKeySlotRef.current = null;
+          stopChannel();
+        }
         if (
           meleeChargeRef.current &&
           meleeChargeSlotRef.current === releasedSlot
@@ -4156,8 +4440,9 @@ export function GridPlaneCanvas({
               releasedSlot,
             );
             if (equippedInSlot?.powerRecipe?.delivery === "melee") {
+              const prevGameplay = gameplayRef.current;
               const cast = castLivePower(
-                gameplayRef.current,
+                prevGameplay,
                 stateRef.current,
                 releasedSlot,
                 releaseAim,
@@ -4166,10 +4451,13 @@ export function GridPlaneCanvas({
               );
               gameplayRef.current = cast.gameplay;
               stateRef.current = cast.wanderer;
-              onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodge, {
-                pitchJitter: ratio >= 0.45 ? -0.14 : 0.06,
-                volumeScale: 0.72 + ratio * 0.45,
-              });
+              playLivePowerCastSounds(
+                equippedInSlot,
+                prevGameplay,
+                cast,
+                onPlaySoundRef.current,
+                ratio,
+              );
             } else if (equippedInSlot?.id === DEFAULT_PUNCH_ABILITY.id) {
               const punchRes = requestBasicAttack(
                 gameplayRef.current,
@@ -4217,16 +4505,39 @@ export function GridPlaneCanvas({
               1,
               charge.elapsedSeconds / Math.max(0.2, charge.maxChargeSeconds),
             );
+            const moveVec = readMoveInput(pressedKeysRef.current);
+            const liveAim = resolveKeyboardAimDirection(
+              moveVec,
+              hoverPointRef.current,
+              stateRef.current.position,
+              stateRef.current.facing,
+            );
+            const releaseAim =
+              Math.hypot(liveAim.x, liveAim.y) > 0.01 ? liveAim : charge.aimDir;
+            const prevGameplay = gameplayRef.current;
+            const beamAbility = getEquippedAbilityInSlot(
+              prevGameplay,
+              charge.slotIndex,
+            );
             const cast = castLivePower(
-              gameplayRef.current,
+              prevGameplay,
               stateRef.current,
               charge.slotIndex,
-              charge.aimDir,
+              releaseAim,
               world,
               { chargeRatio: ratio },
             );
             gameplayRef.current = cast.gameplay;
             stateRef.current = cast.wanderer;
+            if (beamAbility?.powerRecipe) {
+              playLivePowerCastSounds(
+                beamAbility,
+                prevGameplay,
+                cast,
+                onPlaySoundRef.current,
+                ratio,
+              );
+            }
           }
         }
       }
@@ -4256,7 +4567,7 @@ export function GridPlaneCanvas({
         );
         gameplayRef.current = rangedRes.gameplay;
         if (rangedRes.events.includes("ranged-attack")) {
-          onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodge, {
+          onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.weaponRangedArcane, {
             pitchJitter: 0.1,
             volumeScale: 0.55 + ratio * 0.3,
           });
@@ -4266,9 +4577,12 @@ export function GridPlaneCanvas({
 
     const clearKeys = () => {
       stopChannel();
+      releaseBullRushHold();
       channelingMouseButtonRef.current = null;
+      channelingKeySlotRef.current = null;
       pressedKeysRef.current.clear();
       meleeChargeRef.current = null;
+      meleeChargeSlotRef.current = null;
       rangedChargeRef.current = null;
       beamChargeRef.current = null;
     };
@@ -4280,10 +4594,21 @@ export function GridPlaneCanvas({
     };
 
     const handleWindowMouseUp = (event: MouseEvent) => {
+      const releasedMouseBtn = findActionButtonByMouseButton(
+        actionKeybindsRef.current,
+        event.button,
+      );
+      if (
+        releasedMouseBtn !== null &&
+        actionSlotOrderRef.current[releasedMouseBtn] === "movement"
+      ) {
+        releaseBullRushHold();
+      }
       if (channelingMouseButtonRef.current === event.button) {
         channelingMouseButtonRef.current = null;
         stopChannel();
       }
+      releaseMouseChargeRef.current?.(event);
     };
 
     window.addEventListener("keydown", handleKeyDown);
@@ -4329,27 +4654,46 @@ export function GridPlaneCanvas({
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
 
-    const resolveCollision = (point: GridPoint) =>
-      resolveNpcCollision(
-        resolveWorldPosition(
-          point,
-          world,
-          0.42,
-          gameplayRef.current.defeatedEncounterIds,
+    const isRollingCrag = () =>
+      Boolean(
+        gameplayRef.current.powerLab?.activeMovementEffects?.some(
+          (fx) =>
+            fx.kind === "ramming-roll" && fx.heldMode && fx.phase === "rolling",
         ),
-        gameplayRef.current.npcs,
       );
-    const resolveStepCollision = (point: GridPoint, from: GridPoint) =>
-      resolveNpcCollision(
-        resolveWorldStep(
-          from,
-          point,
-          world,
-          0.42,
-          gameplayRef.current.defeatedEncounterIds,
-        ),
-        gameplayRef.current.npcs,
+    const resolveCollision = (point: GridPoint) => {
+      const pushed = isRollingCrag()
+        ? point
+        : resolveBoulderBarrierCollision(
+            point,
+            0.42,
+            gameplayRef.current.playerProjectiles,
+          );
+      const afterNpc = resolveNpcCollision(pushed, gameplayRef.current.npcs);
+      return resolveWorldPosition(
+        afterNpc,
+        world,
+        0.42,
+        gameplayRef.current.defeatedEncounterIds,
       );
+    };
+    const resolveStepCollision = (point: GridPoint, from: GridPoint) => {
+      const pushed = isRollingCrag()
+        ? point
+        : resolveBoulderBarrierCollision(
+            point,
+            0.42,
+            gameplayRef.current.playerProjectiles,
+          );
+      const afterNpc = resolveNpcCollision(pushed, gameplayRef.current.npcs);
+      return resolveWorldStep(
+        from,
+        afterNpc,
+        world,
+        0.42,
+        gameplayRef.current.defeatedEncounterIds,
+      );
+    };
 
     // Camera-windowed native-resolution terrain cache (rebuilt smoothly when panning)
     const initialPpu = cameraRef.current.pixelsPerUnit * cameraRef.current.zoom;
@@ -4366,6 +4710,7 @@ export function GridPlaneCanvas({
     const sortedProps = [...world.props].sort((a, b) => b.y - a.y);
     const dynamicDrawables: DynamicDrawable[] = [];
     const interpolatedTeammates = new Map<string, GridPoint>();
+    const allyFogPositions = new Map<string, GridPoint>();
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     const dustPuffs: DustPuff[] = [];
     let prevActivity: WandererActivity = stateRef.current.activity;
@@ -4442,11 +4787,16 @@ export function GridPlaneCanvas({
       const isPhasing = moveForm ? canPhaseThroughObstacles(moveForm) : false;
       const activeLeap = gameplayRef.current.powerLab?.activeLeap;
       const activeBurrow = gameplayRef.current.powerLab?.activeBurrow;
-      const hasLockingMoveEffect = Boolean(
-        gameplayRef.current.powerLab?.activeMovementEffects?.some(
-          (fx) => fx.kind !== "backstep-bombs" && fx.kind !== "delayed-warp",
-        ),
+      const hasObeliskForm = Boolean(
+        gameplayRef.current.evolutionRuntime?.obeliskForm,
       );
+      const hasLockingMoveEffect =
+        hasObeliskForm ||
+        Boolean(
+          gameplayRef.current.powerLab?.activeMovementEffects?.some(
+            (fx) => fx.kind !== "backstep-bombs" && fx.kind !== "delayed-warp",
+          ),
+        );
       const tempBuffs = getTempBuffBonuses(
         gameplayRef.current.playerDefenseState,
       );
@@ -4597,10 +4947,76 @@ export function GridPlaneCanvas({
         shape: "beam" | "circle";
       }> = [];
       if (!isFrozen) {
+        // Failsafe: if a held bull-rush or leap charge is active while the movement key is no longer down, release it cleanly.
+        const activeRush =
+          gameplayRef.current.powerLab?.activeMovementEffects?.find(
+            (fx) =>
+              fx.kind === "bull-rush" && fx.heldMode && !fx.releaseRequested,
+          );
+        const activeChargingLeap =
+          gameplayRef.current.powerLab?.activeLeap?.active &&
+          gameplayRef.current.powerLab.activeLeap.charging &&
+          !gameplayRef.current.powerLab.activeLeap.releaseRequested
+            ? gameplayRef.current.powerLab.activeLeap
+            : null;
+        const activeChargingRoll =
+          gameplayRef.current.powerLab?.activeMovementEffects?.find(
+            (fx) =>
+              fx.kind === "ramming-roll" &&
+              fx.heldMode &&
+              fx.phase === "charging" &&
+              !fx.releaseRequested,
+          );
+        if (activeRush || activeChargingLeap || activeChargingRoll) {
+          const moveBtnIdx = actionSlotOrderRef.current.indexOf("movement");
+          const moveBind =
+            moveBtnIdx >= 0 ? actionKeybindsRef.current[moveBtnIdx] : null;
+          const isKeyStillHeld =
+            moveBind?.kind === "key"
+              ? pressedKeysRef.current.has(moveBind.code)
+              : true;
+          if (!isKeyStillHeld) {
+            const afterRush = releaseActiveBullRush(
+              gameplayRef.current.powerLab,
+            );
+            const afterLeap = releaseActiveLeap(afterRush);
+            const releasedRuntime = releaseActiveRammingRoll(afterLeap);
+            if (releasedRuntime) {
+              gameplayRef.current = {
+                ...gameplayRef.current,
+                powerLab: releasedRuntime,
+              };
+            }
+          }
+        }
+        const isChargingLeap = Boolean(
+          gameplayRef.current.powerLab?.activeLeap?.active &&
+            gameplayRef.current.powerLab.activeLeap.charging,
+        );
+        const isChargingRoll = Boolean(
+          gameplayRef.current.powerLab?.activeMovementEffects?.some(
+            (fx) =>
+              fx.kind === "ramming-roll" &&
+              fx.heldMode &&
+              fx.phase === "charging",
+          ),
+        );
+        const stepAimOrMoveInput =
+          isChargingLeap || isChargingRoll
+            ? (() => {
+                const hover = hoverPointRef.current;
+                if (!hover) return { x: 0, y: 0 };
+                const dx = hover.x - nextState.position.x;
+                const dy = hover.y - nextState.position.y;
+                return Math.hypot(dx, dy) > 0.1
+                  ? { x: dx, y: dy }
+                  : { x: 0, y: 0 };
+              })()
+            : moveInput;
         const stepResult = stepGameplayLoop(
           gameplayRef.current,
           nextState.position,
-          nextState.activity === "dodging",
+          isPlayerActivelyEvading(nextState, gameplayRef.current),
           clampedDt,
           resolveCollision,
           Math.random,
@@ -4615,6 +5031,7 @@ export function GridPlaneCanvas({
                 role: room.isHost ? "host" : "client",
               }
             : undefined,
+          stepAimOrMoveInput,
         );
         gameplayRef.current =
           room && stepResult.gameplay.hitStopSeconds > 0
@@ -4667,10 +5084,6 @@ export function GridPlaneCanvas({
             };
             stepResult.playerHealAmount += novaRes.playerHealAmount;
             stepResult.events.push(...novaRes.events);
-            onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodgeReady, {
-              pitchJitter: 0.08,
-              volumeScale: 0.9,
-            });
           }
         }
         const updatedMaxHp = gameplayRef.current.stats.maxHealth;
@@ -4702,15 +5115,6 @@ export function GridPlaneCanvas({
             runStatus: nextStatus,
           };
         }
-        if (stepResult.events.includes("attack")) {
-          const isHeavy =
-            stepResult.events.includes("dash-strike") ||
-            stepResult.events.includes("combo-finisher");
-          onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodge, {
-            pitchJitter: isHeavy ? 0.06 : 0.14,
-            volumeScale: isHeavy ? 0.72 : 0.5,
-          });
-        }
         if (stepResult.events.includes("pickup")) {
           onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.itemPickup, {
             pitchJitter: 0.06,
@@ -4723,7 +5127,17 @@ export function GridPlaneCanvas({
             volumeScale: 1,
           });
         }
+        for (const beat of stepResult.enemyActions ?? []) {
+          if (!isBackground)
+            playEnemyAction(beat, nextState.position, onPlaySoundRef.current);
+          if (room?.isHost && coopSession) queueEnemyAction(coopSession, beat);
+        }
         playCombatEventSounds(stepResult.events, onPlaySoundRef.current);
+        if (room && coopSession && zoneRef.current !== "home") {
+          for (const cue of collectRelayablePartyCues(stepResult.events)) {
+            queuePartySound(coopSession, cue, nextState.position);
+          }
+        }
       }
       stateRef.current = nextState;
 
@@ -4779,6 +5193,7 @@ export function GridPlaneCanvas({
       prevStepIndex = stepIndex;
 
       if (room && coopSession) {
+        const inHomeTown = zoneRef.current === "home";
         const rosterPlayers = room.serverRoom?.players ?? [];
         const peerStep = observeAndStepCoopTick(
           coopSession,
@@ -4787,6 +5202,7 @@ export function GridPlaneCanvas({
           {
             capturedEnemyAoes,
             dtSeconds: clampedDt,
+            inHomeTown,
             isHost: room.isHost,
             nowMs: now,
             rosterPlayers,
@@ -4799,8 +5215,27 @@ export function GridPlaneCanvas({
         if (hasLivingTeammatesRef) {
           hasLivingTeammatesRef.current = peerStep.hasLivingTeammates;
         }
-        for (const ally of peerStep.teammates) {
-          revealFogAt(fogRef.current, ally.position, DEFAULT_FOG_REVEAL_RADIUS);
+        if (!inHomeTown) {
+          for (const ally of peerStep.teammates) {
+            const lastFog = allyFogPositions.get(ally.id);
+            if (
+              !lastFog ||
+              Math.hypot(
+                ally.position.x - lastFog.x,
+                ally.position.y - lastFog.y,
+              ) >= 0.75
+            ) {
+              revealFogAt(
+                fogRef.current,
+                ally.position,
+                DEFAULT_FOG_REVEAL_RADIUS,
+              );
+              allyFogPositions.set(ally.id, {
+                x: ally.position.x,
+                y: ally.position.y,
+              });
+            }
+          }
         }
         const hasUrgentEvents = coopSession.queuedEvents.length > 0;
         const syncIntervalMs = hasUrgentEvents ? 28 : 55;
@@ -4817,14 +5252,15 @@ export function GridPlaneCanvas({
             nextState,
             now,
           );
-          const worldPacket = room.isHost
-            ? buildDueHostWorldUpdate(
-                coopSession,
-                gameplayRef.current,
-                nextState,
-                now,
-              )
-            : undefined;
+          const worldPacket =
+            room.isHost && !inHomeTown
+              ? buildDueHostWorldUpdate(
+                  coopSession,
+                  gameplayRef.current,
+                  nextState,
+                  now,
+                )
+              : undefined;
           void room
             .syncCoopFrame({
               events: events.length > 0 ? events : undefined,
@@ -5053,6 +5489,9 @@ export function GridPlaneCanvas({
           ? activeBossIntro.zoomMultiplier
           : 1;
 
+      // Reset base transform every frame so a child renderer can never drift the viewport
+      const frameDpr = width > 0 ? canvas.width / width : 1;
+      ctx.setTransform(frameDpr, 0, 0, frameDpr, 0, 0);
       ctx.save();
       if (cutsceneZoom > 1.001) {
         // Apply cutscene zoom on the canvas transform so `terrainCache` never rebuilds mid-pan.
@@ -5240,6 +5679,28 @@ export function GridPlaneCanvas({
           timeSeconds,
         );
       }
+      const citadels = gameplayRef.current.evolutionRuntime?.citadels;
+      if (citadels && citadels.length > 0) {
+        drawRuneCitadelsGround(
+          ctx,
+          citadels,
+          nextCamera,
+          width,
+          height,
+          timeSeconds,
+        );
+      }
+      const echoes = gameplayRef.current.evolutionRuntime?.echoes;
+      if (echoes && echoes.length > 0) {
+        drawEvolutionEchoes(
+          ctx,
+          echoes,
+          nextCamera,
+          width,
+          height,
+          timeSeconds,
+        );
+      }
       if ((gameplayRef.current.combatShards?.length ?? 0) > 0) {
         drawCombatShards(
           ctx,
@@ -5250,6 +5711,25 @@ export function GridPlaneCanvas({
           timeSeconds,
         );
       }
+      drawAttackEffects(
+        ctx,
+        gameplayRef.current.activeEffects,
+        nextCamera,
+        width,
+        height,
+        nextState.position,
+        "ground",
+      );
+      drawPowerLabVisualCues(
+        ctx,
+        gameplayRef.current,
+        nextCamera,
+        width,
+        height,
+        false,
+        "ground",
+        nextState.position,
+      );
       if ((gameplayRef.current.perfectDodgeEmpowerSeconds ?? 0) > 0) {
         drawPerfectDodgeEmpowerRing(
           ctx,
@@ -5261,6 +5741,14 @@ export function GridPlaneCanvas({
           timeSeconds,
         );
       }
+      drawMonolithLeapGroundOverlay(
+        ctx,
+        gameplayRef.current.powerLab?.activeLeap,
+        nextCamera,
+        width,
+        height,
+        timeSeconds,
+      );
       // Tower lore signs render through `drawNpc` as interactive signposts with `[G]` modal reading.
       for (const forage of gameplayRef.current.foragePickups) {
         if (!inView(forage.point.x, forage.point.y)) continue;
@@ -5456,11 +5944,71 @@ export function GridPlaneCanvas({
           y: npc.position.y,
         });
       }
+      for (const hazard of gameplayRef.current.groundHazards) {
+        if (hazard.visualParticleSlot !== "evo-worldtree") continue;
+        dynamicDrawables.push({
+          entity: hazard,
+          kind: "worldtree",
+          y: hazard.position.y,
+        });
+      }
+      if (citadels && citadels.length > 0) {
+        for (const citadel of citadels) {
+          for (let i = 0; i < citadel.pillars.length; i += 1) {
+            const pA = citadel.pillars[i];
+            const pB = citadel.pillars[(i + 1) % citadel.pillars.length];
+            if (!pA || !pB) continue;
+            dynamicDrawables.push({
+              citadel,
+              kind: "citadel-pillar",
+              pillar: pA,
+              y: pA.y,
+            });
+            dynamicDrawables.push({
+              citadel,
+              edgeIndex: i,
+              kind: "citadel-wall",
+              y: (pA.y + pB.y) * 0.5,
+            });
+          }
+        }
+      }
       dynamicDrawables.push({ kind: "player", y: nextState.position.y });
-      dynamicDrawables.sort((a, b) => b.y - a.y);
+      dynamicDrawables.sort((a, b) => {
+        if (b.y !== a.y) return b.y - a.y;
+        // On exact Y ties (e.g. main tree & caster origin), keep main tree
+        // behind the player and above smaller saplings.
+        const order = (d: DynamicDrawable): number => {
+          if (d.kind === "citadel-wall") return 0;
+          if (d.kind === "worldtree") return d.entity.radius >= 3 ? 1 : 0;
+          if (d.kind === "player") return 2;
+          return 1;
+        };
+        return order(a) - order(b);
+      });
 
       const renderDynamic = (item: DynamicDrawable): void => {
-        if (item.kind === "custom-prop") {
+        if (item.kind === "citadel-pillar") {
+          drawRuneCitadelPillar(
+            ctx,
+            item.citadel,
+            item.pillar,
+            nextCamera,
+            width,
+            height,
+            timeSeconds,
+          );
+        } else if (item.kind === "citadel-wall") {
+          drawRuneCitadelWallEdge(
+            ctx,
+            item.citadel,
+            item.edgeIndex,
+            nextCamera,
+            width,
+            height,
+            timeSeconds,
+          );
+        } else if (item.kind === "custom-prop") {
           const propScreen = worldToScreen(
             item.entity.position,
             nextCamera,
@@ -5558,34 +6106,136 @@ export function GridPlaneCanvas({
             height,
             timeSeconds,
           );
-        } else if (!gameplayRef.current.powerLab?.activeBurrow?.active) {
-          drawCharacterEvolutionFlair(
+        } else if (item.kind === "worldtree") {
+          drawWorldtreeCanopy(
             ctx,
-            gameplayRef.current,
+            item.entity,
+            nextCamera,
+            width,
+            height,
+            timeSeconds,
             nextState.position,
-            nextCamera,
-            width,
-            height,
-            timeSeconds,
           );
-          drawCharacter(
+        } else if (gameplayRef.current.evolutionRuntime?.obeliskForm) {
+          drawObeliskForm(
             ctx,
+            gameplayRef.current.evolutionRuntime.obeliskForm,
             nextCamera,
             width,
             height,
-            nextState,
-            imageRef.current,
-            motionQuery.matches,
-            effectiveDodgeConfig.dodgeCooldownSeconds,
-            gameplayRef.current.stats.characterScale,
-            gameplayRef.current.playerInvulnSeconds,
-            gameplayRef.current.playerHurtFlashSeconds,
-            gameplayRef.current.playerHurtDir,
-            playerVisualSetRef.current,
             timeSeconds,
-            config.dodgeDurationSeconds,
-            gameplayRef.current.levelUpCelebrationSeconds,
           );
+        } else if (
+          gameplayRef.current.powerLab?.movementForm.transformKind ===
+            "burrow" &&
+          gameplayRef.current.powerLab.movementForm.transformVisualTheme ===
+            "beast-shift" &&
+          gameplayRef.current.powerLab.movementForm.transformRemainingSeconds >
+            0
+        ) {
+          drawBeastShiftForm(
+            ctx,
+            nextState.position,
+            nextState.facing,
+            nextState.velocity,
+            gameplayRef.current.powerLab.movementForm,
+            nextCamera,
+            width,
+            height,
+            timeSeconds,
+          );
+        } else if (
+          !gameplayRef.current.powerLab?.activeBurrow?.active ||
+          gameplayRef.current.powerLab.activeBurrow.visualTheme === "quake"
+        ) {
+          const renderLeap = gameplayRef.current.powerLab?.activeLeap;
+          const isHighAirborne = Boolean(
+            renderLeap?.active &&
+              !renderLeap.charging &&
+              renderLeap.height > 1.5,
+          );
+          if (!isHighAirborne) {
+            drawCharacterEvolutionFlair(
+              ctx,
+              gameplayRef.current,
+              nextState.position,
+              nextCamera,
+              width,
+              height,
+              timeSeconds,
+            );
+          }
+          const activeBullRush =
+            gameplayRef.current.powerLab?.activeMovementEffects?.find(
+              (fx) => fx.kind === "bull-rush",
+            );
+          const chargeVisual = activeBullRush
+            ? {
+                aimDir: activeBullRush.aimDir ?? {
+                  x: activeBullRush.to.x - activeBullRush.from.x,
+                  y: activeBullRush.to.y - activeBullRush.from.y,
+                },
+                elapsedSeconds: activeBullRush.elapsedSeconds,
+                speedRatio: activeBullRush.speedRatio ?? 0.35,
+              }
+            : undefined;
+          const slamEffect = gameplayRef.current.activeEffects.find(
+            (fx) =>
+              fx.visualParticleSlot === "evo-quake-crater" &&
+              fx.durationSeconds - fx.remainingSeconds < 0.34 &&
+              Math.hypot(
+                fx.origin.x - nextState.position.x,
+                fx.origin.y - nextState.position.y,
+              ) < 1.2,
+          );
+          const quakeSlamProgress = slamEffect
+            ? Math.min(
+                1,
+                Math.max(
+                  0,
+                  (slamEffect.durationSeconds - slamEffect.remainingSeconds) /
+                    0.34,
+                ),
+              )
+            : undefined;
+          const activeCragRoll =
+            gameplayRef.current.powerLab?.activeMovementEffects?.find(
+              (fx) =>
+                fx.kind === "ramming-roll" &&
+                fx.heldMode &&
+                fx.visualTheme === "crag",
+            );
+          const isCragRollingBall =
+            activeCragRoll?.kind === "ramming-roll" &&
+            activeCragRoll.phase === "rolling";
+          const cragChargeMult =
+            activeCragRoll?.kind === "ramming-roll" &&
+            activeCragRoll.phase === "charging"
+              ? 1 + (activeCragRoll.chargeRatio ?? 0) * 0.92
+              : 1;
+          if (!isCragRollingBall) {
+            drawCharacter(
+              ctx,
+              nextCamera,
+              width,
+              height,
+              nextState,
+              imageRef.current,
+              motionQuery.matches,
+              effectiveDodgeConfig.dodgeCooldownSeconds,
+              gameplayRef.current.stats.characterScale * cragChargeMult,
+              gameplayRef.current.playerInvulnSeconds,
+              gameplayRef.current.playerHurtFlashSeconds,
+              gameplayRef.current.playerHurtDir,
+              playerVisualSetRef.current,
+              timeSeconds,
+              config.dodgeDurationSeconds,
+              gameplayRef.current.levelUpCelebrationSeconds,
+              chargeVisual,
+              quakeSlamProgress,
+              renderLeap,
+            );
+          }
         }
       };
 
@@ -5647,7 +6297,26 @@ export function GridPlaneCanvas({
         }
       }
 
-      if (!isFrozen) {
+      if (menuOpenRef.current || activeBossIntro !== null) {
+        meleeChargeRef.current = null;
+        meleeChargeSlotRef.current = null;
+        rangedChargeRef.current = null;
+        beamChargeRef.current = null;
+        channelingMouseButtonRef.current = null;
+        channelingKeySlotRef.current = null;
+        const pauseLab = gameplayRef.current.powerLab;
+        if (pauseLab?.channelingMelee.active) {
+          gameplayRef.current = {
+            ...gameplayRef.current,
+            powerLab: {
+              ...pauseLab,
+              channelingMelee: { ...pauseLab.channelingMelee, active: false },
+            },
+          };
+        }
+      }
+
+      if (!isFrozen && activeBossIntro === null) {
         const latestAim = hoverPointRef.current
           ? {
               x: hoverPointRef.current.x - nextState.position.x,
@@ -5722,6 +6391,16 @@ export function GridPlaneCanvas({
         nextCamera,
         width,
         height,
+        nextState.position,
+        "overhead",
+      );
+      drawMonolithLeapSkyIndicator(
+        ctx,
+        gameplayRef.current.powerLab?.activeLeap,
+        nextCamera,
+        width,
+        height,
+        timeSeconds,
       );
       drawPowerLabVisualCues(
         ctx,
@@ -5729,6 +6408,9 @@ export function GridPlaneCanvas({
         nextCamera,
         width,
         height,
+        false,
+        "overhead",
+        nextState.position,
       );
       drawPlayerProjectiles(
         ctx,
@@ -5855,6 +6537,10 @@ export function GridPlaneCanvas({
       const novaOnCooldown = gameplay.novaCooldownSeconds > 0.01;
       const manaDisplay = Math.floor(nextState.mana);
       const healthDisplay = Math.floor(nextState.health);
+      const barrierDisplay = Math.round(gameplay.playerBarrier.amount);
+      const barrierExpiring =
+        gameplay.playerBarrier.amount > 0 &&
+        gameplay.playerBarrier.remainingSeconds <= 1.5;
       const ready = canTriggerDodge(nextState, config);
       const dodgeBuffered = nextState.dodgeBufferRemainingSeconds > 0;
       const dodgeReadyFlash = nextState.dodgeReadyFlashSeconds > 0;
@@ -5878,7 +6564,10 @@ export function GridPlaneCanvas({
             color: ab.color,
             cooldownRemaining,
             cooldownTotal: ab.cooldownSeconds,
-            description: ab.description,
+            description: resolveEvolutionAbilityDescription(
+              ab.id,
+              ab.description,
+            ),
             iconUrl: resolveAbilityWeaponIconUrl(ab, slotWeaponKey),
             id: ab.id,
             manaCost: ab.manaCost,
@@ -5900,7 +6589,10 @@ export function GridPlaneCanvas({
           color: moveAb.color,
           cooldownRemaining: moveCdRemaining,
           cooldownTotal: moveAb.cooldownSeconds,
-          description: moveAb.description,
+          description: resolveEvolutionAbilityDescription(
+            moveAb.id,
+            moveAb.description,
+          ),
           iconUrl: resolveMovementAbilityIconUrl(moveAb),
           id: moveAb.id,
           manaCost: moveAb.manaCost,
@@ -5920,9 +6612,25 @@ export function GridPlaneCanvas({
         .join(",");
       if (now - lastGearCheckAt >= 66) {
         lastGearCheckAt = now;
-        cachedGearIds = nearbyGear(gameplay, nextState.position)
+        const evoPickups = gameplay.evolutionGemPickups ?? [];
+        let nearestEvoId = "";
+        let nearestEvoDist = Number.POSITIVE_INFINITY;
+        for (const orb of evoPickups) {
+          const d = Math.hypot(
+            orb.point.x - nextState.position.x,
+            orb.point.y - nextState.position.y,
+          );
+          if (d <= GEAR_INTERACT_RADIUS && d < nearestEvoDist) {
+            nearestEvoDist = d;
+            nearestEvoId = orb.id;
+          }
+        }
+        const gearIds = nearbyGear(gameplay, nextState.position)
           .map((f) => f.id)
           .join(",");
+        cachedGearIds = nearestEvoId
+          ? `evo:${nearestEvoId}|${gearIds}`
+          : gearIds;
       }
       const haulSummary = summarizeBackpackHaul(gameplay.backpack);
       const haulSig = `${haulSummary.stackCount}/${haulSummary.capacity}:${haulSummary.itemCount}:${haulSummary.totalValue}`;
@@ -5988,6 +6696,8 @@ export function GridPlaneCanvas({
         slotsKey,
         manaDisplay,
         healthDisplay,
+        barrierDisplay,
+        barrierExpiring,
         exploredPercent,
         gameplay.xp,
         formatStatusSignature(playerStatuses),
@@ -6013,6 +6723,8 @@ export function GridPlaneCanvas({
           backpackHaulCount: haulSummary.itemCount,
           backpackHaulStacks: haulSummary.stackCount,
           backpackHaulValue: haulSummary.totalValue,
+          barrierAmount: gameplay.playerBarrier.amount,
+          barrierRemainingSeconds: gameplay.playerBarrier.remainingSeconds,
           boss: bossSnapshot,
           bossIntro: bossIntroHud,
           burnDamagePerSecond: gameplay.stats.burnDamagePerSecond,
@@ -6129,17 +6841,18 @@ export function GridPlaneCanvas({
   ]);
 
   /**
-   * Computes aim vector from the player toward a mouse event's world coordinate.
+   * Computes aim vector from the player toward viewport coordinates.
    */
-  const getMouseAimDir = (
-    event: React.MouseEvent<HTMLCanvasElement>,
+  const getClientAimDir = (
+    clientX: number,
+    clientY: number,
   ): GridPoint | null => {
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
     const point = screenToWorld(
-      event.clientX - rect.left,
-      event.clientY - rect.top,
+      clientX - rect.left,
+      clientY - rect.top,
       cameraRef.current,
       rect.width,
       rect.height,
@@ -6150,6 +6863,13 @@ export function GridPlaneCanvas({
       y: point.y - stateRef.current.position.y,
     };
   };
+
+  /**
+   * Computes aim vector from the player toward a mouse event's world coordinate.
+   */
+  const getMouseAimDir = (
+    event: React.MouseEvent<HTMLCanvasElement>,
+  ): GridPoint | null => getClientAimDir(event.clientX, event.clientY);
 
   /**
    * Mouse down triggers equipped slot `0` (`LMB`, default Punch) or slot `1`
@@ -6173,7 +6893,7 @@ export function GridPlaneCanvas({
     if (event.button === 2) {
       event.preventDefault();
     }
-    if (!network.current && zoneRef.current === "home") {
+    if (zoneRef.current === "home") {
       if (event.button === 0) {
         const interacted = interactWithNearestNpc(
           gameplayRef.current,
@@ -6195,29 +6915,54 @@ export function GridPlaneCanvas({
     if (matchedMouseBtn === null) return;
     const matchedMouseContent = actionSlotOrderRef.current[matchedMouseBtn];
     if (matchedMouseContent === "movement") {
+      const equippedMovement = getEquippedMovementAbility(gameplayRef.current);
+      const movementAim = usesMovementDirectionForCast(equippedMovement?.id)
+        ? resolveRunDirection(
+            readMoveInput(pressedKeysRef.current),
+            stateRef.current.velocity,
+            stateRef.current.facing,
+          )
+        : aimDir;
       if (network.current && !coopSessionRef?.current) {
-        void network.current.submitDodge(aimDir);
+        void network.current.submitDodge(movementAim);
       }
       gameplayRef.current = resetComboOnDodge(gameplayRef.current);
-      if (getEquippedMovementAbility(gameplayRef.current)) {
+      if (equippedMovement) {
         const castRes = castEquippedMovementAbility(
           gameplayRef.current,
           stateRef.current,
-          aimDir,
+          movementAim,
           world,
         );
         if (castRes.castSucceeded) {
           gameplayRef.current = castRes.gameplay;
           stateRef.current = castRes.wanderer;
-          onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodge, {
-            pitchJitter: 0.06,
-          });
+          playMovementCastSound(
+            getEquippedMovementAbility(gameplayRef.current)?.id,
+            onPlaySoundRef.current,
+          );
+          if (gameplayRef.current.passiveTriggers.length > 0) {
+            const dodgeProc = firePassiveTriggers(
+              gameplayRef.current,
+              "on-dodge",
+              stateRef.current.position,
+              movementAim,
+              (point) =>
+                resolveWorldPosition(
+                  point,
+                  world,
+                  0.42,
+                  gameplayRef.current.defeatedEncounterIds,
+                ),
+            );
+            gameplayRef.current = dodgeProc.gameplay;
+          }
         }
         return;
       }
       stateRef.current = requestDodge(
         stateRef.current,
-        aimDir,
+        movementAim,
         getEffectiveDodgeConfig(
           gameplayRef.current,
           world,
@@ -6239,17 +6984,15 @@ export function GridPlaneCanvas({
       };
     }
 
+    if (!isHotbarSlotUnlocked(gameplayRef.current, slotIndex)) return;
     const equipped = getEquippedAbilityInSlot(gameplayRef.current, slotIndex);
     if (!equipped) return;
 
-    const isChannelingMelee =
-      equipped.powerRecipe?.delivery === "melee" &&
-      equipped.powerRecipe.nodes.some(
-        (node) => node.featureId === "melee-behavior:channeling",
-      );
+    const isChannelingMelee = isChannelingMeleeAbility(equipped);
     if (isChannelingMelee) {
+      const prevGameplay = gameplayRef.current;
       const cast = castLivePower(
-        gameplayRef.current,
+        prevGameplay,
         stateRef.current,
         slotIndex,
         aimDir,
@@ -6258,10 +7001,12 @@ export function GridPlaneCanvas({
       gameplayRef.current = cast.gameplay;
       stateRef.current = cast.wanderer;
       channelingMouseButtonRef.current = event.button;
-      onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodge, {
-        pitchJitter: 0.06,
-        volumeScale: 0.78,
-      });
+      playLivePowerCastSounds(
+        equipped,
+        prevGameplay,
+        cast,
+        onPlaySoundRef.current,
+      );
       return;
     }
 
@@ -6273,10 +7018,13 @@ export function GridPlaneCanvas({
         : equipped.id === DEFAULT_PUNCH_ABILITY.id &&
           Boolean(getEffectiveMeleeSpec(gameplayRef.current).charge);
     if (isMeleeChargeReady) {
-      meleeChargeRef.current = beginMeleeCharge(
+      const meleeSpec = resolveMeleeSpecFromRecipeNodes(
         getEffectiveMeleeSpec(gameplayRef.current),
-        aimDir,
+        equipped.powerRecipe?.delivery === "melee"
+          ? equipped.powerRecipe.nodes
+          : undefined,
       );
+      meleeChargeRef.current = beginMeleeCharge(meleeSpec, aimDir);
       meleeChargeSlotRef.current = slotIndex;
       return;
     }
@@ -6330,15 +7078,6 @@ export function GridPlaneCanvas({
         };
       }
       stateRef.current = nextPlayer;
-      if (result.events.includes("attack")) {
-        const isHeavy =
-          result.events.includes("dash-strike") ||
-          result.events.includes("combo-finisher");
-        onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodge, {
-          pitchJitter: isHeavy ? 0.06 : 0.14,
-          volumeScale: isHeavy ? 0.72 : 0.5,
-        });
-      }
       playCombatEventSounds(result.events, onPlaySoundRef.current);
       return;
     }
@@ -6358,8 +7097,9 @@ export function GridPlaneCanvas({
           return;
         }
       }
+      const prevGameplay = gameplayRef.current;
       const cast = castLivePower(
-        gameplayRef.current,
+        prevGameplay,
         stateRef.current,
         slotIndex,
         aimDir,
@@ -6367,6 +7107,12 @@ export function GridPlaneCanvas({
       );
       gameplayRef.current = cast.gameplay;
       stateRef.current = cast.wanderer;
+      playLivePowerCastSounds(
+        equipped,
+        prevGameplay,
+        cast,
+        onPlaySoundRef.current,
+      );
       return;
     }
 
@@ -6395,34 +7141,42 @@ export function GridPlaneCanvas({
         mana: Math.max(0, stateRef.current.mana - castRes.manaSpent),
         maxHealth: castRes.gameplay.stats.maxHealth,
       };
-      onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodgeReady, {
-        pitchJitter: 0.08,
-        volumeScale: 0.85,
-      });
       playCombatEventSounds(castRes.events, onPlaySoundRef.current);
+      if (network.current && coopSessionRef?.current) {
+        for (const cue of collectRelayablePartyCues(castRes.events)) {
+          queuePartySound(
+            coopSessionRef.current,
+            cue,
+            stateRef.current.position,
+          );
+        }
+      }
     }
   };
 
   /**
-   * Mouse up releases held Punch charge or charged Beam for `LMB` (`0`) / `RMB` (`1`).
-   * @param event - Mouse release on the world canvas
+   * Releases an active melee or beam charge (or melee channel) bound to a mouse
+   * button, shared by both canvas `mouseup` and window `mouseup` so releasing
+   * slightly off-canvas still fires the charged attack cleanly.
+   * @param event - Mouse button release event coordinates and button index
    */
-  const handleMouseUp = (event: React.MouseEvent<HTMLCanvasElement>): void => {
+  const releaseMouseCharge = (event: {
+    button: number;
+    clientX: number;
+    clientY: number;
+  }): void => {
     if (
       menuOpenRef.current ||
-      !isRunControllable(gameplayRef.current.runStatus)
+      !isRunControllable(
+        gameplayRef.current.runStatus,
+        Boolean(network.current && !coopSessionRef?.current),
+      )
     ) {
       meleeChargeRef.current = null;
+      meleeChargeSlotRef.current = null;
       rangedChargeRef.current = null;
+      beamChargeRef.current = null;
       return;
-    }
-    const aimDir = getMouseAimDir(event);
-    if (!aimDir) return;
-    if (Math.abs(aimDir.x) > 0.05) {
-      stateRef.current = {
-        ...stateRef.current,
-        facing: aimDir.x > 0 ? 1 : -1,
-      };
     }
 
     if (channelingMouseButtonRef.current === event.button) {
@@ -6440,135 +7194,158 @@ export function GridPlaneCanvas({
       return;
     }
 
-    const releasedSlot: HotbarSlotIndex | null =
-      event.button === 0 ? 0 : event.button === 2 ? 1 : null;
+    const releasedSlot = resolveHotbarSlotByMouseButton(
+      actionSlotOrderRef.current,
+      actionKeybindsRef.current,
+      event.button,
+    );
+    if (releasedSlot === null) return;
+
+    const liveAim = getClientAimDir(event.clientX, event.clientY);
+
     if (
-      releasedSlot !== null &&
       beamChargeRef.current &&
       beamChargeRef.current.slotIndex === releasedSlot
     ) {
       const charge = beamChargeRef.current;
       beamChargeRef.current = null;
+      const releaseAim =
+        liveAim && Math.hypot(liveAim.x, liveAim.y) > 0.01
+          ? liveAim
+          : charge.aimDir;
+      if (Math.abs(releaseAim.x) > 0.05) {
+        stateRef.current = {
+          ...stateRef.current,
+          facing: releaseAim.x > 0 ? 1 : -1,
+        };
+      }
       const ratio = Math.min(
         1,
         charge.elapsedSeconds / Math.max(0.2, charge.maxChargeSeconds),
       );
+      const prevGameplay = gameplayRef.current;
+      const beamAbility = getEquippedAbilityInSlot(
+        prevGameplay,
+        charge.slotIndex,
+      );
       const cast = castLivePower(
-        gameplayRef.current,
+        prevGameplay,
         stateRef.current,
         charge.slotIndex,
-        aimDir,
+        releaseAim,
         world,
         { chargeRatio: ratio },
       );
       gameplayRef.current = cast.gameplay;
       stateRef.current = cast.wanderer;
+      if (beamAbility?.powerRecipe) {
+        playLivePowerCastSounds(
+          beamAbility,
+          prevGameplay,
+          cast,
+          onPlaySoundRef.current,
+          ratio,
+        );
+      }
       return;
     }
 
-    if (
-      releasedSlot !== null &&
-      meleeChargeRef.current &&
-      meleeChargeSlotRef.current === releasedSlot
-    ) {
-      const ratio = getMeleeChargeRatio(meleeChargeRef.current);
+    if (meleeChargeRef.current && meleeChargeSlotRef.current === releasedSlot) {
+      const charge = meleeChargeRef.current;
+      const ratio = getMeleeChargeRatio(charge);
       meleeChargeRef.current = null;
       meleeChargeSlotRef.current = null;
+      const releaseAim =
+        liveAim && Math.hypot(liveAim.x, liveAim.y) > 0.01
+          ? liveAim
+          : charge.aimDir;
+      if (Math.abs(releaseAim.x) > 0.05) {
+        stateRef.current = {
+          ...stateRef.current,
+          facing: releaseAim.x > 0 ? 1 : -1,
+        };
+      }
       const equippedInSlot = getEquippedAbilityInSlot(
         gameplayRef.current,
         releasedSlot,
       );
       if (equippedInSlot?.powerRecipe?.delivery === "melee") {
+        const prevGameplay = gameplayRef.current;
         const cast = castLivePower(
-          gameplayRef.current,
+          prevGameplay,
           stateRef.current,
           releasedSlot,
-          aimDir,
+          releaseAim,
           world,
           { chargeRatio: ratio },
         );
         gameplayRef.current = cast.gameplay;
         stateRef.current = cast.wanderer;
-        onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodge, {
-          pitchJitter: ratio >= 0.45 ? -0.14 : 0.06,
-          volumeScale: 0.72 + ratio * 0.45,
-        });
+        playLivePowerCastSounds(
+          equippedInSlot,
+          prevGameplay,
+          cast,
+          onPlaySoundRef.current,
+          ratio,
+        );
         return;
       }
-      const result = requestBasicAttack(
-        gameplayRef.current,
-        stateRef.current.position,
-        aimDir,
-        (pos) =>
-          resolveWorldPosition(
-            pos,
-            world,
-            0.42,
-            gameplayRef.current.defeatedEncounterIds,
-          ),
-        {
-          dodgeRemainingSeconds: stateRef.current.dodgeRemainingSeconds,
-          isDodging: stateRef.current.dodgeRemainingSeconds > 0,
-        },
-        ratio,
-      );
-      gameplayRef.current = result.gameplay;
-      let nextPlayer = stateRef.current;
-      if (result.cancelledDodge) {
-        nextPlayer = cancelDodgeIntoStrike(
-          nextPlayer,
-          result.lungeDirection,
-          result.lungeDistance,
+      if (equippedInSlot?.id === DEFAULT_PUNCH_ABILITY.id) {
+        const result = requestBasicAttack(
+          gameplayRef.current,
+          stateRef.current.position,
+          releaseAim,
+          (pos) =>
+            resolveWorldPosition(
+              pos,
+              world,
+              0.42,
+              gameplayRef.current.defeatedEncounterIds,
+            ),
+          {
+            dodgeRemainingSeconds: stateRef.current.dodgeRemainingSeconds,
+            isDodging: stateRef.current.dodgeRemainingSeconds > 0,
+          },
+          ratio,
         );
-      } else if (result.lungeDistance > 0) {
-        nextPlayer = applyAttackLunge(
-          nextPlayer,
-          result.lungeDirection,
-          result.lungeDistance,
-        );
+        gameplayRef.current = result.gameplay;
+        let nextPlayer = stateRef.current;
+        if (result.cancelledDodge) {
+          nextPlayer = cancelDodgeIntoStrike(
+            nextPlayer,
+            result.lungeDirection,
+            result.lungeDistance,
+          );
+        } else if (result.lungeDistance > 0) {
+          nextPlayer = applyAttackLunge(
+            nextPlayer,
+            result.lungeDirection,
+            result.lungeDistance,
+          );
+        }
+        if (result.playerHealAmount > 0) {
+          nextPlayer = {
+            ...nextPlayer,
+            health: Math.min(
+              result.gameplay.stats.maxHealth,
+              nextPlayer.health + result.playerHealAmount,
+            ),
+            maxHealth: result.gameplay.stats.maxHealth,
+          };
+        }
+        stateRef.current = nextPlayer;
+        playCombatEventSounds(result.events, onPlaySoundRef.current);
       }
-      if (result.playerHealAmount > 0) {
-        nextPlayer = {
-          ...nextPlayer,
-          health: Math.min(
-            result.gameplay.stats.maxHealth,
-            nextPlayer.health + result.playerHealAmount,
-          ),
-          maxHealth: result.gameplay.stats.maxHealth,
-        };
-      }
-      stateRef.current = nextPlayer;
-      if (result.events.includes("attack")) {
-        const isHeavy =
-          ratio >= 0.45 ||
-          result.events.includes("dash-strike") ||
-          result.events.includes("combo-finisher");
-        onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodge, {
-          pitchJitter: isHeavy ? 0.06 : 0.14,
-          volumeScale: isHeavy ? 0.72 : 0.5,
-        });
-      }
-      playCombatEventSounds(result.events, onPlaySoundRef.current);
-      return;
     }
+  };
+  releaseMouseChargeRef.current = releaseMouseCharge;
 
-    if (event.button === 2 && rangedChargeRef.current) {
-      const ratio = getChargeRatio(rangedChargeRef.current);
-      rangedChargeRef.current = null;
-      const rangedRes = triggerRangedAttack(
-        gameplayRef.current,
-        stateRef.current.position,
-        aimDir,
-        { chargeRatio: ratio },
-      );
-      gameplayRef.current = rangedRes.gameplay;
-      if (rangedRes.events.includes("ranged-attack")) {
-        onPlaySoundRef.current?.(THE_WANDERERS_AUDIO_IDS.dodge, {
-          pitchJitter: 0.1,
-          volumeScale: 0.55 + ratio * 0.3,
-        });
-      }
-    }
+  /**
+   * Mouse up releases held melee/beam charges or channeling bound to the released mouse button.
+   * @param event - Mouse release on the world canvas
+   */
+  const handleMouseUp = (event: React.MouseEvent<HTMLCanvasElement>): void => {
+    releaseMouseCharge(event);
   };
 
   /**
@@ -6609,8 +7386,6 @@ export function GridPlaneCanvas({
       onMouseDown={handleMouseDown}
       onMouseLeave={() => {
         hoverPointRef.current = null;
-        meleeChargeRef.current = null;
-        rangedChargeRef.current = null;
       }}
       onMouseMove={handlePointerMove}
       onMouseUp={handleMouseUp}

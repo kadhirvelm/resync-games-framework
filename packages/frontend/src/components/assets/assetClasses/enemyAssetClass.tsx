@@ -40,6 +40,7 @@ export const ENEMY_ASSET_CLASS: AssetClassDefinition = {
     submitLabel: "Generate enemy",
   },
   Gallery: EnemyGallery,
+  gameId: "towers-of-coreborn",
   generate: (callers, prompt, generationId) =>
     callers.enemy.generate({ generationId, prompt }),
   generateButtonLabel: "+ Generate enemy",

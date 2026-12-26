@@ -7,16 +7,23 @@ import {
   SFX_NORMALIZATION_OPTIONS,
 } from "../audio/audioMix";
 import {
+  clampWanderersVolume,
   readSavedWanderersMuted,
+  readSavedWanderersVolume,
+  WANDERERS_MUSIC_VOLUME_STORAGE_KEY,
   WANDERERS_MUTED_STORAGE_KEY,
+  WANDERERS_SFX_VOLUME_STORAGE_KEY,
   writeSavedWanderersMuted,
+  writeSavedWanderersVolume,
 } from "../audio/useTheWanderersAudio";
 import {
   getMusicAudioIdForRegion,
+  resolveWeaponAttackSound,
   shouldPlayMeadowAmbienceInRegion,
   THE_WANDERERS_AUDIO_IDS,
   THE_WANDERERS_AUDIO_SPECS,
   theWanderersAudioTag,
+  WEAPON_SOUNDS,
 } from "../data/audio";
 import {
   createBossSignatureSlot,
@@ -27,6 +34,12 @@ import {
   stepBossEncounter,
 } from "../logic/bossLab";
 import { createInitialBehaviorRuntime } from "../logic/enemyLab/runtime";
+import { createInitialGameplayState } from "../logic/gameplayLoop";
+import {
+  compileWeaponToAbility,
+  grantWeaponToArsenal,
+  WEAPON_BASE_LIST,
+} from "../logic/weaponGems";
 
 describe("audioMix", () => {
   test("detects peak, active RMS, and onset/end while ignoring leading silence", () => {
@@ -323,5 +336,75 @@ describe("audioMix", () => {
       telegraphTarget: null,
     });
     expect(roarBurst.events).toContain("boss-slam");
+  });
+
+  test("all 32 weapons use an audible registered attack, including distinct beam identities", () => {
+    const weaponSoundIds = new Set(Object.values(WEAPON_SOUNDS));
+    for (const id of weaponSoundIds) {
+      const spec = THE_WANDERERS_AUDIO_SPECS.find((entry) => entry.id === id);
+      expect(spec?.cue).toBe("attack");
+      expect(spec?.volume).toBeGreaterThanOrEqual(0.4);
+      expect(spec?.volume).toBeLessThanOrEqual(0.8);
+    }
+    const baseGame = createInitialGameplayState();
+    const seenSoundIds = new Set<string>();
+    for (const weaponDef of WEAPON_BASE_LIST) {
+      const { weapon } = grantWeaponToArsenal(baseGame, weaponDef.id);
+      expect(weapon).toBeDefined();
+      if (!weapon) continue;
+      const ability = compileWeaponToAbility(weapon);
+      expect(ability.powerRecipe).toBeDefined();
+      if (!ability.powerRecipe) continue;
+      const cue = resolveWeaponAttackSound(ability.powerRecipe, {
+        weaponKey: ability.weaponKey,
+      });
+      expect(cue.id).toBe(WEAPON_SOUNDS[weaponDef.weaponKey]);
+      seenSoundIds.add(cue.id);
+      if (weaponDef.id === "ranged:machine-gun") {
+        expect(cue.volumeScale).toBeLessThanOrEqual(0.7);
+      }
+    }
+    expect(seenSoundIds.size).toBe(WEAPON_BASE_LIST.length);
+    expect(seenSoundIds.size).toBe(weaponSoundIds.size);
+  });
+
+  test("clamps and persists separate BG music and SFX volume levels", () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+    };
+
+    expect(
+      readSavedWanderersVolume(WANDERERS_MUSIC_VOLUME_STORAGE_KEY, storage),
+    ).toBe(1);
+    expect(
+      readSavedWanderersVolume(WANDERERS_SFX_VOLUME_STORAGE_KEY, storage),
+    ).toBe(1);
+
+    expect(clampWanderersVolume(-0.5)).toBe(0);
+    expect(clampWanderersVolume(1.8)).toBe(1);
+    expect(clampWanderersVolume(Number.NaN)).toBe(1);
+
+    writeSavedWanderersVolume(
+      WANDERERS_MUSIC_VOLUME_STORAGE_KEY,
+      0.35,
+      storage,
+    );
+    writeSavedWanderersVolume(WANDERERS_SFX_VOLUME_STORAGE_KEY, 0.8, storage);
+
+    expect(
+      readSavedWanderersVolume(WANDERERS_MUSIC_VOLUME_STORAGE_KEY, storage),
+    ).toBeCloseTo(0.35, 4);
+    expect(
+      readSavedWanderersVolume(WANDERERS_SFX_VOLUME_STORAGE_KEY, storage),
+    ).toBeCloseTo(0.8, 4);
+
+    store.set(WANDERERS_MUSIC_VOLUME_STORAGE_KEY, "invalid");
+    expect(
+      readSavedWanderersVolume(WANDERERS_MUSIC_VOLUME_STORAGE_KEY, storage),
+    ).toBe(1);
   });
 });

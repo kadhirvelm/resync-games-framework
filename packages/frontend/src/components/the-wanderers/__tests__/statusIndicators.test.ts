@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { EMPTY_DEFENSIVE_STATE } from "../logic/abilities";
 import {
   createInitialGameplayState,
   type EnemyInstance,
@@ -116,9 +117,21 @@ describe("statusIndicators", () => {
       "regen",
     ]);
     expect(badges[0]?.valueText).toBe("43");
+    if (badges[0]) {
+      expect(statusDurationRatio(badges[0])).toBe(1);
+    }
     expect(badges[3]?.valueText).toBe("-35%");
     expect(badges[4]?.valueText).toBe("+6/s");
     expect(formatStatusSignature(badges)).toContain("barrier::43:");
+
+    gameplay.playerBarrier.remainingSeconds = 2.5;
+    const citadelBarrier = collectPlayerStatusBadges(gameplay).find(
+      (b) => b.id === "barrier",
+    );
+    expect(citadelBarrier).toBeDefined();
+    if (citadelBarrier) {
+      expect(statusDurationRatio(citadelBarrier)).toBe(1);
+    }
   });
 
   test("displays stacking poison and confusion buildup / active confused badges", () => {
@@ -142,5 +155,28 @@ describe("statusIndicators", () => {
     });
     const confusedBadges = collectEnemyStatusBadges(confused);
     expect(confusedBadges.map((b) => b.id)).toEqual(["confusion"]);
+  });
+
+  test("emits a Swift player badge with accurate max duration for the radial timer", () => {
+    const gameplay = createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1);
+    gameplay.playerDefenseState = {
+      ...EMPTY_DEFENSIVE_STATE,
+      tempMoveSpeedMaxSeconds: 2.5,
+      tempMoveSpeedRatio: 0.25,
+      tempMoveSpeedRemainingSeconds: 2.5,
+    };
+
+    const badges = collectPlayerStatusBadges(gameplay);
+    expect(badges).toHaveLength(1);
+    expect(badges[0]).toMatchObject({
+      glyph: "swift",
+      id: "temp-move-speed",
+      label: "Swift",
+      maxSeconds: 2.5,
+      remainingSeconds: 2.5,
+      valueText: "+25%",
+    });
+    const swift = badges[0];
+    expect(swift ? statusDurationRatio(swift) : 0).toBe(1);
   });
 });

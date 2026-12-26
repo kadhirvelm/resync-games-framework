@@ -1,16 +1,23 @@
 import { consumeAbilityCharge } from "./cooldownLoops";
 import {
+  empowerEvolutionMovement,
+  prepareEvolutionMovement,
+  queueEvolutionMovement,
+} from "./evolutionMovement";
+import { applyBriarGuillotineNearbyKillRefresh } from "./evolutionRuntime";
+import {
   type GameplayState,
   getEquippedAbilityInSlot,
   getEquippedMovementAbility,
   type HotbarSlotIndex,
 } from "./gameplayLoop";
+import { compilePowerRecipe } from "./powerLab/compiler";
 import { createInitialPowerLabRuntime } from "./powerLab/dispatcher";
 import {
   executePowerCommand,
   executeRecipeCast,
 } from "./powerLab/simulationAdapter";
-import type { WorldCollisionAdapter } from "./powerLab/types";
+import type { PowerRecipe, WorldCollisionAdapter } from "./powerLab/types";
 import type {
   GridPoint,
   WandererConfig,
@@ -94,6 +101,40 @@ export function getEffectiveDodgeConfig(
   };
 }
 
+/**
+ * Returns `true` when the player is actively executing a dodge or movement
+ * evasion state (default Space dodge, underground burrow, airborne leap flight,
+ * phase shift, obelisk cocoon, bull-rush, cyclone, flicker-strike, or rolling
+ * boulder). Used so evolved movement skills trigger Perfect Dodge rewards,
+ * ignore sticky-web slows & boss pulls, and widen Ink Shard magnetism
+ * identically to the starter dodge.
+ * @param actor - Current wanderer locomotion state
+ * @param game - Current gameplay state
+ * @returns `true` while actively evading
+ */
+export function isPlayerActivelyEvading(
+  actor: Pick<WandererState, "activity">,
+  game: Pick<GameplayState, "evolutionRuntime" | "powerLab">,
+): boolean {
+  if (actor.activity === "dodging") return true;
+  if (game.evolutionRuntime?.obeliskForm) return true;
+  const runtime = game.powerLab;
+  if (!runtime) return false;
+  if (runtime.activeBurrow?.active) return true;
+  if (runtime.activeLeap?.active && !runtime.activeLeap.charging) return true;
+  if (runtime.movementForm.phaseRemainingSeconds > 0) return true;
+  return Boolean(
+    runtime.activeMovementEffects?.some(
+      (fx) =>
+        fx.kind === "bull-rush" ||
+        fx.kind === "cyclone" ||
+        fx.kind === "flicker-strike" ||
+        (fx.kind === "ramming-roll" &&
+          (!fx.heldMode || fx.phase === "rolling")),
+    ),
+  );
+}
+
 /** Use the actual terrain for both hotbar and explicit in-run lab casts. */
 export function liveCollision(
   world: WorldMapData,
@@ -113,6 +154,37 @@ export function liveCollision(
         ignoreInteriorWalls: true,
       }),
   };
+}
+
+/** Checks whether a compiled recipe defines resource modifiers (e.g. Blood Magic). */
+function recipeHasResourceMods(
+  recipe: PowerRecipe,
+  game: GameplayState,
+): boolean {
+  const compiled = compilePowerRecipe(recipe, game);
+  return Boolean(
+    compiled.resourceModifiers &&
+      Object.keys(compiled.resourceModifiers).length > 0,
+  );
+}
+
+/**
+ * Resolves post-cast mana cleanly without clobbering refunds/adjustments from
+ * atomic resource transactions (`exec.manaSpent !== undefined`).
+ */
+function resolvePostCastMana(
+  actorMana: number,
+  maxMana: number,
+  fallbackManaSpent: number,
+  exec: { manaSpent?: number; updatedWanderer?: WandererState },
+): number {
+  if (exec.manaSpent !== undefined && exec.updatedWanderer) {
+    return Math.min(maxMana, Math.max(0, exec.updatedWanderer.mana));
+  }
+  return Math.min(
+    maxMana,
+    Math.max(0, actorMana - (exec.manaSpent ?? fallbackManaSpent)),
+  );
 }
 
 /** Resolve a hotbar lab slot (`0..3`) once, retaining actor movement and resource deltas. */
@@ -149,7 +221,11 @@ export function castLivePower(
     const onCooldown = chargeState
       ? chargeState.charges <= 0
       : (game.abilityCooldowns[slotAbility.id] ?? 0) > 0;
-    if (onCooldown || actor.mana < slotAbility.manaCost) {
+    const hasResourceMods = recipeHasResourceMods(slotAbility.powerRecipe, {
+      ...game,
+      powerLab: runtime,
+    });
+    if (onCooldown || (!hasResourceMods && actor.mana < slotAbility.manaCost)) {
       return {
         domainEvents: [],
         gameplay: game,
@@ -220,14 +296,19 @@ export function castLivePower(
             exec.gameplay.stats,
           ),
         };
-    return {
-      domainEvents: exec.domainEvents,
-      gameplay: {
+    const nextPowerGameplay = applyBriarGuillotineNearbyKillRefresh(
+      game.enemies,
+      {
         ...exec.gameplay,
         abilityCharges: nextCharges,
         abilityCooldowns: nextCooldowns,
         powerLab: exec.runtime,
       },
+      actor.position,
+    );
+    return {
+      domainEvents: exec.domainEvents,
+      gameplay: nextPowerGameplay,
       resourceDeltas: {
         barrierDelta: exec.barrierDelta ?? 0,
         chargesSpent: chargeState ? 1 : 0,
@@ -245,12 +326,17 @@ export function castLivePower(
           exec.gameplay.stats.maxHealth,
           Math.max(0, baseNextWanderer.health + exec.playerHealAmount),
         ),
-        mana: Math.max(0, actor.mana - manaSpent),
+        mana: resolvePostCastMana(
+          actor.mana,
+          exec.gameplay.stats.maxMana,
+          manaSpent,
+          exec,
+        ),
         maxHealth: exec.gameplay.stats.maxHealth,
       },
     };
   }
-  return executePowerCommand(
+  const cmdRes = executePowerCommand(
     actor,
     game,
     runtime,
@@ -267,6 +353,14 @@ export function castLivePower(
     liveCollision(world, game.defeatedEncounterIds),
     Math.random,
   );
+  const refreshedCmdGameplay = applyBriarGuillotineNearbyKillRefresh(
+    game.enemies,
+    cmdRes.gameplay,
+    actor.position,
+  );
+  return refreshedCmdGameplay === cmdRes.gameplay
+    ? cmdRes
+    : { ...cmdRes, gameplay: refreshedCmdGameplay };
 }
 
 /**
@@ -298,30 +392,65 @@ export function castEquippedMovementAbility(
   const onCooldown = chargeState
     ? chargeState.charges <= 0
     : (game.abilityCooldowns[movementAbility.id] ?? 0) > 0;
-  if (onCooldown || actor.mana < movementAbility.manaCost) {
+  const runtime = game.powerLab ?? createInitialPowerLabRuntime();
+  const hasActiveBullRush = Boolean(
+    runtime.activeMovementEffects?.some((fx) => fx.kind === "bull-rush"),
+  );
+  const hasActiveRammingRoll = Boolean(
+    runtime.activeMovementEffects?.some((fx) => fx.kind === "ramming-roll"),
+  );
+  const hasActiveCycloneOrFlicker = Boolean(
+    runtime.activeMovementEffects?.some(
+      (fx) => fx.kind === "cyclone" || fx.kind === "flicker-strike",
+    ),
+  );
+  const hasActiveLeap = Boolean(runtime.activeLeap?.active);
+  const hasActiveBurrow = Boolean(runtime.activeBurrow?.active);
+  const hasActiveObelisk = Boolean(game.evolutionRuntime?.obeliskForm);
+  const hasResourceMods = recipeHasResourceMods(movementAbility.powerRecipe, {
+    ...game,
+    powerLab: runtime,
+  });
+  if (
+    hasActiveBullRush ||
+    hasActiveRammingRoll ||
+    hasActiveCycloneOrFlicker ||
+    hasActiveLeap ||
+    hasActiveBurrow ||
+    hasActiveObelisk ||
+    onCooldown ||
+    (!hasResourceMods && actor.mana < movementAbility.manaCost)
+  ) {
     return { castSucceeded: false, gameplay: game, wanderer: actor };
   }
   const hasAim = Math.hypot(aim.x, aim.y) > 0.01;
   const resolvedAim: GridPoint = hasAim ? aim : { x: actor.facing, y: 0 };
-  const runtime = game.powerLab ?? createInitialPowerLabRuntime();
   const worldAdapter = liveCollision(world, game.defeatedEncounterIds);
-  const exec = executeRecipeCast(
-    { ...game, powerLab: runtime },
-    runtime,
+  const cast = (recipe: PowerRecipe) =>
+    executeRecipeCast(
+      { ...game, powerLab: runtime },
+      runtime,
+      recipe,
+      "player",
+      actor.position,
+      resolvedAim,
+      0,
+      worldAdapter.resolveCollision,
+      Math.random,
+      undefined,
+      {
+        visualSet: movementAbility.visualSet,
+        wanderer: actor,
+        world: worldAdapter,
+      },
+    );
+  const evolution = prepareEvolutionMovement(
+    game,
+    movementAbility,
     movementAbility.powerRecipe,
-    "player",
     actor.position,
-    resolvedAim,
-    0,
-    worldAdapter.resolveCollision,
-    Math.random,
-    undefined,
-    {
-      visualSet: movementAbility.visualSet,
-      wanderer: actor,
-      world: worldAdapter,
-    },
   );
+  const exec = cast(evolution?.recipe ?? movementAbility.powerRecipe);
   if (exec.rejected) {
     return {
       castSucceeded: false,
@@ -331,7 +460,6 @@ export function castEquippedMovementAbility(
   }
   const manaSpent = exec.manaSpent ?? movementAbility.manaCost;
   const baseNextWanderer = exec.updatedWanderer ?? actor;
-  const manaRefund = Math.max(0, baseNextWanderer.mana - actor.mana);
   let nextFacing: -1 | 1 = actor.facing;
   if (Math.abs(resolvedAim.x) > 0.01) {
     nextFacing = resolvedAim.x > 0 ? 1 : -1;
@@ -340,6 +468,32 @@ export function castEquippedMovementAbility(
     game,
     world,
     actor.position,
+  );
+  const scaledCooldownSeconds =
+    computeScaledCooldownSeconds(
+      movementAbility.cooldownSeconds,
+      exec.gameplay.stats,
+    ) * safeMult;
+  const previousEffectIds = new Set(
+    (runtime.activeMovementEffects ?? []).map((fx) => fx.id),
+  );
+  const spawnedBullRush = Boolean(
+    exec.runtime.activeMovementEffects?.some(
+      (fx) => fx.kind === "bull-rush" && !previousEffectIds.has(fx.id),
+    ),
+  );
+  const spawnedHeldRoll = Boolean(
+    exec.runtime.activeMovementEffects?.some(
+      (fx) =>
+        fx.kind === "ramming-roll" &&
+        fx.heldMode &&
+        !previousEffectIds.has(fx.id),
+    ),
+  );
+  const spawnedHeldLeap = Boolean(
+    exec.runtime.activeLeap?.active &&
+      exec.runtime.activeLeap.charging &&
+      exec.runtime.activeLeap !== runtime.activeLeap,
   );
   const nextCharges = chargeState
     ? (() => {
@@ -360,24 +514,70 @@ export function castEquippedMovementAbility(
         };
       })()
     : exec.gameplay.abilityCharges;
-  const nextCooldowns = chargeState
-    ? exec.gameplay.abilityCooldowns
-    : {
-        ...exec.gameplay.abilityCooldowns,
-        [movementAbility.id]:
-          computeScaledCooldownSeconds(
-            movementAbility.cooldownSeconds,
-            exec.gameplay.stats,
-          ) * safeMult,
-      };
+  const nextCooldowns =
+    chargeState || spawnedBullRush || spawnedHeldRoll || spawnedHeldLeap
+      ? exec.gameplay.abilityCooldowns
+      : {
+          ...exec.gameplay.abilityCooldowns,
+          [movementAbility.id]: scaledCooldownSeconds,
+        };
+  const empoweredRuntime = evolution
+    ? empowerEvolutionMovement(runtime, exec.runtime, game.level)
+    : exec.runtime;
+  let nextPowerLab =
+    spawnedBullRush || spawnedHeldRoll
+      ? {
+          ...empoweredRuntime,
+          activeMovementEffects: empoweredRuntime.activeMovementEffects?.map(
+            (fx) => {
+              const isNewBullRush =
+                fx.kind === "bull-rush" && !previousEffectIds.has(fx.id);
+              const isNewHeldRoll =
+                fx.kind === "ramming-roll" &&
+                fx.heldMode &&
+                !previousEffectIds.has(fx.id);
+              if (!isNewBullRush && !isNewHeldRoll) return fx;
+              return {
+                ...fx,
+                deferredCooldownAbilityId: movementAbility.id,
+                deferredCooldownSeconds: chargeState
+                  ? undefined
+                  : scaledCooldownSeconds,
+              };
+            },
+          ),
+        }
+      : empoweredRuntime;
+  if (spawnedHeldLeap && nextPowerLab.activeLeap) {
+    nextPowerLab = {
+      ...nextPowerLab,
+      activeLeap: {
+        ...nextPowerLab.activeLeap,
+        deferredCooldownAbilityId: movementAbility.id,
+        deferredCooldownSeconds: chargeState
+          ? undefined
+          : scaledCooldownSeconds,
+      },
+    };
+  }
+  let nextGameplay: GameplayState = {
+    ...exec.gameplay,
+    abilityCharges: nextCharges,
+    abilityCooldowns: nextCooldowns,
+    powerLab: nextPowerLab,
+  };
+  if (evolution) {
+    nextGameplay = queueEvolutionMovement(
+      nextGameplay,
+      evolution.key,
+      actor.position,
+      resolvedAim,
+      movementAbility.color,
+    );
+  }
   return {
     castSucceeded: true,
-    gameplay: {
-      ...exec.gameplay,
-      abilityCharges: nextCharges,
-      abilityCooldowns: nextCooldowns,
-      powerLab: exec.runtime,
-    },
+    gameplay: nextGameplay,
     wanderer: {
       ...baseNextWanderer,
       facing: nextFacing,
@@ -385,9 +585,11 @@ export function castEquippedMovementAbility(
         exec.gameplay.stats.maxHealth,
         Math.max(0, baseNextWanderer.health + exec.playerHealAmount),
       ),
-      mana: Math.min(
-        actor.maxMana,
-        Math.max(0, actor.mana - manaSpent + manaRefund),
+      mana: resolvePostCastMana(
+        actor.mana,
+        exec.gameplay.stats.maxMana,
+        manaSpent,
+        exec,
       ),
       maxHealth: exec.gameplay.stats.maxHealth,
     },

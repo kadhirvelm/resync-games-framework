@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import {
+  EVOLUTION_MOVEMENT_ICON_OVERRIDES,
   ensureMovementVisualSetsRegistered,
   getMovementIconSrc,
   type MovementIconKey,
@@ -48,12 +49,11 @@ describe("movementVisualSet", () => {
         );
         const mechanic = resolveMovementMechanicFromAbility(ability);
         expect(mechanic).toBe(spec.movementAbility.mechanic);
-        expect(resolveMovementAbilityIconUrl(ability)).toBe(
-          `/the-wanderers/movement/${spec.movementAbility.mechanic}.png?v=2`,
-        );
-        expect(resolveAbilityWeaponIconUrl(ability)).toBe(
-          `/the-wanderers/movement/${spec.movementAbility.mechanic}.png?v=2`,
-        );
+        const expected =
+          (ability?.id && EVOLUTION_MOVEMENT_ICON_OVERRIDES[ability.id]) ||
+          `/the-wanderers/movement/${spec.movementAbility.mechanic}.png?v=2`;
+        expect(resolveMovementAbilityIconUrl(ability)).toBe(expected);
+        expect(resolveAbilityWeaponIconUrl(ability)).toBe(expected);
       }
     }
 
@@ -67,9 +67,21 @@ describe("movementVisualSet", () => {
       expect(resolveMovementMechanicFromAbility(ability)).toBe(
         form.movementAbility.mechanic,
       );
-      expect(resolveMovementAbilityIconUrl(ability)).toBe(
-        `/the-wanderers/movement/${form.movementAbility.mechanic}.png?v=2`,
-      );
+      const expected =
+        (ability?.id && EVOLUTION_MOVEMENT_ICON_OVERRIDES[ability.id]) ||
+        `/the-wanderers/movement/${form.movementAbility.mechanic}.png?v=2`;
+      expect(resolveMovementAbilityIconUrl(ability)).toBe(expected);
+    }
+  });
+
+  it("ships unique 256×256 PNG icons for all custom evolution movement overrides", () => {
+    const entries = Object.entries(EVOLUTION_MOVEMENT_ICON_OVERRIDES);
+    expect(entries).toHaveLength(10);
+    expect(new Set(entries.map(([, url]) => url)).size).toBe(10);
+    for (const [, url] of entries) {
+      const relative =
+        url.replace("/the-wanderers/movement/", "").split("?")[0] ?? "";
+      expect(existsSync(path.join(MOVEMENT_DIR, relative))).toBe(true);
     }
   });
 
@@ -90,7 +102,7 @@ describe("movementVisualSet", () => {
         return null;
       },
     } as never);
-    expect(count).toBe(25);
-    expect(requested.length).toBe(25);
+    expect(count).toBe(35);
+    expect(requested.length).toBe(35);
   });
 });

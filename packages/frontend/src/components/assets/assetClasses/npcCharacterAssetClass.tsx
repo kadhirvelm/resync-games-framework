@@ -27,6 +27,7 @@ export const NPC_CHARACTER_ASSET_CLASS: AssetClassDefinition = {
     submitLabel: "Generate NPC kit",
   },
   Gallery: NpcCharacterGallery,
+  gameId: "the-wanderers",
   generate: () =>
     Promise.resolve({
       code: "BAD_REQUEST",

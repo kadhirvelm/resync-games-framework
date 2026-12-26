@@ -5,6 +5,7 @@ import type {
   AssetGenerationPayload,
   AudioGenerationPayload,
   CharacterAnimationGeneratePayload,
+  CutoutCleanupGeneratePayload,
   FrameInbetweenGeneratePayload,
   ImageVariationGeneratePayload,
   NpcCharacterGeneratePayload,
@@ -40,6 +41,12 @@ function createHarness(status?: AgentAssetGenerationStatus) {
     enqueue: async (payload: CharacterAnimationGeneratePayload) => {
       calls.payload = payload;
       calls.target = "character-animation";
+    },
+  };
+  const cutoutCleanup = {
+    enqueue: async (payload: CutoutCleanupGeneratePayload) => {
+      calls.payload = payload;
+      calls.target = "cutout-cleanup";
     },
   };
   const frameInbetween = {
@@ -81,6 +88,7 @@ function createHarness(status?: AgentAssetGenerationStatus) {
       promptService("battle-background") as never,
       promptService("card-character") as never,
       characterAnimation as never,
+      cutoutCleanup as never,
       promptService("enemy") as never,
       frameInbetween as never,
       imageVariation as never,
@@ -103,7 +111,12 @@ describe("AgentAssetGenerationService", () => {
     expect(catalog.statusEndpointTemplate).toBe(
       "/agent/assets/generations/:jobId",
     );
-    expect(catalog.assetClasses.length).toBe(15);
+    expect(catalog.assetClasses.length).toBe(16);
+    expect(
+      catalog.assetClasses.find(
+        (entry) => entry.assetClass === "cutout-cleanup",
+      )?.requiredFields,
+    ).toEqual(["sourceImageDataUrl"]);
     expect(
       catalog.assetClasses.find(
         (entry) => entry.assetClass === "frame-inbetween",

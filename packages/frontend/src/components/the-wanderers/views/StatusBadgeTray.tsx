@@ -14,6 +14,8 @@ import {
   Swords,
   Zap,
 } from "lucide-react";
+import Image from "next/image";
+import { SWIFT_WIND_VFX_SRC } from "../data/swiftVisualSet";
 import {
   type StatusBadge,
   type StatusGlyphKind,
@@ -55,6 +57,19 @@ function StatusIcon({
   if (glyph === "fortify") return <ShieldAlert {...props} />;
   if (glyph === "parry") return <Swords {...props} />;
   if (glyph === "regen") return <HeartPulse {...props} />;
+  if (glyph === "swift") {
+    return (
+      <Image
+        alt=""
+        aria-hidden="true"
+        className={styles.statusDialImg}
+        height={20}
+        src={SWIFT_WIND_VFX_SRC}
+        unoptimized={true}
+        width={20}
+      />
+    );
+  }
   return <Sparkles {...props} />;
 }
 
@@ -83,10 +98,11 @@ export function StatusBadgeTray({
           badge.maxStacks !== undefined &&
           badge.stacks >= badge.maxStacks;
         const timeLabel = `${badge.remainingSeconds.toFixed(1)}s`;
+        const showTimerPill = !compact && badge.remainingSeconds > 0;
         const metaText =
           badge.stacks !== undefined
             ? `×${badge.stacks}`
-            : (badge.valueText ?? timeLabel);
+            : (badge.valueText ?? (showTimerPill ? null : timeLabel));
 
         return (
           <div
@@ -110,12 +126,17 @@ export function StatusBadgeTray({
                 <StatusIcon
                   color={badge.accentColor}
                   glyph={badge.glyph}
-                  size={compact ? 11 : 12}
+                  size={compact ? 11 : 14}
                 />
               </span>
             </span>
             <span className={styles.statusChipLabel}>{badge.label}</span>
-            <span className={styles.statusChipValue}>{metaText}</span>
+            {metaText ? (
+              <span className={styles.statusChipValue}>{metaText}</span>
+            ) : null}
+            {showTimerPill ? (
+              <span className={styles.statusTimerPill}>{timeLabel}</span>
+            ) : null}
           </div>
         );
       })}

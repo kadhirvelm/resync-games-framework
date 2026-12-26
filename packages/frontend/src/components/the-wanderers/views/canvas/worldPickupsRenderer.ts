@@ -1,5 +1,6 @@
 import { getAbilityVisualImage } from "../../data/abilityVisualSet";
 import {
+  getEvolutionOrbVisualKey,
   getPickupVisualImage,
   type PickupVisualKey,
 } from "../../data/pickupVisualSet";
@@ -1712,12 +1713,11 @@ export function drawEvolutionGemPickup(
   const bob = Math.sin(timeSeconds * 3.6 + pickup.point.x * 1.4) * 5;
   const pulse = 1 + Math.sin(timeSeconds * 4.2 + pickup.point.y) * 0.08;
 
-  let orbKey: PickupVisualKey = "evolutionOrbVerdant";
-  if (pickup.orbVariant === "ember") {
-    orbKey = "evolutionOrbEmber";
-  } else if (pickup.orbVariant === "frost") {
-    orbKey = "evolutionOrbFrost";
-  }
+  const orbKey = getEvolutionOrbVisualKey(pickup.orbVariant, pickup.formId);
+  const isBaseAffinityOrb =
+    orbKey === "evolutionOrbEmber" ||
+    orbKey === "evolutionOrbFrost" ||
+    orbKey === "evolutionOrbVerdant";
   const orbImg = getLoadedPickupImage(orbKey);
 
   ctx.save();
@@ -1772,7 +1772,7 @@ export function drawEvolutionGemPickup(
     const size = Math.max(40, ppu * 0.92) * hoverScale;
     const drawH = size * (orbImg.naturalHeight / orbImg.naturalWidth);
     const sprite =
-      pickup.tier >= 2
+      isBaseAffinityOrb && pickup.tier >= 2
         ? getTintedPickupCanvas(
             orbImg,
             `${orbKey}-t${pickup.tier}`,
@@ -1801,26 +1801,6 @@ export function drawEvolutionGemPickup(
     ctx.arc(sp.x - r * 0.3, orbY - r * 0.3, r * 0.26, 0, Math.PI * 2);
     ctx.fill();
   }
-
-  // Crisp path name pill right under the orb so all 3 choices read at a glance
-  ctx.font = `700 ${Math.max(10, Math.round(ppu * 0.18))}px var(--font-inter), system-ui, sans-serif`;
-  const text = isReachable ? `[G] ${pickup.label}` : pickup.label;
-  const textWidth = ctx.measureText(text).width;
-  const pillW = textWidth + 14;
-  const pillH = 20;
-  const pillY = sp.y + ppu * 0.22;
-  ctx.fillStyle = isReachable ? "#263349" : "rgba(38, 51, 73, 0.86)";
-  ctx.strokeStyle = isReachable ? "#ffe494" : pickup.color;
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.roundRect(sp.x - pillW / 2, pillY, pillW, pillH, 999);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = isReachable ? "#ffe494" : "#fffaf0";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(text, sp.x, pillY + pillH / 2 + 0.5);
   ctx.restore();
 }
 

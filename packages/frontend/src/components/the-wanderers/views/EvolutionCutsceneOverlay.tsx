@@ -1,15 +1,18 @@
 "use client";
 
-import { type CSSProperties, useEffect, useRef, useState } from "react";
 import {
-  getEvolutionBurstPath,
-  THE_WANDERERS_EVOLUTION_VFX,
-} from "../data/evolutionVfxSet";
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { getEvolutionBurstPath } from "../data/evolutionVfxSet";
 import {
   getHeroIdlePreviewForEvolution,
   type HeroIdlePreviewSpec,
 } from "../data/heroVisualSet";
-import { THE_WANDERERS_PICKUP_VISUALS } from "../data/pickupVisualSet";
+import { getEvolutionOrbVisualPath } from "../data/pickupVisualSet";
 import type { AffinityPath } from "../data/regionContent";
 import type { ActiveEvolutionTier } from "../logic/evolutions";
 import styles from "./EvolutionCutsceneOverlay.module.scss";
@@ -24,6 +27,7 @@ export interface ActiveEvolutionCutscene {
   beforeFormId: string | null;
   color: string;
   id: string;
+  parentTier2FormId?: string | null;
   statChips: readonly string[];
   tier: ActiveEvolutionTier;
 }
@@ -36,12 +40,6 @@ interface EvolutionCutsceneOverlayProps {
 }
 
 type CeremonyPhase = "charge" | "flash" | "morph" | "reveal";
-
-const ORB_BY_AFFINITY: Record<AffinityPath, string> = {
-  ember: THE_WANDERERS_PICKUP_VISUALS.evolutionOrbEmber,
-  frost: THE_WANDERERS_PICKUP_VISUALS.evolutionOrbFrost,
-  verdant: THE_WANDERERS_PICKUP_VISUALS.evolutionOrbVerdant,
-};
 
 /**
  * Plays a short 2-part synthesized ceremonial audio sequence:
@@ -146,10 +144,12 @@ function playEvolutionCeremonyAudio(muted: boolean): () => void {
 function CeremonyHeroSprite({
   alt,
   idleSpec,
+  morphNew,
   silhouette,
 }: {
   alt: string;
   idleSpec: HeroIdlePreviewSpec;
+  morphNew?: boolean;
   silhouette: boolean;
 }) {
   const [frameIndex, setFrameIndex] = useState(0);
@@ -184,6 +184,7 @@ function CeremonyHeroSprite({
     <div
       aria-label={alt}
       className={styles.heroSprite}
+      data-morph-new={morphNew ? "true" : undefined}
       data-silhouette={silhouette}
       role="img"
       style={{
@@ -216,13 +217,29 @@ export function EvolutionCutsceneOverlay({
 }: EvolutionCutsceneOverlayProps) {
   const [phase, setPhase] = useState<CeremonyPhase>("charge");
   const [showNewForm, setShowNewForm] = useState(false);
+  const timersRef = useRef<number[]>([]);
+  const revealedRef = useRef(false);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
   const onRevealBeatRef = useRef(onRevealBeat);
   onRevealBeatRef.current = onRevealBeat;
 
+  const skipToReveal = useCallback(() => {
+    for (const id of timersRef.current) {
+      window.clearTimeout(id);
+    }
+    timersRef.current = [];
+    setShowNewForm(true);
+    setPhase("reveal");
+    if (!revealedRef.current) {
+      revealedRef.current = true;
+      onRevealBeatRef.current?.();
+    }
+  }, []);
+
   useEffect(() => {
     if (!cutscene) return;
+    revealedRef.current = false;
     const reducedMotion =
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -232,6 +249,7 @@ export function EvolutionCutsceneOverlay({
     if (reducedMotion) {
       setPhase("reveal");
       setShowNewForm(true);
+      revealedRef.current = true;
       onRevealBeatRef.current?.();
       return () => {
         stopAudio();
@@ -242,11 +260,14 @@ export function EvolutionCutsceneOverlay({
     setShowNewForm(false);
 
     const timers: number[] = [];
-    // Beat 2: Enter accelerating silhouette morph at 0.82s
-    timers.push(window.setTimeout(() => setPhase("morph"), 820));
+    // Beat 2: Enter classic Pokémon-style accelerating white-silhouette morph
+    // Old form glows white first (700ms), then snaps back & forth Old ↔ New
+    // with big size/glow contrast, accelerating into the reveal flash.
+    timers.push(window.setTimeout(() => setPhase("morph"), 700));
 
-    // Accelerating Old ↔ New silhouette flashes (classic evolution excitement!)
-    const swapScheduleMs = [850, 1040, 1200, 1340, 1455, 1550, 1630, 1700];
+    const swapScheduleMs = [
+      920, 1240, 1520, 1760, 1960, 2120, 2245, 2345, 2425, 2490, 2545,
+    ];
     swapScheduleMs.forEach((ms, idx) => {
       timers.push(
         window.setTimeout(() => {
@@ -255,30 +276,36 @@ export function EvolutionCutsceneOverlay({
       );
     });
 
-    // Beat 3: Impact flash at 1.76s
+    // Beat 3: Impact flash at 2.60s
     timers.push(
       window.setTimeout(() => {
         setShowNewForm(true);
         setPhase("flash");
-        onRevealBeatRef.current?.();
-      }, 1760),
+        if (!revealedRef.current) {
+          revealedRef.current = true;
+          onRevealBeatRef.current?.();
+        }
+      }, 2600),
     );
 
-    // Beat 4: Grand elemental burst & reveal at 1.98s (stays until player dismisses)
-    timers.push(window.setTimeout(() => setPhase("reveal"), 1980));
+    // Beat 4: Grand elemental wreath & reveal at 2.84s (stays until player dismisses)
+    timers.push(window.setTimeout(() => setPhase("reveal"), 2840));
+    timersRef.current = timers;
 
     return () => {
       stopAudio();
-      for (const id of timers) {
+      for (const id of timersRef.current) {
         window.clearTimeout(id);
       }
+      timersRef.current = [];
     };
   }, [cutscene, muted]);
 
-  // Allow skipping once the reveal has landed via Space / Enter / Escape
+  // First Space/Enter/Escape skips straight to the reveal; second exits.
   useEffect(() => {
-    if (!cutscene || phase !== "reveal") return;
+    if (!cutscene) return;
     const handleKey = (event: KeyboardEvent) => {
+      if (event.repeat) return;
       if (
         event.code === "Space" ||
         event.code === "Enter" ||
@@ -286,13 +313,17 @@ export function EvolutionCutsceneOverlay({
       ) {
         event.preventDefault();
         event.stopPropagation();
-        onCompleteRef.current();
+        if (phase === "reveal") {
+          onCompleteRef.current();
+        } else {
+          skipToReveal();
+        }
       }
     };
     window.addEventListener("keydown", handleKey, { capture: true });
     return () =>
       window.removeEventListener("keydown", handleKey, { capture: true });
-  }, [cutscene, phase]);
+  }, [cutscene, phase, skipToReveal]);
 
   if (!cutscene) return null;
 
@@ -305,7 +336,11 @@ export function EvolutionCutsceneOverlay({
     cutscene.afterFormId,
   );
   const burstSrc = getEvolutionBurstPath(cutscene.afterAffinity);
-  const orbSrc = ORB_BY_AFFINITY[cutscene.afterAffinity];
+  const orbSrc = getEvolutionOrbVisualPath(
+    cutscene.afterAffinity,
+    cutscene.afterFormId,
+    cutscene.parentTier2FormId,
+  );
   const isSilhouette = phase === "morph" || phase === "flash";
   const activeSpec = showNewForm ? afterSpec : beforeSpec;
 
@@ -319,15 +354,22 @@ export function EvolutionCutsceneOverlay({
       onClick={() => {
         if (phase === "reveal") {
           onComplete();
+        } else {
+          skipToReveal();
         }
       }}
       onKeyDown={(event) => {
         if (
-          phase === "reveal" &&
-          (event.key === "Enter" || event.key === " " || event.key === "Escape")
+          event.key === "Enter" ||
+          event.key === " " ||
+          event.key === "Escape"
         ) {
           event.preventDefault();
-          onComplete();
+          if (phase === "reveal") {
+            onComplete();
+          } else {
+            skipToReveal();
+          }
         }
       }}
       role="dialog"
@@ -340,27 +382,18 @@ export function EvolutionCutsceneOverlay({
       {/* Dramatic darkened stage with elemental radial wash */}
       <div aria-hidden="true" className={styles.vignette} />
 
+      {/* Full-viewport atmospheric Evolution Orb glow backdrop */}
+      {/* biome-ignore lint/performance/noImgElement: atmospheric blurred evolution orb backdrop */}
+      <img
+        alt=""
+        aria-hidden="true"
+        className={styles.orbBackdropAura}
+        src={orbSrc}
+      />
+
       {/* Center ceremonial transformation stage */}
       <div className={styles.stage}>
-        {/* Hand-drawn spinning alchemy rune circle */}
-        {/* biome-ignore lint/performance/noImgElement: hand-drawn evolution rune circle art */}
-        <img
-          alt=""
-          aria-hidden="true"
-          className={styles.runeCircle}
-          src={THE_WANDERERS_EVOLUTION_VFX.runeCircle}
-        />
-
-        {/* Hand-drawn ground-plane perspective rune ring */}
-        {/* biome-ignore lint/performance/noImgElement: hand-drawn evolution floor rune ring */}
-        <img
-          alt=""
-          aria-hidden="true"
-          className={styles.floorRuneCircle}
-          src={THE_WANDERERS_EVOLUTION_VFX.runeCircle}
-        />
-
-        {/* Hand-drawn elemental burst wreath exploding on reveal */}
+        {/* Hand-drawn elemental burst wreath framing the hero on reveal */}
         {/* biome-ignore lint/performance/noImgElement: hand-drawn elemental burst explosion */}
         <img
           alt=""
@@ -381,22 +414,38 @@ export function EvolutionCutsceneOverlay({
         ) : null}
 
         {/* Transforming Hero Sprite (Old -> Silhouette Morph -> New) */}
-        <div className={styles.heroWrap}>
+        <div
+          className={styles.heroWrap}
+          data-morph-new={isSilhouette && showNewForm ? "true" : undefined}
+        >
+          {isSilhouette ? (
+            <div
+              aria-hidden="true"
+              className={styles.morphPulseRing}
+              data-morph-new={showNewForm ? "true" : undefined}
+              key={showNewForm ? "new" : "old"}
+            />
+          ) : null}
           <CeremonyHeroSprite
             alt={cutscene.afterName}
             idleSpec={activeSpec}
+            morphNew={isSilhouette && showNewForm}
             silhouette={isSilhouette}
           />
         </div>
       </div>
 
-      {/* Reveal Storybook Title Banner */}
+      {/* Reveal Storybook Title Banner with Evolution Gem beside the name */}
       {phase === "reveal" ? (
         <div className={styles.revealBanner}>
           <h2 className={styles.formName}>{cutscene.afterName}</h2>
-          <span className={styles.continueHint}>
-            Click or press Space to continue
-          </span>
+          {/* biome-ignore lint/performance/noImgElement: hand-drawn evolution gem crest beside title */}
+          <img
+            alt=""
+            aria-hidden="true"
+            className={styles.bannerGem}
+            src={orbSrc}
+          />
         </div>
       ) : null}
 

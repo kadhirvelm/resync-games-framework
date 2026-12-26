@@ -4,6 +4,7 @@ import {
   buildCharacterAnimationTree,
   computeCharacterGraphLayout,
   getAnimationLevelBadge,
+  getEvolutionGemUrl,
   getLineageNodeIds,
   getShortAnimationName,
 } from "../characterAnimationTree";
@@ -77,5 +78,25 @@ describe("characterAnimationTree", () => {
       "wanderers-ember-inferno",
       "wanderers-ember-titan",
     ]);
+  });
+
+  test("resolves exact evolution gem orb URLs for evolved forms only", () => {
+    expect(getEvolutionGemUrl("wanderers-egg-hero-procreate")).toBeNull();
+    expect(getEvolutionGemUrl("custom-slime")).toBeNull();
+    expect(getEvolutionGemUrl("wanderers-ember-hero")).toBe(
+      "/the-wanderers/pickups/evolution-orb-ember.png",
+    );
+    expect(getEvolutionGemUrl("wanderers-frost-hero")).toBe(
+      "/the-wanderers/pickups/evolution-orb-frost.png",
+    );
+    expect(getEvolutionGemUrl("wanderers-earth-hero")).toBe(
+      "/the-wanderers/pickups/evolution-orb-verdant.png",
+    );
+    expect(getEvolutionGemUrl("wanderers-frost-monarch")).toBe(
+      "/the-wanderers/pickups/evolution-orb-frost-monarch.png",
+    );
+    expect(getEvolutionGemUrl("wanderers-verdant-worldtree")).toBe(
+      "/the-wanderers/pickups/evolution-orb-verdant-worldtree.png",
+    );
   });
 });

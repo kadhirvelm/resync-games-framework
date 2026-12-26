@@ -576,6 +576,12 @@ const BRANCH_IDLE_DURATIONS_MS = [
   320, 240, 260, 240, 320, 90, 140, 90,
 ] as const;
 
+/** Branching forms that ship a dedicated lowered-head `charge-strip.png` clip. */
+const BRANCH_FORMS_WITH_CHARGE_CLIP = new Set<string>(["verdant-stag"]);
+
+/** Playback cadence for the 4-frame bull-rush charge loop (ms per frame). */
+const BRANCH_CHARGE_DURATIONS_MS = [85, 80, 80, 85] as const;
+
 const branchVisualSetCache = new Map<string, VisualSetDefinition>();
 
 /**
@@ -597,6 +603,7 @@ export function getBranchHeroVisualSet(formId: string): VisualSetDefinition {
   if (cached) return cached;
 
   const prefix = `the-wanderers-branch-${formId}`;
+  const hasChargeClip = BRANCH_FORMS_WITH_CHARGE_CLIP.has(formId);
   const visualSet: VisualSetDefinition = {
     allowMirrorX: true,
     compatibilityVersion: 1,
@@ -604,7 +611,7 @@ export function getBranchHeroVisualSet(formId: string): VisualSetDefinition {
     fallbackIconRenditionId: `${prefix}-portrait`,
     id: prefix,
     name: `Wanderers Hero (${formId})`,
-    notes: `Animated branching evolution hero form (${formId}) with 8-frame living idle loop, 6-frame walk loop, 3-frame dodge leap, and 3-frame hit recoil.`,
+    notes: `Animated branching evolution hero form (${formId}) with 8-frame living idle loop, 6-frame walk loop, 3-frame dodge leap, and 3-frame hit recoil${hasChargeClip ? ", plus a 4-frame lowered-head charge loop" : ""}.`,
     schemaVersion: 1,
     slots: [
       {
@@ -651,11 +658,48 @@ export function getBranchHeroVisualSet(formId: string): VisualSetDefinition {
         renditionId: `${prefix}-hit`,
         slotId: "hit",
       },
+      ...(hasChargeClip
+        ? [
+            {
+              allowMirrorX: true,
+              clipName: "charge",
+              facing: "right" as const,
+              frames: buildHorizontalFrames(BRANCH_CHARGE_DURATIONS_MS),
+              layer: "actor" as const,
+              loop: true,
+              pivot: HERO_PIVOT,
+              renditionId: `${prefix}-charge`,
+              slotId: "charge",
+            },
+          ]
+        : []),
     ],
     tags: ["hero", "player", "sketchbook", "evolution", formId],
   };
   branchVisualSetCache.set(formId, visualSet);
   return visualSet;
+}
+
+/**
+ * Returns the asset cache-buster query string for branching hero forms whose
+ * sprite sheets were updated after initial publication.
+ * @param formId - Branching evolution form ID
+ * @returns Query suffix (`"?v=..."` or `""`)
+ */
+function getBranchHeroAssetVersionSuffix(formId: string): string {
+  if (formId === "verdant-briar") {
+    return "?v=4";
+  }
+  if (formId === "verdant-worldtree") {
+    return "?v=3";
+  }
+  if (formId === "verdant-obsidian") {
+    return "?v=4";
+  }
+  if (formId === "verdant-blossom") {
+    return "?v=4";
+  }
+  return "";
 }
 
 /**
@@ -671,21 +715,36 @@ export function ensureBranchHeroVisualSetRegistered(
 ): number {
   const prefix = `the-wanderers-branch-${formId}`;
   const base = `/the-wanderers/hero-${formId}`;
+  const versionSuffix = getBranchHeroAssetVersionSuffix(formId);
+  const actionClipSuffix = versionSuffix || "?v=2";
   cache.registerRendition(`${prefix}-portrait`, {
-    publicUrl: resolveFrontendAssetUrl(`${base}/portrait.png`),
+    publicUrl: resolveFrontendAssetUrl(`${base}/portrait.png${versionSuffix}`),
   });
   cache.registerRendition(`${prefix}-idle`, {
-    publicUrl: resolveFrontendAssetUrl(`${base}/idle-strip.png`),
+    publicUrl: resolveFrontendAssetUrl(
+      `${base}/idle-strip.png${versionSuffix}`,
+    ),
   });
   cache.registerRendition(`${prefix}-walk`, {
-    publicUrl: resolveFrontendAssetUrl(`${base}/walk-strip.png`),
+    publicUrl: resolveFrontendAssetUrl(
+      `${base}/walk-strip.png${versionSuffix}`,
+    ),
   });
   cache.registerRendition(`${prefix}-dodge`, {
-    publicUrl: resolveFrontendAssetUrl(`${base}/dodge-strip.png?v=2`),
+    publicUrl: resolveFrontendAssetUrl(
+      `${base}/dodge-strip.png${actionClipSuffix}`,
+    ),
   });
   cache.registerRendition(`${prefix}-hit`, {
-    publicUrl: resolveFrontendAssetUrl(`${base}/hit-strip.png?v=2`),
+    publicUrl: resolveFrontendAssetUrl(
+      `${base}/hit-strip.png${actionClipSuffix}`,
+    ),
   });
+  if (BRANCH_FORMS_WITH_CHARGE_CLIP.has(formId)) {
+    cache.registerRendition(`${prefix}-charge`, {
+      publicUrl: resolveFrontendAssetUrl(`${base}/charge-strip.png?v=1`),
+    });
+  }
   return cache.preloadVisualSet(getBranchHeroVisualSet(formId));
 }
 
@@ -719,12 +778,13 @@ export function getHeroIdlePreviewForEvolution(
   formId?: string | null,
 ): HeroIdlePreviewSpec {
   if (isBundledBranchFormId(formId)) {
+    const versionSuffix = getBranchHeroAssetVersionSuffix(formId);
     return {
       durationsMs: BRANCH_IDLE_DURATIONS_MS,
       frameCount: 8,
       frameHeight: HERO_FRAME_HEIGHT,
       frameWidth: HERO_FRAME_WIDTH,
-      stripUrl: `/the-wanderers/hero-${formId}/idle-strip.png`,
+      stripUrl: `/the-wanderers/hero-${formId}/idle-strip.png${versionSuffix}`,
     };
   }
   return getHeroIdlePreviewForAffinity(affinityPath);
@@ -738,7 +798,7 @@ export function getHeroPortraitForEvolution(
   formId?: string | null,
 ): string {
   if (isBundledBranchFormId(formId)) {
-    return getBranchHeroPortraitSrc(formId);
+    return `${getBranchHeroPortraitSrc(formId)}${getBranchHeroAssetVersionSuffix(formId)}`;
   }
   return getHeroPortraitForAffinity(affinityPath);
 }

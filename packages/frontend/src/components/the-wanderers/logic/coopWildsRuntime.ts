@@ -9,6 +9,7 @@ import type {
   WanderersCoopPlayerState,
   WanderersCoopSpawnedEnemy,
   WanderersCoopWorldCheckpoint,
+  WanderersEnemyAction,
 } from "@resync-game-framework/api";
 import { ENEMY_ARCHETYPES } from "../data/regionContent";
 import type { GroundHazard } from "./abilities";
@@ -48,7 +49,7 @@ import {
   isBossDormant,
   recordDefeatedBossOutcome,
 } from "./gameplayLoop";
-import { WILDS_ORIGIN_SPAWN } from "./homeTown";
+import { HOME_TOWN_SPAWN, WILDS_ORIGIN_SPAWN } from "./homeTown";
 import { addItemToBackpack, getBackpackState } from "./inventory";
 import { PASSIVE_CATALOG } from "./passives";
 import {
@@ -172,6 +173,41 @@ export function getCoopOriginSpawnPoint(seatIndex: number): GridPoint {
 }
 
 /**
+ * Returns a deterministic Haven Town spawn point for seat `index` (`0..3`)
+ * so co-op party members spawn side-by-side in the outside world without overlapping.
+ * @param seatIndex - Zero-based party roster index
+ * @returns Safe Haven Town spawn coordinate
+ */
+export function getCoopHomeSpawnPoint(seatIndex: number): GridPoint {
+  const offset = COOP_SPAWN_OFFSETS[seatIndex % COOP_SPAWN_OFFSETS.length] ?? {
+    x: 0,
+    y: 0,
+  };
+  return {
+    x: HOME_TOWN_SPAWN.x + offset.x * 0.85,
+    y: HOME_TOWN_SPAWN.y + offset.y * 0.85,
+  };
+}
+
+/**
+ * Queues a co-op Haven Town Tower-Gate vote (`"enter"` or `"cancel"`) for
+ * immediate transmission on the next sync frame.
+ * @param session - Active co-op session
+ * @param vote - `"enter"` to agree to enter the Tower, `"cancel"` to withdraw
+ */
+export function queueTowerVoteEvent(
+  session: CoopWildsSession,
+  vote: "cancel" | "enter",
+): void {
+  session.queuedEvents.push({
+    actorId: session.localPlayerId,
+    eventId: nextCoopEventId(session, "vote"),
+    kind: "tower-vote",
+    vote,
+  });
+}
+
+/**
  * Creates a clean `CoopWildsSession` for a newly started or joined run.
  * @param localPlayerId - Local player's stable actor ID
  * @param localPlayerName - Local player's display name
@@ -224,6 +260,40 @@ export function createCoopWildsSession(
     sentHazardIds: new Set(),
     sentSpawnIds: new Set(),
   };
+}
+
+/** Queue one host attack beat for nearby guests without replaying it on retries. */
+export function queueEnemyAction(
+  session: CoopWildsSession,
+  beat: WanderersEnemyAction,
+): void {
+  session.queuedEvents.push({
+    ...beat,
+    eventId: nextCoopEventId(session, "attack"),
+    kind: "enemy-action",
+  });
+}
+
+/**
+ * Queue one transient player combat/evolution sound cue for nearby teammates.
+ * @param session - Active co-op session
+ * @param cue - Allowlisted audio/gameplay cue id
+ * @param origin - World position where the sound originated
+ */
+export function queuePartySound(
+  session: CoopWildsSession,
+  cue: string,
+  origin: GridPoint,
+): void {
+  const event: WanderersCoopEvent = {
+    actorId: session.localPlayerId,
+    cue,
+    eventId: nextCoopEventId(session, "sfx"),
+    kind: "party-sound",
+    origin: { x: Number(origin.x.toFixed(2)), y: Number(origin.y.toFixed(2)) },
+  };
+  markEventProcessed(session, event.eventId);
+  session.queuedEvents.push(event);
 }
 
 function nextCoopEventId(session: CoopWildsSession, prefix: string): string {
@@ -495,23 +565,27 @@ function selectEnemiesToSend(
   sourceEnemies: readonly EnemyInstance[],
   partyPositions: readonly GridPoint[] | null,
 ): WanderersCoopEnemyState[] {
-  const nextSent = new Map<string, string>();
   const selected: WanderersCoopEnemyState[] = [];
-  for (const raw of sourceEnemies) {
-    const previous = session.sentEnemyStates.get(raw.id);
-    if (
-      partyPositions !== null &&
-      !isNearAnyPartyMember(raw.position, partyPositions)
-    ) {
-      if (previous !== undefined) nextSent.set(raw.id, previous);
-      continue;
+  if (partyPositions !== null) {
+    // Partial update: mutate `sentEnemyStates` in place for nearby enemies only.
+    for (const raw of sourceEnemies) {
+      if (!isNearAnyPartyMember(raw.position, partyPositions)) continue;
+      const previous = session.sentEnemyStates.get(raw.id);
+      const projected = projectCoopEnemyState(raw);
+      const serialized = serializeCoopEnemySignature(projected);
+      session.sentEnemyStates.set(raw.id, serialized);
+      if (serialized !== previous) {
+        selected.push(projected);
+      }
     }
+    return selected;
+  }
+  const nextSent = new Map<string, string>();
+  for (const raw of sourceEnemies) {
     const projected = projectCoopEnemyState(raw);
     const serialized = serializeCoopEnemySignature(projected);
     nextSent.set(raw.id, serialized);
-    if (partyPositions === null || serialized !== previous) {
-      selected.push(projected);
-    }
+    selected.push(projected);
   }
   session.sentEnemyStates = nextSent;
   return selected;
@@ -613,351 +687,408 @@ export function captureCoopGameplayDiff(
     return;
   }
 
-  const nextEnemyById = new Map(nextGame.enemies.map((e) => [e.id, e]));
+  if (prevGame.enemies !== nextGame.enemies) {
+    const nextEnemyById = new Map(nextGame.enemies.map((e) => [e.id, e]));
 
-  for (const prevEnemy of prevGame.enemies) {
-    const nextEnemy = nextEnemyById.get(prevEnemy.id);
-    if (!options.isHost) {
-      const nextHp = nextEnemy ? nextEnemy.health : 0;
-      const dmg = Math.round(prevEnemy.health - nextHp);
-      if (dmg > 0) {
-        const seq = session.nextSeq;
-        session.nextSeq += 1;
-        session.pendingClientDamage.push({
-          damage: dmg,
-          enemyId: prevEnemy.id,
-          seq,
-        });
-        if (nextHp <= 0) {
-          // Only the host confirms deaths; keep the enemy so it can return if
-          // the host disagrees (boss rebirth, healing, or a lost hit).
-          session.creditedEnemyKills.add(prevEnemy.id);
-          session.locallyKilledEnemies.set(prevEnemy.id, prevEnemy);
-        }
-        let knockbackDir: GridPoint | undefined;
-        let knockbackDist: number | undefined;
-        if (nextEnemy) {
-          const kdx = nextEnemy.position.x - prevEnemy.position.x;
-          const kdy = nextEnemy.position.y - prevEnemy.position.y;
-          const kd = Math.hypot(kdx, kdy);
-          if (kd > 0.05) {
-            knockbackDir = { x: kdx / kd, y: kdy / kd };
-            knockbackDist = Math.min(3.5, kd);
+    for (const prevEnemy of prevGame.enemies) {
+      const nextEnemy = nextEnemyById.get(prevEnemy.id);
+      if (!options.isHost) {
+        const nextHp = nextEnemy ? nextEnemy.health : 0;
+        const dmg = Math.round(prevEnemy.health - nextHp);
+        if (dmg > 0) {
+          const seq = session.nextSeq;
+          session.nextSeq += 1;
+          session.pendingClientDamage.push({
+            damage: dmg,
+            enemyId: prevEnemy.id,
+            seq,
+          });
+          if (nextHp <= 0) {
+            // Only the host confirms deaths; keep the enemy so it can return if
+            // the host disagrees (boss rebirth, healing, or a lost hit).
+            session.creditedEnemyKills.add(prevEnemy.id);
+            session.locallyKilledEnemies.set(prevEnemy.id, prevEnemy);
           }
+          let knockbackDir: GridPoint | undefined;
+          let knockbackDist: number | undefined;
+          if (nextEnemy) {
+            const kdx = nextEnemy.position.x - prevEnemy.position.x;
+            const kdy = nextEnemy.position.y - prevEnemy.position.y;
+            const kd = Math.hypot(kdx, kdy);
+            if (kd > 0.05) {
+              knockbackDir = { x: kdx / kd, y: kdy / kd };
+              knockbackDist = Math.min(3.5, kd);
+            }
+          }
+          const ev: WanderersCoopEvent = {
+            attackerId: session.localPlayerId,
+            bleedDps:
+              nextEnemy &&
+              nextEnemy.bleedRemainingSeconds > prevEnemy.bleedRemainingSeconds
+                ? nextEnemy.bleedDamagePerSecond
+                : undefined,
+            bleedSeconds:
+              nextEnemy &&
+              nextEnemy.bleedRemainingSeconds > prevEnemy.bleedRemainingSeconds
+                ? nextEnemy.bleedRemainingSeconds
+                : undefined,
+            burnDps:
+              nextEnemy &&
+              nextEnemy.burnRemainingSeconds > prevEnemy.burnRemainingSeconds
+                ? nextEnemy.burnDamagePerSecond
+                : undefined,
+            burnSeconds:
+              nextEnemy &&
+              nextEnemy.burnRemainingSeconds > prevEnemy.burnRemainingSeconds
+                ? nextEnemy.burnRemainingSeconds
+                : undefined,
+            chillSeconds:
+              nextEnemy &&
+              nextEnemy.chillRemainingSeconds > prevEnemy.chillRemainingSeconds
+                ? nextEnemy.chillRemainingSeconds
+                : undefined,
+            damage: dmg,
+            enemyId: prevEnemy.id,
+            eventId: nextCoopEventId(session, "dmg"),
+            kind: "damage-enemy",
+            knockbackDir,
+            knockbackDist,
+            poisonDps:
+              nextEnemy &&
+              nextEnemy.poisonRemainingSeconds >
+                prevEnemy.poisonRemainingSeconds
+                ? nextEnemy.poisonDamagePerSecond
+                : undefined,
+            poisonSeconds:
+              nextEnemy &&
+              nextEnemy.poisonRemainingSeconds >
+                prevEnemy.poisonRemainingSeconds
+                ? nextEnemy.poisonRemainingSeconds
+                : undefined,
+            poisonStacks:
+              nextEnemy && nextEnemy.poisonStacks > prevEnemy.poisonStacks
+                ? nextEnemy.poisonStacks
+                : undefined,
+            seq,
+            stunSeconds:
+              nextEnemy &&
+              nextEnemy.stunRemainingSeconds > prevEnemy.stunRemainingSeconds
+                ? nextEnemy.stunRemainingSeconds
+                : undefined,
+          };
+          markEventProcessed(session, ev.eventId);
+          session.queuedEvents.push(ev);
         }
+        if (
+          isBossDormant(prevEnemy) &&
+          nextEnemy &&
+          !isBossDormant(nextEnemy)
+        ) {
+          const ev: WanderersCoopEvent = {
+            actorId: session.localPlayerId,
+            enemyId: prevEnemy.id,
+            eventId: nextCoopEventId(session, "awaken"),
+            kind: "awaken-boss",
+          };
+          markEventProcessed(session, ev.eventId);
+          session.queuedEvents.push(ev);
+        }
+      } else if (!nextEnemy) {
+        // Host authoritative kill -> share XP and death burst with all peers!
+        session.creditedEnemyKills.add(prevEnemy.id);
+        session.defeatedEnemyIds.add(prevEnemy.id);
+        const xpReward = enemyKillXp(prevEnemy);
         const ev: WanderersCoopEvent = {
-          attackerId: session.localPlayerId,
-          bleedDps:
-            nextEnemy &&
-            nextEnemy.bleedRemainingSeconds > prevEnemy.bleedRemainingSeconds
-              ? nextEnemy.bleedDamagePerSecond
-              : undefined,
-          bleedSeconds:
-            nextEnemy &&
-            nextEnemy.bleedRemainingSeconds > prevEnemy.bleedRemainingSeconds
-              ? nextEnemy.bleedRemainingSeconds
-              : undefined,
-          burnDps:
-            nextEnemy &&
-            nextEnemy.burnRemainingSeconds > prevEnemy.burnRemainingSeconds
-              ? nextEnemy.burnDamagePerSecond
-              : undefined,
-          burnSeconds:
-            nextEnemy &&
-            nextEnemy.burnRemainingSeconds > prevEnemy.burnRemainingSeconds
-              ? nextEnemy.burnRemainingSeconds
-              : undefined,
-          chillSeconds:
-            nextEnemy &&
-            nextEnemy.chillRemainingSeconds > prevEnemy.chillRemainingSeconds
-              ? nextEnemy.chillRemainingSeconds
-              : undefined,
-          damage: dmg,
+          ...(prevEnemy.encounterId
+            ? { encounterId: prevEnemy.encounterId }
+            : {}),
           enemyId: prevEnemy.id,
-          eventId: nextCoopEventId(session, "dmg"),
-          kind: "damage-enemy",
-          knockbackDir,
-          knockbackDist,
-          poisonDps:
-            nextEnemy &&
-            nextEnemy.poisonRemainingSeconds > prevEnemy.poisonRemainingSeconds
-              ? nextEnemy.poisonDamagePerSecond
-              : undefined,
-          poisonSeconds:
-            nextEnemy &&
-            nextEnemy.poisonRemainingSeconds > prevEnemy.poisonRemainingSeconds
-              ? nextEnemy.poisonRemainingSeconds
-              : undefined,
-          poisonStacks:
-            nextEnemy && nextEnemy.poisonStacks > prevEnemy.poisonStacks
-              ? nextEnemy.poisonStacks
-              : undefined,
-          seq,
-          stunSeconds:
-            nextEnemy &&
-            nextEnemy.stunRemainingSeconds > prevEnemy.stunRemainingSeconds
-              ? nextEnemy.stunRemainingSeconds
-              : undefined,
+          eventId: nextCoopEventId(session, "kill"),
+          isAlpha: Boolean(prevEnemy.isAlpha),
+          isBoss: Boolean(prevEnemy.isBoss),
+          killerId: session.localPlayerId,
+          kind: "enemy-killed",
+          position: { ...prevEnemy.position },
+          xpReward,
         };
         markEventProcessed(session, ev.eventId);
         session.queuedEvents.push(ev);
       }
-      if (isBossDormant(prevEnemy) && nextEnemy && !isBossDormant(nextEnemy)) {
-        const ev: WanderersCoopEvent = {
-          actorId: session.localPlayerId,
-          enemyId: prevEnemy.id,
-          eventId: nextCoopEventId(session, "awaken"),
-          kind: "awaken-boss",
-        };
-        markEventProcessed(session, ev.eventId);
-        session.queuedEvents.push(ev);
-      }
-    } else if (!nextEnemy) {
-      // Host authoritative kill -> share XP and death burst with all peers!
-      session.creditedEnemyKills.add(prevEnemy.id);
-      session.defeatedEnemyIds.add(prevEnemy.id);
-      const xpReward = enemyKillXp(prevEnemy);
-      const ev: WanderersCoopEvent = {
-        ...(prevEnemy.encounterId
-          ? { encounterId: prevEnemy.encounterId }
-          : {}),
-        enemyId: prevEnemy.id,
-        eventId: nextCoopEventId(session, "kill"),
-        isAlpha: Boolean(prevEnemy.isAlpha),
-        isBoss: Boolean(prevEnemy.isBoss),
-        killerId: session.localPlayerId,
-        kind: "enemy-killed",
-        position: { ...prevEnemy.position },
-        xpReward,
-      };
-      markEventProcessed(session, ev.eventId);
-      session.queuedEvents.push(ev);
     }
   }
 
-  // Diff pickups collected
-  diffCollectedPickups(
-    session,
-    prevGame.itemPickups,
-    nextGame.itemPickups,
-    "item",
-  );
-  diffCollectedPickups(
-    session,
-    prevGame.boostPickups,
-    nextGame.boostPickups,
-    "boost",
-  );
-  diffCollectedPickups(
-    session,
-    prevGame.foragePickups,
-    nextGame.foragePickups,
-    "forage",
-  );
-  diffCollectedPickups(
-    session,
-    prevGame.lootPickups ?? [],
-    nextGame.lootPickups ?? [],
-    "loot",
-  );
-  diffCollectedPickups(
-    session,
-    prevGame.weaponPickups ?? [],
-    nextGame.weaponPickups ?? [],
-    "weapon",
-  );
-  diffCollectedPickups(
-    session,
-    prevGame.gemPickups ?? [],
-    nextGame.gemPickups ?? [],
-    "gem",
-  );
+  // Diff pickups collected (skip unchanged references)
+  if (prevGame.itemPickups !== nextGame.itemPickups) {
+    diffCollectedPickups(
+      session,
+      prevGame.itemPickups,
+      nextGame.itemPickups,
+      "item",
+    );
+  }
+  if (prevGame.boostPickups !== nextGame.boostPickups) {
+    diffCollectedPickups(
+      session,
+      prevGame.boostPickups,
+      nextGame.boostPickups,
+      "boost",
+    );
+  }
+  if (prevGame.foragePickups !== nextGame.foragePickups) {
+    diffCollectedPickups(
+      session,
+      prevGame.foragePickups,
+      nextGame.foragePickups,
+      "forage",
+    );
+  }
+  if (prevGame.lootPickups !== nextGame.lootPickups) {
+    diffCollectedPickups(
+      session,
+      prevGame.lootPickups ?? [],
+      nextGame.lootPickups ?? [],
+      "loot",
+    );
+  }
+  if (prevGame.weaponPickups !== nextGame.weaponPickups) {
+    diffCollectedPickups(
+      session,
+      prevGame.weaponPickups ?? [],
+      nextGame.weaponPickups ?? [],
+      "weapon",
+    );
+  }
+  if (prevGame.gemPickups !== nextGame.gemPickups) {
+    diffCollectedPickups(
+      session,
+      prevGame.gemPickups ?? [],
+      nextGame.gemPickups ?? [],
+      "gem",
+    );
+  }
 
   // Diff newly dropped weapons, gems, and loot
-  const prevWpnIds = new Set((prevGame.weaponPickups ?? []).map((p) => p.id));
-  for (const wpn of nextGame.weaponPickups ?? []) {
-    if (!prevWpnIds.has(wpn.id) && !session.droppedPickups.has(wpn.id)) {
-      const drop: WanderersCoopDroppedPickup = {
-        baseId: wpn.baseId,
-        pickupId: wpn.id,
-        pickupKind: "weapon",
-        point: { ...wpn.point },
-        preInstalledGemIds: wpn.preInstalledGemIds
-          ? [...wpn.preInstalledGemIds]
-          : undefined,
-      };
-      session.droppedPickups.set(wpn.id, drop);
-      const ev: WanderersCoopEvent = {
-        actorId: session.localPlayerId,
-        drop,
-        eventId: nextCoopEventId(session, "drop-wpn"),
-        kind: "pickup-dropped",
-      };
-      markEventProcessed(session, ev.eventId);
-      session.queuedEvents.push(ev);
+  if (
+    prevGame.weaponPickups !== nextGame.weaponPickups &&
+    (nextGame.weaponPickups?.length ?? 0) > 0
+  ) {
+    const prevWpnIds = new Set((prevGame.weaponPickups ?? []).map((p) => p.id));
+    for (const wpn of nextGame.weaponPickups ?? []) {
+      if (!prevWpnIds.has(wpn.id) && !session.droppedPickups.has(wpn.id)) {
+        const drop: WanderersCoopDroppedPickup = {
+          baseId: wpn.baseId,
+          pickupId: wpn.id,
+          pickupKind: "weapon",
+          point: { ...wpn.point },
+          preInstalledGemIds: wpn.preInstalledGemIds
+            ? [...wpn.preInstalledGemIds]
+            : undefined,
+        };
+        session.droppedPickups.set(wpn.id, drop);
+        const ev: WanderersCoopEvent = {
+          actorId: session.localPlayerId,
+          drop,
+          eventId: nextCoopEventId(session, "drop-wpn"),
+          kind: "pickup-dropped",
+        };
+        markEventProcessed(session, ev.eventId);
+        session.queuedEvents.push(ev);
+      }
     }
   }
 
-  const prevGemIds = new Set((prevGame.gemPickups ?? []).map((p) => p.id));
-  for (const gem of nextGame.gemPickups ?? []) {
-    if (!prevGemIds.has(gem.id) && !session.droppedPickups.has(gem.id)) {
-      const drop: WanderersCoopDroppedPickup = {
-        gemId: gem.gemId,
-        pickupId: gem.id,
-        pickupKind: "gem",
-        point: { ...gem.point },
-      };
-      session.droppedPickups.set(gem.id, drop);
-      const ev: WanderersCoopEvent = {
-        actorId: session.localPlayerId,
-        drop,
-        eventId: nextCoopEventId(session, "drop-gem"),
-        kind: "pickup-dropped",
-      };
-      markEventProcessed(session, ev.eventId);
-      session.queuedEvents.push(ev);
+  if (
+    prevGame.gemPickups !== nextGame.gemPickups &&
+    (nextGame.gemPickups?.length ?? 0) > 0
+  ) {
+    const prevGemIds = new Set((prevGame.gemPickups ?? []).map((p) => p.id));
+    for (const gem of nextGame.gemPickups ?? []) {
+      if (!prevGemIds.has(gem.id) && !session.droppedPickups.has(gem.id)) {
+        const drop: WanderersCoopDroppedPickup = {
+          gemId: gem.gemId,
+          pickupId: gem.id,
+          pickupKind: "gem",
+          point: { ...gem.point },
+        };
+        session.droppedPickups.set(gem.id, drop);
+        const ev: WanderersCoopEvent = {
+          actorId: session.localPlayerId,
+          drop,
+          eventId: nextCoopEventId(session, "drop-gem"),
+          kind: "pickup-dropped",
+        };
+        markEventProcessed(session, ev.eventId);
+        session.queuedEvents.push(ev);
+      }
     }
   }
 
-  const prevItemIds = new Set(prevGame.itemPickups.map((p) => p.id));
-  for (const itemPickup of nextGame.itemPickups) {
-    const isPlayerDrop =
-      itemPickup.id.startsWith("dropped-item-") ||
-      itemPickup.id.startsWith("dropped-passive-");
-    if (
-      isPlayerDrop &&
-      !prevItemIds.has(itemPickup.id) &&
-      !session.droppedPickups.has(itemPickup.id)
-    ) {
-      const passiveIds = itemPickup.onPickup?.passives?.map((p) => p.id);
-      const drop: WanderersCoopDroppedPickup = {
-        itemPayload: {
-          attackBonus: itemPickup.item.attackBonus,
-          color: itemPickup.item.color,
-          description: itemPickup.item.description,
-          flavor: itemPickup.item.flavor,
-          id: itemPickup.item.id,
-          maxHealthBonus: itemPickup.item.maxHealthBonus,
-          moveSpeedBonus: itemPickup.item.moveSpeedBonus,
-          name: itemPickup.item.name,
-          ...(passiveIds?.length ? { passiveIds } : {}),
-          rarity: itemPickup.item.rarity,
-          shortTag: itemPickup.item.shortTag,
-          ...(itemPickup.item.wildsTrait
-            ? { wildsTrait: itemPickup.item.wildsTrait }
-            : {}),
-        },
-        pickupId: itemPickup.id,
-        pickupKind: "item",
-        point: { ...itemPickup.point },
-      };
-      session.droppedPickups.set(itemPickup.id, drop);
-      const ev: WanderersCoopEvent = {
-        actorId: session.localPlayerId,
-        drop,
-        eventId: nextCoopEventId(session, "drop-item"),
-        kind: "pickup-dropped",
-      };
-      markEventProcessed(session, ev.eventId);
-      session.queuedEvents.push(ev);
+  if (
+    prevGame.itemPickups !== nextGame.itemPickups &&
+    nextGame.itemPickups.length > 0
+  ) {
+    const prevItemIds = new Set(prevGame.itemPickups.map((p) => p.id));
+    for (const itemPickup of nextGame.itemPickups) {
+      const isPlayerDrop =
+        itemPickup.id.startsWith("dropped-item-") ||
+        itemPickup.id.startsWith("dropped-passive-");
+      if (
+        isPlayerDrop &&
+        !prevItemIds.has(itemPickup.id) &&
+        !session.droppedPickups.has(itemPickup.id)
+      ) {
+        const passiveIds = itemPickup.onPickup?.passives?.map((p) => p.id);
+        const drop: WanderersCoopDroppedPickup = {
+          itemPayload: {
+            attackBonus: itemPickup.item.attackBonus,
+            color: itemPickup.item.color,
+            description: itemPickup.item.description,
+            flavor: itemPickup.item.flavor,
+            id: itemPickup.item.id,
+            maxHealthBonus: itemPickup.item.maxHealthBonus,
+            moveSpeedBonus: itemPickup.item.moveSpeedBonus,
+            name: itemPickup.item.name,
+            ...(passiveIds?.length ? { passiveIds } : {}),
+            rarity: itemPickup.item.rarity,
+            shortTag: itemPickup.item.shortTag,
+            ...(itemPickup.item.wildsTrait
+              ? { wildsTrait: itemPickup.item.wildsTrait }
+              : {}),
+          },
+          pickupId: itemPickup.id,
+          pickupKind: "item",
+          point: { ...itemPickup.point },
+        };
+        session.droppedPickups.set(itemPickup.id, drop);
+        const ev: WanderersCoopEvent = {
+          actorId: session.localPlayerId,
+          drop,
+          eventId: nextCoopEventId(session, "drop-item"),
+          kind: "pickup-dropped",
+        };
+        markEventProcessed(session, ev.eventId);
+        session.queuedEvents.push(ev);
+      }
     }
   }
 
-  const prevLootIds = new Set((prevGame.lootPickups ?? []).map((p) => p.id));
-  for (const loot of nextGame.lootPickups ?? []) {
-    if (!prevLootIds.has(loot.id) && !session.droppedPickups.has(loot.id)) {
-      const drop: WanderersCoopDroppedPickup = {
-        itemId: loot.definition.id,
-        pickupId: loot.id,
-        pickupKind: "loot",
-        point: { ...loot.point },
-        quantity: loot.quantity,
-      };
-      session.droppedPickups.set(loot.id, drop);
-      const ev: WanderersCoopEvent = {
-        actorId: session.localPlayerId,
-        drop,
-        eventId: nextCoopEventId(session, "drop-loot"),
-        kind: "pickup-dropped",
-      };
-      markEventProcessed(session, ev.eventId);
-      session.queuedEvents.push(ev);
+  if (
+    prevGame.lootPickups !== nextGame.lootPickups &&
+    (nextGame.lootPickups?.length ?? 0) > 0
+  ) {
+    const prevLootIds = new Set((prevGame.lootPickups ?? []).map((p) => p.id));
+    for (const loot of nextGame.lootPickups ?? []) {
+      if (!prevLootIds.has(loot.id) && !session.droppedPickups.has(loot.id)) {
+        const drop: WanderersCoopDroppedPickup = {
+          itemId: loot.definition.id,
+          pickupId: loot.id,
+          pickupKind: "loot",
+          point: { ...loot.point },
+          quantity: loot.quantity,
+        };
+        session.droppedPickups.set(loot.id, drop);
+        const ev: WanderersCoopEvent = {
+          actorId: session.localPlayerId,
+          drop,
+          eventId: nextCoopEventId(session, "drop-loot"),
+          kind: "pickup-dropped",
+        };
+        markEventProcessed(session, ev.eventId);
+        session.queuedEvents.push(ev);
+      }
     }
   }
 
   // Diff newly spawned player attack VFX (slashes, novas, projectiles, beams)
-  const prevEffectIds = new Set(prevGame.activeEffects.map((e) => e.id));
-  for (const eff of nextGame.activeEffects) {
-    if (prevEffectIds.has(eff.id)) continue;
-    if (eff.id.startsWith("coop-vfx-")) continue;
-    if (eff.kind !== "slash" && eff.kind !== "nova") continue;
-    const ev: WanderersCoopEvent = {
-      actorId: session.localPlayerId,
-      affinity: eff.affinity,
-      angle: eff.angle,
-      color: eff.color,
-      effectKind: eff.kind,
-      eventId: nextCoopEventId(session, "vfx"),
-      kind: "vfx-cast",
-      origin: { ...eff.origin },
-      radius: eff.radius,
-      variant: eff.variant,
-      weaponKind: eff.weaponKind,
-    };
-    markEventProcessed(session, ev.eventId);
-    session.queuedEvents.push(ev);
-  }
-
-  const prevProjIds = new Set(prevGame.playerProjectiles.map((p) => p.id));
-  for (const proj of nextGame.playerProjectiles) {
-    if (prevProjIds.has(proj.id)) continue;
-    if (proj.id.startsWith("coop-proj-")) continue;
-    const ev: WanderersCoopEvent = {
-      actorId: session.localPlayerId,
-      affinity: proj.affinity,
-      angle: proj.angle,
-      color: proj.color,
-      effectKind: "projectile",
-      eventId: nextCoopEventId(session, "vfx-proj"),
-      homing: Boolean(proj.homing),
-      kind: "vfx-cast",
-      origin: { ...proj.position },
-      radius: proj.radius,
-      range: proj.maxRange,
-    };
-    markEventProcessed(session, ev.eventId);
-    session.queuedEvents.push(ev);
-  }
-
-  const nowMs = options.nowMs ?? Date.now();
-  const prevCueIds = new Set(
-    (prevGame.powerLab?.visualCues ?? []).map((c) => c.id),
-  );
-  for (const cue of nextGame.powerLab?.visualCues ?? []) {
-    if (cue.kind !== "beam" || !cue.target) continue;
-    if (cue.id.startsWith("coop-beam-")) continue;
-    if (prevCueIds.has(cue.id) && nowMs - session.lastBeamVfxAtMs < 90) {
-      continue;
+  if (
+    prevGame.activeEffects !== nextGame.activeEffects &&
+    nextGame.activeEffects.length > 0
+  ) {
+    const prevEffectIds = new Set(prevGame.activeEffects.map((e) => e.id));
+    for (const eff of nextGame.activeEffects) {
+      if (prevEffectIds.has(eff.id)) continue;
+      if (eff.id.startsWith("coop-")) continue;
+      if (eff.kind !== "slash" && eff.kind !== "nova") continue;
+      const ev: WanderersCoopEvent = {
+        actorId: session.localPlayerId,
+        affinity: eff.affinity,
+        angle: eff.angle,
+        color: eff.color,
+        effectKind: eff.kind,
+        eventId: nextCoopEventId(session, "vfx"),
+        kind: "vfx-cast",
+        origin: { ...eff.origin },
+        radius: eff.radius,
+        variant: eff.variant,
+        ...(eff.visualSourceKey === "player-ability" && eff.visualParticleSlot
+          ? { visualSlot: eff.visualParticleSlot }
+          : {}),
+        weaponKind: eff.weaponKind,
+      };
+      markEventProcessed(session, ev.eventId);
+      session.queuedEvents.push(ev);
     }
-    session.lastBeamVfxAtMs = nowMs;
-    const ev: WanderersCoopEvent = {
-      actorId: session.localPlayerId,
-      affinity: nextGame.affinityPath,
-      angle: Math.atan2(
-        cue.target.y - cue.origin.y,
-        cue.target.x - cue.origin.x,
-      ),
-      beamTarget: { ...cue.target },
-      beamWidth: cue.radius ?? 0.35,
-      color: cue.color,
-      effectKind: "beam",
-      eventId: nextCoopEventId(session, "vfx-beam"),
-      kind: "vfx-cast",
-      origin: { ...cue.origin },
-      radius: cue.radius ?? 0.35,
-    };
-    markEventProcessed(session, ev.eventId);
-    session.queuedEvents.push(ev);
+  }
+
+  if (
+    prevGame.playerProjectiles !== nextGame.playerProjectiles &&
+    nextGame.playerProjectiles.length > 0
+  ) {
+    const prevProjIds = new Set(prevGame.playerProjectiles.map((p) => p.id));
+    for (const proj of nextGame.playerProjectiles) {
+      if (prevProjIds.has(proj.id)) continue;
+      if (proj.id.startsWith("coop-proj-")) continue;
+      const ev: WanderersCoopEvent = {
+        actorId: session.localPlayerId,
+        affinity: proj.affinity,
+        angle: proj.angle,
+        color: proj.color,
+        effectKind: "projectile",
+        eventId: nextCoopEventId(session, "vfx-proj"),
+        homing: Boolean(proj.homing),
+        kind: "vfx-cast",
+        origin: { ...proj.position },
+        radius: proj.radius,
+        range: proj.maxRange,
+        weaponKind: proj.weaponKind,
+      };
+      markEventProcessed(session, ev.eventId);
+      session.queuedEvents.push(ev);
+    }
+  }
+
+  const nextVisualCues = nextGame.powerLab?.visualCues;
+  if (nextVisualCues && nextVisualCues.length > 0) {
+    const nowMs = options.nowMs ?? Date.now();
+    const prevCueIds = new Set(
+      (prevGame.powerLab?.visualCues ?? []).map((c) => c.id),
+    );
+    for (const cue of nextVisualCues) {
+      if (cue.kind !== "beam" || !cue.target) continue;
+      if (cue.id.startsWith("coop-beam-")) continue;
+      if (prevCueIds.has(cue.id) && nowMs - session.lastBeamVfxAtMs < 90) {
+        continue;
+      }
+      session.lastBeamVfxAtMs = nowMs;
+      const ev: WanderersCoopEvent = {
+        actorId: session.localPlayerId,
+        affinity: nextGame.affinityPath,
+        angle: Math.atan2(
+          cue.target.y - cue.origin.y,
+          cue.target.x - cue.origin.x,
+        ),
+        beamTarget: { ...cue.target },
+        beamWidth: cue.radius ?? 0.35,
+        color: cue.color,
+        effectKind: "beam",
+        eventId: nextCoopEventId(session, "vfx-beam"),
+        kind: "vfx-cast",
+        origin: { ...cue.origin },
+        radius: cue.radius ?? 0.35,
+      };
+      markEventProcessed(session, ev.eventId);
+      session.queuedEvents.push(ev);
+    }
   }
 
   // Host instant enemy AoEs / beams forwarded to remote peers
@@ -979,8 +1110,10 @@ export function captureCoopGameplayDiff(
 /**
  * Returns true for boss-dropped weapons and gems (`boss-wpn-*` / `boss-gem-*`)
  * which stay instanced per player so every party member receives their own drop.
+ * @param pickupId - World pickup identifier
+ * @returns True when the drop is private/instanced per player
  */
-function isPerPlayerBossDrop(pickupId: string): boolean {
+export function isPerPlayerBossDrop(pickupId: string): boolean {
   return pickupId.startsWith("boss-wpn-") || pickupId.startsWith("boss-gem-");
 }
 
@@ -1037,6 +1170,15 @@ export function drainQueuedCoopEvents(
   return session.queuedEvents.splice(0, 48);
 }
 
+function isTransientCoopEvent(event: WanderersCoopEvent): boolean {
+  return (
+    event.kind === "enemy-action" ||
+    event.kind === "vfx-cast" ||
+    event.kind === "enemy-aoe" ||
+    event.kind === "party-sound"
+  );
+}
+
 /**
  * Puts events from an undelivered frame back at the front of the queue. Peers
  * ignore repeated event IDs, so resending after a lost acknowledgement is safe.
@@ -1049,9 +1191,7 @@ export function requeueCoopEvents(
 ): void {
   if (events.length === 0) return;
   // Effects would replay long after the moment they belong to.
-  const lasting = events.filter(
-    (event) => event.kind !== "vfx-cast" && event.kind !== "enemy-aoe",
-  );
+  const lasting = events.filter((event) => !isTransientCoopEvent(event));
   session.queuedEvents.unshift(...lasting);
   trimQueuedEvents(session);
 }
@@ -1063,7 +1203,7 @@ export function requeueCoopEvents(
 function trimQueuedEvents(session: CoopWildsSession): void {
   if (session.queuedEvents.length <= MAX_QUEUED_EVENTS) return;
   session.queuedEvents = session.queuedEvents
-    .filter((event) => event.kind !== "vfx-cast" && event.kind !== "enemy-aoe")
+    .filter((event) => !isTransientCoopEvent(event))
     .slice(-MAX_QUEUED_EVENTS);
 }
 
@@ -1113,23 +1253,30 @@ function stepEnemyPlayback(
   const clock = session.playbackClocks.get(session.lastWorldHostId ?? "");
   const playbackMs = clock?.playbackMs ?? null;
   if (playbackMs === null || session.enemyTracks.size === 0) return game;
-  let moved = false;
-  const enemies = game.enemies.map((enemy) => {
+  let enemies: EnemyInstance[] | null = null;
+  for (let i = 0; i < game.enemies.length; i += 1) {
+    const enemy = game.enemies[i];
+    if (!enemy) continue;
     const track = session.enemyTracks.get(enemy.id);
-    if (!track) return enemy;
+    if (!track) continue;
     const position = stepMotionTrack(
       track,
       enemy.position,
       playbackMs,
       dtSeconds,
     );
-    if (position.x === enemy.position.x && position.y === enemy.position.y) {
-      return enemy;
+    if (
+      Math.abs(position.x - enemy.position.x) < 1e-4 &&
+      Math.abs(position.y - enemy.position.y) < 1e-4
+    ) {
+      continue;
     }
-    moved = true;
-    return { ...enemy, position: { ...position } };
-  });
-  return moved ? { ...game, enemies } : game;
+    if (!enemies) {
+      enemies = game.enemies.slice();
+    }
+    enemies[i] = { ...enemy, position: { ...position } };
+  }
+  return enemies ? { ...game, enemies } : game;
 }
 
 /**
@@ -1184,6 +1331,7 @@ export function stepCoopPeersAndRevives(
   rosterPlayers: ReadonlyArray<{ id: string; name: string }>,
   dtSeconds: number,
   nowMs = performance.now(),
+  inHomeTown = false,
 ): {
   gameplay: GameplayState;
   hasLivingTeammates: boolean;
@@ -1223,7 +1371,9 @@ export function stepCoopPeersAndRevives(
         level: 1,
         maxHealth: 100,
         name: player.name,
-        position: getCoopOriginSpawnPoint(seatIndex),
+        position: inHomeTown
+          ? getCoopHomeSpawnPoint(seatIndex)
+          : getCoopOriginSpawnPoint(seatIndex),
         ready: true,
         reviveProgress: 0,
         status: "alive",
@@ -1239,7 +1389,7 @@ export function stepCoopPeersAndRevives(
       };
     }
 
-    if (peer.state.status === "alive") {
+    if (peer.state.status === "alive" || inHomeTown) {
       hasLivingTeammates = true;
     } else if (localAlive && dt > 0) {
       const distToDowned = Math.hypot(
@@ -1449,6 +1599,7 @@ export function observeAndStepCoopTick(
       shape: "beam" | "circle";
     }>;
     dtSeconds: number;
+    inHomeTown?: boolean;
     isHost: boolean;
     nowMs?: number;
     rosterPlayers: ReadonlyArray<{ id: string; name: string }>;
@@ -1458,7 +1609,7 @@ export function observeAndStepCoopTick(
   hasLivingTeammates: boolean;
   teammates: CoopPartyMember[];
 } {
-  if (session.lastObservedGameplay) {
+  if (!options.inHomeTown && session.lastObservedGameplay) {
     captureCoopGameplayDiff(
       session,
       session.lastObservedGameplay,
@@ -1480,9 +1631,10 @@ export function observeAndStepCoopTick(
     options.rosterPlayers,
     options.dtSeconds,
     nowMs,
+    Boolean(options.inHomeTown),
   );
-  if (options.isHost) {
-    // Tracks from an earlier host are meaningless once we simulate enemies.
+  if (options.isHost || options.inHomeTown) {
+    // Tracks from an earlier host are meaningless once we simulate enemies or chill in town.
     session.enemyTracks.clear();
   } else {
     peerStep.gameplay = stepEnemyPlayback(
@@ -1552,8 +1704,11 @@ export function applyIncomingCoopFrame(
   isHost: boolean,
   resolveCollision: (point: GridPoint) => GridPoint = (p) => p,
   arrivedAtMs = performance.now(),
+  inHomeTown = false,
 ): { gameplay: GameplayState; wanderer: WandererState } {
-  flushLocalGameplayDiff(session, game, isHost);
+  if (!inHomeTown) {
+    flushLocalGameplayDiff(session, game, isHost);
+  }
   let workingGame = game;
   let workingActor = actor;
 
@@ -1647,6 +1802,11 @@ export function applyIncomingCoopFrame(
         };
       }
     }
+  }
+
+  if (inHomeTown) {
+    session.lastObservedGameplay = workingGame;
+    return { gameplay: workingGame, wanderer: workingActor };
   }
 
   // 2. Apply discrete co-op events idempotently
@@ -1808,7 +1968,13 @@ function applySingleCoopEvent(
       (target.bossRuntime?.invulnerableTransitionSeconds ?? 0) > 0
     )
       return { gameplay: game, wanderer: actor };
-    let nextHp = Math.max(0, target.health - Math.max(0, ev.damage));
+    const isImmortalDummy = Boolean(
+      target.construct?.interactionTraits.includes("target-dummy"),
+    );
+    let nextHp = Math.max(
+      isImmortalDummy ? 1 : 0,
+      target.health - Math.max(0, ev.damage),
+    );
     if (
       nextHp <= 0 &&
       target.bossConstruct?.phases
@@ -2178,6 +2344,12 @@ function applySingleCoopEvent(
               remainingSeconds: ev.variant === "finisher" ? 0.3 : 0.24,
               sweepDirection: 1,
               variant: ev.variant,
+              ...(ev.visualSlot
+                ? {
+                    visualParticleSlot: ev.visualSlot,
+                    visualSourceKey: "player-ability",
+                  }
+                : {}),
               weaponKind: ev.weaponKind as never,
             },
           ],
@@ -2473,6 +2645,9 @@ function applyHostWorldCheckpoint(
     const unackedDmg = unackedByEnemy.get(hostEnemy.id) ?? 0;
     const effectiveHp = Math.max(0, hostEnemy.health - unackedDmg);
     if (effectiveHp <= 0) {
+      if (!session.locallyKilledEnemies.has(hostEnemy.id)) {
+        session.locallyKilledEnemies.set(hostEnemy.id, existing);
+      }
       continue;
     }
     session.locallyKilledEnemies.delete(hostEnemy.id);

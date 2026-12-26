@@ -1,9 +1,13 @@
-import type { VisualSetDefinition } from "@resync-game-framework/api";
+import type {
+  VisualSetDefinition,
+  WanderersEnemyAction,
+} from "@resync-game-framework/api";
 import type {
   AffinityPath,
   BoostAbilityId,
   BoostDefinition,
   EnemyArchetype,
+  EnemyPackRole,
   ForageSpot,
   ItemDefinition,
 } from "../data/regionContent";
@@ -29,6 +33,8 @@ import type {
   EnemyBodyShape,
   EnemyConstructBlueprint,
 } from "./enemyLab";
+import type { EvolutionRuntimeState } from "./evolutionRuntime";
+import type { EvolutionCue } from "./evolutionSkills";
 import type {
   BackpackInstanceData,
   BackpackItemDefinition,
@@ -55,6 +61,7 @@ import type {
   PendingProjectileSpawn,
   PlayerProjectile,
   ProjectileModifier,
+  RangedWeaponKind,
 } from "./rangedProjectiles";
 import type { GridBounds, GridPoint } from "./wandererSimulation";
 import type {
@@ -97,7 +104,7 @@ export function isWeaponHotbarSlot(slot: HotbarSlotIndex): boolean {
 
 /**
  * Returns `true` when `ability` is an evolution class ability (`evo-class-*`)
- * that must stay equipped on the hotbar and cannot be dropped.
+ * offered during an evolution level-up.
  * @param ability - Ability descriptor to test
  * @returns `true` if `ability` is an evolution class ability
  */
@@ -108,10 +115,10 @@ export function isClassAbility(
 }
 
 /**
- * Finds whichever hotbar slot (`0..3`) currently holds the player's evolution
- * class ability, or `null` if the player has not evolved yet.
+ * Finds the first hotbar slot (`0..3`) currently holding an evolution class
+ * ability, or `null` if none is equipped.
  * @param gameplay - Gameplay state exposing `equippedAbilitySlotMap`
- * @returns Slot index holding the class ability, or `null`
+ * @returns Slot index holding a class ability, or `null`
  */
 export function findClassAbilitySlot(
   gameplay: Pick<GameplayState, "equippedAbilitySlotMap">,
@@ -136,8 +143,83 @@ export const EVOLUTION_MODAL_KEY_CODE = "KeyT";
 /** Display keycap label for opening the Evolution picker. */
 export const EVOLUTION_MODAL_KEY_LABEL = "T";
 
-/** Current evolution tier (`0` = base egg critter, `1` = Lv.5, `2` = Lv.10, `3` = Lv.15). */
+/** Current evolution tier (`0` = base egg critter, `1` = Lv.10, `2` = Lv.20, `3` = Lv.30). */
 export type EvolutionTier = 0 | 1 | 2 | 3;
+
+/**
+ * Evolution tier required to unlock each hotbar ability slot:
+ * - `0` (`LMB`): unlocked by default (alongside `Space` movement = 2 starting abilities)
+ * - `1` (`RMB`): unlocked at Tier 1 evolution (Lv. 10 -> 3 total abilities)
+ * - `2` (`Q`): unlocked at Tier 2 evolution (Lv. 20 -> 4 total abilities)
+ * - `3` (`E`): unlocked at Tier 3 evolution (Lv. 30 -> 5 total abilities)
+ */
+export const HOTBAR_SLOT_UNLOCK_TIER: Record<HotbarSlotIndex, EvolutionTier> = {
+  0: 0,
+  1: 1,
+  2: 2,
+  3: 3,
+};
+
+/** Character level at which each hotbar slot unlocks (`LMB` at 1, `RMB` at 10, `Q` at 20, `E` at 30). */
+export const HOTBAR_SLOT_UNLOCK_LEVEL: Record<HotbarSlotIndex, number> = {
+  0: 1,
+  1: EVOLUTION_MILESTONE_LEVELS[0],
+  2: EVOLUTION_MILESTONE_LEVELS[1],
+  3: EVOLUTION_MILESTONE_LEVELS[2],
+};
+
+/**
+ * Resolves the hotbar slot newly unlocked when completing an evolution tier
+ * (`1` -> `RMB`, `2` -> `Q`, `3` -> `E`).
+ * @param tier - Completed evolution tier (`1 | 2 | 3`)
+ * @returns Newly unlocked hotbar slot index
+ */
+export function getHotbarSlotForEvolutionTier(
+  tier: 1 | 2 | 3,
+): HotbarSlotIndex {
+  return tier;
+}
+
+/**
+ * Returns the character level required to unlock `slot` (`1`, `10`, `20`, or `30`).
+ * @param slot - Hotbar slot index (`0..3`)
+ * @returns Unlock milestone level for that slot
+ */
+export function getHotbarSlotUnlockLevel(slot: HotbarSlotIndex): number {
+  return HOTBAR_SLOT_UNLOCK_LEVEL[slot];
+}
+
+/**
+ * Returns `true` when `slot` is unlocked for the given evolution tier or
+ * gameplay state (`LMB` always unlocked; `RMB`/`Q`/`E` unlock at tiers `1`/`2`/`3`).
+ * @param evolutionTierOrState - Current evolution tier or gameplay state
+ * @param slot - Hotbar slot index (`0..3`) to test
+ * @returns `true` if `slot` is unlocked and usable
+ */
+export function isHotbarSlotUnlocked(
+  evolutionTierOrState: EvolutionTier | Pick<GameplayState, "evolutionTier">,
+  slot: HotbarSlotIndex,
+): boolean {
+  const tier =
+    typeof evolutionTierOrState === "number"
+      ? evolutionTierOrState
+      : (evolutionTierOrState.evolutionTier ?? 0);
+  return tier >= HOTBAR_SLOT_UNLOCK_TIER[slot];
+}
+
+/**
+ * Returns the ordered list of hotbar slots currently unlocked for the given
+ * evolution tier or gameplay state.
+ * @param evolutionTierOrState - Current evolution tier or gameplay state
+ * @returns Array of unlocked `HotbarSlotIndex` values
+ */
+export function getUnlockedHotbarSlots(
+  evolutionTierOrState: EvolutionTier | Pick<GameplayState, "evolutionTier">,
+): HotbarSlotIndex[] {
+  return HOTBAR_SLOT_INDICES.filter((slot) =>
+    isHotbarSlotUnlocked(evolutionTierOrState, slot),
+  );
+}
 
 /** Direct stat keys players allocate points into on level-up. */
 export type StatAllocationKey =
@@ -192,6 +274,24 @@ export interface DerivedCharacterStats {
   maxMana: number;
   moveSpeed: number;
   visualStage: 1 | 2 | 3 | 4;
+}
+
+/** Contagious fungal mycelium infection that deals continual damage and spreads across nearby enemies. */
+export interface MyceliumInfectionState {
+  /** Power multiplier carried into any corpse-explosion Royal Mycelium triggered by this host (`1` → `0.5` → `0.25`...). */
+  cascadePower?: number;
+  /** Damage per second dealt to the infected host. */
+  damagePerSecond: number;
+  /** Remaining hops allowed to infect neighboring enemies. */
+  generationsRemaining: number;
+  /** Remaining seconds before this host clears the infection. */
+  remainingSeconds: number;
+  /** Seconds until this host attempts to infect a nearby neighbor. */
+  spreadCooldownSeconds: number;
+  /** World-unit radius scanned when spreading to nearby enemies. */
+  spreadRadius: number;
+  /** Accumulator for `0.5s` continual damage ticks. */
+  tickAccumulator: number;
 }
 
 /** Runtime enemy instance active in the curated region. */
@@ -253,7 +353,13 @@ export interface EnemyInstance {
   kind: EnemyArchetype["kind"];
   marks: EnemyMark[];
   maxHealth: number;
+  /** Optional contagious mycelium infection that deals continual damage and spreads to nearby enemies. */
+  myceliumInfection?: MyceliumInfectionState;
   name: string;
+  /** Optional coordinated pack identifier sharing aggro callouts. */
+  packId?: string;
+  /** Optional tactical role inside the pack used to stagger opening telegraphs. */
+  packRole?: EnemyPackRole;
   patrolPhase: number;
   poisonDamagePerSecond: number;
   poisonRemainingSeconds: number;
@@ -605,10 +711,17 @@ export interface ActiveAttackEffect {
     | "levelup"
     | "nova"
     | "player-hit"
+    | "ranged-cast"
     | "slash";
   origin: GridPoint;
+  /** Draws the burst closing in instead of spreading out, for pulls. */
+  contracts?: boolean;
   radius: number;
+  /** Optional ranged weapon key rendered in the player's hands during `"ranged-cast"`. */
+  rangedWeaponKind?: RangedWeaponKind;
   remainingSeconds: number;
+  /** Optional fixed width scale (world units) forcing a single rising spire instead of a mini-cluster ring. */
+  singleSpriteScale?: number;
   sweepDirection?: -1 | 1;
   variant?: "combo-1" | "combo-2" | "dash-strike" | "finisher";
   /** Optional boss particle slot override (e.g. `"shockwave-ring"`). */
@@ -725,8 +838,31 @@ export interface RunStats {
   loreFound: number;
 }
 
+/** Classify the struck body before death removes it from the simulation. */
+export function enemyImpactMaterial(
+  enemy: EnemyInstance,
+): Extract<GameplayEvent, `impact-${string}`> | undefined {
+  const art = enemy.visualSet?.id;
+  if (art?.endsWith("-slime")) return "impact-gel";
+  if (
+    art?.endsWith("-stoneback-mimic") ||
+    art?.endsWith("-golem") ||
+    art?.endsWith("-monolith")
+  )
+    return "impact-stone";
+  if (
+    art?.endsWith("-rootcaller") ||
+    art?.endsWith("-bramble-sprite") ||
+    art?.endsWith("-mushroom-archer")
+  )
+    return "impact-wood";
+  if (!enemy.construct && enemy.kind === "slime") return "impact-gel";
+  return undefined;
+}
+
 /** Discrete gameplay events emitted during a tick for sound/UI hooks. */
 export type GameplayEvent =
+  | EvolutionCue
   | "ability-cast"
   | "attack"
   | "boss-awakened"
@@ -740,6 +876,9 @@ export type GameplayEvent =
   | "combo-finisher"
   | "crit"
   | "dash-strike"
+  | "impact-gel"
+  | "impact-wood"
+  | "impact-stone"
   | "enemy-hit"
   | "enemy-killed"
   | "level-up"
@@ -778,6 +917,8 @@ export interface GameplayState {
   auraModifiers: AuraModifier[];
   boostPickups: WorldBoostPickup[];
   bufferedAttackAim: GridPoint;
+  /** Preserved hold-to-charge ratio (`[0, 1]`) for a buffered basic melee release. */
+  bufferedAttackChargeRatio?: number;
   /** Selected custom evolution choice id (locks branch until reset). */
   chosenCustomEvolutionId?: string | null;
   collectedItems: CollectedItemDefinition[];
@@ -822,6 +963,8 @@ export interface GameplayState {
   equippedMovementAbility?: ActiveAbilityDefinition;
   /** Active branching evolution form ID (`ember-titan`, `frost-monarch`, etc.) or `null`. */
   evolutionFormId?: string | null;
+  /** Queued evolution skill steps and resting Echoes. */
+  evolutionRuntime?: EvolutionRuntimeState;
   /** Current egg evolution tier (`0` base, `1` Lv.5, `2` Lv.10, `3` Lv.15). */
   evolutionTier: EvolutionTier;
   /** Selected Tier-2 (Lv. 10) specialization form ID, compounded into Tier-3. */
@@ -894,6 +1037,7 @@ export interface GameplayState {
 
 /** Result returned by `stepGameplayLoop`. */
 export interface GameplayStepResult {
+  enemyActions?: WanderersEnemyAction[];
   domainEvents?: WanderersDomainEvent[];
   events: GameplayEvent[];
   gameplay: GameplayState;

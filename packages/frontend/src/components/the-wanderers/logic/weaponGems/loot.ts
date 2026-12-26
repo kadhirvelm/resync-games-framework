@@ -1,16 +1,22 @@
 import type { ActiveAbilityDefinition } from "../abilities";
 import {
+  type ActionBindingsConfig,
+  DEFAULT_ACTION_BINDINGS,
+  getActionKeyLabelForContent,
+} from "../actionBindings";
+import {
   getEquippedAbilityInSlot,
   setEquippedAbilityAtSlot,
 } from "../gameplayLoop";
 import {
   type GameplayState,
-  HOTBAR_SLOT_LABELS,
+  getHotbarSlotUnlockLevel,
+  getUnlockedHotbarSlots,
   type HotbarSlotIndex,
   INK_NOVA_COOLDOWN_SECONDS,
   INK_NOVA_MANA_COST,
   INK_NOVA_RADIUS,
-  isClassAbility,
+  isHotbarSlotUnlocked,
   isRunControllable,
   isWeaponHotbarSlot,
   WEAPON_HOTBAR_SLOT_INDICES,
@@ -281,14 +287,15 @@ export function findNearestWorldPrompt(
   return best;
 }
 
-/** Prefer an equipped compatible weapon and open socket, then valid weapon slots (LMB, Q, E). */
+/** Prefer an equipped compatible weapon and open socket, then unlocked weapon slots. */
 export function suggestedTarget(game: GameplayState, find: Find) {
   const weapons = getWeaponArsenal(game).weapons;
-  const equipped = WEAPON_HOTBAR_SLOT_INDICES.map((slot) =>
-    weapons.find((w) => w.equippedSlot === slot),
-  ).filter((w): w is WeaponInstance => !!w);
+  const unlockedSlots = getUnlockedHotbarSlots(game);
+  const equipped = unlockedSlots
+    .map((slot) => weapons.find((w) => w.equippedSlot === slot))
+    .filter((w): w is WeaponInstance => !!w);
   const slot =
-    WEAPON_HOTBAR_SLOT_INDICES.find(
+    unlockedSlots.find(
       (i) =>
         !getEquippedAbilityInSlot(game, i) &&
         !equipped.some((w) => w.equippedSlot === i),
@@ -441,6 +448,7 @@ export function takeGear(
   position: GridPoint,
   id: string,
   action: LootAction,
+  actionBindings: ActionBindingsConfig = DEFAULT_ACTION_BINDINGS,
 ):
   | { ok: false; message: string; gameplay: GameplayState }
   | {
@@ -504,12 +512,10 @@ export function takeGear(
     if (action.kind !== "equip") return fail("Choose a hotbar slot.");
     if (!isWeaponHotbarSlot(action.slot))
       return fail("Select a valid hotbar slot.");
-    if (isClassAbility(getEquippedAbilityInSlot(game, action.slot)))
+    if (!isHotbarSlotUnlocked(game, action.slot))
       return fail(
-        "Class ability cannot be dropped — drag it to another slot first.",
+        `Unlocks at Lv. ${getHotbarSlotUnlockLevel(action.slot)} evolution.`,
       );
-    if (!WEAPON_HOTBAR_SLOT_INDICES.includes(action.slot))
-      return fail("Select a valid slot.");
     const currentArsenal = getWeaponArsenal(game);
     const prevEquipped = currentArsenal.weapons.find(
       (w) => w.equippedSlot === action.slot,
@@ -551,9 +557,14 @@ export function takeGear(
       );
     }
     next = slotted;
+    const slotLabel = getActionKeyLabelForContent(
+      actionBindings.slotOrder,
+      actionBindings.keybinds,
+      action.slot,
+    );
     message = prevEquipped
-      ? `Equipped on ${HOTBAR_SLOT_LABELS[action.slot]} (dropped ${prevEquipped.name}).`
-      : `Equipped on ${HOTBAR_SLOT_LABELS[action.slot]}.`;
+      ? `Equipped on ${slotLabel} (dropped ${prevEquipped.name}).`
+      : `Equipped on ${slotLabel}.`;
   } else {
     if (action.kind !== "equip") return fail("Choose a hotbar slot.");
     const grant = grantWeaponToArsenal(game, find.def.id, {
@@ -562,12 +573,10 @@ export function takeGear(
     if (!grant.weapon) return fail("Choose a hotbar slot.");
     if (!isWeaponHotbarSlot(action.slot))
       return fail("Select a valid hotbar slot.");
-    if (isClassAbility(getEquippedAbilityInSlot(game, action.slot)))
+    if (!isHotbarSlotUnlocked(game, action.slot))
       return fail(
-        "Class ability cannot be dropped — drag it to another slot first.",
+        `Unlocks at Lv. ${getHotbarSlotUnlockLevel(action.slot)} evolution.`,
       );
-    if (!WEAPON_HOTBAR_SLOT_INDICES.includes(action.slot))
-      return fail("Select a valid slot.");
     weapon = grant.weapon;
     const prevEquipped = getWeaponArsenal(game).weapons.find(
       (w) => w.equippedSlot === action.slot,
@@ -612,7 +621,12 @@ export function takeGear(
         droppedGemIds.length > 0 ? droppedGemIds : undefined,
       );
     }
-    const parts = [`Equipped on ${HOTBAR_SLOT_LABELS[action.slot]}.`];
+    const slotLabel = getActionKeyLabelForContent(
+      actionBindings.slotOrder,
+      actionBindings.keybinds,
+      action.slot,
+    );
+    const parts = [`Equipped on ${slotLabel}.`];
     if (prevEquipped) {
       parts.push(`Dropped ${prevEquipped.name} on the ground.`);
     }
@@ -683,6 +697,7 @@ export function gearPlacements(
   game: GameplayState,
   position: GridPoint,
   find: Find,
+  actionBindings: ActionBindingsConfig = DEFAULT_ACTION_BINDINGS,
 ): Placement[] {
   const arsenal = getWeaponArsenal(game);
   const targets: Placement[] = [];
@@ -694,7 +709,11 @@ export function gearPlacements(
       targets.push({
         action: { kind: "equip", slot },
         id: `slot-${slot}`,
-        label: HOTBAR_SLOT_LABELS[slot],
+        label: getActionKeyLabelForContent(
+          actionBindings.slotOrder,
+          actionBindings.keybinds,
+          slot,
+        ),
         occupant,
         weapon,
       });
@@ -718,12 +737,23 @@ export function gearPlacements(
     }
   }
   for (const target of targets) {
-    const result = takeGear(game, position, find.id, target.action);
+    const result = takeGear(
+      game,
+      position,
+      find.id,
+      target.action,
+      actionBindings,
+    );
     if (!result.ok) target.blocked = result.message;
   }
-  // Also expose Space movement sockets when comparing a ground gem
+  // Also expose movement sockets when comparing a ground gem
   if (find.kind === "gem" && game.equippedMovementAbility?.powerRecipe) {
     const moveSockets = getMovementGemSockets(game);
+    const moveKeyLabel = getActionKeyLabelForContent(
+      actionBindings.slotOrder,
+      actionBindings.keybinds,
+      "movement",
+    );
     for (const socket of WEAPON_GEM_SOCKET_INDICES) {
       const sock = moveSockets[socket];
       const occupant = sock ? getWeaponGemById(sock.gemId)?.name : undefined;
@@ -737,7 +767,7 @@ export function gearPlacements(
         },
         blocked,
         id: `install:${MOVEMENT_WEAPON_TARGET_ID}:${socket}`,
-        label: `Space · ${game.equippedMovementAbility.name} · Socket ${socket + 1}`,
+        label: `${moveKeyLabel} · ${game.equippedMovementAbility.name} · Socket ${socket + 1}`,
         occupant,
       });
     }

@@ -14,6 +14,7 @@ import {
   type WanderersCombatCommand,
   type WanderersCompactSnapshot,
   type WanderersContentReleasePin,
+  type WanderersCoopZone,
   type WanderersDeltaFrame,
   type WanderersDomainEvent,
   type WanderersEnemySummary,
@@ -169,7 +170,7 @@ const ENEMY_BASE_STATS: Record<
 };
 
 /** Safe Sanctum origin spawn matching `WILDS_ORIGIN_SPAWN` in the frontend. */
-const COOP_WILDS_ORIGIN_SPAWN: WanderersPoint = { x: -236, y: 0 };
+const COOP_WILDS_ORIGIN_SPAWN: WanderersPoint = { x: -233, y: 0 };
 
 const SPAWN_OFFSETS: readonly WanderersPoint[] = [
   { x: -2, y: 0 },
@@ -673,6 +674,7 @@ export function createInitialWanderersRoomState(
 export function createWanderersRunState(options: {
   allowLabMutations: boolean;
   contentReleasePin?: WanderersContentReleasePin;
+  initialZone?: WanderersCoopZone;
   mode?: WanderersRunMode;
   players: ReadonlyArray<{ id: string; name: string }>;
   runId: string;
@@ -715,6 +717,12 @@ export function createWanderersRunState(options: {
     runNonce: options.runNonce,
     seed: normalizedSeed,
     tick: 0,
+    ...(mode === "coop-wilds"
+      ? {
+          towerVotePlayerIds: [],
+          zone: options.initialZone ?? "home",
+        }
+      : {}),
   };
   if (extractedPin.ok && extractedPin.pin) {
     roomState.contentReleasePin = extractedPin.pin;
@@ -1095,7 +1103,9 @@ export function executeWanderersCommand(
     if (!isFinitePoint(command.aim)) {
       return rejectCommand("INVALID_REQUEST", "Invalid aim vector.");
     }
-    actor.facing = command.aim.x < 0 ? -1 : 1;
+    if (Math.abs(command.aim.x) > 0.01) {
+      actor.facing = command.aim.x < 0 ? -1 : 1;
+    }
     changedActorIds.add(actor.id);
   } else if (command.kind === "dodge") {
     handleDodgeCommand(
@@ -1999,7 +2009,9 @@ function handleMoveCommand(
     },
     state.roomState.mode,
   );
-  actor.facing = nx < 0 ? -1 : 1;
+  if (Math.abs(nx) > 0.01) {
+    actor.facing = nx < 0 ? -1 : 1;
+  }
   changedActorIds.add(actor.id);
   return state.roomState.phase === "playing";
 }
@@ -2041,7 +2053,9 @@ function handleDodgeCommand(
     },
     state.roomState.mode,
   );
-  actor.facing = dir.x < 0 ? -1 : 1;
+  if (Math.abs(dir.x) > 0.01) {
+    actor.facing = dir.x < 0 ? -1 : 1;
+  }
   changedActorIds.add(actor.id);
 
   pushEvent(state, events, {
@@ -2224,7 +2238,9 @@ function executeCompiledAbility(
   const dir = isFinitePoint(rawAim)
     ? normalizePoint(rawAim)
     : { x: actor.facing, y: 0 };
-  actor.facing = dir.x < 0 ? -1 : 1;
+  if (Math.abs(dir.x) > 0.01) {
+    actor.facing = dir.x < 0 ? -1 : 1;
+  }
   actor.mana -= spec.manaCost;
   actor.cooldowns[cooldownKey] = spec.cooldownSeconds;
   changedActorIds.add(actor.id);
@@ -2370,7 +2386,7 @@ function handleReviveStep(
   }
 
   target.status = "alive";
-  target.health = Math.round(target.maxHealth * 0.5);
+  target.health = Math.max(1, Math.round(target.maxHealth * 0.5));
   target.downedReviveProgress = 0;
 
   pushEvent(state, events, {

@@ -5,6 +5,7 @@ import { AudioModule } from "./audio/audio.module";
 import { BattleBackgroundModule } from "./battle-background/battle-background.module";
 import { CardCharacterModule } from "./card-character/card-character.module";
 import { CharacterAnimationModule } from "./character-animation/character-animation.module";
+import { CutoutCleanupModule } from "./cutout-cleanup/cutout-cleanup.module";
 import { EnemyModule } from "./enemy/enemy.module";
 import { FrameInbetweenModule } from "./frame-inbetween/frame-inbetween.module";
 import { ImageVariationModule } from "./image-variation/image-variation.module";
@@ -27,6 +28,7 @@ import { WeaponAttackModule } from "./weapon-attack/weapon-attack.module";
     BattleBackgroundModule,
     CardCharacterModule,
     CharacterAnimationModule,
+    CutoutCleanupModule,
     EnemyModule,
     FrameInbetweenModule,
     ImageVariationModule,

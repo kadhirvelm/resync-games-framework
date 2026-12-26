@@ -243,6 +243,8 @@ export interface StepPowerLabTickContext {
   playerDamageTaken?: number;
   playerHealAmount?: number;
   playerIsDodging?: boolean;
+  /** Optional live directional input for steering held movement abilities such as `bull-rush`. */
+  playerMoveInput?: GridPoint;
   playerPos?: GridPoint;
   rangedStep?: PowerLabRangedStepSnapshot;
   sharedBudgets?: TickActivationBudgets;

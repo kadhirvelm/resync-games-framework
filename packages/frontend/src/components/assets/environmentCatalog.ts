@@ -38,15 +38,159 @@ const PICKUP_DESCRIPTIONS: Readonly<
   },
   evolutionOrbEmber: {
     label: "Ember Evolution Orb",
-    subtitle: "drawEvolutionGemPickup · Fire evolution drop",
+    subtitle: "Fire Lv.10 base evolution orb & ceremony backdrop",
+  },
+  evolutionOrbEmberArchmage: {
+    label: "Ember Archmage Orb",
+    subtitle: "Fire Lv.30 Apex orb · from Pyre Caller",
+  },
+  evolutionOrbEmberBlitz: {
+    label: "Wildfire Phantom Orb",
+    subtitle: "Fire Lv.30 Apex orb · from Ash Runner",
+  },
+  evolutionOrbEmberCaldera: {
+    label: "Caldera Core Orb",
+    subtitle: "Fire Lv.30 Apex orb · from Cinder Titan",
+  },
+  evolutionOrbEmberComet: {
+    label: "Ash Runner Orb",
+    subtitle: "Fire Lv.20 evolution orb · Evolution ceremony backdrop",
+  },
+  evolutionOrbEmberHellfire: {
+    label: "Cinder Witchking Orb",
+    subtitle: "Fire Lv.30 Apex orb · from Pyre Caller",
+  },
+  evolutionOrbEmberInferno: {
+    label: "Inferno Behemoth Orb",
+    subtitle: "Fire Lv.30 Apex orb · from Cinder Titan",
+  },
+  evolutionOrbEmberMeteor: {
+    label: "Starfall Striker Orb",
+    subtitle: "Fire Lv.30 Apex orb · from Ash Runner",
+  },
+  evolutionOrbEmberObsidian: {
+    label: "Basalt Warlord Orb",
+    subtitle: "Fire Lv.30 Apex orb · from Cinder Titan",
+  },
+  evolutionOrbEmberPhoenix: {
+    label: "Phoenix Ascendant Orb",
+    subtitle: "Fire Lv.30 Apex orb · from Ash Runner",
+  },
+  evolutionOrbEmberPyro: {
+    label: "Pyre Caller Orb",
+    subtitle: "Fire Lv.20 evolution orb · Evolution ceremony backdrop",
+  },
+  evolutionOrbEmberSovereign: {
+    label: "Solar Sovereign Orb",
+    subtitle: "Fire Lv.30 Apex orb · from Pyre Caller",
+  },
+  evolutionOrbEmberTitan: {
+    label: "Cinder Titan Orb",
+    subtitle: "Fire Lv.20 evolution orb · Evolution ceremony backdrop",
   },
   evolutionOrbFrost: {
     label: "Frost Evolution Orb",
-    subtitle: "drawEvolutionGemPickup · Frost evolution drop",
+    subtitle: "Frost Lv.10 base evolution orb & ceremony backdrop",
+  },
+  evolutionOrbFrostAstral: {
+    label: "Permafrost Oracle Orb",
+    subtitle: "Frost Lv.30 Apex orb · from Blizzard Caller",
+  },
+  evolutionOrbFrostBastion: {
+    label: "Rime Bastion Orb",
+    subtitle: "Frost Lv.20 evolution orb · Evolution ceremony backdrop",
+  },
+  evolutionOrbFrostJuggernaut: {
+    label: "Glacier Dreadnought Orb",
+    subtitle: "Frost Lv.30 Apex orb · from Rime Bastion",
+  },
+  evolutionOrbFrostMirage: {
+    label: "Winter Mirage Orb",
+    subtitle: "Frost Lv.30 Apex orb · from Glacier Shade",
+  },
+  evolutionOrbFrostMonarch: {
+    label: "Rime Monarch Orb",
+    subtitle: "Frost Lv.30 Apex orb · from Rime Bastion",
+  },
+  evolutionOrbFrostOracle: {
+    label: "Blizzard Caller Orb",
+    subtitle: "Frost Lv.20 evolution orb · Evolution ceremony backdrop",
+  },
+  evolutionOrbFrostPaladin: {
+    label: "Crystal Aegis Orb",
+    subtitle: "Frost Lv.30 Apex orb · from Rime Bastion",
+  },
+  evolutionOrbFrostReaper: {
+    label: "Frostbite Reaper Orb",
+    subtitle: "Frost Lv.30 Apex orb · from Glacier Shade",
+  },
+  evolutionOrbFrostShade: {
+    label: "Glacier Shade Orb",
+    subtitle: "Frost Lv.20 evolution orb · Evolution ceremony backdrop",
+  },
+  evolutionOrbFrostTempest: {
+    label: "Tempest Sovereign Orb",
+    subtitle: "Frost Lv.30 Apex orb · from Blizzard Caller",
+  },
+  evolutionOrbFrostValkyrie: {
+    label: "Aurora Valkyrie Orb",
+    subtitle: "Frost Lv.30 Apex orb · from Blizzard Caller",
+  },
+  evolutionOrbFrostWraith: {
+    label: "Absolute Zero Orb",
+    subtitle: "Frost Lv.30 Apex orb · from Glacier Shade",
   },
   evolutionOrbVerdant: {
     label: "Verdant Evolution Orb",
-    subtitle: "drawEvolutionGemPickup · Earth evolution drop",
+    subtitle: "Earth Lv.10 base evolution orb & ceremony backdrop",
+  },
+  evolutionOrbVerdantBastion: {
+    label: "Rune Citadel Orb",
+    subtitle: "Earth Lv.30 Apex orb · from Stone Colossus",
+  },
+  evolutionOrbVerdantBloom: {
+    label: "Spore Warden Orb",
+    subtitle: "Earth Lv.20 evolution orb · Evolution ceremony backdrop",
+  },
+  evolutionOrbVerdantBlossom: {
+    label: "Solstice Keeper Orb",
+    subtitle: "Earth Lv.30 Apex orb · from Spore Warden",
+  },
+  evolutionOrbVerdantBriar: {
+    label: "Briar Executioner Orb",
+    subtitle: "Earth Lv.30 Apex orb · from Bramble Elder",
+  },
+  evolutionOrbVerdantCairn: {
+    label: "Stone Colossus Orb",
+    subtitle: "Earth Lv.20 evolution orb · Evolution ceremony backdrop",
+  },
+  evolutionOrbVerdantElder: {
+    label: "Bramble Elder Orb",
+    subtitle: "Earth Lv.20 evolution orb · Evolution ceremony backdrop",
+  },
+  evolutionOrbVerdantMycelium: {
+    label: "Mycelium Sovereign Orb",
+    subtitle: "Earth Lv.30 Apex orb · from Spore Warden",
+  },
+  evolutionOrbVerdantMyth: {
+    label: "Grove Archdruid Orb",
+    subtitle: "Earth Lv.30 Apex orb · from Spore Warden",
+  },
+  evolutionOrbVerdantObsidian: {
+    label: "Geo Behemoth Orb",
+    subtitle: "Earth Lv.30 Apex orb · from Stone Colossus",
+  },
+  evolutionOrbVerdantStag: {
+    label: "Ironwood Regent Orb",
+    subtitle: "Earth Lv.30 Apex orb · from Bramble Elder",
+  },
+  evolutionOrbVerdantTitan: {
+    label: "Tectonic Monarch Orb",
+    subtitle: "Earth Lv.30 Apex orb · from Stone Colossus",
+  },
+  evolutionOrbVerdantWorldtree: {
+    label: "Worldtree Avatar Orb",
+    subtitle: "Earth Lv.30 Apex orb · from Bramble Elder",
   },
   forageCluster: {
     label: "Forage Cluster",

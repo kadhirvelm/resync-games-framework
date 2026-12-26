@@ -40,6 +40,7 @@ export const PLAYABLE_CARD_ASSET_CLASS: AssetClassDefinition = {
     submitLabel: "Generate card",
   },
   Gallery: PlayableCardGallery,
+  gameId: "towers-of-coreborn",
   generate: (callers, prompt, generationId) =>
     callers.playableCard.generate({ generationId, prompt }),
   generateButtonLabel: "+ Generate card",

@@ -225,6 +225,55 @@ export function swapActionButtonSlots(
 }
 
 /**
+ * Resets the 5-slot attack arrangement back to the default layout
+ * (`slot 0 -> button 0 / LMB`, `1 -> RMB`, `2 -> Q`, `3 -> E`, `movement -> Space`)
+ * while preserving the player's custom keybinds.
+ * @param config - Current action bindings config
+ * @returns Updated config with `DEFAULT_ACTION_SLOT_ORDER`
+ */
+export function resetActionSlotOrder(
+  config: ActionBindingsConfig,
+): ActionBindingsConfig {
+  return {
+    ...config,
+    slotOrder: DEFAULT_ACTION_SLOT_ORDER,
+  };
+}
+
+/**
+ * Finds which physical action button (`0..4`) currently holds `content`.
+ * @param slotOrder - Active 5-slot content permutation
+ * @param content - Hotbar slot (`0..3`) or `"movement"`
+ * @returns Matching button index (defaults to `4` for `"movement"` or `content` if not found)
+ */
+export function findActionButtonForContent(
+  slotOrder: ActionSlotOrder,
+  content: ActionSlotContent,
+): ActionButtonIndex {
+  for (const idx of ACTION_BUTTON_INDICES) {
+    if (slotOrder[idx] === content) return idx;
+  }
+  return content === "movement" ? 4 : content;
+}
+
+/**
+ * Resolves the active keycap label (e.g. `"LMB"`, `"Q"`, `"Space"`, or a rebound key)
+ * for a logical hotbar slot (`0..3`) or `"movement"`.
+ * @param slotOrder - Active 5-slot content permutation
+ * @param keybinds - Active 5-button keybinds
+ * @param content - Hotbar slot (`0..3`) or `"movement"`
+ * @returns Current displayed keycap label for that content
+ */
+export function getActionKeyLabelForContent(
+  slotOrder: ActionSlotOrder,
+  keybinds: ActionKeybindTuple,
+  content: ActionSlotContent,
+): string {
+  const buttonIndex = findActionButtonForContent(slotOrder, content);
+  return keybinds[buttonIndex].label;
+}
+
+/**
  * Finds which physical button (`0..4`) is bound to a given `KeyboardEvent.code`.
  * @param keybinds - Active 5-button keybinds
  * @param code - `KeyboardEvent.code`
@@ -257,6 +306,44 @@ export function findActionButtonByMouseButton(
     if (bind.kind === "mouse" && bind.button === mouseButton) return idx;
   }
   return null;
+}
+
+/**
+ * Resolves the hotbar slot (`0..3`) currently assigned to a keyboard code,
+ * respecting custom keybinds and slot order.
+ * @param slotOrder - Active 5-slot content permutation
+ * @param keybinds - Active 5-button keybinds
+ * @param code - `KeyboardEvent.code`
+ * @returns Assigned hotbar slot index, or `null` if unbound or assigned to `"movement"`
+ */
+export function resolveHotbarSlotByKeyCode(
+  slotOrder: ActionSlotOrder,
+  keybinds: ActionKeybindTuple,
+  code: string,
+): HotbarSlotIndex | null {
+  const buttonIndex = findActionButtonByKeyCode(keybinds, code);
+  if (buttonIndex === null) return null;
+  const content = slotOrder[buttonIndex];
+  return content === "movement" ? null : content;
+}
+
+/**
+ * Resolves the hotbar slot (`0..3`) currently assigned to a mouse button
+ * (`0` = LMB, `2` = RMB), respecting custom keybinds and slot order.
+ * @param slotOrder - Active 5-slot content permutation
+ * @param keybinds - Active 5-button keybinds
+ * @param mouseButton - `MouseEvent.button` (`0` = LMB, `2` = RMB)
+ * @returns Assigned hotbar slot index, or `null` if unbound or assigned to `"movement"`
+ */
+export function resolveHotbarSlotByMouseButton(
+  slotOrder: ActionSlotOrder,
+  keybinds: ActionKeybindTuple,
+  mouseButton: number,
+): HotbarSlotIndex | null {
+  const buttonIndex = findActionButtonByMouseButton(keybinds, mouseButton);
+  if (buttonIndex === null) return null;
+  const content = slotOrder[buttonIndex];
+  return content === "movement" ? null : content;
 }
 
 /**

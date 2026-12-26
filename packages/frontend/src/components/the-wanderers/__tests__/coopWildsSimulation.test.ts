@@ -15,9 +15,13 @@ import {
   getCoopOriginSpawnPoint,
   observeAndStepCoopTick,
 } from "../logic/coopWildsRuntime";
+import { buildClassAbilityForEvolution } from "../logic/evolutions";
 import {
+  castEquippedAbility,
   type GameplayState,
   requestBasicAttack,
+  selectEvolutionChoice,
+  setEquippedAbilityAtSlot,
   stepGameplayLoop,
 } from "../logic/gameplayLoop";
 import { createWildsGameplayState } from "../logic/homeTown";
@@ -502,6 +506,52 @@ describe("Co-op Full Wilds 60fps Simulation & Synchronization Audit", () => {
     ).toBe(true);
   });
 
+  test("evolution skills cast by a guest damage the host's enemies and show their art", () => {
+    const sim = new CoopWildsSimulator([
+      { id: "host-a", isHost: true, name: "Host" },
+      { id: "ally-b", name: "Ally" },
+    ]);
+    const [host, ally] = sim.peers;
+    if (!host || !ally) throw new Error("Missing peers");
+    const prey = ally.game.enemies.find((e) => !e.isBoss && !e.isAlpha);
+    if (!prey) throw new Error("Missing enemy");
+    const near = { x: prey.position.x - 2, y: prey.position.y };
+    ally.actor = { ...ally.actor, position: near, target: near };
+    host.actor = {
+      ...host.actor,
+      position: { x: near.x - 3, y: near.y },
+      target: { x: near.x - 3, y: near.y },
+    };
+    ally.game = setEquippedAbilityAtSlot(
+      selectEvolutionChoice(
+        { ...ally.game, level: 10, pendingEvolutionChoice: true },
+        "ember",
+      ).gameplay,
+      1,
+      buildClassAbilityForEvolution("ember", 3, "ember-inferno"),
+    );
+    sim.stepFrames(10);
+    ally.game = castEquippedAbility(
+      ally.game,
+      1,
+      ally.actor.position,
+      { x: 1, y: 0 },
+      999,
+    ).gameplay;
+
+    const artSeen = new Set<string>();
+    sim.stepFrames(90, 1 / 60, () => {
+      for (const effect of host.game.activeEffects) {
+        if (effect.id.startsWith("coop-vfx-") && effect.visualParticleSlot) {
+          artSeen.add(effect.visualParticleSlot);
+        }
+      }
+    });
+    const survivor = host.game.enemies.find((e) => e.id === prey.id);
+    expect(survivor?.health ?? 0).toBeLessThan(prey.maxHealth);
+    expect(artSeen.has("evo-meteor")).toBe(true);
+  });
+
   test("5. Downed, teammate revive channel, full party wipe, late-join recovery, and packet size budget", () => {
     const sim = new CoopWildsSimulator([
       { id: "host-a", isHost: true, name: "Host" },
@@ -667,10 +717,10 @@ describe("Co-op Full Wilds 60fps Simulation & Synchronization Audit", () => {
     if (!host || !ally) return;
 
     // 0. Scattered single-copy weapons & gems scale up for 2-player co-op (15 each vs 9 solo)
-    expect(host.game.weaponPickups?.length).toBe(15);
-    expect(host.game.gemPickups?.length).toBe(15);
-    expect(ally.game.weaponPickups?.length).toBe(15);
-    expect(ally.game.gemPickups?.length).toBe(15);
+    expect(host.game.weaponPickups?.length).toBe(8);
+    expect(host.game.gemPickups?.length).toBe(8);
+    expect(ally.game.weaponPickups?.length).toBe(8);
+    expect(ally.game.gemPickups?.length).toBe(8);
 
     // 1. Ally walks over a world treasure pickup -> stays on ground until [G], then BOTH Host and Ally receive a copy!
     const firstLoot = ally.game.lootPickups?.[0];

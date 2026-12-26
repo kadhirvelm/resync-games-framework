@@ -39,7 +39,8 @@ export type RegularEnemyVisualKey =
   | "mushroom-archer"
   | "rootcaller"
   | "loam-burrower"
-  | "stoneback-mimic";
+  | "stoneback-mimic"
+  | "training-dummy";
 
 /** Canonical keys for Alpha Relic Guardian visual sets (lazily preloaded on approach). */
 export type AlphaVisualKey = "alpha-bramble-sprite";
@@ -159,6 +160,14 @@ const ENEMY_PATHS: Record<EnemyVisualKey, EnemyVisualPathMap> = {
       idle: "/the-wanderers/enemies/stoneback-mimic/idle-strip.png",
     },
     portrait: "/the-wanderers/enemies/stoneback-mimic/portrait.png",
+  },
+  "training-dummy": {
+    clips: {
+      attack: "/the-wanderers/enemies/training-dummy/attack-strip.png?v=2",
+      hit: "/the-wanderers/enemies/training-dummy/hit-strip.png?v=2",
+      idle: "/the-wanderers/enemies/training-dummy/idle-strip.png?v=2",
+    },
+    portrait: "/the-wanderers/enemies/training-dummy/portrait.png?v=2",
   },
 };
 
@@ -509,6 +518,7 @@ export const THE_WANDERERS_ENEMY_VISUALS: Record<
       ],
     };
   })(),
+  "training-dummy": buildSlimeVisualSet("training-dummy", "Training Dummy"),
 };
 
 /**

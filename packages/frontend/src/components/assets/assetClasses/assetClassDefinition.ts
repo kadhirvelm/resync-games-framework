@@ -1,6 +1,7 @@
 import type { DungeonSlot, ServiceError } from "@resync-game-framework/api";
 import type { ComponentType } from "react";
 import type { AvailableServiceCaller } from "@/services/helpers/types";
+import { ASSET_GAME_TAGS_BY_ID, type AssetGameId } from "../assetGameTags";
 import type { PendingJob } from "../PendingJobCard";
 
 /**
@@ -35,6 +36,55 @@ export const ASSET_MEDIUM_SECTION_TITLES: Record<AssetMedium, string> = {
   "3d": "3D models",
   both: "Any game",
 };
+
+/**
+ * Workshop sidebar game sections in display order.
+ * Every game gets its own top-level section, followed by cross-game shared tools.
+ */
+export const ASSET_WORKSHOP_GAME_IDS = [
+  "the-wanderers",
+  "towers-of-coreborn",
+  "descent",
+  "crossword-crypt",
+  "shared",
+] as const;
+
+/** Game section a workshop tab belongs to. */
+export type AssetWorkshopGameId = (typeof ASSET_WORKSHOP_GAME_IDS)[number];
+
+/** Display metadata for one workshop sidebar game section. */
+export interface AssetWorkshopGameMeta {
+  accent: string;
+  id: AssetWorkshopGameId;
+  label: string;
+}
+
+/** Lookup of workshop sidebar game section labels and accent colors. */
+export const ASSET_WORKSHOP_GAME_META: Record<
+  AssetWorkshopGameId,
+  AssetWorkshopGameMeta
+> = {
+  "crossword-crypt": ASSET_GAME_TAGS_BY_ID["crossword-crypt"],
+  descent: ASSET_GAME_TAGS_BY_ID.descent,
+  shared: {
+    accent: "#71717a",
+    id: "shared",
+    label: "All games",
+  },
+  "the-wanderers": ASSET_GAME_TAGS_BY_ID["the-wanderers"],
+  "towers-of-coreborn": ASSET_GAME_TAGS_BY_ID["towers-of-coreborn"],
+};
+
+/**
+ * Ensures `AssetWorkshopGameId` covers every {@link AssetGameId}.
+ */
+const _assertEveryGameIncluded: Record<AssetGameId, AssetWorkshopGameId> = {
+  "crossword-crypt": "crossword-crypt",
+  descent: "descent",
+  "the-wanderers": "the-wanderers",
+  "towers-of-coreborn": "towers-of-coreborn",
+};
+void _assertEveryGameIncluded;
 
 /** Text for a generator's prompt box. */
 export interface AssetClassFormCopy {
@@ -83,6 +133,8 @@ export interface AssetClassDefinition {
    * together, in first-seen order.
    */
   category: string;
+  /** Game section this tab belongs to in the left sidebar. */
+  gameId: AssetWorkshopGameId;
   /**
    * Workshop section this class is listed under. `2d` and `3d` stay apart
    * from generators that either kind of game can use.

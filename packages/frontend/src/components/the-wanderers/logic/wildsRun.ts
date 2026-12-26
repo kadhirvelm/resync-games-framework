@@ -17,6 +17,7 @@ import type {
   WorldItemPickup,
 } from "./gameplayTypes";
 import { PASSIVE_CATALOG } from "./passives";
+import { createDefaultPowerRegistry } from "./powerLab/registry";
 import type { GridPoint } from "./wandererSimulation";
 import {
   getGemsForFamily,
@@ -31,15 +32,31 @@ import type {
   WorldWeaponPickup,
 } from "./weaponGems/types";
 
-/** Prerequisite-gated gems excluded from solo/standalone Wilds rolls so every dropped gem sockets cleanly. */
-const STANDALONE_EXCLUDED_GEMS = new Set([
-  "gem:melee-behavior:ground-bounce",
-  "gem:proj-behavior:converging",
-]);
+let cachedStandaloneExcludedGems: ReadonlySet<string> | null = null;
+
+/**
+ * Lazily derives all prerequisite-gated gems (`requiresAnyOf` in `PowerNodeRegistry`)
+ * so solo/standalone Wilds rolls never drop or pre-socket a gem that cannot be
+ * installed onto a bare weapon on its own.
+ */
+function getStandaloneExcludedGemIds(): ReadonlySet<string> {
+  if (cachedStandaloneExcludedGems) return cachedStandaloneExcludedGems;
+  const registry = createDefaultPowerRegistry();
+  const excluded = new Set<string>();
+  for (const gem of WEAPON_GEM_LIST) {
+    const entry = registry.nodes.get(gem.featureId);
+    if ((entry?.compatibility.requiresAnyOf?.length ?? 0) > 0) {
+      excluded.add(gem.id);
+    }
+  }
+  cachedStandaloneExcludedGems = excluded;
+  return excluded;
+}
 
 /** Returns all standalone gems usable across Wilds pickups and enemy drops (lazy to avoid module-init cycles). */
 function getStandaloneWildsGems() {
-  return WEAPON_GEM_LIST.filter((gem) => !STANDALONE_EXCLUDED_GEMS.has(gem.id));
+  const excluded = getStandaloneExcludedGemIds();
+  return WEAPON_GEM_LIST.filter((gem) => !excluded.has(gem.id));
 }
 
 /** Returns non-starter weapons eligible for Wilds world pickups and boss drops (lazy to avoid module-init cycles). */
@@ -73,31 +90,27 @@ function shuffle<T>(entries: readonly T[], rng: () => number): T[] {
   return result;
 }
 
-// A weapon on the approach, another in the vault and a third off the main path.
-// The vault starts a reaction; its partner is past the second combat room.
-const trails = [
+// Curated act trails tuned for rare, deliberate gear pacing:
+// - Act 1 (Earth): 1 weapon in Root Armory + 1 compatible modifier gem in Spring of Roots.
+// - Act 2 (Frost): 2 weapons (Crystal Vault + Permafrost Bastion) + 2 reaction-pair gems.
+// - Act 3 (Fire):  2 pre-forged weapons (Slag Treasury + Brimstone Crucible) + 2 reaction-pair gems.
+const trails: ReadonlyArray<{
+  gems: ReadonlyArray<readonly [number, number]>;
+  key: "earth" | "frost" | "fire";
+  weapons: ReadonlyArray<readonly [number, number]>;
+}> = [
   {
-    gems: [
-      [-187, -2],
-      [-138, 1],
-      [-162, 14],
-    ],
+    gems: [[-138, 1]],
     key: "earth",
-    weapons: [
-      [-221, -5.5],
-      [-187, 7],
-      [-117, -14],
-    ],
+    weapons: [[-187, 7]],
   },
   {
     gems: [
       [-39, -2],
       [12, 0],
-      [-6, 10],
     ],
     key: "frost",
     weapons: [
-      [-72, -8.5],
       [-39, 7],
       [41, -14],
     ],
@@ -106,16 +119,14 @@ const trails = [
     gems: [
       [109, -1],
       [161, 1],
-      [135, 14],
     ],
     key: "fire",
     weapons: [
-      [75, 6],
       [109, -6],
       [190, -14],
     ],
   },
-] as const;
+];
 const pairs = [
   ["wet", "shock"],
   ["wet", "chill"],
@@ -169,9 +180,36 @@ export function pickCompatibleGemsForWeapon(
   rng: () => number,
 ): string[] {
   if (count <= 0) return [];
+  const excluded = getStandaloneExcludedGemIds();
+  const registry = createDefaultPowerRegistry();
   const familyGems = getGemsForFamily(family).filter(
-    (gem) => !STANDALONE_EXCLUDED_GEMS.has(gem.id),
+    (gem) => !excluded.has(gem.id),
   );
+  const canCoexistWithChosen = (
+    candidateFeatureId: string,
+    chosenIds: readonly string[],
+  ): boolean => {
+    const candidateEntry = registry.nodes.get(candidateFeatureId);
+    for (const prevId of chosenIds) {
+      const prevGem = familyGems.find((g) => g.id === prevId);
+      if (!prevGem) continue;
+      if (prevGem.featureId === candidateFeatureId) return false;
+      const prevEntry = registry.nodes.get(prevGem.featureId);
+      if (
+        candidateEntry?.compatibility.incompatibleWith?.includes(
+          prevGem.featureId,
+        )
+      ) {
+        return false;
+      }
+      if (
+        prevEntry?.compatibility.incompatibleWith?.includes(candidateFeatureId)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
   const modifiers = shuffle(
     familyGems.filter((gem) => gem.kind !== "status"),
     rng,
@@ -184,12 +222,19 @@ export function pickCompatibleGemsForWeapon(
   if (modifiers[0] && chosen.length < count) {
     chosen.push(modifiers[0].id);
   }
-  if (statuses[0] && chosen.length < count) {
+  if (
+    statuses[0] &&
+    chosen.length < count &&
+    canCoexistWithChosen(statuses[0].featureId, chosen)
+  ) {
     chosen.push(statuses[0].id);
   }
   for (const gem of shuffle(familyGems, rng)) {
     if (chosen.length >= count) break;
-    if (!chosen.includes(gem.id)) {
+    if (
+      !chosen.includes(gem.id) &&
+      canCoexistWithChosen(gem.featureId, chosen)
+    ) {
       chosen.push(gem.id);
     }
   }
@@ -223,13 +268,13 @@ export function dealWildsRewards(
   );
   const reactions = shuffle(pairs, rng);
   // Draw from ALL standalone non-status gems (presets + melee/projectile behaviors) for each family
+  const excludedStandalone = getStandaloneExcludedGemIds();
   const tricks = new Map(
     families.map((family) => [
       family,
       shuffle(
         getGemsForFamily(family).filter(
-          (gem) =>
-            gem.kind !== "status" && !STANDALONE_EXCLUDED_GEMS.has(gem.id),
+          (gem) => gem.kind !== "status" && !excludedStandalone.has(gem.id),
         ),
         rng,
       ),
@@ -240,29 +285,57 @@ export function dealWildsRewards(
   const weaponPickups: NonNullable<GameplayState["weaponPickups"]> = [];
   const gemPickups: NonNullable<GameplayState["gemPickups"]> = [];
   const itemPickups: WorldItemPickup[] = [];
+  // Shuffle all 3 weapon families so Acts 1 + 2 guarantee all 3 families appear across the first 3 weapons.
+  const runFamilyOrder = shuffle(families, rng);
+  const deckCursor = new Map<WeaponBaseFamily, number>(
+    families.map((f) => [f, 0]),
+  );
+  const drawWeapon = (family: WeaponBaseFamily) => {
+    const idx = deckCursor.get(family) ?? 0;
+    const weapon = decks.get(family)?.[idx];
+    if (!weapon) throw new Error(`Missing ${family} weapon`);
+    deckCursor.set(family, idx + 1);
+    return weapon;
+  };
+
   for (const [act, trail] of trails.entries()) {
-    const order = shuffle(families, rng);
     const pair = reactions[act];
     if (!pair) throw new Error("Missing reaction pair");
-    // The side cache changes the delivery of a weapon already offered before this fight.
-    const starter = order[0];
-    const trick = starter && tricks.get(starter)?.pop();
-    if (!trick) throw new Error("Missing compatible weapon trick");
-    const gems = [`gem:status:${pair[0]}`, `gem:status:${pair[1]}`, trick.id];
-    for (const [i, family] of order.entries()) {
+    let actFamilies: WeaponBaseFamily[];
+    let actGems: string[];
+    if (act === 0) {
+      // Act 1: 1 weapon in Root Armory + 1 compatible modifier/behavior gem in Spring of Roots
+      const starter = runFamilyOrder[0] ?? "melee";
+      const trick = tricks.get(starter)?.pop();
+      if (!trick) throw new Error("Missing compatible weapon trick");
+      actFamilies = [starter];
+      actGems = [trick.id];
+    } else if (act === 1) {
+      // Act 2: remaining 2 weapon families + 1 elemental reaction pair
+      actFamilies = [
+        runFamilyOrder[1] ?? "ranged",
+        runFamilyOrder[2] ?? "beam",
+      ];
+      actGems = [`gem:status:${pair[0]}`, `gem:status:${pair[1]}`];
+    } else {
+      // Act 3: 2 fresh weapon families + 1 elemental reaction pair
+      const act3Order = shuffle(families, rng);
+      actFamilies = [act3Order[0] ?? "melee", act3Order[1] ?? "ranged"];
+      actGems = [`gem:status:${pair[0]}`, `gem:status:${pair[1]}`];
+    }
+
+    for (const [i, family] of actFamilies.entries()) {
       const wp = trail.weapons[i];
       const gp = trail.gems[i];
-      const gemId = gems[i];
+      const gemId = actGems[i];
       if (!wp || !gp || !gemId) continue;
       const [x, y] = wp;
       const [gx, gy] = gp;
-      const weapon = decks.get(family)?.[act];
-      if (!weapon) throw new Error(`Missing ${family} weapon for ${trail.key}`);
+      const weapon = drawWeapon(family);
       // Scale pre-forged sockets across acts so deeper finds tempt mid-run swaps:
-      // Act 1 side weapon: 1 gem; Act 2 vault/side: 1 gem; Act 3 approach: 1 gem, vault/side: 2 gems.
+      // Act 1 Armory: 0 gems (clean starter find); Act 2 Bastion: 1 gem; Act 3 Treasury: 1 gem, Crucible: 2 gems.
       let preSocketCount = 0;
-      if (act === 0 && i === 2) preSocketCount = 1;
-      else if (act === 1 && i >= 1) preSocketCount = 1;
+      if (act === 1 && i === 1) preSocketCount = 1;
       else if (act === 2) preSocketCount = i === 0 ? 1 : 2;
       const preInstalledGemIds = pickCompatibleGemsForWeapon(
         family,
@@ -283,8 +356,8 @@ export function dealWildsRewards(
     }
   }
 
-  // Scale scattered single-copy map weapons & gems with co-op party size in a
-  // second pass so the 9 baseline solo slots stay identical for any given seed.
+  // Scale scattered single-copy map weapons & gems with co-op party size (+1 weapon & +1 gem
+  // per act per extra teammate) so the 5 baseline solo slots stay identical for any given seed.
   if (clampedPartySize > 1) {
     for (const [act, trail] of trails.entries()) {
       const allNonStarter = shuffle(getNonStarterWeapons(), rng);
@@ -293,37 +366,35 @@ export function dealWildsRewards(
       let extraGemCursor = 0;
       for (let extra = 1; extra < clampedPartySize; extra += 1) {
         const offset = COOP_EXTRA_PICKUP_OFFSETS[extra - 1] ?? [1.9, 1.3];
-        for (const anchorIdx of [0, 1] as const) {
-          const wp = trail.weapons[anchorIdx];
-          const extraWeapon =
-            allNonStarter[extraWpnCursor % allNonStarter.length];
-          extraWpnCursor += 1;
-          if (wp && extraWeapon) {
-            const preSocketCount = act === 2 ? 1 : 0;
-            const preInstalledGemIds = pickCompatibleGemsForWeapon(
-              extraWeapon.family,
-              preSocketCount,
-              rng,
-            );
-            weaponPickups.push({
-              baseId: extraWeapon.id,
-              id: `zone-wpn-${trail.key}-${anchorIdx}-p${extra}`,
-              point: { x: wp[0] + offset[0], y: wp[1] + offset[1] },
-              ...(preInstalledGemIds.length > 0 ? { preInstalledGemIds } : {}),
-            });
-          }
+        const wp = trail.weapons[0];
+        const extraWeapon =
+          allNonStarter[extraWpnCursor % allNonStarter.length];
+        extraWpnCursor += 1;
+        if (wp && extraWeapon) {
+          const preSocketCount = act === 2 ? 1 : 0;
+          const preInstalledGemIds = pickCompatibleGemsForWeapon(
+            extraWeapon.family,
+            preSocketCount,
+            rng,
+          );
+          weaponPickups.push({
+            baseId: extraWeapon.id,
+            id: `zone-wpn-${trail.key}-0-p${extra}`,
+            point: { x: wp[0] + offset[0], y: wp[1] + offset[1] },
+            ...(preInstalledGemIds.length > 0 ? { preInstalledGemIds } : {}),
+          });
+        }
 
-          const gp = trail.gems[anchorIdx];
-          const extraGem =
-            allStandaloneGems[extraGemCursor % allStandaloneGems.length];
-          extraGemCursor += 1;
-          if (gp && extraGem) {
-            gemPickups.push({
-              gemId: extraGem.id,
-              id: `zone-gem-${trail.key}-${anchorIdx}-p${extra}`,
-              point: { x: gp[0] + offset[0], y: gp[1] + offset[1] },
-            });
-          }
+        const gp = trail.gems[0];
+        const extraGem =
+          allStandaloneGems[extraGemCursor % allStandaloneGems.length];
+        extraGemCursor += 1;
+        if (gp && extraGem) {
+          gemPickups.push({
+            gemId: extraGem.id,
+            id: `zone-gem-${trail.key}-0-p${extra}`,
+            point: { x: gp[0] + offset[0], y: gp[1] + offset[1] },
+          });
         }
       }
     }
@@ -371,8 +442,8 @@ export function dealWildsRewards(
 /**
  * Deterministically rolls bonus weapon and gem drops on enemy defeat from `wildsSeed` + `enemyId`:
  * - Act Bosses: 1 pre-forged weapon (1–2 compatible gems) + 1 bonus gem
- * - Alpha Elites: 1 bonus gem from the full standalone catalog
- * - Regular enemies: 12% chance to drop 1 random standalone gem
+ * - Alpha Elites: 1 guaranteed modifier gem from the full standalone catalog
+ * - Regular enemies: act-scaled rare gem drop (2% Act 1, 4% Act 2, 5% Act 3) so gear stays exciting
  * @param seed - Active Wilds run seed
  * @param enemyId - Defeated enemy ID
  * @param point - World position of the defeated enemy
@@ -433,7 +504,14 @@ export function rollWildsCombatGearDrops(
     return { gems, weapons };
   }
 
-  if (isAlpha || rng() < 0.12) {
+  let regularGemDropChance = 0.02;
+  if (point.x >= 72) {
+    regularGemDropChance = 0.05;
+  } else if (point.x >= -76) {
+    regularGemDropChance = 0.04;
+  }
+
+  if (isAlpha || rng() < regularGemDropChance) {
     const standaloneGems = getStandaloneWildsGems();
     const pool = isAlpha
       ? standaloneGems.filter((g) => g.kind !== "status")
@@ -469,8 +547,10 @@ export function dealWildsEnemies(rng: () => number) {
   ]) {
     const left = spawns.find((s) => s.id === a);
     const right = spawns.find((s) => s.id === b);
-    if (left && right && rng() < 0.5)
+    if (left && right && rng() < 0.5) {
       [left.point, right.point] = [right.point, left.point];
+      [left.packId, right.packId] = [right.packId, left.packId];
+    }
   }
   // Reinforcement choices use the original slot's HP, damage and XP budget.
   for (const spawn of spawns) {

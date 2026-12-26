@@ -1601,7 +1601,7 @@ describe("Wanderers authoritative server room & combat", () => {
 
     service.setAutoTickEnabled(true);
     const started = await gateway.wanderersStartRun(
-      { mode: "coop-wilds", roomId, seed: 777 },
+      { initialZone: "wilds", mode: "coop-wilds", roomId, seed: 777 },
       createMockClient("sock-host"),
     );
     expect(started.ok).toBe(true);

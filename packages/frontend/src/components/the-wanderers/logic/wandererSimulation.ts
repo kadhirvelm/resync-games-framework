@@ -448,6 +448,40 @@ export function applyAttackLunge(
 }
 
 /**
+ * Applies a short backward recoil impulse opposite `aimDirection` when firing
+ * ranged or beam weapons while keeping the character facing toward the target
+ * and never interrupting an active dodge.
+ * @param state - Current wanderer state
+ * @param aimDirection - Shot aim vector (recoil pushes opposite this vector)
+ * @param recoilDistanceCells - Total backward push distance in world units
+ * @param durationSeconds - Recoil impulse duration in seconds
+ * @returns Updated state with active backward recoil impulse
+ */
+export function applyRangedRecoil(
+  state: WandererState,
+  aimDirection: GridPoint,
+  recoilDistanceCells: number,
+  durationSeconds = 0.09,
+): WandererState {
+  if (recoilDistanceCells <= 0 || state.dodgeRemainingSeconds > 0) {
+    return state;
+  }
+  const unit = normalizeVector(aimDirection) ?? { x: state.facing, y: 0 };
+  const safeDuration = Math.max(0.02, durationSeconds);
+  return {
+    ...state,
+    facing: nextFacing(state.facing, unit.x),
+    lungeRemainingSeconds: safeDuration,
+    lungeVelocity: {
+      x: (-unit.x * recoilDistanceCells) / safeDuration,
+      y: (-unit.y * recoilDistanceCells) / safeDuration,
+    },
+    mode: "paused",
+    target: state.position,
+  };
+}
+
+/**
  * Cancels the tail of an active dodge early into an offensive Dash-Strike,
  * trading remaining dodge immunity for immediate forward strike momentum
  * (mirroring Hades's dash-strike commitment rule).

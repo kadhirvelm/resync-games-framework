@@ -1,8 +1,4 @@
 import {
-  THREE_D_LAST_WORLD_KEY,
-  THREE_D_SAVE_KEY,
-} from "@/components/babylonGame/logic/prototypeRun";
-import {
   AUTOSAVE_SLOT,
   SIM_SAVE_FORMAT,
   SIM_SAVE_VERSION,
@@ -82,20 +78,5 @@ export function getResumeExperienceIds(
   const ids = new Set<GameExperienceId>();
   if (hasStoredTowerClimb(storage)) ids.add("towers-of-coreborn");
   if (hasStoredDescentRun(storage)) ids.add("descent");
-  try {
-    const lastWorld = storage.getItem(THREE_D_LAST_WORLD_KEY);
-    const raw = lastWorld
-      ? storage.getItem(`${THREE_D_SAVE_KEY}.${lastWorld}`)
-      : null;
-    const saved = raw ? JSON.parse(raw) : null;
-    if (
-      saved?.version === 1 &&
-      saved.prototypeId === lastWorld &&
-      saved.finished === false
-    )
-      ids.add("three-d-sandbox");
-  } catch {
-    /* Resume is best effort when browser storage is unavailable. */
-  }
   return ids;
 }

@@ -1,8 +1,10 @@
-import type {
-  CollectedItemDefinition,
-  GameplayEvent,
-  GameplayState,
-  HotbarSlotIndex,
+import {
+  type CollectedItemDefinition,
+  type GameplayEvent,
+  type GameplayState,
+  getUnlockedHotbarSlots,
+  type HotbarSlotIndex,
+  isHotbarSlotUnlocked,
 } from "../gameplayTypes";
 import {
   formatBackpackRequirement,
@@ -14,7 +16,6 @@ import {
   isItemTradable,
   matchesItemRequirement,
   removeFromBackpackSlot,
-  takeBackpackItem,
 } from "../inventory/runtime";
 import type { BackpackItemDefinition } from "../inventory/types";
 import type { GridPoint } from "../wandererSimulation";
@@ -1015,6 +1016,40 @@ function findMissingCosts(
 }
 
 /**
+ * Removes matching tradable stacks from `gameplay.backpack` without ever
+ * consuming quest-bound or non-tradable items (matching `findMissingCosts`).
+ */
+function takeTradableBackpackCost(
+  gameplay: GameplayState,
+  cost: Extract<NpcShopCost, { kind: "backpack-item" }>,
+): GameplayState {
+  let remaining = Math.max(1, Math.floor(cost.quantity ?? 1));
+  const bag = getBackpackState(gameplay);
+  const nextSlots = [...bag.slots];
+  for (let i = nextSlots.length - 1; i >= 0 && remaining > 0; i -= 1) {
+    const slot = nextSlots[i];
+    if (
+      !slot ||
+      !isItemTradable(slot.definition) ||
+      !matchesItemRequirement(slot, cost)
+    ) {
+      continue;
+    }
+    if (slot.quantity <= remaining) {
+      remaining -= slot.quantity;
+      nextSlots[i] = null;
+    } else {
+      nextSlots[i] = { ...slot, quantity: slot.quantity - remaining };
+      remaining = 0;
+    }
+  }
+  return {
+    ...gameplay,
+    backpack: { ...bag, slots: nextSlots },
+  };
+}
+
+/**
  * Atomically deducts a verified list of costs from `gameplay`.
  */
 function deductCosts(
@@ -1047,7 +1082,7 @@ function deductCosts(
       continue;
     }
     if (cost.kind === "backpack-item") {
-      next = takeBackpackItem(next, cost).gameplay;
+      next = takeTradableBackpackCost(next, cost);
       continue;
     }
     if (cost.kind === "health") {
@@ -1163,25 +1198,6 @@ export function evaluateShopOfferAvailability(
       stockRemaining,
     };
   }
-  if (offer.reward.kind === "backpack-item") {
-    const qty = Math.max(1, Math.floor(offer.reward.quantity ?? 1));
-    const dryRun = giveBackpackItem(
-      gameplay,
-      offer.reward.definition,
-      qty,
-      offer.reward.instanceData,
-    );
-    if (!dryRun.ok) {
-      return {
-        available: false,
-        missingCosts: [],
-        purchaseCount,
-        reason: "Backpack full",
-        stockRemaining,
-      };
-    }
-  }
-
   const missingCosts = findMissingCosts(
     gameplay,
     offer.costs,
@@ -1199,6 +1215,31 @@ export function evaluateShopOfferAvailability(
         : "Cannot afford",
       stockRemaining,
     };
+  }
+
+  if (offer.reward.kind === "backpack-item") {
+    const qty = Math.max(1, Math.floor(offer.reward.quantity ?? 1));
+    let dryRunState = gameplay;
+    for (const cost of offer.costs) {
+      if (cost.kind === "backpack-item") {
+        dryRunState = takeTradableBackpackCost(dryRunState, cost);
+      }
+    }
+    const dryRun = giveBackpackItem(
+      dryRunState,
+      offer.reward.definition,
+      qty,
+      offer.reward.instanceData,
+    );
+    if (!dryRun.ok) {
+      return {
+        available: false,
+        missingCosts: [],
+        purchaseCount,
+        reason: "Backpack full",
+        stockRemaining,
+      };
+    }
   }
 
   return {
@@ -1229,27 +1270,53 @@ function findShopInteraction(
 }
 
 /**
- * Equips an ability into `preferredSlot` or the first empty hotbar slot (`0..3`).
+ * Equips an ability into `preferredSlot` (if unlocked) or the first empty
+ * unlocked hotbar slot, clearing any displaced weapon's `equippedSlot`
+ * reference + stale Power Lab recipe.
  */
 function grantAbilityToState(
   gameplay: GameplayState,
   ability: Extract<NpcShopReward, { kind: "ability" }>["ability"],
   preferredSlot?: HotbarSlotIndex,
 ): GameplayState {
-  const alreadyKnown = gameplay.equippedAbilities.some(
-    (entry) => entry.id === ability.id,
-  );
-  const equippedAbilities = alreadyKnown
-    ? gameplay.equippedAbilities
-    : [...gameplay.equippedAbilities, ability];
   const slotMap = { ...gameplay.equippedAbilitySlotMap };
-  const targetSlot =
-    preferredSlot ?? HOTBAR_SLOTS.find((idx) => !slotMap[idx]) ?? 3;
-  slotMap[targetSlot] = ability;
+  const unlockedSlots = getUnlockedHotbarSlots(gameplay);
+  const candidateSlot =
+    preferredSlot !== undefined && isHotbarSlotUnlocked(gameplay, preferredSlot)
+      ? preferredSlot
+      : (unlockedSlots.find((idx) => !slotMap[idx]) ?? unlockedSlots[0]);
+  if (candidateSlot === undefined) {
+    return gameplay;
+  }
+  slotMap[candidateSlot] = ability;
+  const equippedAbilities = HOTBAR_SLOTS.map((idx) => slotMap[idx]).filter(
+    (entry): entry is NonNullable<typeof entry> => Boolean(entry),
+  );
+  const nextArsenal = gameplay.weaponArsenal
+    ? {
+        ...gameplay.weaponArsenal,
+        weapons: gameplay.weaponArsenal.weapons.map((w) =>
+          w.equippedSlot === candidateSlot ? { ...w, equippedSlot: null } : w,
+        ),
+      }
+    : gameplay.weaponArsenal;
+  const nextPowerLab = gameplay.powerLab
+    ? (() => {
+        const nextRecipes = { ...gameplay.powerLab.equippedRecipes };
+        if (ability.powerRecipe) {
+          nextRecipes[candidateSlot] = ability.powerRecipe;
+        } else {
+          delete nextRecipes[candidateSlot];
+        }
+        return { ...gameplay.powerLab, equippedRecipes: nextRecipes };
+      })()
+    : gameplay.powerLab;
   return {
     ...gameplay,
     equippedAbilities,
     equippedAbilitySlotMap: slotMap,
+    powerLab: nextPowerLab,
+    weaponArsenal: nextArsenal,
   };
 }
 

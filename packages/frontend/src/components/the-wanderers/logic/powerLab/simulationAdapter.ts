@@ -8,6 +8,7 @@ import {
 } from "../comboWeapons";
 import { consumeAbilityCharge } from "../cooldownLoops";
 import {
+  type ActiveAttackEffect,
   BASIC_ATTACK_RANGE,
   COMBO_WINDOW_SECONDS,
   castEquippedAbility,
@@ -25,6 +26,7 @@ import {
   LEVEL_UP_HEAL_AMOUNT,
   possessTargetEnemy,
   rallyCompanions,
+  recallActiveProjectiles,
   recordDefeatedBossOutcome,
   requestBasicAttack,
   requestInkNova,
@@ -68,6 +70,7 @@ import {
   type ProjectileHit,
   type ProjectileModifier,
   RANGED_MODIFIER_PRESETS,
+  RANGED_WEAPON_CATALOG,
   type RangedWeaponKind,
   spawnRangedProjectiles,
 } from "../rangedProjectiles";
@@ -78,6 +81,7 @@ import {
   stepExtendedStatusesDetailed,
 } from "../statusReactions";
 import {
+  applyRangedRecoil,
   clampToBounds,
   DEFAULT_GRID_BOUNDS,
   DEFAULT_WANDERER_CONFIG,
@@ -146,6 +150,24 @@ import {
   type WanderersDomainEvent,
   type WorldCollisionAdapter,
 } from "./types";
+
+/**
+ * Extracts active character evolution on-hit traits (`burn`, `frostBonusDamage`,
+ * `leechHealPerHit`) so forged weapons and abilities run through `PowerRecipe`
+ * honor the player's evolved elemental class identically to basic attacks.
+ */
+function buildArenaCharacterAffinity(
+  gameplay: Partial<Pick<GameplayState, "affinityPath" | "stats">>,
+): WorkingCombatArena["characterAffinity"] {
+  if (!gameplay.affinityPath || !gameplay.stats) return undefined;
+  return {
+    affinityPath: gameplay.affinityPath,
+    attackColor: gameplay.stats.attackColor,
+    burnDamagePerSecond: gameplay.stats.burnDamagePerSecond,
+    frostBonusDamage: gameplay.stats.frostBonusDamage,
+    leechHealPerHit: gameplay.stats.leechHealPerHit,
+  };
+}
 
 /**
  * Executes a single resolved Combo Weapon step (either melee or ranged, plus
@@ -411,6 +433,20 @@ function executeSingleComboWeaponStep(
         ownerActorId: step.actorId,
       },
     );
+    arena.activeEffects.push({
+      affinity: null,
+      angle: Math.atan2(aimDir.y, aimDir.x),
+      color: RANGED_WEAPON_CATALOG[rangedKind].color,
+      durationSeconds: 0.28,
+      id: `rcast-${arena.nextEffectIdRef.value}`,
+      kind: "ranged-cast",
+      origin: { ...effectivePos },
+      radius: 1,
+      rangedWeaponKind: rangedKind,
+      remainingSeconds: 0.28,
+    });
+    arena.nextEffectIdRef.value += 1;
+
     const combinedStatuses: ExtendedStatusId[] = [...impactStatuses];
     for (const s of chargedSpec.statusEffects ?? []) {
       if (!combinedStatuses.includes(s.kind)) {
@@ -657,10 +693,13 @@ export function executeRecipeCast(
   const isPackTacticalSkill =
     recipe.delivery === "companion" &&
     recipe.tags.some((t) => t.startsWith("pack-mode:"));
+  const permanentCompanions = gameplay.companions.filter(
+    (c) => !c.isTemporary,
+  ).length;
   if (
     recipe.delivery === "companion" &&
     !isPackTacticalSkill &&
-    gameplay.companions.length >= gameplay.maxCompanions
+    permanentCompanions >= gameplay.maxCompanions
   )
     reason = "Companion slots are full.";
   if (
@@ -946,6 +985,7 @@ export function executeRecipeCast(
         arenaRules: workingRuntime.arenaRules,
         bossDefeated: workingGameplay.runStats.bossDefeated,
         budgets,
+        characterAffinity: buildArenaCharacterAffinity(workingGameplay),
         defeatedEnemyIds: { ...workingRuntime.defeatedEnemyIds },
         dyingEnemies: [...workingGameplay.dyingEnemies],
         enemies: [...workingGameplay.enemies],
@@ -1016,12 +1056,14 @@ export function executeRecipeCast(
         xp: moveXp.xp,
         xpToNextLevel: moveXp.xpToNextLevel,
       };
-      if (moveXp.levelHeal > 0 && workingWanderer) {
+      const moveTotalHeal =
+        moveXp.levelHeal + (moveArena.leechHealAccumulated ?? 0);
+      if (moveTotalHeal > 0 && workingWanderer) {
         workingWanderer = {
           ...workingWanderer,
           health: Math.min(
             moveXp.stats.maxHealth,
-            workingWanderer.health + moveXp.levelHeal,
+            workingWanderer.health + moveTotalHeal,
           ),
           maxHealth: moveXp.stats.maxHealth,
         };
@@ -1109,6 +1151,26 @@ export function executeRecipeCast(
         if (mod) extraModifiers.push(mod);
       }
     }
+    if (recipe.nodes.some((n) => n.featureId === "ranged-preset:recallBlade")) {
+      const recalled = recallActiveProjectiles(
+        workingGameplay,
+        effectivePlayerPos,
+      );
+      if (recalled.recalledCount > 0) {
+        return {
+          barrierDelta: 0,
+          domainEvents: eventBuffer.events,
+          gameplay: recalled.gameplay,
+          hpSpent: 0,
+          legacyEvents: ["projectile-recalled"],
+          manaSpent: 0,
+          playerHealAmount: 0,
+          rejected: false,
+          runtime: { ...workingRuntime, nextSeq: eventBuffer.nextSeq },
+          updatedWanderer: context?.wanderer,
+        };
+      }
+    }
     const baseSpec = getEffectiveRangedSpec(workingGameplay, extraModifiers);
     const compiledSpec = {
       ...baseSpec,
@@ -1190,11 +1252,42 @@ export function executeRecipeCast(
       });
     }
 
+    const rangedKey = chargedSpec.weaponKind ?? "arcane-bolt";
+    const rangedDef = RANGED_WEAPON_CATALOG[rangedKey];
+    const recoilDist = rangedDef.recoilDistance * (1 + chargeRatio * 0.45);
+    if (workingWanderer && recoilDist > 0) {
+      workingWanderer = applyRangedRecoil(
+        workingWanderer,
+        normalizedAim,
+        recoilDist,
+      );
+    }
+
+    const rangedCastEffect: ActiveAttackEffect = {
+      affinity: workingGameplay.affinityPath,
+      angle: Math.atan2(normalizedAim.y, normalizedAim.x),
+      color: recipe.presentation.accentColor,
+      durationSeconds: 0.28,
+      id: `rcast-${nextEffectIdRef.value}`,
+      kind: "ranged-cast",
+      origin: { ...effectivePlayerPos },
+      radius: 1,
+      rangedWeaponKind: rangedKey,
+      remainingSeconds: 0.28,
+    };
+    nextEffectIdRef.value += 1;
+
     return {
       barrierDelta: resourceBarrierDelta,
       domainEvents: eventBuffer.events,
       gameplay: {
         ...workingGameplay,
+        activeEffects: [
+          ...workingGameplay.activeEffects.filter(
+            (e) => e.kind !== "ranged-cast",
+          ),
+          rangedCastEffect,
+        ],
         nextEffectId: nextEffectIdRef.value,
         pendingProjectiles: [
           ...workingGameplay.pendingProjectiles,
@@ -1232,6 +1325,7 @@ export function executeRecipeCast(
     arenaRules: workingRuntime.arenaRules,
     bossDefeated: workingGameplay.runStats.bossDefeated,
     budgets,
+    characterAffinity: buildArenaCharacterAffinity(workingGameplay),
     defeatedEnemyIds: { ...workingRuntime.defeatedEnemyIds },
     dyingEnemies: [...workingGameplay.dyingEnemies],
     enemies: [...workingGameplay.enemies],
@@ -1386,7 +1480,7 @@ export function executeRecipeCast(
       hpSpent: resourceHpSpent,
       legacyEvents: arena.legacyEvents,
       manaSpent: resourceManaSpent,
-      playerHealAmount: xpOutcome.levelHeal,
+      playerHealAmount: xpOutcome.levelHeal + (arena.leechHealAccumulated ?? 0),
       rejected: false,
       runtime: {
         ...workingRuntime,
@@ -1955,6 +2049,19 @@ export function executeRecipeCast(
       castId,
       chargeRatio,
     );
+    if (workingWanderer) {
+      const beamWidth = Math.max(
+        0.5,
+        compiled.radius || recipe.geometry.radius || 0.7,
+      );
+      const beamRecoil = (0.14 + beamWidth * 0.12) * (1 + chargeRatio * 0.45);
+      workingWanderer = applyRangedRecoil(
+        workingWanderer,
+        normalizedAim,
+        beamRecoil,
+        0.1,
+      );
+    }
     return finalizeArenaResult(
       arena,
       "ranged",
@@ -2141,6 +2248,7 @@ export function stepPowerLabTick(
   activeEffects: GameplayState["activeEffects"];
   alphaBonusPoints: number;
   bossDefeated: boolean;
+  completedCooldowns?: Array<{ abilityId: string; cooldownSeconds: number }>;
   domainEvents: WanderersDomainEvent[];
   dyingEnemies: GameplayState["dyingEnemies"];
   enemies: EnemyInstance[];
@@ -2195,6 +2303,7 @@ export function stepPowerLabTick(
     arenaRules: runtime.arenaRules,
     bossDefeated: gameplay.runStats.bossDefeated,
     budgets,
+    characterAffinity: buildArenaCharacterAffinity(gameplay),
     defeatedEnemyIds: { ...runtime.defeatedEnemyIds },
     dyingEnemies: [...gameplay.dyingEnemies],
     enemies: [...gameplay.enemies],
@@ -2656,18 +2765,22 @@ export function stepPowerLabTick(
     rng,
   );
 
+  const effectiveBaseAttack = gameplay.stats?.attackDamage ?? 10;
+  const effectiveMaxHealth = gameplay.stats?.maxHealth ?? 100;
+
   // 5c. Step Wave B5 movement runtime (active Leap arc + landing slam, Dash Trails, Dash Clones, Perfect Dodge window)
   const moveStep = stepMovementRuntimeForTick(
     arena,
     runtime,
     playerPos,
-    10,
+    effectiveBaseAttack,
     dt,
     resolveCollision,
     rng,
     context?.playerDamageTaken ?? 0,
     worldAdapter.bounds,
     worldAdapter.resolveHardBoundary,
+    context?.playerMoveInput,
   );
   const effectiveStepPlayerPos = moveStep.playerPositionOverride ?? playerPos;
   const hasLockingMovement = Boolean(
@@ -2708,6 +2821,7 @@ export function stepPowerLabTick(
     rng,
     resolveCollision,
     context?.actor,
+    effectiveBaseAttack,
   );
 
   // 8b. Step queued Combo Weapon follow-up steps (Chaos / custom series)
@@ -2754,7 +2868,13 @@ export function stepPowerLabTick(
   }
 
   // 9. Step Wave B6 resource mechanics (heat cool, combo decay, kill stacks, stored damage decay)
-  let nextRuntime = stepResourcesForTick(runtime, dt, arena.kills, 10, 100);
+  let nextRuntime = stepResourcesForTick(
+    runtime,
+    dt,
+    arena.kills,
+    effectiveBaseAttack,
+    effectiveMaxHealth,
+  );
 
   // Step phase/transformation safely — relocate out of interior walls if phase just expired
   const formStep = stepMovementFormSafely(
@@ -2834,6 +2954,7 @@ export function stepPowerLabTick(
     alphaBonusPoints: arena.alphaBonusPoints,
     bossDefeated: arena.bossDefeated,
     channelManaSpent: meleeStep.manaSpent,
+    completedCooldowns: moveStep.completedCooldowns,
     domainEvents: eventBuffer.events,
     dyingEnemies: arena.dyingEnemies,
     enemies: arena.enemies,
@@ -2845,7 +2966,8 @@ export function stepPowerLabTick(
     playerHealAmount:
       spatialStep.playerHealAmount +
       compStep.playerHealAmount +
-      moveStep.playerHealFromPerfectDodge,
+      moveStep.playerHealFromPerfectDodge +
+      (arena.leechHealAccumulated ?? 0),
     playerManaRefund: moveStep.manaRefund,
     playerPositionOverride: finalPositionOverride,
     playerPositionOverrideIgnoresInterior:
@@ -3075,7 +3197,13 @@ export function executePowerCommand(
     deltas.barrierDelta = exec.barrierDelta ?? 0;
     const baseNextWanderer = {
       ...(exec.updatedWanderer ?? wanderer),
-      mana: Math.max(0, wanderer.mana - deltas.manaSpent),
+      mana:
+        exec.manaSpent !== undefined && exec.updatedWanderer
+          ? Math.min(
+              exec.gameplay.stats.maxMana,
+              Math.max(0, exec.updatedWanderer.mana),
+            )
+          : Math.max(0, wanderer.mana - deltas.manaSpent),
     };
     const nextWanderer: WandererState = {
       ...baseNextWanderer,
@@ -3310,7 +3438,13 @@ export function executePowerCommand(
     if (chargeState) deltas.chargesSpent = 1;
     const baseNextWanderer = {
       ...(exec.updatedWanderer ?? wanderer),
-      mana: Math.max(0, wanderer.mana - deltas.manaSpent),
+      mana:
+        exec.manaSpent !== undefined && exec.updatedWanderer
+          ? Math.min(
+              exec.gameplay.stats.maxMana,
+              Math.max(0, exec.updatedWanderer.mana),
+            )
+          : Math.max(0, wanderer.mana - deltas.manaSpent),
     };
     return {
       domainEvents: exec.domainEvents,

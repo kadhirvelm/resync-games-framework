@@ -5,7 +5,7 @@ import type { BeamPresetKey } from "../beamSkills";
 import {
   DEFAULT_PUNCH_ABILITY,
   HOTBAR_SLOT_INDICES,
-  isClassAbility,
+  isHotbarSlotUnlocked,
   isWeaponHotbarSlot,
   setEquippedAbilityAtSlot,
 } from "../gameplayLoop";
@@ -316,7 +316,11 @@ export function compileWeaponToAbility(
   const recipe = compileWeaponToRecipe(weapon);
   const ability = buildAbilityDefinitionFromRecipe(recipe);
   const iconUrl = getWeaponIconSrc(weapon.weaponKey);
-  return iconUrl ? { ...ability, iconUrl } : ability;
+  return {
+    ...ability,
+    iconUrl: iconUrl ?? ability.iconUrl,
+    weaponKey: weapon.weaponKey,
+  };
 }
 
 /**
@@ -679,9 +683,9 @@ export function uninstallGemFromWeapon(
 }
 
 /**
- * Equips an owned weapon into one of the 4 hotbar slots (`0..3` = LMB, RMB, Q, E),
+ * Equips an owned weapon into an unlocked hotbar slot (`0..3` = LMB, RMB, Q, E),
  * compiling its current base + installed gems into the active hotbar ability.
- * Refuses to overwrite whichever slot currently holds the evolution class ability.
+ * Any unlocked slot may hold a weapon (including replacing an evolution ability).
  * @param gameplay - Current gameplay state
  * @param weaponInstanceId - Weapon instance to equip
  * @param slotIndex - Target hotbar slot (`0..3`)
@@ -693,16 +697,15 @@ export function equipWeaponToSlot(
   slotIndex: HotbarSlotIndex,
 ): GameplayState {
   if (!isWeaponHotbarSlot(slotIndex)) return gameplay;
-  if (isClassAbility(gameplay.equippedAbilitySlotMap?.[slotIndex])) {
-    return gameplay;
-  }
+  if (!isHotbarSlotUnlocked(gameplay, slotIndex)) return gameplay;
   const arsenal = getWeaponArsenal(gameplay);
   const target = arsenal.weapons.find((w) => w.instanceId === weaponInstanceId);
   if (!target) return gameplay;
   if (target.equippedSlot !== null && target.equippedSlot !== slotIndex) {
     gameplay = unequipWeaponFromSlot(gameplay, weaponInstanceId);
   }
-  const nextWeapons = arsenal.weapons.map((w) => {
+  const currentArsenal = getWeaponArsenal(gameplay);
+  const nextWeapons = currentArsenal.weapons.map((w) => {
     if (w.instanceId === weaponInstanceId) {
       return { ...w, equippedSlot: slotIndex };
     }
@@ -718,7 +721,7 @@ export function equipWeaponToSlot(
   const nextGameplay: GameplayState = {
     ...gameplay,
     weaponArsenal: {
-      ...arsenal,
+      ...currentArsenal,
       weapons: nextWeapons,
     },
   };
@@ -800,6 +803,12 @@ export function moveOrSwapWeaponHotbarSlot(
 ): GameplayState {
   if (fromSlot === toSlot) return gameplay;
   if (!isWeaponHotbarSlot(fromSlot) || !isWeaponHotbarSlot(toSlot)) {
+    return gameplay;
+  }
+  if (
+    !isHotbarSlotUnlocked(gameplay, fromSlot) ||
+    !isHotbarSlotUnlocked(gameplay, toSlot)
+  ) {
     return gameplay;
   }
   const arsenal = getWeaponArsenal(gameplay);

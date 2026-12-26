@@ -187,11 +187,14 @@ export function stepMotionTrack(
   const target = sampleMotion(track, playbackMs);
   if (!target) return current;
   addCorrection(track, current, track.rendered ?? target);
-  const keep = Math.exp(-CORRECTION_DECAY_RATE * dtSeconds);
-  track.correction = {
-    x: track.correction.x * keep,
-    y: track.correction.y * keep,
-  };
+  const safeDt = Number.isFinite(dtSeconds) ? Math.max(0, dtSeconds) : 0;
+  const keep = Math.exp(-CORRECTION_DECAY_RATE * safeDt);
+  const cx = track.correction.x * keep;
+  const cy = track.correction.y * keep;
+  track.correction =
+    Math.abs(cx) < 1e-4 && Math.abs(cy) < 1e-4
+      ? { x: 0, y: 0 }
+      : { x: cx, y: cy };
   track.rendered = {
     x: target.x + track.correction.x,
     y: target.y + track.correction.y,

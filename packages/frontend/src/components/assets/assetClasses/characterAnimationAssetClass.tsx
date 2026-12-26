@@ -31,6 +31,7 @@ export const CHARACTER_ANIMATION_ASSET_CLASS: AssetClassDefinition = {
     submitLabel: "Generate animated set",
   },
   Gallery: CharacterAnimationGallery,
+  gameId: "the-wanderers",
   generate: () =>
     Promise.resolve({
       code: "BAD_REQUEST",

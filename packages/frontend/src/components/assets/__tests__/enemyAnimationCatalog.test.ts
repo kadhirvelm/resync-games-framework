@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { buildEnemyAnimationCatalog } from "../enemyAnimationCatalog";
 
 describe("enemyAnimationCatalog", () => {
-  it("lists Mossroot Golem first, Alpha Bramble Sprite, Mossroot trio, and all three biome slimes with live strips and spawn rooms", () => {
+  it("lists Mossroot Golem first, Alpha Bramble Sprite, Mossroot trio, training dummy, and all three biome slimes with live strips and spawn rooms", () => {
     const catalog = buildEnemyAnimationCatalog();
     expect(catalog.animated.map((e) => e.id)).toEqual([
       "mossroot-golem",
@@ -13,6 +13,7 @@ describe("enemyAnimationCatalog", () => {
       "mushroom-archer",
       "rootcaller",
       "stoneback-mimic",
+      "training-dummy",
       "frost-slime",
       "ember-slime",
     ]);
@@ -56,6 +57,7 @@ describe("enemyAnimationCatalog", () => {
     const moss = catalog.animated.find((e) => e.id === "moss-slime");
     expect(moss?.spawns.map((s) => s.id)).toEqual([
       "slime-1",
+      "slime-4",
       "slime-2",
       "slime-3",
     ]);
@@ -73,13 +75,17 @@ describe("enemyAnimationCatalog", () => {
     const frost = catalog.animated.find((e) => e.id === "frost-slime");
     expect(frost?.spawns.map((s) => s.roomName)).toEqual([
       "Rime Entryway",
+      "Rime Entryway",
       "Glacial Crossing",
+      "Glacial Crossing",
+      "Permafrost Bastion",
     ]);
 
     const ember = catalog.animated.find((e) => e.id === "ember-slime");
     expect(ember?.spawns.map((s) => s.roomName)).toEqual([
       "Ash Gatehouse",
       "Magma Tunnels",
+      "Brimstone Crucible",
     ]);
   });
 

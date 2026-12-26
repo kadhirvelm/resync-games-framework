@@ -13,8 +13,14 @@ import {
   getEquippedAbilityInSlot,
   getEquippedMovementAbility,
   getNextEvolutionMilestoneLevel,
+  getPreviousEvolutionTarget,
   getUnlockedEvolutionTierForLevel,
+  getUnlockedHotbarSlots,
+  hasUnpickedEvolutionMilestone,
+  isHotbarSlotUnlocked,
+  revertToPreviousEvolutionMilestone,
   selectEvolutionChoice,
+  stepGameplayLoop,
   triggerBasicAttack,
   WEAPON_HOTBAR_SLOT_INDICES,
 } from "../logic/gameplayLoop";
@@ -94,24 +100,26 @@ describe("Egg Critter Evolutions (Lv. 10 / 20 / 30) & Class RMB Slot", () => {
     }
   });
 
-  test("evolving at Lv. 10 -> Lv. 20 -> Lv. 30 scales stats, levels up RMB class ability, and upgrades Space movement ability", () => {
+  test("evolving at Lv. 10 -> Lv. 20 -> Lv. 30 unlocks RMB -> Q -> E and keeps each evolution ability (5 total at Lv. 30)", () => {
     let state = {
       ...createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1),
       level: 10,
       pendingEvolutionChoice: true,
     };
+    expect(getUnlockedHotbarSlots(state)).toEqual([0]);
 
-    // Tier 1 (Lv. 10) — Ember Giant
+    // Tier 1 (Lv. 10) — Ember Giant unlocks RMB (slot 1) -> 3 abilities (LMB + Space + RMB)
     const t1 = selectEvolutionChoice(state, "ember");
     state = t1.gameplay;
     expect(state.evolutionTier).toBe(1);
     expect(state.affinityPath).toBe("ember");
     expect(state.pendingEvolutionChoice).toBe(false);
+    expect(getUnlockedHotbarSlots(state)).toEqual([0, 1]);
 
     const rmb1 = getEquippedAbilityInSlot(state, CLASS_ABILITY_SLOT_INDEX);
     const move1 = getEquippedMovementAbility(state);
-    expect(rmb1?.name).toBe("Cinder Eruption I");
-    expect(move1?.name).toBe("Blaze Trail I");
+    expect(rmb1?.name).toBe("Cinder Eruption");
+    expect(move1?.name).toBe("Blaze Trail");
     const t1Atk = state.stats.attackDamage;
     const t1Burn = state.stats.burnDamagePerSecond;
 
@@ -120,108 +128,146 @@ describe("Egg Critter Evolutions (Lv. 10 / 20 / 30) & Class RMB Slot", () => {
     expect(blockedRetry.gameplay.evolutionTier).toBe(1);
     expect(blockedRetry.gameplay.affinityPath).toBe("ember");
 
-    // Tier 2 (Lv. 20) — Cinder Titan
+    // Tier 2 (Lv. 20) — Cinder Titan unlocks Q (slot 2) -> 4 abilities, keeping Tier 1 on RMB
     state = { ...state, level: 20, pendingEvolutionChoice: true };
     const t2 = selectEvolutionChoice(state, "ember");
     state = t2.gameplay;
     expect(state.evolutionTier).toBe(2);
+    expect(getUnlockedHotbarSlots(state)).toEqual([0, 1, 2]);
     expect(state.stats.attackDamage).toBeGreaterThan(t1Atk);
     expect(state.stats.burnDamagePerSecond).toBeGreaterThan(t1Burn);
 
-    const rmb2 = getEquippedAbilityInSlot(state, CLASS_ABILITY_SLOT_INDEX);
+    const rmbAfterT2 = getEquippedAbilityInSlot(state, 1);
+    const q2 = getEquippedAbilityInSlot(state, 2);
     const move2 = getEquippedMovementAbility(state);
-    expect(rmb2?.name).toBe("Cinder Eruption II");
-    expect(rmb2?.cooldownSeconds).toBeLessThan(rmb1?.cooldownSeconds ?? 99);
-    expect(move2?.name).toBe("Blaze Trail II");
-    expect(move2?.cooldownSeconds).toBeLessThan(move1?.cooldownSeconds ?? 99);
+    expect(rmbAfterT2?.name).toBe("Cinder Eruption");
+    expect(q2?.name).toBe("Molten Faultline");
+    expect(move2?.name).toBe("Magma Charge");
 
-    // Tier 3 (Lv. 30) — Solar Sovereign
+    // Tier 3 (Lv. 30) — Solar Sovereign unlocks E (slot 3) -> 5 abilities (LMB, Space, RMB, Q, E)
     state = { ...state, level: 30, pendingEvolutionChoice: true };
     const t3 = selectEvolutionChoice(state, "ember");
     state = t3.gameplay;
     expect(state.evolutionTier).toBe(3);
+    expect(getUnlockedHotbarSlots(state)).toEqual([0, 1, 2, 3]);
     expect(state.stats.attackDamage).toBeGreaterThan(
       t2.gameplay.stats.attackDamage,
     );
 
-    const rmb3 = getEquippedAbilityInSlot(state, CLASS_ABILITY_SLOT_INDEX);
+    const rmbAfterT3 = getEquippedAbilityInSlot(state, 1);
+    const qAfterT3 = getEquippedAbilityInSlot(state, 2);
+    const e3 = getEquippedAbilityInSlot(state, 3);
     const move3 = getEquippedMovementAbility(state);
-    expect(rmb3?.name).toBe("Cinder Eruption III");
-    expect(rmb3?.cooldownSeconds).toBeLessThan(rmb2?.cooldownSeconds ?? 99);
-    expect(move3?.name).toBe("Blaze Trail III");
+    expect(rmbAfterT3?.name).toBe("Cinder Eruption");
+    expect(qAfterT3?.name).toBe("Molten Faultline");
+    expect(e3?.name).toBe("Newborn Sun");
+    expect(move3?.name).toBe("Solar Wheel");
   });
 
-  test("class ability can be moved to any hotbar slot, upgrades in place, and cannot be dropped or overwritten", () => {
+  test("slots unlock progressively LMB -> RMB (10) -> Q (20) -> E (30) and any unlocked slot accepts weapons or abilities", () => {
     const pos = { x: 0, y: 0 };
-    let state = {
-      ...createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1),
-      level: 10,
-      pendingEvolutionChoice: true,
-    };
+    let state = createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1);
+
+    // Before evolution (Lv. 1): only LMB (slot 0) is unlocked; RMB, Q, E are locked
+    expect(getUnlockedHotbarSlots(state)).toEqual([0]);
+    expect(isHotbarSlotUnlocked(state, 0)).toBe(true);
+    expect(isHotbarSlotUnlocked(state, 1)).toBe(false);
+    expect(isHotbarSlotUnlocked(state, 2)).toBe(false);
+    expect(isHotbarSlotUnlocked(state, 3)).toBe(false);
+
+    state = spawnWorldWeaponPickup(state, "ranged:bow", pos);
+    const lv1Find = nearbyGear(state, pos)[0];
+    expect(lv1Find?.kind).toBe("weapon");
+    if (!lv1Find) return;
+
+    const lv1Placements = gearPlacements(state, pos, lv1Find);
+    expect(lv1Placements.map((p) => p.label)).toEqual(["LMB", "RMB", "Q", "E"]);
+    expect(WEAPON_HOTBAR_SLOT_INDICES).toEqual([0, 1, 2, 3]);
+    expect(
+      lv1Placements.find((p) => p.label === "LMB")?.blocked,
+    ).toBeUndefined();
+    expect(lv1Placements.find((p) => p.label === "RMB")?.blocked).toContain(
+      "Lv. 10",
+    );
+    expect(lv1Placements.find((p) => p.label === "Q")?.blocked).toContain(
+      "Lv. 20",
+    );
+    expect(lv1Placements.find((p) => p.label === "E")?.blocked).toContain(
+      "Lv. 30",
+    );
+
+    // Evolve at Lv. 10 -> unlocks RMB (slot 1) and offers Glacial Shatter
+    state = { ...state, level: 10, pendingEvolutionChoice: true };
     state = selectEvolutionChoice(state, "frost").gameplay;
     expect(
       getEquippedAbilityInSlot(state, CLASS_ABILITY_SLOT_INDEX)?.name,
-    ).toBe("Glacial Shatter I");
+    ).toBe("Glacial Shatter");
 
-    // All 4 hotbar slots are exposed for weapon placement; whichever holds the class ability is blocked
-    state = spawnWorldWeaponPickup(state, "ranged:bow", pos);
-    const find = nearbyGear(state, pos)[0];
-    expect(find?.kind).toBe("weapon");
-    if (!find) return;
-
-    const placements = gearPlacements(state, pos, find);
-    expect(placements.map((p) => p.label)).toEqual(["LMB", "RMB", "Q", "E"]);
-    expect(WEAPON_HOTBAR_SLOT_INDICES).toEqual([0, 1, 2, 3]);
-    expect(placements.find((p) => p.label === "RMB")?.blocked).toBeTruthy();
-
-    // Attempting to overwrite the slot currently holding Glacial Shatter fails
-    const rejected = takeGear(state, pos, find.id, { kind: "equip", slot: 1 });
-    expect(rejected.ok).toBe(false);
-    expect(getEquippedAbilityInSlot(rejected.gameplay, 1)?.name).toBe(
-      "Glacial Shatter I",
+    const t1Placements = gearPlacements(state, pos, lv1Find);
+    expect(
+      t1Placements.find((p) => p.label === "LMB")?.blocked,
+    ).toBeUndefined();
+    expect(
+      t1Placements.find((p) => p.label === "RMB")?.blocked,
+    ).toBeUndefined();
+    expect(t1Placements.find((p) => p.label === "Q")?.blocked).toContain(
+      "Lv. 20",
+    );
+    expect(t1Placements.find((p) => p.label === "E")?.blocked).toContain(
+      "Lv. 30",
     );
 
-    // Equipping to Q (2) succeeds without touching RMB (1)
-    const equippedQ = takeGear(state, pos, find.id, { kind: "equip", slot: 2 });
-    expect(equippedQ.ok).toBe(true);
-    expect(getEquippedAbilityInSlot(equippedQ.gameplay, 2)?.name).toBe("Bow");
-    expect(getEquippedAbilityInSlot(equippedQ.gameplay, 1)?.name).toBe(
-      "Glacial Shatter I",
+    // Equipping to locked Q (slot 2) fails before Lv. 20
+    const blockedQ = takeGear(state, pos, lv1Find.id, {
+      kind: "equip",
+      slot: 2,
+    });
+    expect(blockedQ.ok).toBe(false);
+
+    // Moving Glacial Shatter between unlocked slots (RMB <-> LMB) works
+    const swappedLmbRmb = moveOrSwapWeaponHotbarSlot(state, 1, 0);
+    expect(getEquippedAbilityInSlot(swappedLmbRmb, 0)?.name).toBe(
+      "Glacial Shatter",
     );
 
-    // Arsenal helper also refuses to overwrite the class ability's current slot
-    const katana = grantWeaponToArsenal(equippedQ.gameplay, "melee:katana");
-    const afterBlockedEquip = equipWeaponToSlot(
+    // Swapping a weapon into a slot holding an evolution ability is allowed
+    const equippedRmb = takeGear(state, pos, lv1Find.id, {
+      kind: "equip",
+      slot: 1,
+    });
+    expect(equippedRmb.ok).toBe(true);
+    expect(getEquippedAbilityInSlot(equippedRmb.gameplay, 1)?.name).toBe("Bow");
+
+    // Moving into locked slot 3 fails until Lv. 30
+    const blockedMove = moveOrSwapWeaponHotbarSlot(equippedRmb.gameplay, 1, 3);
+    expect(getEquippedAbilityInSlot(blockedMove, 3)).toBeUndefined();
+
+    // At Lv. 20 evolution, Q (slot 2) unlocks; at Lv. 30 evolution, E (slot 3) unlocks
+    let progressed = {
+      ...equippedRmb.gameplay,
+      level: 20,
+      pendingEvolutionChoice: true,
+    };
+    progressed = selectEvolutionChoice(progressed, "frost").gameplay;
+    expect(isHotbarSlotUnlocked(progressed, 2)).toBe(true);
+    expect(isHotbarSlotUnlocked(progressed, 3)).toBe(false);
+
+    const katana = grantWeaponToArsenal(progressed, "melee:katana");
+    const katanaOnQ = equipWeaponToSlot(
       katana.gameplay,
       katana.weapon?.instanceId ?? "",
-      1,
+      2,
     );
-    expect(getEquippedAbilityInSlot(afterBlockedEquip, 1)?.name).toBe(
-      "Glacial Shatter I",
-    );
+    expect(getEquippedAbilityInSlot(katanaOnQ, 2)?.name).toBe("Katana");
 
-    // Moving the class ability from RMB (1) to E (3) frees RMB for weapons and upgrades in place on E!
-    const movedClass = moveOrSwapWeaponHotbarSlot(afterBlockedEquip, 1, 3);
-    expect(getEquippedAbilityInSlot(movedClass, 3)?.name).toBe(
-      "Glacial Shatter I",
-    );
-    expect(getEquippedAbilityInSlot(movedClass, 1)).toBeUndefined();
-
-    // Now RMB (1) accepts a weapon freely
-    const katanaOnRmb = equipWeaponToSlot(
-      movedClass,
-      katana.weapon?.instanceId ?? "",
-      1,
-    );
-    expect(getEquippedAbilityInSlot(katanaOnRmb, 1)?.name).toBe("Katana");
-
-    // Upgrading to Tier 2 upgrades the class ability in-place on slot E (3)
-    const tier2 = selectEvolutionChoice(
-      { ...katanaOnRmb, level: 20, pendingEvolutionChoice: true },
-      "frost",
-    ).gameplay;
-    expect(getEquippedAbilityInSlot(tier2, 3)?.name).toContain("II");
-    expect(getEquippedAbilityInSlot(tier2, 1)?.name).toBe("Katana");
+    progressed = {
+      ...katanaOnQ,
+      level: 30,
+      pendingEvolutionChoice: true,
+    };
+    progressed = selectEvolutionChoice(progressed, "frost").gameplay;
+    expect(isHotbarSlotUnlocked(progressed, 3)).toBe(true);
+    expect(getEquippedAbilityInSlot(progressed, 3)?.id).toContain("evo-class-");
   });
 
   test("each Level 5 evolution has distinct, working RMB and Space movement abilities matching its role", () => {
@@ -256,10 +302,13 @@ describe("Egg Critter Evolutions (Lv. 10 / 20 / 30) & Class RMB Slot", () => {
     expect(seg?.durationSeconds).toBe(2.4);
     expect(seg?.element).toBe("fire");
     expect(seg?.statusId).toBe("burn");
-    expect(seg?.damagePerTick).toBe(8);
+    // Trail damage follows Attack instead of a fixed number
+    expect(seg?.damagePerTick).toBe(
+      Math.round(ember.stats.attackDamage * 0.08),
+    );
     expect(
       getEquippedAbilityInSlot(ember, CLASS_ABILITY_SLOT_INDEX)?.effect.kind,
-    ).toBe("aoe-burst");
+    ).toBe("evolution-skill");
 
     // Frost Wisp: Crystal Blink (ice-blue blink) + Glacial Shatter (cone of piercing splitting chill shards)
     const frost = makeEvoState("frost");
@@ -284,10 +333,16 @@ describe("Egg Critter Evolutions (Lv. 10 / 20 / 30) & Class RMB Slot", () => {
       100,
     );
     expect(frostRmb.manaSpent).toBe(16);
-    expect(frostRmb.gameplay.playerProjectiles.length).toBe(3);
-    expect(
-      frostRmb.gameplay.playerProjectiles[0]?.statusEffects?.[0]?.kind,
-    ).toBe("chill");
+    const frostStep = stepGameplayLoop(
+      { ...frostRmb.gameplay, enemies: [] },
+      { x: 0, y: 0 },
+      false,
+      1 / 60,
+    ).gameplay;
+    expect(frostStep.playerProjectiles.length).toBe(3);
+    expect(frostStep.playerProjectiles[0]?.statusEffects?.[0]?.kind).toBe(
+      "chill",
+    );
 
     // Earth Warden: Root Burrow (underground tunnel) + Bramble Surge (persistent poison meadow zone)
     const earth = makeEvoState("verdant");
@@ -310,7 +365,12 @@ describe("Egg Critter Evolutions (Lv. 10 / 20 / 30) & Class RMB Slot", () => {
       100,
     );
     expect(earthRmb.manaSpent).toBe(16);
-    const hazard = earthRmb.gameplay.groundHazards[0];
+    const hazard = stepGameplayLoop(
+      { ...earthRmb.gameplay, enemies: [] },
+      { x: 0, y: 0 },
+      false,
+      1 / 60,
+    ).gameplay.groundHazards[0];
     expect(hazard?.kind).toBe("poison");
     expect(hazard?.durationSeconds).toBe(4.0);
     expect(hazard?.radius).toBe(3.2);
@@ -467,13 +527,13 @@ describe("Egg Critter Evolutions (Lv. 10 / 20 / 30) & Class RMB Slot", () => {
     );
     expect(getEquippedMovementAbility(kept.gameplay)?.id).toBe(beforeMove?.id);
 
-    // 2. Dragging offered ability into Q (slot 2) and movement into SPACE equips both where dropped
+    // 2. Dragging offered ability into an unlocked slot (LMB slot 0) and movement into SPACE equips both where dropped
     const equipped = selectEvolutionChoice(base, "frost", origin, null, {
-      classAbilitySlot: 2,
+      classAbilitySlot: 0,
       equipMovement: true,
     });
     expect(equipped.gameplay.affinityPath).toBe("frost");
-    expect(getEquippedAbilityInSlot(equipped.gameplay, 2)?.id).toBe(
+    expect(getEquippedAbilityInSlot(equipped.gameplay, 0)?.id).toBe(
       "evo-class-frost-1",
     );
     expect(getEquippedAbilityInSlot(equipped.gameplay, 1)?.id).toBe(
@@ -482,6 +542,13 @@ describe("Egg Critter Evolutions (Lv. 10 / 20 / 30) & Class RMB Slot", () => {
     expect(getEquippedMovementAbility(equipped.gameplay)?.name).toContain(
       "Crystal Blink",
     );
+
+    // 3. Attempting to place a Tier-1 offered ability into still-locked Q (slot 2) leaves Q empty
+    const lockedAttempt = selectEvolutionChoice(base, "frost", origin, null, {
+      classAbilitySlot: 2,
+      equipMovement: false,
+    });
+    expect(getEquippedAbilityInSlot(lockedAttempt.gameplay, 2)).toBeUndefined();
   });
 
   test("every Tier-1 evolution grants meaningful stat upgrades beyond visuals", () => {
@@ -586,5 +653,213 @@ describe("Egg Critter Evolutions (Lv. 10 / 20 / 30) & Class RMB Slot", () => {
     expect(to30.gameplay.evolutionGemPickups?.every((g) => g.tier === 3)).toBe(
       true,
     );
+
+    // Pick Tier 3: orbs disappear immediately and stay gone across ticks and extra milestone calls
+    const t3FormId = to30.gameplay.evolutionGemPickups?.[0]?.formId;
+    state = selectEvolutionChoice(
+      to30.gameplay,
+      "ember",
+      origin,
+      t3FormId,
+    ).gameplay;
+    expect(state.evolutionTier).toBe(3);
+    expect(state.pendingEvolutionChoice).toBe(false);
+    expect(state.evolutionGemPickups).toHaveLength(0);
+
+    const stepped = stepGameplayLoop(state, origin, false, 1 / 60).gameplay;
+    expect(stepped.evolutionGemPickups).toHaveLength(0);
+    expect(stepped.pendingEvolutionChoice).toBe(false);
+
+    const afterMax = advanceToNextEvolutionMilestone(stepped, origin).gameplay;
+    expect(afterMax.evolutionGemPickups).toHaveLength(0);
+    expect(afterMax.pendingEvolutionChoice).toBe(false);
+
+    // Any stale orbs left on a state without a valid pending evolution are swept on the next tick
+    const withStaleOrbs = {
+      ...stepped,
+      evolutionGemPickups: to30.gameplay.evolutionGemPickups,
+    };
+    const swept = stepGameplayLoop(
+      withStaleOrbs,
+      origin,
+      false,
+      1 / 60,
+    ).gameplay;
+    expect(swept.evolutionGemPickups).toHaveLength(0);
+  });
+
+  test("getPreviousEvolutionTarget resolves every evolution and pending-gem state", () => {
+    expect(getPreviousEvolutionTarget(1, 0)).toEqual({
+      canRevert: false,
+      targetLevel: 1,
+      targetTier: 0,
+    });
+    expect(getPreviousEvolutionTarget(5, 0)).toEqual({
+      canRevert: true,
+      targetLevel: 1,
+      targetTier: 0,
+    });
+    expect(getPreviousEvolutionTarget(10, 0)).toEqual({
+      canRevert: true,
+      targetLevel: 1,
+      targetTier: 0,
+    });
+    expect(getPreviousEvolutionTarget(10, 1)).toEqual({
+      canRevert: true,
+      targetLevel: 1,
+      targetTier: 0,
+    });
+    expect(getPreviousEvolutionTarget(20, 1)).toEqual({
+      canRevert: true,
+      targetLevel: 10,
+      targetTier: 1,
+    });
+    expect(getPreviousEvolutionTarget(20, 2)).toEqual({
+      canRevert: true,
+      targetLevel: 10,
+      targetTier: 1,
+    });
+    expect(getPreviousEvolutionTarget(30, 2)).toEqual({
+      canRevert: true,
+      targetLevel: 20,
+      targetTier: 2,
+    });
+    expect(getPreviousEvolutionTarget(30, 3)).toEqual({
+      canRevert: true,
+      targetLevel: 20,
+      targetTier: 2,
+    });
+  });
+
+  test("revertToPreviousEvolutionMilestone steps 30 -> 20 -> 10 -> 1 without spawning gems", () => {
+    const origin = { x: -120, y: 0 };
+    let state = createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1);
+
+    // Advance all the way to Tier 3 (Lv. 30)
+    const to10 = advanceToNextEvolutionMilestone(state, origin);
+    state = selectEvolutionChoice(to10.gameplay, "ember", origin).gameplay;
+    const t1MoveId = getEquippedMovementAbility(state)?.id;
+
+    const to20 = advanceToNextEvolutionMilestone(state, origin);
+    const t2FormId = to20.gameplay.evolutionGemPickups?.[0]?.formId;
+    state = selectEvolutionChoice(
+      to20.gameplay,
+      "ember",
+      origin,
+      t2FormId,
+    ).gameplay;
+    const t2MoveId = getEquippedMovementAbility(state)?.id;
+
+    const to30 = advanceToNextEvolutionMilestone(state, origin);
+    const t3FormId = to30.gameplay.evolutionGemPickups?.[0]?.formId;
+    state = selectEvolutionChoice(
+      to30.gameplay,
+      "ember",
+      origin,
+      t3FormId,
+    ).gameplay;
+    expect(state.level).toBe(30);
+    expect(state.evolutionTier).toBe(3);
+
+    // Revert Tier 3 -> Tier 2 (Lv. 20, no gems, E slot cleared)
+    const backTo20 = revertToPreviousEvolutionMilestone(state);
+    expect(backTo20.targetLevel).toBe(20);
+    expect(backTo20.targetTier).toBe(2);
+    state = backTo20.gameplay;
+    expect(state.level).toBe(20);
+    expect(state.evolutionTier).toBe(2);
+    expect(state.affinityPath).toBe("ember");
+    expect(state.evolutionTier2FormId).toBe(t2FormId);
+    expect(state.evolutionTier3FormId).toBeNull();
+    expect(state.evolutionFormId).toBe(t2FormId);
+    expect(state.pendingEvolutionChoice).toBe(false);
+    expect(state.evolutionGemPickups).toHaveLength(0);
+    expect(state.unspentStatPoints).toBe(38);
+    expect(getEquippedAbilityInSlot(state, 3)).toBeUndefined();
+    expect(getEquippedAbilityInSlot(state, 2)).toBeDefined();
+    expect(getEquippedMovementAbility(state)?.id).toBe(t2MoveId);
+
+    // Pending-gem undo: Lv. 30 with Tier 2 drops back to Lv. 20 Tier 2 and clears gems
+    const pendingTo30 = advanceToNextEvolutionMilestone(state, origin).gameplay;
+    expect(pendingTo30.evolutionGemPickups).toHaveLength(3);
+    const clearedPending = revertToPreviousEvolutionMilestone(pendingTo30);
+    expect(clearedPending.targetLevel).toBe(20);
+    expect(clearedPending.targetTier).toBe(2);
+    expect(clearedPending.gameplay.pendingEvolutionChoice).toBe(false);
+    expect(clearedPending.gameplay.evolutionGemPickups).toHaveLength(0);
+
+    // Revert Tier 2 -> Tier 1 (Lv. 10, no gems, Q slot cleared)
+    const backTo10 = revertToPreviousEvolutionMilestone(state);
+    expect(backTo10.targetLevel).toBe(10);
+    expect(backTo10.targetTier).toBe(1);
+    state = backTo10.gameplay;
+    expect(state.level).toBe(10);
+    expect(state.evolutionTier).toBe(1);
+    expect(state.affinityPath).toBe("ember");
+    expect(state.evolutionFormId).toBeNull();
+    expect(state.evolutionTier2FormId).toBeNull();
+    expect(state.pendingEvolutionChoice).toBe(false);
+    expect(state.evolutionGemPickups).toHaveLength(0);
+    expect(state.unspentStatPoints).toBe(18);
+    expect(getEquippedAbilityInSlot(state, 2)).toBeUndefined();
+    expect(getEquippedAbilityInSlot(state, 1)).toBeDefined();
+    expect(getEquippedMovementAbility(state)?.id).toBe(t1MoveId);
+
+    // Revert Tier 1 -> Base Tier 0 (Lv. 1, no gems, RMB cleared, default Dodge)
+    const backTo1 = revertToPreviousEvolutionMilestone(state);
+    expect(backTo1.targetLevel).toBe(1);
+    expect(backTo1.targetTier).toBe(0);
+    state = backTo1.gameplay;
+    expect(state.level).toBe(1);
+    expect(state.evolutionTier).toBe(0);
+    expect(state.affinityPath).toBeNull();
+    expect(state.evolutionFormId).toBeNull();
+    expect(state.pendingEvolutionChoice).toBe(false);
+    expect(state.evolutionGemPickups).toHaveLength(0);
+    expect(state.unspentStatPoints).toBe(0);
+    expect(getEquippedAbilityInSlot(state, 1)).toBeUndefined();
+    expect(getEquippedMovementAbility(state)).toBeUndefined();
+
+    // Advancing again after reverting spawns fresh Tier 1 gems cleanly
+    const reAdvance = advanceToNextEvolutionMilestone(state, origin);
+    expect(reAdvance.targetLevel).toBe(10);
+    expect(reAdvance.gameplay.evolutionGemPickups).toHaveLength(3);
+  });
+
+  test("advanceToNextEvolutionMilestone refuses to jump Lv. 10 -> 20 or 20 -> 30 without picking the owed evolution", () => {
+    const start = createInitialGameplayState();
+    const lv10 = advanceToNextEvolutionMilestone(start, {
+      x: 0,
+      y: 0,
+    }).gameplay;
+    expect(lv10.level).toBe(10);
+    expect(hasUnpickedEvolutionMilestone(lv10)).toBe(true);
+
+    const blocked10 = advanceToNextEvolutionMilestone(lv10, {
+      x: 0,
+      y: 0,
+    }).gameplay;
+    expect(blocked10.level).toBe(10);
+    expect(blocked10.pendingEvolutionChoice).toBe(true);
+    expect(hasUnpickedEvolutionMilestone(blocked10)).toBe(true);
+
+    const picked1 = selectEvolutionChoice(blocked10, "verdant", {
+      x: 0,
+      y: 0,
+    }).gameplay;
+    expect(hasUnpickedEvolutionMilestone(picked1)).toBe(false);
+    const lv20 = advanceToNextEvolutionMilestone(picked1, {
+      x: 0,
+      y: 0,
+    }).gameplay;
+    expect(lv20.level).toBe(20);
+    expect(hasUnpickedEvolutionMilestone(lv20)).toBe(true);
+
+    const blocked20 = advanceToNextEvolutionMilestone(lv20, {
+      x: 0,
+      y: 0,
+    }).gameplay;
+    expect(blocked20.level).toBe(20);
+    expect(blocked20.pendingEvolutionChoice).toBe(true);
   });
 });

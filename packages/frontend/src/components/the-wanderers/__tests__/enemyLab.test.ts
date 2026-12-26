@@ -26,13 +26,15 @@ import { createDefaultSandboxDraft } from "../logic/sandboxBuilder";
 const identityResolve = (pt: { x: number; y: number }) => pt;
 
 describe("Enemy Lab composable enemy constructs", () => {
-  it("provides 10 distinct roguelike starter presets with valid threat summaries", () => {
-    expect(ENEMY_STARTER_PRESETS.length).toBe(10);
+  it("provides 11 distinct roguelike starter presets (including Training Dummy) with valid threat summaries", () => {
+    expect(ENEMY_STARTER_PRESETS.length).toBe(11);
     for (const preset of ENEMY_STARTER_PRESETS) {
       const threat = computeEnemyThreatSummary(preset);
       expect(threat.threatScore).toBeGreaterThan(0);
       expect(threat.counterplayTip.length).toBeGreaterThan(10);
-      expect(preset.powerSlots.length).toBeGreaterThanOrEqual(1);
+      if (preset.id !== "preset-target-dummy") {
+        expect(preset.powerSlots.length).toBeGreaterThanOrEqual(1);
+      }
     }
   });
 
@@ -1002,5 +1004,67 @@ describe("Enemy Lab composable enemy constructs", () => {
       expect(leapShape.center).toEqual({ x: 0, y: 2 });
       expect(leapShape.radius).toBe(ENEMY_ATTACK_GEOMETRY.leapSlamRadius);
     }
+  });
+
+  it("Training Dummy uses its visual set, never dies, holds damage until 3s idle, then reports total & resets", () => {
+    const dummy = ENEMY_STARTER_PRESETS.find(
+      (p) => p.id === "preset-target-dummy",
+    );
+    expect(dummy).toBeDefined();
+    if (!dummy) return;
+
+    let g = createInitialGameplayState();
+    g = { ...g, enemies: [] };
+    g = spawnEnemyConstruct(g, dummy, { x: 2, y: 0 }, 0);
+    expect(g.enemies).toHaveLength(1);
+    const spawned = g.enemies[0];
+    expect(spawned?.maxHealth).toBe(2000);
+    expect(spawned?.visualSet?.id).toBe("the-wanderers-enemy-training-dummy");
+
+    // Lethal burn/damage clamps at 1 HP, never kills the dummy, and accumulates total damage
+    g = {
+      ...g,
+      enemies: g.enemies.map((e) => ({
+        ...e,
+        burnDamagePerSecond: 5000,
+        burnRemainingSeconds: 2,
+        health: 10,
+      })),
+    };
+    let stepped = stepGameplayLoop(g, { x: 0, y: 0 }, false, 0.1);
+    for (let i = 0; i < 5; i += 1) {
+      stepped = stepGameplayLoop(stepped.gameplay, { x: 0, y: 0 }, false, 0.1);
+    }
+    expect(stepped.gameplay.enemies).toHaveLength(1);
+    expect(stepped.gameplay.enemies[0]?.health).toBeGreaterThanOrEqual(1);
+    const trackedTotal =
+      stepped.gameplay.enemies[0]?.behaviorState?.dummyTotalDamage ?? 0;
+    expect(trackedTotal).toBeGreaterThan(0);
+
+    // Does NOT heal while still inside the 3s damage window
+    g = {
+      ...stepped.gameplay,
+      enemies: stepped.gameplay.enemies.map((e) => ({
+        ...e,
+        burnDamagePerSecond: 0,
+        burnRemainingSeconds: 0,
+        health: 500,
+      })),
+    };
+    stepped = stepGameplayLoop(g, { x: 0, y: 0 }, false, 0.5);
+    expect(stepped.gameplay.enemies[0]?.health).toBe(500);
+
+    // After 3s without taking damage, reports cumulative damage, clears counter, and resets to full HP
+    let cur = stepped.gameplay;
+    let sawSummaryText = false;
+    for (let i = 0; i < 35; i += 1) {
+      cur = stepGameplayLoop(cur, { x: 0, y: 0 }, false, 0.1).gameplay;
+      if (cur.floatingTexts.some((ft) => ft.text.startsWith("TOTAL "))) {
+        sawSummaryText = true;
+      }
+    }
+    expect(sawSummaryText).toBe(true);
+    expect(cur.enemies[0]?.health).toBe(2000);
+    expect(cur.enemies[0]?.behaviorState?.dummyTotalDamage ?? 0).toBe(0);
   });
 });

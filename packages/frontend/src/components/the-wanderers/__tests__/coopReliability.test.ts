@@ -378,7 +378,14 @@ describe("co-op reliability", () => {
       origin: { x: 0, y: 0 },
       radius: 1,
     };
-    requeueCoopEvents(ally.session, [...events, effect]);
+    const soundCue: WanderersCoopEvent = {
+      actorId: "ally",
+      cue: "evo-erupt",
+      eventId: "sfx-x",
+      kind: "party-sound",
+      origin: { x: 0, y: 0 },
+    };
+    requeueCoopEvents(ally.session, [...events, effect, soundCue]);
     const resent = drainQueuedCoopEvents(ally.session);
     expect(resent).toEqual(events);
 

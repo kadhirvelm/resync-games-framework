@@ -263,6 +263,7 @@ export function evaluateIncomingDamageTraits(
   let reflectDamage = 0;
 
   if (
+    dmg > 0 &&
     !isStunned &&
     blueprint.interactionTraits.includes("directional-shield")
   ) {
@@ -279,6 +280,7 @@ export function evaluateIncomingDamageTraits(
   }
 
   if (
+    dmg > 0 &&
     armorPlatesRemaining > 0 &&
     blueprint.interactionTraits.includes("armor-plates")
   ) {
@@ -311,6 +313,15 @@ export function evaluateIncomingDamageTraits(
     }
   }
 
+  const isDummy = blueprint.interactionTraits.includes("target-dummy");
+  const prevTotal = runtime.dummyTotalDamage ?? 0;
+  const dummyNextTotal = isDummy && dmg > 0 ? prevTotal + dmg : prevTotal;
+  const dummyNextCombat =
+    isDummy && dmg > 0
+      ? (runtime.dummyCombatSeconds ?? 0) +
+        (prevTotal > 0 ? Math.min(1.5, runtime.timeSinceDamagedSeconds) : 0)
+      : (runtime.dummyCombatSeconds ?? 0);
+
   return {
     absorbed: dmg <= 0,
     feedbackColor,
@@ -321,6 +332,13 @@ export function evaluateIncomingDamageTraits(
       ...runtime,
       armorPlatesRemaining,
       barrierAmount,
+      ...(isDummy
+        ? {
+            dummyCombatSeconds: dummyNextCombat,
+            dummyPendingReport: dmg > 0 ? null : runtime.dummyPendingReport,
+            dummyTotalDamage: dummyNextTotal,
+          }
+        : {}),
       phase: runtime.phase === "disguised" ? "active" : runtime.phase,
       timeSinceDamagedSeconds: 0,
     },
@@ -739,6 +757,8 @@ export interface StepEnemyConstructParams {
   dt: number;
   enemyPos: GridPoint;
   facing: -1 | 1;
+  /** Optional coordinated pack callout that wakes this enemy within its leash. */
+  forceAggro?: boolean;
   health: number;
   homePoint: GridPoint;
   maxHealth: number;
@@ -891,6 +911,30 @@ export function stepEnemyConstructBehavior(
   runtime.isInvulnerableShell =
     blueprint.interactionTraits.includes("stone-shell-cycle") &&
     runtime.stoneShellCycleSeconds >= 3.4;
+
+  // Passive trait: Training Dummy (immortal, non-hostile; holds damage during combat,
+  // then reports cumulative damage & resets to full HP after 3s idle).
+  if (blueprint.interactionTraits.includes("target-dummy")) {
+    const total = runtime.dummyTotalDamage ?? 0;
+    if (runtime.timeSinceDamagedSeconds >= 3.0) {
+      if (total > 0) {
+        const elapsed = Math.max(0.5, runtime.dummyCombatSeconds ?? 0);
+        runtime.dummyPendingReport = {
+          dps: Math.round(total / elapsed),
+          totalDamage: Math.round(total),
+        };
+        runtime.dummyTotalDamage = 0;
+        runtime.dummyCombatSeconds = 0;
+      }
+      if (health < maxHealth) {
+        health = maxHealth;
+      }
+    }
+    runtime.phase = "active";
+    runtime.isUntargetable = false;
+    attackCooldown = 99;
+    return packResult(pos, 0, null);
+  }
 
   // Passive trait: Living Regen
   if (
@@ -1318,7 +1362,8 @@ export function stepEnemyConstructBehavior(
   // --- 3. Aggro, pursuit memory & disengage hysteresis ---
   const effectiveDisengageRadius =
     tuning.disengageRadius ?? blueprint.stats.aggroRadius * 1.35;
-  const sawPlayerNow = distToPlayer <= blueprint.stats.aggroRadius;
+  const sawPlayerNow =
+    distToPlayer <= blueprint.stats.aggroRadius || Boolean(params.forceAggro);
   const overLeash = distFromHome > blueprint.stats.leashRadius;
   let isAggroed = Boolean(runtime.isAggroed);
   let timeSinceSaw = runtime.timeSinceSawPlayerSeconds ?? 0;

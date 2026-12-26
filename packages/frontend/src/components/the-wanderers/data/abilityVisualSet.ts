@@ -5,6 +5,7 @@ import {
   type VisualSetMediaCache,
   wanderersMediaCache,
 } from "../views/canvas/visualSetResolver";
+import { getEvolutionVfxImage, isEvolutionVfxSlot } from "./evolutionSkillArt";
 import type { AffinityPath } from "./regionContent";
 
 /** Keys for hand-drawn ability icons stored under `public/the-wanderers/abilities/`. */
@@ -34,6 +35,13 @@ export type AbilityVfxSlot =
   | "ink-nova-ring"
   | "levelup-pillar"
   | "levelup-ring"
+  | "mycelium-burrow-ridge"
+  | "mycelium-burrow-trail"
+  | "mycelium-offshoot-branch"
+  | "quake-burrow-trail"
+  | "rootway-bloom"
+  | "rootway-ridge"
+  | "rootway-trail"
   | "verdant-zone";
 
 /** Public asset paths for hand-painted top-down ability VFX decals (`512×512` RGBA). */
@@ -51,6 +59,16 @@ export const THE_WANDERERS_ABILITY_VFX: Readonly<
   "ink-nova-ring": "/the-wanderers/vfx/abilities/ink-nova-ring.png",
   "levelup-pillar": "/the-wanderers/vfx/abilities/levelup-pillar.png",
   "levelup-ring": "/the-wanderers/vfx/abilities/levelup-ring.png",
+  "mycelium-burrow-ridge":
+    "/the-wanderers/vfx/abilities/mycelium-burrow-ridge.png",
+  "mycelium-burrow-trail":
+    "/the-wanderers/vfx/abilities/mycelium-burrow-trail.png",
+  "mycelium-offshoot-branch":
+    "/the-wanderers/vfx/abilities/mycelium-offshoot-branch.png",
+  "quake-burrow-trail": "/the-wanderers/vfx/abilities/quake-burrow-trail.png",
+  "rootway-bloom": "/the-wanderers/vfx/abilities/rootway-bloom.png?v=2",
+  "rootway-ridge": "/the-wanderers/vfx/abilities/rootway-ridge.png?v=2",
+  "rootway-trail": "/the-wanderers/vfx/abilities/rootway-trail.png?v=2",
   "verdant-zone": "/the-wanderers/vfx/abilities/verdant-zone.png",
 };
 
@@ -181,6 +199,7 @@ export function getAbilityVfxImage(
   slot: AbilityVfxSlot | string | undefined,
   cache: VisualSetMediaCache = wanderersMediaCache,
 ): CanvasImageSource | null {
+  if (isEvolutionVfxSlot(slot)) return getEvolutionVfxImage(slot, cache);
   if (!slot || !(slot in THE_WANDERERS_ABILITY_VFX)) return null;
   const path = THE_WANDERERS_ABILITY_VFX[slot as AbilityVfxSlot];
   const img = cache.getImage(resolveFrontendAssetUrl(path));

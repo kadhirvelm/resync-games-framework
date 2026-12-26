@@ -16,11 +16,7 @@ import { THE_WANDERERS_AUDIO_TAG_PREFIX } from "../the-wanderers/data/audio";
 
 /** Identifiers for games that consume generated workshop assets. */
 export type AssetGameId =
-  | "towers-of-coreborn"
-  | "descent"
-  | "crossword-crypt"
-  | "the-wanderers"
-  | "three-d-sandbox";
+  "towers-of-coreborn" | "descent" | "crossword-crypt" | "the-wanderers";
 
 /** Display badge describing one game an asset belongs to. */
 export interface AssetGameTag {
@@ -47,17 +43,61 @@ export const CROSSWORD_CRYPT_TAG: AssetGameTag = {
   label: "Crossword Crypt",
 };
 
-export const THREE_D_SANDBOX_TAG: AssetGameTag = {
-  accent: "#73b7ff",
-  id: "three-d-sandbox",
-  label: "3D Sandbox",
-};
-
 export const THE_WANDERERS_TAG: AssetGameTag = {
   accent: "#4a78c2",
   id: "the-wanderers",
   label: "The Wanderers",
 };
+
+/** Canonical game tag metadata indexed by {@link AssetGameId}. */
+export const ASSET_GAME_TAGS_BY_ID: Record<AssetGameId, AssetGameTag> = {
+  "crossword-crypt": CROSSWORD_CRYPT_TAG,
+  descent: DESCENT_TAG,
+  "the-wanderers": THE_WANDERERS_TAG,
+  "towers-of-coreborn": TOWERS_OF_COREBORN_TAG,
+};
+
+const GAME_PROMPT_MATCHERS: Record<
+  AssetGameId,
+  { matchers: readonly string[]; prefix: string }
+> = {
+  "crossword-crypt": {
+    matchers: ["crossword crypt"],
+    prefix: "[Crossword Crypt]",
+  },
+  descent: {
+    matchers: ["descent"],
+    prefix: "[Descent]",
+  },
+  "the-wanderers": {
+    matchers: ["the wanderers", "the-wanderers"],
+    prefix: "[The Wanderers]",
+  },
+  "towers-of-coreborn": {
+    matchers: ["coreborn"],
+    prefix: "[Towers of Coreborn]",
+  },
+};
+
+/**
+ * Ensures a generation prompt created inside a game-scoped workshop tab carries
+ * a tag that routes the resulting asset back into that game's library.
+ * @param prompt - Raw prompt entered by the user
+ * @param gameId - Target game whose tab initiated the generation
+ * @returns Prompt guaranteed to match the game's tagger
+ */
+export function ensureGamePromptTag(
+  prompt: string,
+  gameId: AssetGameId,
+): string {
+  const trimmed = prompt.trim();
+  const { matchers, prefix } = GAME_PROMPT_MATCHERS[gameId];
+  const lower = trimmed.toLowerCase();
+  if (matchers.some((token) => lower.includes(token))) {
+    return trimmed;
+  }
+  return `${prefix} ${trimmed}`;
+}
 
 const DESCENT_3D_NAMES = new Set<string>(
   ASHEN_GATE_3D_ASSETS.map((entry) => entry.name),
@@ -194,25 +234,22 @@ export function audioGameTags(clip: AudioClip): AssetGameTag[] {
 }
 
 /**
- * Resolves which games use a 3D model based on the Ashen Gate roster and
- * saved 3D Sandbox world slots.
+ * Resolves which games use a 3D model based on the Ashen Gate roster and prompt.
  * @param asset - 3D model asset
- * @param prototypes - Saved 3D world prototypes
+ * @param _prototypes - Saved 3D world prototypes (retained for API compatibility)
  * @returns Matching game tags, deduplicated
  */
 export function threeDAssetGameTags(
   asset: ThreeDAsset,
-  prototypes: readonly ThreeDPrototype[],
+  _prototypes: readonly ThreeDPrototype[] = [],
 ): AssetGameTag[] {
   const tags: AssetGameTag[] = [];
-  if (DESCENT_3D_NAMES.has(asset.name) || asset.name.startsWith("Descent ")) {
+  if (
+    DESCENT_3D_NAMES.has(asset.name) ||
+    asset.name.startsWith("Descent ") ||
+    asset.prompt.toLowerCase().includes("descent")
+  ) {
     tags.push(DESCENT_TAG);
-  }
-  const usedInWorld = prototypes.some((prototype) =>
-    prototype.slots.some((slot) => slot.assetId === asset.id),
-  );
-  if (usedInWorld) {
-    tags.push(THREE_D_SANDBOX_TAG);
   }
   return tags;
 }

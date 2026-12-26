@@ -41,6 +41,7 @@ export const BATTLE_BACKGROUND_ASSET_CLASS: AssetClassDefinition = {
     submitLabel: "Generate background",
   },
   Gallery: BattleBackgroundGallery,
+  gameId: "towers-of-coreborn",
   generate: (callers, prompt, generationId) =>
     callers.battleBackground.generate({ generationId, prompt }),
   generateButtonLabel: "+ Generate background",

@@ -42,6 +42,7 @@ export type EnemyInteractionTraitId =
   | "splitter"
   | "sticky-webber"
   | "stone-shell-cycle"
+  | "target-dummy"
   | "tether-aura"
   | "thorns-shell";
 
@@ -203,6 +204,12 @@ export interface EnemyBehaviorRuntime {
   armorPlatesRemaining: number;
   /** Remaining temporary barrier HP from a `defense` power slot or Voidstone shield pulse. */
   barrierAmount: number;
+  /** Cumulative damage taken by a `target-dummy` since its last idle reset. */
+  dummyTotalDamage?: number;
+  /** Elapsed combat seconds since the first hit of the current `target-dummy` combo. */
+  dummyCombatSeconds?: number;
+  /** One-shot cumulative damage summary emitted when a `target-dummy` resets after 3s idle. */
+  dummyPendingReport?: { dps: number; totalDamage: number } | null;
   /** Whether an enemy with `enrage-low-hp` or `avenger-enrage` is currently frenzied. */
   enraged: boolean;
   /** Timer until next `hazard-trail` puddle drop while moving. */

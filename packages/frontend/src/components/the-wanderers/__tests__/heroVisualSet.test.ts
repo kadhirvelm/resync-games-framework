@@ -1,12 +1,15 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { inflateSync } from "node:zlib";
 import {
   ensureHeroVisualSetRegistered,
   getBranchHeroPortraitSrc,
   getBranchHeroVisualSet,
   getHeroIdlePreviewForAffinity,
+  getHeroIdlePreviewForEvolution,
   getHeroPortraitForAffinity,
+  getHeroPortraitForEvolution,
   getHeroVisualSetForAffinity,
   THE_WANDERERS_EARTH_HERO_PORTRAIT_SRC,
   THE_WANDERERS_EARTH_HERO_VISUAL_SET,
@@ -42,6 +45,104 @@ const EARTH_PUBLIC_ROOT = join(
   import.meta.dir,
   "../../../../public/the-wanderers/hero-earth",
 );
+
+/**
+ * Computes the PNG Paeth predictor for scanline unfiltering.
+ * @param left - Left neighbor byte
+ * @param up - Upper neighbor byte
+ * @param upLeft - Upper-left neighbor byte
+ * @returns Predicted byte value
+ */
+function computePaethPredictor(
+  left: number,
+  up: number,
+  upLeft: number,
+): number {
+  const estimate = left + up - upLeft;
+  const distLeft = Math.abs(estimate - left);
+  const distUp = Math.abs(estimate - up);
+  const distUpLeft = Math.abs(estimate - upLeft);
+  if (distLeft <= distUp && distLeft <= distUpLeft) {
+    return left;
+  }
+  if (distUp <= distUpLeft) {
+    return up;
+  }
+  return upLeft;
+}
+
+/**
+ * Unfilters a single PNG scanline byte.
+ * @param filter - PNG scanline filter type (0–4)
+ * @param byte - Filtered byte
+ * @param left - Reconstructed left byte
+ * @param up - Reconstructed upper byte
+ * @param upLeft - Reconstructed upper-left byte
+ * @returns Reconstructed 8-bit channel value
+ */
+function unfilterPngByte(
+  filter: number,
+  byte: number,
+  left: number,
+  up: number,
+  upLeft: number,
+): number {
+  if (filter === 1) {
+    return (byte + left) & 0xff;
+  }
+  if (filter === 2) {
+    return (byte + up) & 0xff;
+  }
+  if (filter === 3) {
+    return (byte + ((left + up) >> 1)) & 0xff;
+  }
+  if (filter === 4) {
+    return (byte + computePaethPredictor(left, up, upLeft)) & 0xff;
+  }
+  return byte;
+}
+
+/**
+ * Decodes an 8-bit RGBA PNG into raw pixels for cutout alpha assertions.
+ * @param filePath - Absolute path to an RGBA PNG file
+ * @returns Decoded width, height, and raw RGBA buffer
+ */
+function decodePngRgba(filePath: string): {
+  height: number;
+  pixels: Uint8Array;
+  width: number;
+} {
+  const bytes = readFileSync(filePath);
+  const width = bytes.readUInt32BE(16);
+  const height = bytes.readUInt32BE(20);
+  const idatChunks: Buffer[] = [];
+  let offset = 8;
+  while (offset < bytes.length) {
+    const chunkLength = bytes.readUInt32BE(offset);
+    const chunkType = bytes.subarray(offset + 4, offset + 8).toString("ascii");
+    if (chunkType === "IDAT") {
+      idatChunks.push(bytes.subarray(offset + 8, offset + 8 + chunkLength));
+    }
+    offset += 12 + chunkLength;
+  }
+  const inflated = inflateSync(Buffer.concat(idatChunks));
+  const stride = width * 4;
+  const pixels = new Uint8Array(height * stride);
+  for (let y = 0; y < height; y++) {
+    const filter = inflated[y * (stride + 1)] ?? 0;
+    const srcRow = y * (stride + 1) + 1;
+    const dstRow = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const byte = inflated[srcRow + x] ?? 0;
+      const left = x >= 4 ? (pixels[dstRow + x - 4] ?? 0) : 0;
+      const up = y > 0 ? (pixels[dstRow - stride + x] ?? 0) : 0;
+      const upLeft =
+        y > 0 && x >= 4 ? (pixels[dstRow - stride + x - 4] ?? 0) : 0;
+      pixels[dstRow + x] = unfilterPngByte(filter, byte, left, up, upLeft);
+    }
+  }
+  return { height, pixels, width };
+}
 
 /**
  * Reads width and height directly from a PNG IHDR chunk.
@@ -335,5 +436,88 @@ describe("heroVisualSet", () => {
         expect(dims.width).toBe((slot?.frames.length ?? 0) * 240);
       }
     }
+  });
+
+  it("cuts out enclosed white branch and root pockets on Worldtree Avatar while preserving egg body opacity", () => {
+    const worldtreeDir = join(
+      import.meta.dir,
+      "../../../../public/the-wanderers/hero-verdant-worldtree",
+    );
+    const portrait = decodePngRgba(join(worldtreeDir, "portrait.png"));
+    const alphaAt = (x: number, y: number) =>
+      portrait.pixels[(y * portrait.width + x) * 4 + 3];
+
+    // Enclosed pockets between tree trunks, hanging vine loops, and ankle roots must be transparent
+    expect(alphaAt(145, 64)).toBe(0);
+    expect(alphaAt(68, 106)).toBe(0);
+    expect(alphaAt(188, 84)).toBe(0);
+    expect(alphaAt(86, 229)).toBe(0);
+    expect(alphaAt(196, 223)).toBe(0);
+
+    // Interior egg face and root-veined belly must remain 100% opaque
+    expect(alphaAt(150, 100)).toBe(255);
+    expect(alphaAt(130, 180)).toBe(255);
+
+    // Cache-busting query suffix ensures browsers reload cleaned Worldtree sheets
+    expect(getHeroPortraitForEvolution("verdant", "verdant-worldtree")).toBe(
+      "/the-wanderers/hero-verdant-worldtree/portrait.png?v=3",
+    );
+    expect(
+      getHeroIdlePreviewForEvolution("verdant", "verdant-worldtree").stripUrl,
+    ).toBe("/the-wanderers/hero-verdant-worldtree/idle-strip.png?v=3");
+  });
+
+  it("ships redesigned Geo Behemoth sheets with clean cutouts, opaque visor face, and cache-busting", () => {
+    const obsidianDir = join(
+      import.meta.dir,
+      "../../../../public/the-wanderers/hero-verdant-obsidian",
+    );
+    const portrait = decodePngRgba(join(obsidianDir, "portrait.png"));
+    const alphaAt = (x: number, y: number) =>
+      portrait.pixels[(y * portrait.width + x) * 4 + 3];
+
+    // Exterior margins, side clearance (armless silhouette), and gap between stubby feet must be transparent
+    expect(alphaAt(5, 5)).toBe(0);
+    expect(alphaAt(30, 140)).toBe(0);
+    expect(alphaAt(242, 140)).toBe(0);
+    expect(alphaAt(136, 238)).toBe(0);
+
+    // Interior white egg face inside the stone visor must remain 100% opaque
+    expect(alphaAt(142, 110)).toBe(255);
+
+    // Cache-busting query suffix ensures browsers reload the redesigned Geo Behemoth sheets
+    expect(getHeroPortraitForEvolution("verdant", "verdant-obsidian")).toBe(
+      "/the-wanderers/hero-verdant-obsidian/portrait.png?v=4",
+    );
+    expect(
+      getHeroIdlePreviewForEvolution("verdant", "verdant-obsidian").stripUrl,
+    ).toBe("/the-wanderers/hero-verdant-obsidian/idle-strip.png?v=4");
+  });
+
+  it("ships redesigned Solstice Keeper sheets with clean cutouts, opaque egg face, and cache-busting", () => {
+    const blossomDir = join(
+      import.meta.dir,
+      "../../../../public/the-wanderers/hero-verdant-blossom",
+    );
+    const portrait = decodePngRgba(join(blossomDir, "portrait.png"));
+    const alphaAt = (x: number, y: number) =>
+      portrait.pixels[(y * portrait.width + x) * 4 + 3];
+
+    // Exterior margins, enclosed gap between staff and wreath, and gap between boots must be transparent
+    expect(alphaAt(5, 5)).toBe(0);
+    expect(alphaAt(202, 145)).toBe(0);
+    expect(alphaAt(128, 255)).toBe(0);
+
+    // Interior white egg face and left sleeve highlight must remain 100% opaque
+    expect(alphaAt(125, 140)).toBe(255);
+    expect(alphaAt(48, 196)).toBe(255);
+
+    // Cache-busting query suffix ensures browsers reload the redesigned Solstice Keeper sheets
+    expect(getHeroPortraitForEvolution("verdant", "verdant-blossom")).toBe(
+      "/the-wanderers/hero-verdant-blossom/portrait.png?v=4",
+    );
+    expect(
+      getHeroIdlePreviewForEvolution("verdant", "verdant-blossom").stripUrl,
+    ).toBe("/the-wanderers/hero-verdant-blossom/idle-strip.png?v=4");
   });
 });

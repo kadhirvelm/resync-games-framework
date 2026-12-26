@@ -472,6 +472,12 @@
     opacity 140ms ease;
   width: 100%;
 
+  &[data-has-gem="true"] {
+    gap: 6px;
+    grid-template-columns: 54px 40px minmax(0, 1fr);
+    padding: 6px 8px 6px 6px;
+  }
+
   &[data-accent="fire"] {
     --node-accent: #ea580c;
     --node-soft: #fffaf5;
@@ -697,6 +703,38 @@
   height: 100%;
   object-fit: contain;
   width: 100%;
+}
+
+.graphNodeGem {
+  align-items: center;
+  background: rgb(255 255 255 / 92%);
+  border: 1px solid #e7e5e4;
+  border-radius: 10px;
+  display: flex;
+  height: 40px;
+  justify-content: center;
+  overflow: hidden;
+  padding: 2px;
+  width: 40px;
+}
+
+.graphNodeGemImg {
+  height: 100%;
+  object-fit: contain;
+  width: 100%;
+}
+
+.nodeGemBadge {
+  background: rgb(255 255 255 / 92%);
+  border: 1px solid #e7e5e4;
+  border-radius: 8px;
+  bottom: 6px;
+  height: 30px;
+  object-fit: contain;
+  padding: 2px;
+  position: absolute;
+  right: 6px;
+  width: 30px;
 }
 
 .graphNodeCopy {

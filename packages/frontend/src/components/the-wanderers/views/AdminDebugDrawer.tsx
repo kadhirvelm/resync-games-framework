@@ -54,6 +54,7 @@ import {
   COOLDOWN_LOOP_CATALOG,
   type CooldownLoopId,
 } from "../logic/cooldownLoops";
+import { resolveEvolutionAbilityDescription } from "../logic/evolutionSkills";
 import {
   DEFAULT_PUNCH_ABILITY,
   type GameplayAbilityUnlockPickup,
@@ -63,6 +64,7 @@ import {
   HOTBAR_SLOT_INDICES,
   HOTBAR_SLOT_LABELS,
   type HotbarSlotIndex,
+  hasUnpickedEvolutionMilestone,
   setEquippedAbilityAtSlot,
   setEquippedMovementAbility,
 } from "../logic/gameplayLoop";
@@ -1083,20 +1085,37 @@ export function AdminDebugDrawer({
           >
             <Heart aria-hidden="true" size={13} /> Restore HP/MP
           </button>
-          {onLevelToNextEvolution ? (
-            <button
-              className={styles.debugMiniBtn}
-              disabled={previewOnly}
-              onClick={() => {
-                onLevelToNextEvolution();
-              }}
-              title="Level up straight to the next evolution milestone (Lv. 10 / 20 / 30) and spawn its 3 Evolution Gems nearby"
-              type="button"
-            >
-              <Zap aria-hidden="true" size={13} />{" "}
-              {formatNextEvolutionButtonLabel(gameplayRef.current.level)}
-            </button>
-          ) : null}
+          {onLevelToNextEvolution
+            ? (() => {
+                const owedEvolution = hasUnpickedEvolutionMilestone(
+                  gameplayRef.current,
+                );
+                const atMaxLevel = gameplayRef.current.level >= 30;
+                const disabled = previewOnly || owedEvolution || atMaxLevel;
+                let buttonTitle =
+                  "Level up straight to the next evolution milestone (Lv. 10 / 20 / 30) and spawn its 3 Evolution Gems nearby";
+                if (owedEvolution) {
+                  buttonTitle =
+                    "Pick your current evolution before advancing to the next milestone";
+                } else if (atMaxLevel) {
+                  buttonTitle = "Already at max level (Lv. 30)";
+                }
+                return (
+                  <button
+                    className={styles.debugMiniBtn}
+                    disabled={disabled}
+                    onClick={() => {
+                      onLevelToNextEvolution();
+                    }}
+                    title={buttonTitle}
+                    type="button"
+                  >
+                    <Zap aria-hidden="true" size={13} />{" "}
+                    {formatNextEvolutionButtonLabel(gameplayRef.current.level)}
+                  </button>
+                );
+              })()
+            : null}
           {onOpenEvolution ? (
             <button
               className={styles.debugMiniBtn}
@@ -3188,8 +3207,12 @@ export function AdminDebugDrawer({
                       <span>Space · {moveAb ? "Edit" : "Swap"}</span>
                       <strong>{moveAb?.name ?? "Dodge (default)"}</strong>
                       <small>
-                        {moveAb?.description ??
-                          "Quick buffered dash with i-frames."}
+                        {moveAb
+                          ? resolveEvolutionAbilityDescription(
+                              moveAb.id,
+                              moveAb.description,
+                            )
+                          : "Quick buffered dash with i-frames."}
                       </small>
                     </button>
                   );

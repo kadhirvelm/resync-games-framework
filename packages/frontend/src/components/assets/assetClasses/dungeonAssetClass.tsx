@@ -89,6 +89,7 @@ export const DUNGEON_ASSET_CLASS: AssetClassDefinition = {
     submitLabel: "Lay out prompts",
   },
   Gallery: DungeonGallery,
+  gameId: "towers-of-coreborn",
   generate: (callers, prompt, generationId) =>
     callers.dungeon.generate({ generationId, prompt }),
   generateButtonLabel: "+ New dungeon",

@@ -3,6 +3,10 @@ import type {
   CharacterAnimationPoseKey,
 } from "@resync-game-framework/api";
 import sharp from "sharp";
+import {
+  cleanupWhiteCutoutRgba,
+  type WhiteCutoutCleanupParams,
+} from "../shared/cleanupWhiteCutout";
 
 /** Normalized cell width in pixels across all character animation strips. */
 export const CHARACTER_ANIMATION_CELL_WIDTH = 240;
@@ -175,15 +179,27 @@ export function buildCharacterPosePrompt(
   return `Exact character pose edit of the attached drawing on a solid pure flat #FFFFFF white background. Preserve the exact artistic medium, brush texture, line weight, shading, palette, proportions, and silhouette of the reference character.${extraClause} ${spec.instruction} No ground shadow, no background objects, no props, no text, solid pure white #FFFFFF background.`;
 }
 
+/** Options for {@link cutoutExteriorWhite}. */
+export interface CutoutExteriorWhiteOptions {
+  /**
+   * When enabled, also punches out enclosed neutral-white background pockets
+   * (between tree branches, halos, antlers, hanging vines, or root loops) and
+   * un-mattes edge halos via {@link cleanupWhiteCutoutRgba}.
+   */
+  refineEnclosedPockets?: boolean | WhiteCutoutCleanupParams;
+}
+
 /**
  * Removes an opaque near-white exterior background via border flood-fill while
  * keeping interior whites/shading intact. Images that already contain genuine
  * exterior transparency keep their original alpha channel untouched.
  * @param inputBuffer - Raw PNG, JPEG, or WebP buffer
+ * @param options - Optional enclosed-pocket cleanup configuration
  * @returns Tightly cropped transparent PNG buffer
  */
 export async function cutoutExteriorWhite(
   inputBuffer: Buffer,
+  options: CutoutExteriorWhiteOptions = {},
 ): Promise<Buffer> {
   const { data, info } = await sharp(inputBuffer)
     .ensureAlpha()
@@ -192,54 +208,80 @@ export async function cutoutExteriorWhite(
   const { height, width } = info;
   const out = Buffer.from(data);
 
-  if (!hasMostlyOpaqueBorder(data, width, height)) {
-    return cropToOpaqueBounds(out, width, height);
-  }
+  if (hasMostlyOpaqueBorder(data, width, height)) {
+    const visited = new Uint8Array(width * height);
+    const queue = new Int32Array(width * height);
+    let head = 0;
+    let tail = 0;
 
-  const visited = new Uint8Array(width * height);
-  const queue = new Int32Array(width * height);
-  let head = 0;
-  let tail = 0;
+    const enqueue = (x: number, y: number) => {
+      if (x < 0 || y < 0 || x >= width || y >= height) return;
+      const pixel = y * width + x;
+      if (visited[pixel] === 1) return;
+      const idx = pixel * 4;
+      if (
+        (data[idx] ?? 0) < 240 ||
+        (data[idx + 1] ?? 0) < 240 ||
+        (data[idx + 2] ?? 0) < 240
+      ) {
+        return;
+      }
+      visited[pixel] = 1;
+      queue[tail++] = pixel;
+    };
 
-  const enqueue = (x: number, y: number) => {
-    if (x < 0 || y < 0 || x >= width || y >= height) return;
-    const pixel = y * width + x;
-    if (visited[pixel] === 1) return;
-    const idx = pixel * 4;
-    if (
-      (data[idx] ?? 0) < 240 ||
-      (data[idx + 1] ?? 0) < 240 ||
-      (data[idx + 2] ?? 0) < 240
-    ) {
-      return;
+    for (let x = 0; x < width; x++) {
+      enqueue(x, 0);
+      enqueue(x, height - 1);
     }
-    visited[pixel] = 1;
-    queue[tail++] = pixel;
-  };
+    for (let y = 0; y < height; y++) {
+      enqueue(0, y);
+      enqueue(width - 1, y);
+    }
 
-  for (let x = 0; x < width; x++) {
-    enqueue(x, 0);
-    enqueue(x, height - 1);
-  }
-  for (let y = 0; y < height; y++) {
-    enqueue(0, y);
-    enqueue(width - 1, y);
-  }
+    while (head < tail) {
+      const pixel = queue[head++];
+      if (pixel === undefined) continue;
+      const x = pixel % width;
+      const y = (pixel - x) / width;
+      out[pixel * 4 + 3] = 0;
+      enqueue(x + 1, y);
+      enqueue(x - 1, y);
+      enqueue(x, y + 1);
+      enqueue(x, y - 1);
+    }
 
-  while (head < tail) {
-    const pixel = queue[head++];
-    if (pixel === undefined) continue;
-    const x = pixel % width;
-    const y = (pixel - x) / width;
-    out[pixel * 4 + 3] = 0;
-    enqueue(x + 1, y);
-    enqueue(x - 1, y);
-    enqueue(x, y + 1);
-    enqueue(x, y - 1);
+    softenExteriorHalo(out, visited, width, height);
   }
 
-  softenExteriorHalo(out, visited, width, height);
-  return cropToOpaqueBounds(out, width, height);
+  const cropped = await cropToOpaqueBounds(out, width, height);
+  if (!options.refineEnclosedPockets) {
+    return cropped;
+  }
+
+  const cleanupParams =
+    typeof options.refineEnclosedPockets === "object"
+      ? options.refineEnclosedPockets
+      : {
+          defringePasses: 2,
+          preserveSparkles: true,
+          preset: "white-body-character" as const,
+        };
+  const { data: croppedRgba, info: croppedInfo } = await sharp(cropped)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const refined = cleanupWhiteCutoutRgba(
+    croppedRgba,
+    croppedInfo.width,
+    croppedInfo.height,
+    cleanupParams,
+  );
+  return cropToOpaqueBounds(
+    Buffer.from(refined.output),
+    croppedInfo.width,
+    croppedInfo.height,
+  );
 }
 
 /**

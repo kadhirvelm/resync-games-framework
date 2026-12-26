@@ -3,20 +3,20 @@
 import type { WanderersZone } from "@resync-game-framework/api";
 import {
   Crown,
-  Grid3x3,
+  Gamepad2,
   Home,
-  LogOut,
-  MapPin,
-  Play,
-  RotateCcw,
+  Keyboard,
+  Music,
+  Shield,
   Skull,
   Sparkles,
   Swords,
+  Undo2,
   Users,
   Volume2,
   VolumeX,
   Wrench,
-  Zap,
+  X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -28,10 +28,12 @@ import {
   DEFAULT_ACTION_KEYBINDS,
   validateActionKeyCode,
 } from "../logic/actionBindings";
+import { FLOOR_PREVIEW_GROUPS } from "../logic/bossPreview";
 import {
-  BOSS_PREVIEW_PRESETS,
-  GUARDIAN_PREVIEW_PRESETS,
-} from "../logic/bossPreview";
+  type EvolutionTier,
+  getPreviousEvolutionTarget,
+  hasUnpickedEvolutionMilestone,
+} from "../logic/gameplayLoop";
 import { formatTowerRegionLabel } from "../logic/worldMap";
 import styles from "./PauseMenuModal.module.scss";
 
@@ -41,14 +43,16 @@ interface PauseMenuModalProps {
   actionKeybinds?: ActionKeybindTuple;
   /** Display names of whatever skill/weapon is currently on each of the 5 buttons. */
   actionSlotSummaries?: readonly string[];
-  /** Whether spawned Enemy Lab constructs are present to test-attack. */
-  hasConstructEnemies: boolean;
-  /** Current character level displayed in the subtitle. */
+  /** Current evolution tier (`0..3`) for computing the previous evolution target. */
+  evolutionTier?: EvolutionTier;
+  /** Current character level displayed in the stage subtitle. */
   level: number;
+  /** Background music & ambience volume (`0..1`). */
+  musicVolume: number;
   /** Whether sound effects and ambience are muted. */
   muted: boolean;
-  /** Callback to exit back to the game library. */
-  onExit: () => void;
+  /** Callback to level down to the previous evolution milestone without spawning Evolution Gems. */
+  onLevelDownToPreviousEvolution?: () => void;
   /** Callback to level straight up to the next evolution milestone (10 / 20 / 30) and spawn Evolution Gems. */
   onLevelToNextEvolution?: () => void;
   /** Callback to open the Boss Lab modal (`F4`). */
@@ -59,7 +63,7 @@ interface PauseMenuModalProps {
   onOpenEnemyLab: () => void;
   /** Callback to open the Character Power Lab modal (`` ` `` / `F2`). */
   onOpenPowerLab: () => void;
-  /** Callback to jump straight to a boss arena with appropriate level & gear (solo only). */
+  /** Callback to jump straight to a creature, guardian, or boss encounter (solo only). */
   onPreviewBoss: (bossId: string) => void;
   /** Callback to rebind one of the 5 action buttons. */
   onRebindActionButton?: (
@@ -68,34 +72,71 @@ interface PauseMenuModalProps {
   ) => void;
   /** Callback to reset all 5 action keybinds to defaults (`LMB`, `RMB`, `Q`, `E`, `Space`). */
   onResetActionKeybinds?: () => void;
-  /** Callback to restart the current run or town square. */
-  onReset: () => void;
   /** Callback to resume gameplay and close the menu. */
   onResume: () => void;
-  /** Callback to toggle coordinate/guide dots on the canvas. */
-  onToggleGuides: () => void;
-  /** Callback to toggle audio mute state. */
-  onToggleMute: () => void;
+  /** Callback to adjust background music volume (`0..1`). */
+  onSetMusicVolume: (volume: number) => void;
+  /** Callback to adjust sound effects volume (`0..1`). */
+  onSetSfxVolume: (volume: number) => void;
   /** Callback to switch between Haven Town and the Wilds (solo only). */
   onToggleZone: () => void;
-  /** Callback to trigger every spawned construct enemy to attack. */
-  onTriggerEnemyAttack: () => void;
   /** Whether the session is running in online co-op mode. */
   online: boolean;
   /** Current room occupancy summary, e.g. `"Party 2/4"`, when in a room. */
   partyLabel: string | null;
   /** Display name of the current biome/region. */
   regionName: string;
-  /** Whether coordinate guide dots are currently visible. */
-  showGuides: boolean;
+  /** Sound effects volume (`0..1`). */
+  sfxVolume: number;
   /** Active zone (`"home"` for Haven Town or `"wilds"`). */
   zone: WanderersZone;
 }
 
-function getNextEvolutionTargetLabel(level: number): string {
-  if (level < 10) return "Lv.10";
-  if (level < 20) return "Lv.20";
-  return "Lv.30";
+type PauseTabId = "gameplay" | "audio" | "controls" | "admin";
+
+const DEFAULT_PAUSE_TAB: PauseTabMeta = {
+  badge: "Game",
+  heading: "Game",
+  Icon: Gamepad2,
+  id: "gameplay",
+  label: "Game",
+};
+
+interface PauseTabMeta {
+  badge: string;
+  heading: string;
+  Icon: typeof Gamepad2;
+  id: PauseTabId;
+  label: string;
+}
+
+const PAUSE_TABS: readonly PauseTabMeta[] = [
+  DEFAULT_PAUSE_TAB,
+  {
+    badge: "Sound",
+    heading: "Audio",
+    Icon: Volume2,
+    id: "audio",
+    label: "Audio",
+  },
+  {
+    badge: "Bindings",
+    heading: "Controls",
+    Icon: Keyboard,
+    id: "controls",
+    label: "Controls",
+  },
+  {
+    badge: "Admin",
+    heading: "Admin",
+    Icon: Shield,
+    id: "admin",
+    label: "Admin",
+  },
+];
+
+function getPauseTabMeta(id: PauseTabId): PauseTabMeta {
+  return PAUSE_TABS.find((tab) => tab.id === id) ?? DEFAULT_PAUSE_TAB;
 }
 
 const CONTROL_HINTS = [
@@ -108,19 +149,113 @@ const CONTROL_HINTS = [
   { key: "B", label: "Pack" },
 ] as const;
 
+function getNextEvolutionTargetLabel(level: number): string {
+  if (level < 10) return "Lv.10";
+  if (level < 20) return "Lv.20";
+  return "Lv.30";
+}
+
 /**
- * Storybook Escape/Pause menu containing resume, run & co-op navigation,
- * audio/display toggles, creator labs, compact controls, and exit action.
+ * Illustrated storybook left-pane stage matching `CoopLobbyModal`.
+ */
+function PauseMenuStage({
+  activeTab,
+  level,
+  online,
+  partyLabel,
+  regionName,
+}: {
+  activeTab: PauseTabId;
+  level: number;
+  online: boolean;
+  partyLabel: string | null;
+  regionName: string;
+}) {
+  const tabMeta = getPauseTabMeta(activeTab);
+  const StageIcon = tabMeta.Icon;
+
+  return (
+    <aside className={styles.stagePane}>
+      <div className={styles.stageIdentity}>
+        <span className={styles.rolePill}>
+          {online ? "Online" : tabMeta.badge}
+        </span>
+        <h2 className={styles.stageTitle} id="wanderers-menu-title">
+          {online ? "Game Menu" : "Paused"}
+        </h2>
+        <span className={styles.stageSub}>
+          {formatTowerRegionLabel(regionName)} · Lv. {level}
+        </span>
+      </div>
+
+      <div className={styles.stageFigureWrap}>
+        <svg
+          aria-hidden="true"
+          className={styles.landscape}
+          preserveAspectRatio="none"
+          viewBox="0 0 300 250"
+        >
+          <circle cx="150" cy="112" fill="#ffe29b" r="96" />
+          <circle
+            cx="150"
+            cy="112"
+            fill="none"
+            r="106"
+            stroke="#cf9d50"
+            strokeDasharray="3 7"
+          />
+          <path
+            d="M0 170 45 100 87 156 124 126 193 160 249 88 300 150V250H0Z"
+            fill="#a3bcac"
+          />
+          <path
+            d="M27 128 45 100 65 127 46 118 40 124ZM228 115 249 88 270 113 249 104 244 114Z"
+            fill="#fff8df"
+          />
+          <path d="M0 148Q182 232 300 138V250H0Z" fill="#668f7f" />
+          <path
+            d="M0 202 23 160 13 163 32 124 50 163 41 160 64 201ZM246 196 266 156 257 159 274 120 294 157 285 156 300 183V202Z"
+            fill="#35665e"
+          />
+          <path d="M0 186Q90 170 173 190T300 174V250H0Z" fill="#b5ca86" />
+          <path d="M0 208Q110 232 300 192V250H0Z" fill="#7cab77" />
+          <path
+            d="M53 42l3 9 9 3-9 3-3 9-3-9-9-3 9-3ZM246 32l4 11 11 4-11 4-4 11-4-11-11-4 11-4Z"
+            fill="#fffdf3"
+          />
+        </svg>
+        <div className={styles.stageFloorPad} />
+        <div aria-hidden="true" className={styles.stageMedallion}>
+          <StageIcon size={46} strokeWidth={2.2} />
+        </div>
+      </div>
+
+      <div className={styles.stageFooterBar}>
+        <div className={styles.footerMetaRow}>
+          <Users aria-hidden="true" size={14} />
+          <b>Session</b>
+          <span>{partyLabel ?? "Solo"}</span>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+/**
+ * Storybook Escape/Pause menu modeled after `CoopLobbyModal`: fixed two-pane
+ * layout with an illustrated left stage, persistent top tabs (**Gameplay**,
+ * **Audio**, **Controls**, **Admin**), and an internally scrolling right pane.
  * @param props - Current session state and menu action callbacks
- * @returns Escape menu dialog overlay
+ * @returns Fixed-size Escape menu dialog overlay
  */
 export function PauseMenuModal({
   actionKeybinds = DEFAULT_ACTION_KEYBINDS,
   actionSlotSummaries,
-  hasConstructEnemies,
+  evolutionTier = 0,
   level,
+  musicVolume,
   muted,
-  onExit,
+  onLevelDownToPreviousEvolution,
   onLevelToNextEvolution,
   onOpenBossLab,
   onOpenCoop,
@@ -129,36 +264,60 @@ export function PauseMenuModal({
   onPreviewBoss,
   onRebindActionButton,
   onResetActionKeybinds,
-  onReset,
   onResume,
-  onToggleGuides,
-  onToggleMute,
+  onSetMusicVolume,
+  onSetSfxVolume,
   onToggleZone,
-  onTriggerEnemyAttack,
   online,
   partyLabel,
   regionName,
-  showGuides,
+  sfxVolume,
   zone,
 }: PauseMenuModalProps) {
   const isHome = !online && zone === "home";
-  const [confirming, setConfirming] = useState(false);
+  const previousEvolutionTarget = getPreviousEvolutionTarget(
+    level,
+    evolutionTier,
+  );
+  const [activeTab, setActiveTab] = useState<PauseTabId>("gameplay");
   const [listeningBtn, setListeningBtn] = useState<ActionButtonIndex | null>(
     null,
   );
   const [keybindError, setKeybindError] = useState<string | null>(null);
+  const prevMusicRef = useRef(musicVolume > 0 ? musicVolume : 1);
+  const prevSfxRef = useRef(sfxVolume > 0 ? sfxVolume : 1);
   const dialog = useRef<HTMLDialogElement>(null);
-  const resume = useRef<HTMLButtonElement>(null);
-  const reset = useRef<HTMLButtonElement>(null);
-  const cancel = useRef<HTMLButtonElement>(null);
-  const resetLabel = isHome ? "Reset town" : "Restart run";
-  const Sound = muted ? VolumeX : Volume2;
+  const firstTabRef = useRef<HTMLButtonElement>(null);
   const Travel = isHome ? Swords : Home;
+  const effectiveMusicPercent = Math.round((muted ? 0 : musicVolume) * 100);
+  const effectiveSfxPercent = Math.round((muted ? 0 : sfxVolume) * 100);
+  const MusicIcon = effectiveMusicPercent === 0 ? VolumeX : Music;
+  const SfxIcon = effectiveSfxPercent === 0 ? VolumeX : Volume2;
+  const activeTabMeta = getPauseTabMeta(activeTab);
+
+  if (musicVolume > 0.01) prevMusicRef.current = musicVolume;
+  if (sfxVolume > 0.01) prevSfxRef.current = sfxVolume;
+
+  function toggleMusicQuickMute() {
+    if (effectiveMusicPercent > 0) {
+      onSetMusicVolume(0);
+    } else {
+      onSetMusicVolume(prevMusicRef.current > 0.01 ? prevMusicRef.current : 1);
+    }
+  }
+
+  function toggleSfxQuickMute() {
+    if (effectiveSfxPercent > 0) {
+      onSetSfxVolume(0);
+    } else {
+      onSetSfxVolume(prevSfxRef.current > 0.01 ? prevSfxRef.current : 1);
+    }
+  }
 
   useEffect(() => {
     const node = dialog.current;
     node?.showModal();
-    resume.current?.focus();
+    firstTabRef.current?.focus();
     return () => node?.close();
   }, []);
 
@@ -183,9 +342,13 @@ export function PauseMenuModal({
     };
     const handleMouse = (event: MouseEvent) => {
       if (event.button !== 0 && event.button !== 2) return;
-      // Ignore the click that armed the button itself by only accepting mouse binds inside the dialog.
       const target = event.target as HTMLElement | null;
       if (target?.closest("[data-rebind-control='true']")) return;
+      if (target?.closest("button, a, input, select, summary")) {
+        setListeningBtn(null);
+        setKeybindError(null);
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       const btn = event.button as 0 | 2;
@@ -212,14 +375,13 @@ export function PauseMenuModal({
     };
   }, [listeningBtn, onRebindActionButton]);
 
-  useEffect(() => {
-    if (confirming) cancel.current?.focus();
-  }, [confirming]);
-
-  /** Return focus to the original action without resuming play. */
-  function cancelReset() {
-    setConfirming(false);
-    reset.current?.focus();
+  function handleDismiss() {
+    if (listeningBtn !== null) {
+      setListeningBtn(null);
+      setKeybindError(null);
+      return;
+    }
+    onResume();
   }
 
   return (
@@ -228,238 +390,416 @@ export function PauseMenuModal({
       className={styles.dialog}
       onCancel={(event) => {
         event.preventDefault();
-        if (confirming) cancelReset();
-        else onResume();
+        handleDismiss();
       }}
       ref={dialog}
     >
       <button
         aria-label="Close menu"
         className={styles.dismiss}
-        onClick={confirming ? cancelReset : onResume}
+        onClick={handleDismiss}
         tabIndex={-1}
         type="button"
       />
-      <div className={styles.card}>
-        <header>
-          <h2 id="wanderers-menu-title">{online ? "Game menu" : "Paused"}</h2>
-          <span>
-            <MapPin aria-hidden="true" size={15} />
-            {formatTowerRegionLabel(regionName)} · Lv. {level}
-          </span>
-        </header>
-        {online && (
-          <p role="status">
-            Your party is still playing. The game isn’t paused.
-          </p>
-        )}
-        <div className={styles.columns}>
-          <section aria-label="Adventure">
+      <div className={styles.modal}>
+        <PauseMenuStage
+          activeTab={activeTab}
+          level={level}
+          online={online}
+          partyLabel={partyLabel}
+          regionName={regionName}
+        />
+
+        <div className={styles.rightPane}>
+          <header className={styles.topBar}>
+            <h3>{activeTabMeta.heading}</h3>
+            {online ? (
+              <span className={styles.statusChip}>Live party</span>
+            ) : null}
             <button
-              className={styles.primary}
+              aria-label="Resume game"
+              className={styles.closeBtn}
               onClick={onResume}
-              ref={resume}
               type="button"
             >
-              <Play fill="currentColor" />
-              Resume <kbd>Esc</kbd>
+              <X aria-hidden="true" size={18} strokeWidth={2.5} />
             </button>
-            {!online && (
-              <button onClick={onToggleZone} type="button">
-                <Travel />
-                {isHome ? "Enter Tower" : "Return Home…"}
-              </button>
-            )}
-            <button onClick={onOpenCoop} type="button">
-              <Users />
-              {partyLabel ?? "Co-op lobby"}
-              {!partyLabel && <small>1–4 players</small>}
-            </button>
-            <div className={styles.settings}>
-              <button
-                aria-label="Sound"
-                aria-pressed={!muted}
-                onClick={onToggleMute}
-                type="button"
+          </header>
+
+          <div aria-label="Menu tabs" className={styles.tabRow} role="tablist">
+            {PAUSE_TABS.map(({ Icon, id, label }, index) => {
+              const active = activeTab === id;
+              return (
+                <button
+                  aria-selected={active}
+                  className={styles.tabBtn}
+                  data-active={active}
+                  key={id}
+                  onClick={() => {
+                    setListeningBtn(null);
+                    setKeybindError(null);
+                    setActiveTab(id);
+                  }}
+                  ref={index === 0 ? firstTabRef : undefined}
+                  role="tab"
+                  type="button"
+                >
+                  <Icon aria-hidden="true" size={14} />
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className={styles.scrollBody}>
+            {activeTab === "gameplay" ? (
+              <section
+                aria-label="Game"
+                className={styles.panelStack}
+                role="tabpanel"
               >
-                <Sound />
-                Sound <small>{muted ? "Off" : "On"}</small>
-              </button>
-              <button
-                aria-label="Guides"
-                aria-pressed={showGuides}
-                onClick={onToggleGuides}
-                type="button"
+                {online ? (
+                  <p className={styles.ruleCallout} role="status">
+                    Your party is still playing. Opening this menu does not
+                    pause online co-op.
+                  </p>
+                ) : null}
+
+                <button
+                  className={styles.actionBtn}
+                  onClick={onOpenCoop}
+                  type="button"
+                >
+                  <Users />
+                  {partyLabel ?? "Co-op lobby"}
+                  {!partyLabel && <small>1–4 players</small>}
+                </button>
+
+                {!online ? (
+                  <button
+                    className={styles.actionBtn}
+                    onClick={onToggleZone}
+                    type="button"
+                  >
+                    <Travel />
+                    {isHome ? "Enter Tower" : "Return Home…"}
+                  </button>
+                ) : null}
+              </section>
+            ) : null}
+
+            {activeTab === "audio" ? (
+              <section
+                aria-label="Audio settings"
+                className={styles.panelStack}
+                role="tabpanel"
               >
-                <Grid3x3 />
-                Guides <small>{showGuides ? "On" : "Off"}</small>
-              </button>
-            </div>
-          </section>
-          <section aria-label="Creator labs" className={styles.labs}>
-            <h3>Creator labs</h3>
-            <button onClick={onOpenPowerLab} type="button">
-              <Wrench />
-              Power Lab <kbd>F2</kbd>
-            </button>
-            <button onClick={onOpenEnemyLab} type="button">
-              <Skull />
-              Enemy Lab <kbd>F3</kbd>
-            </button>
-            <button onClick={onOpenBossLab} type="button">
-              <Crown />
-              Boss Lab <kbd>F4</kbd>
-            </button>
-            {!online && (
-              <div className={styles.bossPreview}>
-                <span className={styles.bossPreviewHeading}>
-                  Quick boss &amp; guardian preview
-                </span>
-                <div className={styles.bossPreviewGrid}>
-                  {[...GUARDIAN_PREVIEW_PRESETS, ...BOSS_PREVIEW_PRESETS].map(
-                    (preset) => (
-                      <button
-                        className={styles.bossPreviewBtn}
-                        key={preset.bossId}
-                        onClick={() => onPreviewBoss(preset.bossId)}
-                        title={`Jump to ${preset.label} (${preset.subtitle}) with matching evolution & gear`}
-                        type="button"
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={styles.bossDot}
-                          style={{ background: preset.accentColor }}
-                        />
-                        <span className={styles.bossPreviewLabel}>
-                          {preset.label}
+                <div className={styles.settingCard}>
+                  <div className={styles.volumeRow}>
+                    <button
+                      aria-label={
+                        effectiveMusicPercent === 0
+                          ? "Unmute background music"
+                          : "Mute background music"
+                      }
+                      className={styles.volumeMuteBtn}
+                      onClick={toggleMusicQuickMute}
+                      type="button"
+                    >
+                      <MusicIcon aria-hidden="true" size={17} />
+                    </button>
+                    <label
+                      className={styles.volumeLabel}
+                      htmlFor="wanderers-bgm-vol"
+                    >
+                      <span className={styles.volumeTitleRow}>
+                        <strong>BG music</strong>
+                        <span className={styles.volumeHint}>
+                          Music &amp; ambience
                         </span>
-                        <small>{preset.level}</small>
-                      </button>
-                    ),
-                  )}
-                </div>
-              </div>
-            )}
-            {!online && onLevelToNextEvolution && (
-              <button
-                onClick={onLevelToNextEvolution}
-                title="Level up to the next evolution milestone (Lv. 10 / 20 / 30) and spawn its 3 Evolution Gems nearby"
-                type="button"
-              >
-                <Sparkles />
-                Level to evolution
-                <kbd>{getNextEvolutionTargetLabel(level)}</kbd>
-              </button>
-            )}
-            {!online && hasConstructEnemies && (
-              <button onClick={onTriggerEnemyAttack} type="button">
-                <Zap />
-                Trigger enemy attack
-              </button>
-            )}
-          </section>
-        </div>
-        {onRebindActionButton ? (
-          <details>
-            <summary>Keyboard settings (5 action keys)</summary>
-            <div className={styles.keybindPanel}>
-              <p className={styles.keybindHint}>
-                Click any keycap and press a key (or LMB / RMB elsewhere) to
-                rebind. Drag skills between these 5 slots in Weapons [V].
-              </p>
-              <div className={styles.keybindList}>
-                {ACTION_BUTTON_INDICES.map((btnIdx) => {
-                  const isListening = listeningBtn === btnIdx;
-                  const bind = actionKeybinds[btnIdx];
-                  const slotName =
-                    actionSlotSummaries?.[btnIdx] ??
-                    ACTION_BUTTON_NAMES[btnIdx];
-                  return (
-                    <div className={styles.keybindRow} key={btnIdx}>
-                      <span className={styles.keybindLabel}>
-                        <strong>{ACTION_BUTTON_NAMES[btnIdx]}</strong>
-                        <span className={styles.keybindSub}>{slotName}</span>
                       </span>
+                      <input
+                        id="wanderers-bgm-vol"
+                        max={100}
+                        min={0}
+                        onChange={(event) =>
+                          onSetMusicVolume(Number(event.target.value) / 100)
+                        }
+                        step={1}
+                        type="range"
+                        value={effectiveMusicPercent}
+                      />
+                    </label>
+                    <span className={styles.volumeValue}>
+                      {effectiveMusicPercent}%
+                    </span>
+                  </div>
+                </div>
+
+                <div className={styles.settingCard}>
+                  <div className={styles.volumeRow}>
+                    <button
+                      aria-label={
+                        effectiveSfxPercent === 0
+                          ? "Unmute sound effects"
+                          : "Mute sound effects"
+                      }
+                      className={styles.volumeMuteBtn}
+                      onClick={toggleSfxQuickMute}
+                      type="button"
+                    >
+                      <SfxIcon aria-hidden="true" size={17} />
+                    </button>
+                    <label
+                      className={styles.volumeLabel}
+                      htmlFor="wanderers-sfx-vol"
+                    >
+                      <span className={styles.volumeTitleRow}>
+                        <strong>Sound effects</strong>
+                        <span className={styles.volumeHint}>
+                          Hits, skills &amp; footsteps
+                        </span>
+                      </span>
+                      <input
+                        id="wanderers-sfx-vol"
+                        max={100}
+                        min={0}
+                        onChange={(event) =>
+                          onSetSfxVolume(Number(event.target.value) / 100)
+                        }
+                        step={1}
+                        type="range"
+                        value={effectiveSfxPercent}
+                      />
+                    </label>
+                    <span className={styles.volumeValue}>
+                      {effectiveSfxPercent}%
+                    </span>
+                  </div>
+                </div>
+              </section>
+            ) : null}
+
+            {activeTab === "controls" ? (
+              <section
+                aria-label="Controls settings"
+                className={styles.panelStack}
+                role="tabpanel"
+              >
+                <div className={styles.settingCard}>
+                  <span className={styles.sectionLabel}>Quick reference</span>
+                  <div className={styles.hints}>
+                    {CONTROL_HINTS.map(({ key, label }) => (
+                      <span className={styles.hintChip} key={key}>
+                        <kbd>{key}</kbd> {label}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                {onRebindActionButton ? (
+                  <div className={styles.settingCard}>
+                    <span className={styles.sectionLabel}>Action bindings</span>
+                    <p className={styles.keybindHint}>
+                      Click any keycap and press a key (or LMB / RMB elsewhere)
+                      to rebind. Drag skills between slots in Weapons [V].
+                    </p>
+                    <div className={styles.keybindList}>
+                      {ACTION_BUTTON_INDICES.map((btnIdx) => {
+                        const isListening = listeningBtn === btnIdx;
+                        const bind = actionKeybinds[btnIdx];
+                        const slotName =
+                          actionSlotSummaries?.[btnIdx] ??
+                          ACTION_BUTTON_NAMES[btnIdx];
+                        return (
+                          <div className={styles.keybindRow} key={btnIdx}>
+                            <span className={styles.keybindLabel}>
+                              <strong>{ACTION_BUTTON_NAMES[btnIdx]}</strong>
+                              <span className={styles.keybindSub}>
+                                {slotName}
+                              </span>
+                            </span>
+                            <button
+                              className={styles.keybindBtn}
+                              data-listening={isListening}
+                              data-rebind-control="true"
+                              onClick={() => {
+                                setListeningBtn(isListening ? null : btnIdx);
+                                setKeybindError(null);
+                              }}
+                              type="button"
+                            >
+                              {isListening ? "Press key…" : bind.label}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {keybindError ? (
+                      <p className={styles.keybindError} role="alert">
+                        {keybindError}
+                      </p>
+                    ) : null}
+                    {onResetActionKeybinds ? (
                       <button
-                        className={styles.keybindBtn}
-                        data-listening={isListening}
+                        className={styles.keybindReset}
                         data-rebind-control="true"
                         onClick={() => {
-                          setListeningBtn(isListening ? null : btnIdx);
+                          onResetActionKeybinds();
+                          setListeningBtn(null);
                           setKeybindError(null);
                         }}
                         type="button"
                       >
-                        {isListening ? "Press key…" : bind.label}
+                        Reset defaults (LMB · RMB · Q · E · Space)
                       </button>
-                    </div>
-                  );
-                })}
-              </div>
-              {keybindError ? (
-                <p className={styles.keybindError} role="alert">
-                  {keybindError}
-                </p>
-              ) : null}
-              {onResetActionKeybinds ? (
-                <button
-                  className={styles.keybindReset}
-                  data-rebind-control="true"
-                  onClick={() => {
-                    onResetActionKeybinds();
-                    setListeningBtn(null);
-                    setKeybindError(null);
-                  }}
-                  type="button"
-                >
-                  Reset defaults (LMB · RMB · Q · E · Space)
-                </button>
-              ) : null}
-            </div>
-          </details>
-        ) : null}
-        <details>
-          <summary>Keyboard &amp; mouse controls</summary>
-          <div className={styles.hints}>
-            {CONTROL_HINTS.map(({ key, label }) => (
-              <span key={key}>
-                <kbd>{key}</kbd> {label}
-              </span>
-            ))}
+                    ) : null}
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
+
+            {activeTab === "admin" ? (
+              <section
+                aria-label="Admin tools"
+                className={styles.panelStack}
+                role="tabpanel"
+              >
+                <div className={styles.settingCard}>
+                  <span className={styles.sectionLabel}>Creator labs</span>
+                  <div className={styles.labsGrid}>
+                    <button
+                      className={styles.actionBtn}
+                      onClick={onOpenPowerLab}
+                      type="button"
+                    >
+                      <Wrench />
+                      Power Lab <kbd>F2</kbd>
+                    </button>
+                    <button
+                      className={styles.actionBtn}
+                      onClick={onOpenEnemyLab}
+                      type="button"
+                    >
+                      <Skull />
+                      Enemy Lab <kbd>F3</kbd>
+                    </button>
+                    <button
+                      className={styles.actionBtn}
+                      onClick={onOpenBossLab}
+                      type="button"
+                    >
+                      <Crown />
+                      Boss Lab <kbd>F4</kbd>
+                    </button>
+                  </div>
+                </div>
+
+                {!online &&
+                (onLevelToNextEvolution || onLevelDownToPreviousEvolution) ? (
+                  <div className={styles.settingCard}>
+                    <span className={styles.sectionLabel}>Progression</span>
+                    {onLevelToNextEvolution
+                      ? (() => {
+                          const owedEvolution = hasUnpickedEvolutionMilestone({
+                            evolutionTier,
+                            level,
+                          });
+                          const atMaxLevel = level >= 30;
+                          const blocked = owedEvolution || atMaxLevel;
+                          let buttonTitle =
+                            "Level up to the next evolution milestone (Lv. 10 / 20 / 30) and spawn its 3 Evolution Gems nearby";
+                          if (owedEvolution) {
+                            buttonTitle =
+                              "Pick your current evolution before advancing to the next milestone";
+                          } else if (atMaxLevel) {
+                            buttonTitle = "Already at max level (Lv. 30)";
+                          }
+                          return (
+                            <button
+                              className={styles.actionBtn}
+                              disabled={blocked}
+                              onClick={onLevelToNextEvolution}
+                              title={buttonTitle}
+                              type="button"
+                            >
+                              <Sparkles />
+                              Level to evolution
+                              <kbd>{getNextEvolutionTargetLabel(level)}</kbd>
+                            </button>
+                          );
+                        })()
+                      : null}
+                    {onLevelDownToPreviousEvolution ? (
+                      <button
+                        className={styles.actionBtn}
+                        disabled={!previousEvolutionTarget.canRevert}
+                        onClick={onLevelDownToPreviousEvolution}
+                        title="Level down to the previous evolution milestone (Lv. 20 / 10 / 1) without spawning Evolution Gems"
+                        type="button"
+                      >
+                        <Undo2 />
+                        Level down evolution
+                        <kbd>{`Lv.${previousEvolutionTarget.targetLevel}`}</kbd>
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {!online ? (
+                  <div className={styles.settingCard}>
+                    <span className={styles.sectionLabel}>Floor previews</span>
+                    {FLOOR_PREVIEW_GROUPS.map((group) => (
+                      <div className={styles.levelPreviewGroup} key={group.id}>
+                        <div className={styles.levelPreviewHeader}>
+                          <span
+                            aria-hidden="true"
+                            className={styles.bossDot}
+                            style={{ background: group.accentColor }}
+                          />
+                          <span className={styles.levelPreviewHeading}>
+                            {group.label} · {group.regionName}
+                          </span>
+                        </div>
+                        <div className={styles.bossPreviewGrid}>
+                          {group.presets.map((preset) => (
+                            <button
+                              className={styles.bossPreviewBtn}
+                              key={preset.bossId}
+                              onClick={() => onPreviewBoss(preset.bossId)}
+                              title={`Jump to ${preset.label} (${preset.subtitle}) with matching level & gear`}
+                              type="button"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={styles.bossDot}
+                                style={{ background: preset.accentColor }}
+                              />
+                              <span className={styles.bossPreviewLabel}>
+                                {preset.label}
+                              </span>
+                              {preset.previewKind === "boss" && (
+                                <span className={styles.previewKindBadge}>
+                                  Boss
+                                </span>
+                              )}
+                              {preset.previewKind === "guardian" && (
+                                <span className={styles.previewKindBadge}>
+                                  Guardian
+                                </span>
+                              )}
+                              <small>Lv.{preset.level}</small>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
           </div>
-        </details>
-        <footer>
-          {!online && (
-            <button
-              aria-expanded={confirming}
-              onClick={() => setConfirming(true)}
-              ref={reset}
-              type="button"
-            >
-              <RotateCcw />
-              {resetLabel}…
-            </button>
-          )}
-          <button onClick={onExit} type="button">
-            <LogOut />
-            All games
-          </button>
-        </footer>
-        {confirming && (
-          <div className={styles.confirm}>
-            <p role="alert">
-              {isHome
-                ? "Reset Haven Town and return to the square?"
-                : "Restart at Origin Clearing? You’ll lose this run’s items, abilities and levels."}
-            </p>
-            <button onClick={cancelReset} ref={cancel} type="button">
-              Cancel
-            </button>
-            <button className={styles.danger} onClick={onReset} type="button">
-              {resetLabel}
-            </button>
-          </div>
-        )}
+        </div>
       </div>
     </dialog>
   );

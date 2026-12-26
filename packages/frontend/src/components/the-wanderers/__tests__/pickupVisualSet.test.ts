@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   ensurePickupVisualSetsRegistered,
+  getEvolutionOrbVisualPath,
   getPickupVisualImage,
   THE_WANDERERS_PICKUP_VISUALS,
 } from "../data/pickupVisualSet";
@@ -15,7 +16,7 @@ describe("pickupVisualSet", () => {
       "/the-wanderers/pickups/weapon-gem-crystal.png",
     );
     expect(THE_WANDERERS_PICKUP_VISUALS.weaponGemPlinth).toBe(
-      "/the-wanderers/pickups/weapon-gem-plinth.png",
+      "/the-wanderers/pickups/weapon-gem-plinth.png?v=2",
     );
     expect(THE_WANDERERS_PICKUP_VISUALS.weaponPedestal).toBe(
       "/the-wanderers/pickups/weapon-pedestal.png",
@@ -90,5 +91,26 @@ describe("pickupVisualSet", () => {
       expect(requested).toContain(`${expectedOrigin}${path}`);
     }
     expect(getPickupVisualImage("weaponGemPlinth", cache)).toBeNull();
+  });
+
+  it("resolves exact Tier-2/Tier-3 orbs, parent fallbacks, and base elemental fallbacks", () => {
+    expect(getEvolutionOrbVisualPath("verdant", null, null)).toBe(
+      THE_WANDERERS_PICKUP_VISUALS.evolutionOrbVerdant,
+    );
+    expect(getEvolutionOrbVisualPath("verdant", "verdant-elder", null)).toBe(
+      THE_WANDERERS_PICKUP_VISUALS.evolutionOrbVerdantElder,
+    );
+    expect(
+      getEvolutionOrbVisualPath("ember", "ember-sovereign", "ember-pyro"),
+    ).toBe(THE_WANDERERS_PICKUP_VISUALS.evolutionOrbEmberSovereign);
+    expect(
+      getEvolutionOrbVisualPath("ember", "ember-unknown-apex", "ember-titan"),
+    ).toBe(THE_WANDERERS_PICKUP_VISUALS.evolutionOrbEmberTitan);
+    expect(getEvolutionOrbVisualPath("frost", "frost-valkyrie", null)).toBe(
+      THE_WANDERERS_PICKUP_VISUALS.evolutionOrbFrostValkyrie,
+    );
+    expect(
+      getEvolutionOrbVisualPath("verdant", "verdant-worldtree", null),
+    ).toBe(THE_WANDERERS_PICKUP_VISUALS.evolutionOrbVerdantWorldtree);
   });
 });

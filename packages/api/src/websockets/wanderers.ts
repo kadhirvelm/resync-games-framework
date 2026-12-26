@@ -10,6 +10,7 @@ import type {
   WanderersCoopEvent,
   WanderersCoopPlayerState,
   WanderersCoopWorldCheckpoint,
+  WanderersCoopZone,
   WanderersDeltaFrame,
   WanderersPoint,
   WanderersRunMode,
@@ -22,6 +23,8 @@ export interface WanderersStartRunPayload {
   allowLabMutations?: boolean;
   /** Optional published content release pin to lock onto the room state. */
   contentReleasePin?: WanderersContentReleasePin;
+  /** Optional starting zone for `coop-wilds` runs (defaults to `"home"` Haven Town). */
+  initialZone?: WanderersCoopZone;
   /** Run simulation mode (`"arena"` default for legacy arena tests, `"coop-wilds"` for full Wilds co-op). */
   mode?: WanderersRunMode;
   roomId: string;
@@ -44,7 +47,11 @@ export interface WanderersCoopFrameBroadcast {
   player: WanderersCoopPlayerState;
   roomId: string;
   runId: string;
+  /** Current connected player IDs voting to enter the Tower while in Haven Town. */
+  towerVotePlayerIds?: string[];
   world?: WanderersCoopWorldCheckpoint;
+  /** Authoritative room zone (`"home"` Haven Town or `"wilds"` Tower). */
+  zone?: WanderersCoopZone;
 }
 
 /** Payload for submitting one sequenced player combat/movement intent. */

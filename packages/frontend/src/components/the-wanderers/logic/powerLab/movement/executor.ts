@@ -79,6 +79,8 @@ export interface MovementExecutionRequest {
   movementForm?: MovementFormState;
   nextId?: string;
   params?: {
+    accelPerSecond?: number;
+    baseSpeed?: number;
     behindOffset?: number;
     bombRadius?: number;
     bonusDamageMultiplier?: number;
@@ -90,18 +92,35 @@ export interface MovementExecutionRequest {
     durationSeconds?: number;
     element?: MovementTrailSegment["element"];
     eruptDamageRatio?: number;
+    baseDamageRatio?: number;
+    baseRadius?: number;
+    blastRadius?: number;
     eruptKnockbackDist?: number;
     eruptRadius?: number;
     explodeDamageRatio?: number;
     explodeRadius?: number;
+    holdToCharge?: number;
     hops?: number;
     hpRestoreRatio?: number;
     invulnerabilityExtensionSeconds?: number;
     knockbackDist?: number;
     manaRefund?: number;
+    maxBlastRadius?: number;
+    maxChargeSeconds?: number;
+    maxDamageRatio?: number;
+    maxDistance?: number;
+    maxDurationSeconds?: number;
+    maxHoldDurationSeconds?: number;
     maxHopRange?: number;
     maxHpRestore?: number;
+    maxKnockbackDist?: number;
+    maxPeakHeight?: number;
     maxRadius?: number;
+    maxSlamDamageRatio?: number;
+    maxSlamRadius?: number;
+    maxSpeed?: number;
+    minDistance?: number;
+    minHoldDurationSeconds?: number;
     passDamageRatio?: number;
     passRadius?: number;
     peakHeight?: number;
@@ -115,6 +134,7 @@ export interface MovementExecutionRequest {
     statusId?: string;
     stopGap?: number;
     transformKind?: MovementTransformKind;
+    visualTheme?: string;
     windowSeconds?: number;
   };
   /** When `mechanic` is `dash-trail` or `momentum-storage`, optional explicit end point. */
@@ -474,16 +494,27 @@ export function executeMovementMechanic(
         surface: landing.surface,
         to: landing.position,
         visualCues: [
-          {
-            color: params.color ?? MOVEMENT_MECHANIC_CATALOG.blink.color,
-            durationSeconds: 0.25,
-            kind: "trail-segment",
-            label: "Blink",
-            layer: "trail",
-            origin: from,
-            remainingSeconds: 0.25,
-            target: landing.position,
-          },
+          params.visualTheme === "briar"
+            ? {
+                color: "#15803d",
+                durationSeconds: 0.45,
+                kind: "trail-segment",
+                label: "Briar Ambush",
+                layer: "trail",
+                origin: from,
+                remainingSeconds: 0.45,
+                target: landing.position,
+              }
+            : {
+                color: params.color ?? MOVEMENT_MECHANIC_CATALOG.blink.color,
+                durationSeconds: 0.25,
+                kind: "trail-segment",
+                label: "Blink",
+                layer: "trail",
+                origin: from,
+                remainingSeconds: 0.25,
+                target: landing.position,
+              },
         ],
       };
     }
@@ -504,6 +535,13 @@ export function executeMovementMechanic(
         eruptRadius: params.eruptRadius ?? 2.4,
         passDamageRatio: params.passDamageRatio ?? 0.55,
         passRadius: params.passRadius ?? 1.05,
+        visualTheme:
+          params.visualTheme === "worldtree" ||
+          params.visualTheme === "quake" ||
+          params.visualTheme === "obelisk" ||
+          params.visualTheme === "mycelium"
+            ? params.visualTheme
+            : undefined,
       });
       const dist = Math.hypot(
         landing.position.x - from.x,
@@ -589,6 +627,9 @@ export function executeMovementMechanic(
 
     case "leap": {
       const distance = Math.max(0.5, params.distance ?? 4.0);
+      const isHoldToCharge = Boolean(params.holdToCharge);
+      const visualTheme =
+        params.visualTheme === "monolith" ? "monolith" : undefined;
       const desired = computeBlinkDestination(from, aim, distance);
       // Leaps jump over interior hazards/gaps, so validate the final landing surface strictly.
       const landing = resolveTeleportLanding(from, desired, {
@@ -596,10 +637,20 @@ export function executeMovementMechanic(
         phaseActive: false,
       });
       const leapState = createLeapState(from, landing.position, {
+        aimDir: aim,
         durationSeconds: params.durationSeconds ?? 0.45,
+        holdToCharge: isHoldToCharge,
+        maxChargeSeconds: params.maxChargeSeconds,
+        maxDistance: params.maxDistance,
+        maxDurationSeconds: params.maxDurationSeconds,
+        maxPeakHeight: params.maxPeakHeight,
+        maxSlamDamageRatio: params.maxSlamDamageRatio,
+        maxSlamRadius: params.maxSlamRadius,
+        minDistance: params.minDistance ?? distance,
         peakHeight: params.peakHeight ?? 2.0,
         slamDamageRatio: params.slamDamageRatio ?? 0.8,
         slamRadius: params.slamRadius ?? 2.2,
+        visualTheme,
       });
       const dist = Math.hypot(
         landing.position.x - from.x,
@@ -610,18 +661,33 @@ export function executeMovementMechanic(
         blockedReason: landing.blockedReason,
         clamped: landing.clamped,
         distanceMoved: dist,
-        domainEvents: [
-          {
-            kind: "airborne-launched",
-            origin: from,
-            tags: ["movement:leap"],
-          },
-          {
-            kind: "movement-executed",
-            origin: landing.position,
-            tags: ["movement:leap"],
-          },
-        ],
+        domainEvents: isHoldToCharge
+          ? [
+              {
+                kind: "movement-executed",
+                origin: from,
+                tags: [
+                  "movement:leap",
+                  "charge-start",
+                  ...(visualTheme ? [`visual:${visualTheme}`] : []),
+                ],
+              },
+            ]
+          : [
+              {
+                kind: "airborne-launched",
+                origin: from,
+                tags: [
+                  "movement:leap",
+                  ...(visualTheme ? [`visual:${visualTheme}`] : []),
+                ],
+              },
+              {
+                kind: "movement-executed",
+                origin: landing.position,
+                tags: ["movement:leap"],
+              },
+            ],
         executed: true,
         fieldCrossings: [],
         from,
@@ -630,19 +696,21 @@ export function executeMovementMechanic(
         phaseBypassed: false,
         surface: landing.surface,
         to: landing.position,
-        visualCues: [
-          {
-            color: MOVEMENT_MECHANIC_CATALOG.leap.color,
-            durationSeconds: leapState.durationSeconds,
-            kind: "airborne-shadow",
-            label: "Leap",
-            layer: "travel",
-            origin: from,
-            radius: 0.65,
-            remainingSeconds: leapState.durationSeconds,
-            target: landing.position,
-          },
-        ],
+        visualCues: isHoldToCharge
+          ? []
+          : [
+              {
+                color: MOVEMENT_MECHANIC_CATALOG.leap.color,
+                durationSeconds: leapState.durationSeconds,
+                kind: "airborne-shadow",
+                label: "Leap",
+                layer: "travel",
+                origin: from,
+                radius: 0.65,
+                remainingSeconds: leapState.durationSeconds,
+                target: landing.position,
+              },
+            ],
       };
     }
 
@@ -997,16 +1065,27 @@ export function executeMovementMechanic(
         targetId: req.targetId,
         to: landing.position,
         visualCues: [
-          {
-            color: MOVEMENT_MECHANIC_CATALOG["shadow-step"].color,
-            durationSeconds: 0.25,
-            kind: "trail-segment",
-            label: "Behind Step",
-            layer: "trail",
-            origin: from,
-            remainingSeconds: 0.25,
-            target: landing.position,
-          },
+          params.visualTheme === "briar"
+            ? {
+                color: "#15803d",
+                durationSeconds: 0.45,
+                kind: "trail-segment",
+                label: "Briar Ambush",
+                layer: "trail",
+                origin: from,
+                remainingSeconds: 0.45,
+                target: landing.position,
+              }
+            : {
+                color: MOVEMENT_MECHANIC_CATALOG["shadow-step"].color,
+                durationSeconds: 0.25,
+                kind: "trail-segment",
+                label: "Behind Step",
+                layer: "trail",
+                origin: from,
+                remainingSeconds: 0.25,
+                target: landing.position,
+              },
         ],
       };
     }
@@ -1240,11 +1319,15 @@ export function executeMovementMechanic(
         transformSpeedMultiplier: 1,
       };
       const kind: MovementTransformKind = params.transformKind ?? "bat";
+      const visualTheme =
+        typeof params.visualTheme === "string" ? params.visualTheme : undefined;
+      const isBeastShift = visualTheme === "beast-shift";
       const nextForm = activateTransformationForm(
         baseForm,
         kind,
         params.durationSeconds,
         params.speedMultiplier,
+        visualTheme,
       );
       return {
         blocked: false,
@@ -1254,7 +1337,11 @@ export function executeMovementMechanic(
           {
             kind: "movement-executed",
             origin: from,
-            tags: ["movement:transformation", `form:${kind}`],
+            tags: [
+              "movement:transformation",
+              `form:${kind}`,
+              ...(visualTheme ? [`visual:${visualTheme}`] : []),
+            ],
           },
         ],
         executed: true,
@@ -1267,14 +1354,16 @@ export function executeMovementMechanic(
         to: from,
         visualCues: [
           {
-            color: MOVEMENT_MECHANIC_CATALOG.transformation.color,
-            durationSeconds: 0.45,
+            color: isBeastShift
+              ? "#84cc16"
+              : MOVEMENT_MECHANIC_CATALOG.transformation.color,
+            durationSeconds: isBeastShift ? 0.55 : 0.45,
             kind: "field-ring",
-            label: `Form: ${kind}`,
+            label: isBeastShift ? "Beast Shift" : `Form: ${kind}`,
             layer: "cast",
             origin: from,
-            radius: 1.0,
-            remainingSeconds: 0.45,
+            radius: isBeastShift ? 1.55 : 1.0,
+            remainingSeconds: isBeastShift ? 0.55 : 0.45,
           },
         ],
       };
@@ -1345,14 +1434,36 @@ export function executeMovementMechanic(
     }
 
     case "bull-rush": {
-      const distance = Math.max(1.5, params.distance ?? 5.0);
+      const distance = Math.max(1.5, params.distance ?? 8.0);
       const desired = computeBlinkDestination(from, aim, distance);
       const landing = resolveMovementRay(from, desired, {
         ...ctx,
         occupied: undefined,
       });
-      const duration = Math.max(0.15, params.durationSeconds ?? 0.45);
-      const shockwaveRadius = Math.max(0.8, params.shockwaveRadius ?? 2.3);
+      const aimLen = Math.hypot(aim.x, aim.y);
+      const aimDir: GridPoint =
+        aimLen > 0.001
+          ? { x: aim.x / aimLen, y: aim.y / aimLen }
+          : { x: 1, y: 0 };
+      const duration = Math.max(0.15, params.durationSeconds ?? 0.95);
+      const baseSpeed = Math.max(4, params.baseSpeed ?? 8.5);
+      const maxSpeed = Math.max(baseSpeed, params.maxSpeed ?? 21);
+      const accelPerSecond = Math.max(2, params.accelPerSecond ?? 12);
+      const maxHoldDurationSeconds =
+        typeof params.maxHoldDurationSeconds === "number" &&
+        params.maxHoldDurationSeconds > 0
+          ? Math.max(duration, params.maxHoldDurationSeconds)
+          : undefined;
+      const minHoldDurationSeconds = Math.max(
+        0.15,
+        maxHoldDurationSeconds !== undefined
+          ? Math.min(
+              maxHoldDurationSeconds,
+              params.minHoldDurationSeconds ?? 0.38,
+            )
+          : (params.minHoldDurationSeconds ?? 0.38),
+      );
+      const shockwaveRadius = Math.max(0.8, params.shockwaveRadius ?? 2.5);
       return {
         blocked: landing.blocked,
         blockedReason: landing.blockedReason,
@@ -1374,16 +1485,27 @@ export function executeMovementMechanic(
         mechanic: "bull-rush",
         phaseBypassed: false,
         spawnedEffect: {
+          accelPerSecond,
+          aimDir,
+          baseSpeed,
+          currentSpeed: baseSpeed,
           damageRatio: 1.1,
           draggedEnemyIds: [],
           durationSeconds: duration,
           elapsedSeconds: 0,
           from,
+          heldMode: true,
           id,
           kind: "bull-rush",
+          maxHoldDurationSeconds,
+          maxSpeed,
+          minHoldDurationSeconds,
+          pathPoints: [{ ...from }],
           position: from,
-          radius: 1.0,
+          radius: 1.05,
+          releaseRequested: false,
           shockwaveRadius,
+          speedRatio: 0,
           to: landing.position,
         },
         surface: landing.surface,
@@ -1495,6 +1617,9 @@ export function executeMovementMechanic(
       const duration = Math.max(0.25, params.durationSeconds ?? 0.9);
       const knockbackDist = Math.max(0.5, params.knockbackDist ?? 2.4);
       const maxRadius = Math.max(0.8, params.maxRadius ?? 1.5);
+      const heldMode = Number(params.holdToCharge ?? 0) > 0;
+      const visualTheme =
+        typeof params.visualTheme === "string" ? params.visualTheme : undefined;
       return {
         blocked: false,
         clamped: false,
@@ -1512,8 +1637,8 @@ export function executeMovementMechanic(
         mechanic: "ramming-roll",
         phaseBypassed: false,
         spawnedEffect: {
-          baseRadius: 0.65,
-          damageRatio: 1.2,
+          baseRadius: Math.max(0.45, params.baseRadius ?? 0.65),
+          damageRatio: Math.max(0.2, params.baseDamageRatio ?? 1.2),
           dir,
           durationSeconds: duration,
           elapsedSeconds: 0,
@@ -1523,6 +1648,41 @@ export function executeMovementMechanic(
           maxRadius,
           position: from,
           speed,
+          ...(heldMode
+            ? {
+                aimDir: dir,
+                baseBlastRadius: Math.max(1.6, params.blastRadius ?? 2.8),
+                baseDamageRatio: Math.max(0.2, params.baseDamageRatio ?? 0.8),
+                baseDurationSeconds: duration,
+                baseKnockbackDist: Math.max(1.2, knockbackDist),
+                baseSpeed: Math.max(3, params.baseSpeed ?? speed),
+                chargeRatio: 0,
+                heldMode: true,
+                maxBlastRadius: Math.max(
+                  2.4,
+                  params.maxBlastRadius ?? (params.blastRadius ?? 2.8) * 1.6,
+                ),
+                maxChargeSeconds: Math.max(
+                  0.35,
+                  params.maxChargeSeconds ?? 1.35,
+                ),
+                maxDamageRatio: Math.max(0.6, params.maxDamageRatio ?? 1.65),
+                maxDurationSeconds: Math.max(
+                  duration,
+                  params.maxDurationSeconds ?? duration * 2.1,
+                ),
+                maxKnockbackDist: Math.max(
+                  2.4,
+                  params.maxKnockbackDist ?? knockbackDist * 2.1,
+                ),
+                maxSpeed: Math.max(speed, params.maxSpeed ?? speed * 1.75),
+                phase: "charging" as const,
+                releaseRequested: false,
+                rollElapsedSeconds: 0,
+                visitedEnemyIds: [],
+              }
+            : {}),
+          ...(visualTheme ? { visualTheme } : {}),
         },
         surface: ctx.collision.getSurface(from),
         to: from,

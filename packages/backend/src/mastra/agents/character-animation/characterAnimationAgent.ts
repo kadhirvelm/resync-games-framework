@@ -87,7 +87,9 @@ export class CharacterAnimationAgent
       try {
         throwIfAborted(abortSignal);
         const sourceBuffer = decodeImageDataUrl(input.sourceImageDataUrl);
-        const neutralCutout = await cutoutExteriorWhite(sourceBuffer);
+        const neutralCutout = await cutoutExteriorWhite(sourceBuffer, {
+          refineEnclosedPockets: true,
+        });
         const referenceCanvas = await prepareReferenceCanvas(neutralCutout);
         const referencePath = join(workDir, "reference.png");
         await writeFile(referencePath, referenceCanvas);
@@ -220,7 +222,9 @@ export class CharacterAnimationAgent
     }
     generatedFiles.push(filePath);
     const rawPose = await readFile(filePath);
-    const cutout = await cutoutExteriorWhite(rawPose);
+    const cutout = await cutoutExteriorWhite(rawPose, {
+      refineEnclosedPockets: true,
+    });
     return { cutout, key: spec.key };
   }
 }

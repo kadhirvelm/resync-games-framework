@@ -15,6 +15,7 @@ import {
   computeMeleeStrikeOffsets,
   getMeleeChargeRatio,
   MELEE_MODIFIER_PRESETS,
+  resolveMeleeSpecFromRecipeNodes,
   rollCriticalHit,
 } from "../logic/meleeSkills";
 
@@ -229,5 +230,27 @@ describe("meleeSkills", () => {
     expect(
       atk.gameplay.activeEffects.some((e) => e.weaponKind === "scythe"),
     ).toBe(true);
+  });
+
+  test("resolves per-weapon melee spec and charge timing from recipe nodes", () => {
+    expect(resolveMeleeSpecFromRecipeNodes(BASE_MELEE_SKILL_SPEC)).toBe(
+      BASE_MELEE_SKILL_SPEC,
+    );
+    const resolved = resolveMeleeSpecFromRecipeNodes(BASE_MELEE_SKILL_SPEC, [
+      { featureId: "melee-weapon:scythe" },
+      { featureId: "melee-preset:chargeStrike" },
+    ]);
+    expect(resolved.weaponKind).toBe("scythe");
+    expect(resolved.charge).not.toBeNull();
+    expect(resolved.charge?.maxChargeSeconds).toBe(
+      MELEE_MODIFIER_PRESETS.chargeStrike.maxChargeSeconds,
+    );
+    expect(resolved.charge?.minChargeSeconds).toBe(
+      MELEE_MODIFIER_PRESETS.chargeStrike.minChargeSeconds,
+    );
+    const charge = beginMeleeCharge(resolved, { x: 1, y: 0 });
+    expect(charge.maxChargeSeconds).toBe(
+      MELEE_MODIFIER_PRESETS.chargeStrike.maxChargeSeconds,
+    );
   });
 });

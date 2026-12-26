@@ -24,7 +24,7 @@ describe("weaponVisualSet", () => {
   it("exposes hand-drawn icon paths for all 32 base weapons", () => {
     expect(Object.keys(THE_WANDERERS_WEAPON_VISUALS)).toHaveLength(32);
     expect(getWeaponIconSrc("punch")).toBe(
-      "/the-wanderers/weapons/punch/icon.png?v=2",
+      "/the-wanderers/weapons/punch/icon.png?v=3",
     );
     expect(getWeaponIconSrc("spear")).toBe(
       "/the-wanderers/weapons/spear/icon.png",
@@ -77,7 +77,7 @@ describe("weaponVisualSet", () => {
         : "";
     expect(count).toBe(expectedWeapons * 4);
     expect(requested).toContain(
-      `${expectedOrigin}/the-wanderers/weapons/punch/attack.png?v=2`,
+      `${expectedOrigin}/the-wanderers/weapons/punch/attack.png?v=3`,
     );
     expect(requested).toContain(
       `${expectedOrigin}/the-wanderers/weapons/spear/effect.png`,
@@ -179,7 +179,7 @@ describe("weaponVisualSet", () => {
       }),
     ).toBe("/the-wanderers/weapons/spear/icon.png");
     expect(resolveAbilityWeaponIconUrl(DEFAULT_PUNCH_ABILITY)).toBe(
-      "/the-wanderers/weapons/punch/icon.png?v=2",
+      "/the-wanderers/weapons/punch/icon.png?v=3",
     );
 
     const prismStaff: WeaponInstance = {

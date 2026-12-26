@@ -35,16 +35,18 @@ import {
   applyItemPickupEffects,
   buildClassAbilityForEvolution,
   buildClassMovementAbilityForEvolution,
-  CLASS_ABILITY_SLOT_INDEX,
+  buildEvolutionAbilityById,
+  buildEvolutionMovementAbilityById,
   computeDerivedStats,
   createInitialGameplayState,
   EMPTY_ALLOCATED_STATS,
   type EvolutionTier,
   type GameplayState,
+  getHotbarSlotForEvolutionTier,
   getUnlockedEvolutionTierForLevel,
+  getUnlockedHotbarSlots,
   getXpForNextLevel,
-  HOTBAR_SLOT_INDICES,
-  isClassAbility,
+  isHotbarSlotUnlocked,
   setEquippedAbilityAtSlot,
   setEquippedMovementAbility,
   withDefaultLoadout,
@@ -76,7 +78,7 @@ import {
 export const HOME_TOWN_SPAWN: GridPoint = { x: 0, y: -2 };
 
 /** Default spawn point for the wanderer when entering the far-left Sanctum of the Wilds. */
-export const WILDS_ORIGIN_SPAWN: GridPoint = { x: -236, y: 0 };
+export const WILDS_ORIGIN_SPAWN: GridPoint = { x: -233, y: 0 };
 
 /** World coordinate for the far-right Victory Return Home Portal behind the Astral Threshold Final Boss. */
 export const WILDS_EXIT_PORTAL_POS: GridPoint = { x: 277.5, y: 0 };
@@ -697,10 +699,47 @@ export function ascendTowerStaircasePortal(
       },
     };
   });
+  const relocatedPlayerProjectiles = gameplay.playerProjectiles
+    .filter((proj) => proj.phase === "orbit" || Boolean(proj.isOrbitWaiting))
+    .map((proj) => {
+      const dx = proj.position.x - wanderer.position.x;
+      const dy = proj.position.y - wanderer.position.y;
+      const relocatedPos = { x: dest.x + dx, y: dest.y + dy };
+      return {
+        ...proj,
+        centerPosition: relocatedPos,
+        position: relocatedPos,
+        trail: [relocatedPos],
+      };
+    });
+  const nextEvolutionRuntime = gameplay.evolutionRuntime
+    ? {
+        ...gameplay.evolutionRuntime,
+        beats: [],
+        citadels: [],
+        echoes: [],
+        obeliskForm: undefined,
+        pendingMovementArrival: undefined,
+      }
+    : undefined;
+  const nextPowerLab = gameplay.powerLab
+    ? {
+        ...gameplay.powerLab,
+        activeBurrow: null,
+        activeLeap: null,
+        activeMovementEffects: [],
+        dashClones: [],
+        movementTrailSegments: [],
+      }
+    : undefined;
   const nextGameplay: GameplayState = {
     ...gameplay,
     activeNpcInteraction: null,
     companions: nextCompanions,
+    evolutionRuntime: nextEvolutionRuntime,
+    playerProjectiles: relocatedPlayerProjectiles,
+    powerLab: nextPowerLab,
+    projectiles: [],
     toast: {
       accentColor: portal.accentColor,
       body:
@@ -721,7 +760,7 @@ export function ascendTowerStaircasePortal(
 }
 
 /**
- * Instantiates the Sanctum entrance portal (`x = -243.5`), the 5 Ascending
+ * Instantiates the Sanctum entrance portal (`x = -238`), the 5 Ascending
  * Staircase Portals across the Tower floors, and the Summit victory exit portal.
  * @returns Live portal NPC instance list
  */
@@ -735,7 +774,7 @@ export function createWildsReturnNpcs(): NpcInstance[] {
   };
   return [
     createNpcInstance(createHomeWaystoneNpcDefinition(), {
-      x: -243.5,
+      x: -238,
       y: 0,
     }),
     ...createTowerStaircaseNpcs(),
@@ -745,8 +784,8 @@ export function createWildsReturnNpcs(): NpcInstance[] {
 }
 
 /**
- * Synchronizes all equipped weapons inside `arsenal` onto their saved hotbar
- * slots (`LMB`, `RMB`, `Q`, `E`) without overwriting a required class ability.
+ * Synchronizes all equipped weapons inside `arsenal` onto their saved unlocked
+ * hotbar slots (`LMB`, `RMB`, `Q`, `E`).
  */
 function syncPreservedArsenalOntoHotbar(
   gameplay: GameplayState,
@@ -758,9 +797,7 @@ function syncPreservedArsenalOntoHotbar(
   };
   for (const weapon of arsenal.weapons) {
     if (weapon.equippedSlot === null) continue;
-    if (isClassAbility(next.equippedAbilitySlotMap?.[weapon.equippedSlot])) {
-      continue;
-    }
+    if (!isHotbarSlotUnlocked(next, weapon.equippedSlot)) continue;
     next = setEquippedAbilityAtSlot(
       next,
       weapon.equippedSlot,
@@ -1015,12 +1052,27 @@ export function serializeActiveRunSnapshot(
     })),
   };
 
+  const equippedEvolutionAbilityIds: Record<string, string> = {};
+  for (const [slotKey, ability] of Object.entries(
+    gameplay.equippedAbilitySlotMap ?? {},
+  )) {
+    if (ability?.id.startsWith("evo-class-")) {
+      equippedEvolutionAbilityIds[slotKey] = ability.id;
+    }
+  }
+  const equippedMovementAbilityId =
+    gameplay.equippedMovementAbility?.id.startsWith("evo-move-")
+      ? gameplay.equippedMovementAbility.id
+      : null;
+
   return {
     affinityPath: gameplay.affinityPath,
     allocatedStats: { ...gameplay.allocatedStats },
     collectedItemIds: gameplay.collectedItems.map((item) => item.id),
     defeatedEnemyIds,
     discoveredLoreIds: [...gameplay.discoveredLoreIds],
+    equippedEvolutionAbilityIds,
+    equippedMovementAbilityId,
     evolutionFormId: gameplay.evolutionFormId ?? null,
     evolutionTier: gameplay.evolutionTier ?? (gameplay.affinityPath ? 1 : 0),
     evolutionTier2FormId: gameplay.evolutionTier2FormId ?? null,
@@ -1176,8 +1228,9 @@ export function hydrateActiveRunSnapshot(
     level,
     lootPickups: baseGameplay.lootPickups?.filter(available),
     pendingEvolutionChoice:
-      Boolean(snapshot.pendingEvolutionChoice) ||
-      getUnlockedEvolutionTierForLevel(level) > evolutionTier,
+      evolutionTier < 3 &&
+      (Boolean(snapshot.pendingEvolutionChoice) ||
+        getUnlockedEvolutionTierForLevel(level) > evolutionTier),
     runStats: {
       bossDefeated: (snapshot.runStats?.bossesDefeated ?? 0) > 0,
       enemiesDefeated: snapshot.runStats?.enemiesDefeated ?? 0,
@@ -1214,6 +1267,7 @@ export function hydrateActiveRunSnapshot(
   if (restoredArsenal) {
     for (const weapon of restoredArsenal.weapons) {
       if (weapon.equippedSlot === null) continue;
+      if (!isHotbarSlotUnlocked(gameplay, weapon.equippedSlot)) continue;
       claimedWeaponSlots.add(weapon.equippedSlot);
       gameplay = setEquippedAbilityAtSlot(
         gameplay,
@@ -1222,23 +1276,51 @@ export function hydrateActiveRunSnapshot(
       );
     }
   }
-  if (
+  const hasSavedEvolutionSlots =
+    Object.keys(snapshot.equippedEvolutionAbilityIds ?? {}).length > 0;
+  if (hasSavedEvolutionSlots) {
+    for (const [slotKey, abilityId] of Object.entries(
+      snapshot.equippedEvolutionAbilityIds ?? {},
+    )) {
+      const slotIdx = Number(slotKey);
+      if (slotIdx !== 0 && slotIdx !== 1 && slotIdx !== 2 && slotIdx !== 3) {
+        continue;
+      }
+      if (!isHotbarSlotUnlocked(gameplay, slotIdx)) continue;
+      if (claimedWeaponSlots.has(slotIdx)) continue;
+      const rebuilt = buildEvolutionAbilityById(abilityId);
+      if (rebuilt) {
+        gameplay = setEquippedAbilityAtSlot(gameplay, slotIdx, rebuilt);
+      }
+    }
+    if (snapshot.equippedMovementAbilityId) {
+      const rebuiltMove = buildEvolutionMovementAbilityById(
+        snapshot.equippedMovementAbilityId,
+      );
+      if (rebuiltMove) {
+        gameplay = setEquippedMovementAbility(gameplay, rebuiltMove);
+      }
+    }
+  } else if (
     affinityPath &&
     (evolutionTier === 1 || evolutionTier === 2 || evolutionTier === 3)
   ) {
-    const classSlot = claimedWeaponSlots.has(CLASS_ABILITY_SLOT_INDEX)
-      ? (HOTBAR_SLOT_INDICES.find((slot) => !claimedWeaponSlots.has(slot)) ??
-        CLASS_ABILITY_SLOT_INDEX)
-      : CLASS_ABILITY_SLOT_INDEX;
-    gameplay = setEquippedAbilityAtSlot(
-      gameplay,
-      classSlot,
-      buildClassAbilityForEvolution(
-        affinityPath,
-        evolutionTier,
-        evolutionFormId,
-      ),
-    );
+    const unlockedSlots = getUnlockedHotbarSlots(evolutionTier);
+    const defaultEvoSlot = getHotbarSlotForEvolutionTier(evolutionTier);
+    const classSlot = claimedWeaponSlots.has(defaultEvoSlot)
+      ? (unlockedSlots.find((slot) => !claimedWeaponSlots.has(slot)) ?? null)
+      : defaultEvoSlot;
+    if (classSlot !== null) {
+      gameplay = setEquippedAbilityAtSlot(
+        gameplay,
+        classSlot,
+        buildClassAbilityForEvolution(
+          affinityPath,
+          evolutionTier,
+          evolutionFormId,
+        ),
+      );
+    }
     const movementAbility = buildClassMovementAbilityForEvolution(
       affinityPath,
       evolutionTier,

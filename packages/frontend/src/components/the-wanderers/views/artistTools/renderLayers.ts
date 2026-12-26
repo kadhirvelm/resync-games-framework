@@ -328,7 +328,10 @@ function paintArtLayersForGameplay(
       const liftPx = leapHeight * scene.scale * camera.zoom * 0.65;
       const isPhasing =
         (g.powerLab?.movementForm.phaseRemainingSeconds ?? 0) > 0;
-      const isBurrowed = Boolean(g.powerLab?.activeBurrow?.active);
+      const isBurrowed = Boolean(
+        g.powerLab?.activeBurrow?.active &&
+          g.powerLab.activeBurrow.visualTheme !== "quake",
+      );
       if (liftPx > 1) {
         ctx.save();
         ctx.fillStyle = "rgba(38, 51, 73, 0.25)";

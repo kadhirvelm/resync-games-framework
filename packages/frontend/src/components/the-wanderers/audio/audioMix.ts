@@ -14,6 +14,8 @@ export interface AudioMetrics {
 export interface AudioNormalizationOptions {
   /** Maximum boost allowed in dB so quiet clips don't turn into harsh hiss. */
   maxGainDb: number;
+  /** Ignore quiet pre-roll before the first clear attack transient, relative to peak. */
+  onsetDb?: number;
   /** Ceiling in dBFS preventing digital clipping on transients. */
   maxPeakDb: number;
   /** Minimum peak in dBFS required for a clip to be considered usable. */
@@ -193,9 +195,16 @@ export function normalizeAudioBuffer(
   const padSamples = options.trimSilence
     ? Math.round(((options.padMs ?? 0) / 1000) * source.sampleRate)
     : 0;
-  const start = options.trimSilence
-    ? Math.max(0, metrics.onsetSample - padSamples)
-    : 0;
+  let onset = metrics.onsetSample;
+  if (options.onsetDb !== undefined && options.trimSilence) {
+    const threshold = metrics.peak * dbToLinear(options.onsetDb);
+    while (
+      onset < metrics.endSample - 1 &&
+      !channels.some((channel) => Math.abs(channel[onset] ?? 0) >= threshold)
+    )
+      onset++;
+  }
+  const start = options.trimSilence ? Math.max(0, onset - padSamples) : 0;
   const end = options.trimSilence
     ? Math.min(source.length, metrics.endSample + padSamples)
     : source.length;

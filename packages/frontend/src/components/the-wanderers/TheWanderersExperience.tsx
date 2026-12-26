@@ -16,6 +16,7 @@ import {
   Heart,
   Home,
   Leaf,
+  Lock,
   Menu,
   RotateCcw,
   Skull,
@@ -31,13 +32,26 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { GameExperienceEntryProps } from "@/components/game-experiences/gameExperienceTypes";
 import { useClientServiceCallers } from "@/services/clientServiceCallers";
 import { useWanderersRoom } from "@/services/multiplayer/useWanderersRoom";
+import {
+  collectRelayablePartyCues,
+  computePartySoundVolume,
+  playCombatEventSounds,
+  playEnemyAction,
+  playLivePowerCastSounds,
+  playMovementCastSound,
+  playPartySound,
+  playTeammateHitSound,
+} from "./audio/combatSounds";
 import { useTheWanderersAudio } from "./audio/useTheWanderersAudio";
 import {
   ensureAbilityVisualSetsRegistered,
   getAbilityIconSrc,
 } from "./data/abilityVisualSet";
 import { THE_WANDERERS_AUDIO_IDS } from "./data/audio";
+import { ensureBarrierShieldVfxLoaded } from "./data/barrierVisualSet";
+import { ensureChargeVfxLoaded } from "./data/chargeVisualSet";
 import { ensureEnemyVisualSetsRegistered } from "./data/enemyVisualSet";
+import { preloadEvolutionSkillArt } from "./data/evolutionSkillArt";
 import { preloadEvolutionVfxImages } from "./data/evolutionVfxSet";
 import {
   ensureBranchHeroVisualSetRegistered,
@@ -54,6 +68,7 @@ import {
 import { ensureNpcVisualSetsRegistered } from "./data/npcVisualSet";
 import { ensurePickupVisualSetsRegistered } from "./data/pickupVisualSet";
 import type { AffinityPath } from "./data/regionContent";
+import { ensureSwiftWindVfxLoaded } from "./data/swiftVisualSet";
 import {
   getMossrootTerrainImages,
   getSanctumTerrainImages,
@@ -72,9 +87,11 @@ import {
   DEFAULT_ACTION_KEYBINDS,
   loadActionBindings,
   rebindActionButton,
+  resetActionSlotOrder,
   saveActionBindings,
   swapActionButtonSlots,
 } from "./logic/actionBindings";
+import { findActiveBossIntro } from "./logic/bossIntroCutscene";
 import {
   buildBossPreviewState,
   getBossPreviewPreset,
@@ -87,8 +104,12 @@ import {
   type CoopWildsSession,
   createCoopWildsSession,
   extractLocalPlayerRecoveryState,
+  getCoopHomeSpawnPoint,
   getCoopOriginSpawnPoint,
+  isPerPlayerBossDrop,
   projectCoopPartyHud,
+  queuePartySound,
+  queueTowerVoteEvent,
 } from "./logic/coopWildsRuntime";
 import {
   type EvolutionBranchFormId,
@@ -117,17 +138,19 @@ import {
   ensureEvolutionGemOrbsSpawned,
   getEquippedAbilityInSlot,
   getEquippedMovementAbility,
+  getHotbarSlotUnlockLevel,
   getXpForNextLevel,
   HOTBAR_SLOT_INDICES,
   type HotbarSlotIndex,
   INK_NOVA_COOLDOWN_SECONDS,
   INK_NOVA_MANA_COST,
+  isHotbarSlotUnlocked,
   requestInkNova,
   resetComboOnDodge,
+  revertToPreviousEvolutionMilestone,
   type StatAllocationKey,
   sanitizeWildsSpawnPositions,
   selectEvolutionChoice,
-  triggerEnemyConstructAttack,
 } from "./logic/gameplayLoop";
 import type { ToastTarget } from "./logic/gameplayTypes";
 import {
@@ -208,6 +231,7 @@ import {
 } from "./logic/weaponGems";
 import {
   findNearestWorldPrompt,
+  GEAR_INTERACT_RADIUS,
   gearPlacements,
   type LootAction,
   nearbyGear,
@@ -265,6 +289,7 @@ import { NpcInteractionModal } from "./views/NpcInteractionModal";
 import { PauseMenuModal } from "./views/PauseMenuModal";
 import { ReturnHomeModal } from "./views/ReturnHomeModal";
 import { StatusBadgeTray } from "./views/StatusBadgeTray";
+import { computeShieldBarSegments } from "./views/vitalBarSegments";
 import { WanderersLoadingScreen } from "./views/WanderersLoadingScreen";
 import { WeaponForgeModal } from "./views/WeaponForgeModal";
 
@@ -594,20 +619,50 @@ function VitalMeter({
   value,
   max,
   cost,
+  shield = 0,
+  shieldRemainingSeconds = 0,
 }: {
   label: "Health" | "Mana";
   value: number;
   max: number;
   cost?: number;
+  shield?: number;
+  shieldRemainingSeconds?: number;
 }) {
   const Icon = label === "Health" ? Heart : Droplet;
   const fill = { width: `${toPercent(value, max)}%` };
   const ticks = cost && cost > 0 ? Math.max(0, Math.ceil(max / cost) - 1) : 0;
+  const shieldSeg =
+    label === "Health"
+      ? computeShieldBarSegments(value, max, shield, shieldRemainingSeconds)
+      : null;
+  const hasShield = shieldSeg !== null && shieldSeg.shieldValue > 0;
+  const displayValue =
+    hasShield && shieldSeg
+      ? Math.floor(value) + shieldSeg.shieldValue
+      : Math.floor(value);
+  const prevShieldRef = useRef(0);
+  const [shieldHit, setShieldHit] = useState(false);
+
+  useEffect(() => {
+    if (label !== "Health") return;
+    const prev = prevShieldRef.current;
+    prevShieldRef.current = shield;
+    if (prev > 0 && shield < prev - 0.5) {
+      setShieldHit(true);
+      const timer = window.setTimeout(() => setShieldHit(false), 220);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [label, shield]);
+
   return (
     <div
       className={styles.meterRow}
       data-full={value >= max}
       data-resource={label}
+      data-shield-hit={shieldHit}
+      data-shielded={hasShield}
     >
       <Icon
         aria-hidden="true"
@@ -622,9 +677,34 @@ function VitalMeter({
         min={0}
         value={Math.floor(value)}
       />
-      <div aria-hidden="true" className={styles.meterTrack}>
+      <div
+        aria-hidden="true"
+        className={styles.meterTrack}
+        data-shielded={hasShield}
+      >
         <div className={styles.spendTrail} style={fill} />
         <div className={styles.meterFill} style={fill} />
+        {hasShield && shieldSeg ? (
+          <>
+            <div
+              className={styles.shieldOverlay}
+              data-expiring={shieldSeg.expiring}
+              data-hit={shieldHit}
+              data-overflow={shieldSeg.overflow}
+              style={{
+                left: `${shieldSeg.shieldLeftPercent}%`,
+                width: `${shieldSeg.shieldWidthPercent}%`,
+              }}
+            />
+            <span
+              className={styles.shieldSeam}
+              data-overflow={shieldSeg.overflow}
+              style={{
+                left: `${shieldSeg.shieldLeftPercent}%`,
+              }}
+            />
+          </>
+        ) : null}
         {Array.from(
           { length: ticks },
           (_, index) => (index + 1) * (cost ?? 0),
@@ -636,8 +716,12 @@ function VitalMeter({
           />
         ))}
       </div>
-      <span aria-hidden="true" className={styles.meterValue}>
-        {Math.floor(value)}
+      <span
+        aria-hidden="true"
+        className={styles.meterValue}
+        data-shielded={hasShield}
+      >
+        {displayValue}
         <small>/{max}</small>
       </span>
     </div>
@@ -853,11 +937,13 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     preloadEvolutionVfxImages();
     ensureEnemyVisualSetsRegistered();
     ensureNpcVisualSetsRegistered();
+    ensureBarrierShieldVfxLoaded();
+    ensureSwiftWindVfxLoaded();
+    ensureChargeVfxLoaded();
   }, []);
   const releaseOverlayRef = useRef(releaseOverlay);
   releaseOverlayRef.current = releaseOverlay;
   const audio = useTheWanderersAudio();
-  const [showGuides, setShowGuides] = useState(false);
   const [actionBindings, setActionBindings] = useState<ActionBindingsConfig>(
     DEFAULT_ACTION_BINDINGS,
   );
@@ -887,6 +973,13 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         ...current,
         keybinds: DEFAULT_ACTION_KEYBINDS,
       };
+      saveActionBindings(next);
+      return next;
+    });
+  }, []);
+  const handleResetActionSlotOrder = useCallback(() => {
+    setActionBindings((current) => {
+      const next = resetActionSlotOrder(current);
       saveActionBindings(next);
       return next;
     });
@@ -960,26 +1053,60 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
   const coopTeammatesRef = useRef<CoopPartyMember[]>([]);
   const coopHasLivingRef = useRef(false);
   const coopPartySignatureRef = useRef("");
+  const activeCoopSeedRef = useRef<number | undefined>(undefined);
+  const coopTowerVotesSigRef = useRef("");
+  const [coopTowerVotes, setCoopTowerVotes] = useState<string[]>([]);
   const [coopPartyMembers, setCoopPartyMembers] = useState<CoopPartyMember[]>(
     [],
   );
+  const syncCoopTowerVotes = useCallback((votes?: readonly string[]) => {
+    const next = votes ? [...votes].sort() : [];
+    const sig = next.join(",");
+    if (sig === coopTowerVotesSigRef.current) return;
+    coopTowerVotesSigRef.current = sig;
+    setCoopTowerVotes(next);
+  }, []);
+  const handleCastCoopTowerVote = useCallback(
+    (vote: "cancel" | "enter") => {
+      const session = coopSessionRef.current;
+      if (!session || zoneRef.current !== "home") return;
+      queueTowerVoteEvent(session, vote);
+      const next = new Set(
+        coopTowerVotesSigRef.current
+          ? coopTowerVotesSigRef.current.split(",")
+          : [],
+      );
+      if (vote === "enter") {
+        next.add(localPlayer.id);
+      } else {
+        next.delete(localPlayer.id);
+      }
+      syncCoopTowerVotes([...next]);
+    },
+    [localPlayer.id, syncCoopTowerVotes],
+  );
   const applyLocalRecoveryFromSnapshot = useCallback(
     (snapshot: WanderersCompactSnapshot) => {
+      const targetWorld =
+        snapshot.roomState.zone === "home" ? homeWorld : wildsWorld;
       const recovered = extractLocalPlayerRecoveryState(
         snapshot,
         localPlayer.id,
       );
       const hasLiveCoopRecord = Boolean(snapshot.coopPlayers?.[localPlayer.id]);
-      const cachedPos = readSavedCoopPosition(
-        activeRoomIdRef.current ?? initialCoopRoomCodeRef.current ?? "",
-        snapshot.roomState.runId,
-      );
+      const cachedPos =
+        snapshot.roomState.zone === "home"
+          ? null
+          : readSavedCoopPosition(
+              activeRoomIdRef.current ?? initialCoopRoomCodeRef.current ?? "",
+              snapshot.roomState.runId,
+            );
       // Roster positions are server spawn placeholders, not saved locations.
       const candidatePos = hasLiveCoopRecord ? recovered?.position : cachedPos;
       if (candidatePos) {
         const safePos = resolveWorldPosition(
           candidatePos,
-          wildsWorld,
+          targetWorld,
           0.42,
           gameplayRef.current.defeatedEncounterIds,
         );
@@ -1006,7 +1133,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           target: safePos,
         };
         fogRef.current = createFogOfWar(
-          wildsWorld.bounds,
+          targetWorld.bounds,
           safePos,
           DEFAULT_FOG_REVEAL_RADIUS,
         );
@@ -1019,7 +1146,62 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         };
       }
     },
-    [localPlayer.id, wildsWorld],
+    [homeWorld, localPlayer.id, wildsWorld],
+  );
+  const enterOnlineHome = useCallback(
+    (
+      partySize: number,
+      seed?: number,
+      seatIndex = 0,
+      runId?: string | null,
+    ) => {
+      solo.current ??= {
+        actor: stateRef.current,
+        fog: fogRef.current,
+        game: gameplayRef.current,
+        zone: zoneRef.current,
+      };
+      const metaFlags = {
+        ...(progressionRef.current?.metaFlags ?? {}),
+        ...(gameplayRef.current.worldFlags ?? {}),
+      };
+      const metaWallet = {
+        ...(progressionRef.current?.metaWallet ?? {}),
+        ...(gameplayRef.current.wallet ?? {}),
+      };
+      const townGame = createHomeTownGameplayState(
+        metaFlags,
+        metaWallet,
+        progressionRef.current?.runsCompleted ?? 0,
+        DEFAULT_WANDERER_CONFIG,
+        gameplayRef.current.backpack,
+      );
+      const spawnPt = getCoopHomeSpawnPoint(seatIndex);
+      gameplayRef.current = townGame;
+      stateRef.current = createManualStartState(homeWorld.bounds, spawnPt);
+      coopSessionRef.current = createCoopWildsSession(
+        localPlayer.id,
+        localPlayer.name,
+        townGame,
+        Date.now(),
+      );
+      coopTeammatesRef.current = [];
+      coopHasLivingRef.current = partySize > 1;
+      coopPartySignatureRef.current = "";
+      activeCoopRunIdRef.current = runId ?? null;
+      activeCoopSeedRef.current = seed;
+      syncCoopTowerVotes([]);
+      setCoopPartyMembers([]);
+      zoneRef.current = "home";
+      setZone("home");
+      fogRef.current = createFogOfWar(
+        homeWorld.bounds,
+        spawnPt,
+        DEFAULT_FOG_REVEAL_RADIUS,
+      );
+      cameraRef.current = createInitialCamera(spawnPt);
+    },
+    [homeWorld.bounds, localPlayer.id, localPlayer.name, syncCoopTowerVotes],
   );
   const enterOnlineWilds = useCallback(
     (
@@ -1055,6 +1237,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         wildsWorld,
       );
       saveWeaponArsenalToStorage(undefined);
+      handleResetActionSlotOrder();
       const spawnPt = getCoopOriginSpawnPoint(seatIndex);
       gameplayRef.current = nextGame;
       stateRef.current = createManualStartState(wildsWorld.bounds, spawnPt);
@@ -1068,6 +1251,8 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       coopHasLivingRef.current = partySize > 1;
       coopPartySignatureRef.current = "";
       activeCoopRunIdRef.current = runId ?? null;
+      activeCoopSeedRef.current = seed;
+      syncCoopTowerVotes([]);
       setCoopPartyMembers([]);
       zoneRef.current = "wilds";
       setZone("wilds");
@@ -1078,38 +1263,193 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       );
       cameraRef.current = createInitialCamera(spawnPt);
     },
-    [localPlayer.id, localPlayer.name, wildsWorld],
+    [
+      handleResetActionSlotOrder,
+      localPlayer.id,
+      localPlayer.name,
+      syncCoopTowerVotes,
+      wildsWorld,
+    ],
   );
   const isHostRef = useRef(false);
   const multiplayer = useWanderersRoom({
     onCoopFrame: (frame) => {
       const session = coopSessionRef.current;
       if (!session) return;
+      if (frame.towerVotePlayerIds !== undefined) {
+        syncCoopTowerVotes(frame.towerVotePlayerIds);
+      }
+      if (frame.zone === "wilds" && zoneRef.current === "home") {
+        const roster = roomRosterRef.current;
+        const partySize = Math.max(1, roster.length);
+        const seatIndex = Math.max(
+          0,
+          roster.findIndex((p) => p.id === localPlayer.id),
+        );
+        enterOnlineWilds(
+          partySize,
+          activeCoopSeedRef.current,
+          seatIndex,
+          activeCoopRunIdRef.current,
+        );
+        setEnterWildsConfirmOpen(false);
+        setChestOpen(false);
+        setNpcModalOpen(false);
+        setNpcStatusMessage(null);
+        audio.playEffect(THE_WANDERERS_AUDIO_IDS.waypoint, {
+          pitchJitter: 0.03,
+          volumeScale: 0.9,
+        });
+        return;
+      }
+      const inHomeTown = zoneRef.current === "home";
+      const prevGame = gameplayRef.current;
+      const prevHealth = stateRef.current.health;
+      const prevRunStatus = prevGame.runStatus;
+      const prevLevel = prevGame.level;
+      const prevItemsLen = prevGame.collectedItems.length;
+      const prevBackpack = prevGame.backpack;
+      const prevEffectsLen = prevGame.activeEffects.length;
+      const prevPeerActivity =
+        frame.player.id !== localPlayer.id
+          ? session.remotePlayers[frame.player.id]?.state.activity
+          : undefined;
+      const freshEvents = inHomeTown
+        ? []
+        : frame.events.filter(
+            (ev) => !session.processedEventSet.has(ev.eventId),
+          );
+      const alreadyCreditedKills = new Set<string>();
+      for (const ev of freshEvents) {
+        if (
+          ev.kind === "enemy-killed" &&
+          session.creditedEnemyKills.has(ev.enemyId)
+        ) {
+          alreadyCreditedKills.add(ev.enemyId);
+        }
+      }
       const applied = applyIncomingCoopFrame(
         session,
-        gameplayRef.current,
+        prevGame,
         stateRef.current,
         frame,
         isHostRef.current,
         (pt) =>
           resolveWorldPosition(
             pt,
-            wildsWorld,
+            inHomeTown ? homeWorld : wildsWorld,
             0.42,
-            gameplayRef.current.defeatedEncounterIds,
+            prevGame.defeatedEncounterIds,
           ),
+        performance.now(),
+        inHomeTown,
       );
       gameplayRef.current = applied.gameplay;
       stateRef.current = applied.wanderer;
-      for (const ev of frame.events) {
-        if (ev.kind === "enemy-killed") {
-          audio.playEffect(THE_WANDERERS_AUDIO_IDS.enemyKilled, {
-            pitchJitter: 0.08,
+      if (!inHomeTown) {
+        const listener = stateRef.current.position;
+        let teammateRevivedVolume: number | null = null;
+        for (const ev of freshEvents) {
+          if (ev.kind === "enemy-action" && !isHostRef.current) {
+            playEnemyAction(ev, listener, audio.playEffect);
+          } else if (ev.kind === "party-sound" || ev.kind === "vfx-cast") {
+            playPartySound(ev, listener, audio.playEffect);
+          } else if (ev.kind === "enemy-killed") {
+            if (!alreadyCreditedKills.has(ev.enemyId)) {
+              playPartySound(ev, listener, audio.playEffect);
+            }
+          } else if (
+            ev.kind === "damage-enemy" &&
+            ev.attackerId !== localPlayer.id
+          ) {
+            const struck = prevGame.enemies.find((e) => e.id === ev.enemyId);
+            if (struck) {
+              playTeammateHitSound(
+                struck,
+                Boolean(ev.isCrit),
+                listener,
+                audio.playEffect,
+              );
+            }
+          } else if (
+            ev.kind === "player-revived" &&
+            ev.targetPlayerId !== localPlayer.id
+          ) {
+            const targetPeer = session.remotePlayers[ev.targetPlayerId];
+            teammateRevivedVolume = computePartySoundVolume(
+              targetPeer?.state.position,
+              listener,
+              0.7,
+              26,
+            );
+          }
+        }
+        if (applied.wanderer.health < prevHealth) {
+          audio.playEffect(THE_WANDERERS_AUDIO_IDS.playerHurt, {
+            pitchJitter: 0.06,
           });
-        } else if (ev.kind === "player-revived") {
+        }
+        if (applied.gameplay.level > prevLevel) {
+          audio.playEffect(THE_WANDERERS_AUDIO_IDS.levelUp, {
+            pitchJitter: 0.02,
+            volumeScale: 1,
+          });
+        } else if (
+          prevRunStatus === "downed" &&
+          applied.gameplay.runStatus === "playing"
+        ) {
           audio.playEffect(THE_WANDERERS_AUDIO_IDS.levelUp, {
             pitchJitter: 0.03,
           });
+        } else if (teammateRevivedVolume !== null) {
+          audio.playEffect(THE_WANDERERS_AUDIO_IDS.levelUp, {
+            pitchJitter: 0.03,
+            remote: true,
+            volumeScale: teammateRevivedVolume,
+          });
+        }
+        const sharedPickupAdded =
+          applied.gameplay.collectedItems.length > prevItemsLen ||
+          applied.gameplay.backpack !== prevBackpack;
+        if (sharedPickupAdded) {
+          audio.playEffect(THE_WANDERERS_AUDIO_IDS.itemPickup, {
+            pitchJitter: 0.06,
+            remote: true,
+            volumeScale: 0.72,
+          });
+        }
+        if (applied.gameplay.activeEffects.length > prevEffectsLen) {
+          const evoFx = applied.gameplay.activeEffects
+            .slice(prevEffectsLen)
+            .find((eff) => eff.id.startsWith("coop-evo-"));
+          const evoVol = evoFx
+            ? computePartySoundVolume(evoFx.origin, listener, 0.75, 26)
+            : null;
+          if (evoVol !== null) {
+            audio.playEffect(THE_WANDERERS_AUDIO_IDS.levelUp, {
+              pitchJitter: 0.03,
+              remote: true,
+              volumeScale: evoVol,
+            });
+          }
+        }
+        if (
+          frame.player.id !== localPlayer.id &&
+          prevPeerActivity !== undefined &&
+          prevPeerActivity !== "dodging" &&
+          frame.player.activity === "dodging"
+        ) {
+          const dodgeVol = computePartySoundVolume(
+            frame.player.position,
+            listener,
+          );
+          if (dodgeVol !== null) {
+            audio.playEffect(THE_WANDERERS_AUDIO_IDS.dodge, {
+              pitchJitter: 0.06,
+              remote: true,
+              volumeScale: dodgeVol,
+            });
+          }
         }
       }
       // Peers send dozens of frames per second; only re-render the shell when
@@ -1156,7 +1496,9 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       coopHasLivingRef.current = false;
       coopPartySignatureRef.current = "";
       activeCoopRunIdRef.current = null;
+      activeCoopSeedRef.current = undefined;
       localRecoveryPendingRef.current = false;
+      syncCoopTowerVotes([]);
       setCoopPartyMembers([]);
 
       if (hadActiveCoopRun) {
@@ -1183,6 +1525,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           saveContainerToStorage(PACK_STORAGE_KEY, townGameplay.backpack);
         }
         saveWeaponArsenalToStorage(undefined);
+        handleResetActionSlotOrder();
         gameplayRef.current = townGameplay;
         stateRef.current = createManualStartState(
           homeWorld.bounds,
@@ -1225,33 +1568,49 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     },
     onRunStarted: (snapshot) => {
       const nextRunId = snapshot?.roomState.runId ?? null;
+      const targetZone: WanderersZone = snapshot?.roomState.zone ?? "wilds";
+      syncCoopTowerVotes(snapshot?.roomState.towerVotePlayerIds ?? []);
       const alreadyInitialized =
         coopSessionRef.current !== null &&
         nextRunId !== null &&
-        activeCoopRunIdRef.current === nextRunId;
+        activeCoopRunIdRef.current === nextRunId &&
+        zoneRef.current === targetZone;
       if (!alreadyInitialized) {
         const memberIds = Object.keys(snapshot?.roomState.members ?? {});
         const partySize = Math.max(1, memberIds.length);
         const seatIndex = Math.max(0, memberIds.indexOf(localPlayer.id));
         localRecoveryPendingRef.current = false;
-        enterOnlineWilds(
-          partySize,
-          snapshot?.roomState.seed,
-          seatIndex,
-          nextRunId,
-        );
-        if (snapshot && coopSessionRef.current) {
-          gameplayRef.current = applyCoopRecoverySnapshot(
-            coopSessionRef.current,
-            gameplayRef.current,
-            snapshot,
-            isHostRef.current,
+        if (targetZone === "home") {
+          enterOnlineHome(
+            partySize,
+            snapshot?.roomState.seed,
+            seatIndex,
+            nextRunId,
           );
-          if (snapshot.coopPlayers?.[localPlayer.id]) {
+          if (snapshot?.coopPlayers?.[localPlayer.id]) {
             applyLocalRecoveryFromSnapshot(snapshot);
+          }
+        } else {
+          enterOnlineWilds(
+            partySize,
+            snapshot?.roomState.seed,
+            seatIndex,
+            nextRunId,
+          );
+          if (snapshot && coopSessionRef.current) {
+            gameplayRef.current = applyCoopRecoverySnapshot(
+              coopSessionRef.current,
+              gameplayRef.current,
+              snapshot,
+              isHostRef.current,
+            );
+            if (snapshot.coopPlayers?.[localPlayer.id]) {
+              applyLocalRecoveryFromSnapshot(snapshot);
+            }
           }
         }
       }
+      setEnterWildsConfirmOpen(false);
       setCoopOpen(false);
       setMenuOpen(false);
       setDebugOpen(false);
@@ -1263,41 +1622,69 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     onSnapshot: (snapshot) => {
       if (snapshot.roomState.mode !== "coop-wilds") return;
       const nextRunId = snapshot.roomState.runId ?? null;
+      const targetZone: WanderersZone = snapshot.roomState.zone ?? "wilds";
+      syncCoopTowerVotes(snapshot.roomState.towerVotePlayerIds ?? []);
+      const zoneChanged = zoneRef.current !== targetZone;
       const shouldRecoverLocal =
         !coopSessionRef.current ||
         localRecoveryPendingRef.current ||
+        zoneChanged ||
         (nextRunId !== null && activeCoopRunIdRef.current !== nextRunId);
       if (
         !coopSessionRef.current ||
+        zoneChanged ||
         (nextRunId !== null && activeCoopRunIdRef.current !== nextRunId)
       ) {
         const memberIds = Object.keys(snapshot.roomState.members);
         const seatIndex = Math.max(0, memberIds.indexOf(localPlayer.id));
-        enterOnlineWilds(
-          Math.max(1, memberIds.length),
-          snapshot.roomState.seed,
-          seatIndex,
-          nextRunId,
-        );
+        if (targetZone === "home") {
+          enterOnlineHome(
+            Math.max(1, memberIds.length),
+            snapshot.roomState.seed,
+            seatIndex,
+            nextRunId,
+          );
+        } else {
+          enterOnlineWilds(
+            Math.max(1, memberIds.length),
+            snapshot.roomState.seed,
+            seatIndex,
+            nextRunId,
+          );
+          setEnterWildsConfirmOpen(false);
+          setChestOpen(false);
+          setNpcModalOpen(false);
+          setNpcStatusMessage(null);
+        }
       }
       if (coopSessionRef.current) {
-        gameplayRef.current = applyCoopRecoverySnapshot(
-          coopSessionRef.current,
-          gameplayRef.current,
-          snapshot,
-          isHostRef.current,
-        );
+        if (targetZone === "wilds") {
+          gameplayRef.current = applyCoopRecoverySnapshot(
+            coopSessionRef.current,
+            gameplayRef.current,
+            snapshot,
+            isHostRef.current,
+          );
+        }
         if (shouldRecoverLocal) {
           localRecoveryPendingRef.current = false;
-          applyLocalRecoveryFromSnapshot(snapshot);
+          if (
+            snapshot.coopPlayers?.[localPlayer.id] ||
+            targetZone === "wilds"
+          ) {
+            applyLocalRecoveryFromSnapshot(snapshot);
+          }
         }
-        const regionName = getRegionName(stateRef.current.position, wildsWorld);
+        const regionName =
+          targetZone === "home"
+            ? "Haven Town Square"
+            : getRegionName(stateRef.current.position, wildsWorld);
         confirmStartupLocation(
           resolveStartupDestination({
             isCoop: true,
             position: stateRef.current.position,
             regionName,
-            zone: "wilds",
+            zone: targetZone,
           }),
         );
       }
@@ -1305,8 +1692,11 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     onStateReconciled: (net) => {
       const room = net.roomState;
       if (!room?.runId) return;
+      const targetZone: WanderersZone = room.zone ?? "wilds";
+      syncCoopTowerVotes(room.towerVotePlayerIds ?? []);
       if (
-        zoneRef.current === "home" ||
+        !coopSessionRef.current ||
+        zoneRef.current !== targetZone ||
         activeCoopRunIdRef.current !== room.runId
       ) {
         // `onStateReconciled` often arrives before `onSnapshot` after refresh;
@@ -1314,12 +1704,21 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         localRecoveryPendingRef.current = true;
         const memberIds = Object.keys(room.members);
         const seatIndex = Math.max(0, memberIds.indexOf(localPlayer.id));
-        enterOnlineWilds(
-          Math.max(1, memberIds.length),
-          room.seed,
-          seatIndex,
-          room.runId,
-        );
+        if (targetZone === "home") {
+          enterOnlineHome(
+            Math.max(1, memberIds.length),
+            room.seed,
+            seatIndex,
+            room.runId,
+          );
+        } else {
+          enterOnlineWilds(
+            Math.max(1, memberIds.length),
+            room.seed,
+            seatIndex,
+            room.runId,
+          );
+        }
       }
       if (room.phase === "wiped" && gameplayRef.current.runStatus !== "dead") {
         gameplayRef.current = { ...gameplayRef.current, runStatus: "dead" };
@@ -1450,6 +1849,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           preservedPack,
         );
         saveWeaponArsenalToStorage(undefined);
+        handleResetActionSlotOrder();
         stateRef.current = createManualStartState(
           homeWorld.bounds,
           safeHomePos,
@@ -1482,7 +1882,13 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       progressionHydratedRef.current = true;
       lastSavedSigRef.current = buildCheckpointSignature();
     },
-    [buildCheckpointSignature, confirmStartupLocation, homeWorld, wildsWorld],
+    [
+      buildCheckpointSignature,
+      confirmStartupLocation,
+      handleResetActionSlotOrder,
+      homeWorld,
+      wildsWorld,
+    ],
   );
 
   // Automatically rejoin a co-op room from `?room=...` or sessionStorage after refresh
@@ -1689,6 +2095,14 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     }
   }, [hud.evolutionFormId]);
 
+  const equippedSkillIds = [
+    ...hud.equippedAbilitySlots.map((slot) => slot?.id),
+    hud.equippedMovementSlot?.id,
+  ].join(",");
+  useEffect(() => {
+    preloadEvolutionSkillArt(equippedSkillIds.split(","));
+  }, [equippedSkillIds]);
+
   useEffect(() => {
     const toast = hud.toast;
     if (!toast) {
@@ -1786,6 +2200,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       wildsWorld,
     );
     saveWeaponArsenalToStorage(undefined);
+    handleResetActionSlotOrder();
     const nextWanderer = createManualStartState(
       wildsWorld.bounds,
       WILDS_ORIGIN_SPAWN,
@@ -1842,6 +2257,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     audio,
     clientServiceCallers,
     closeJournal,
+    handleResetActionSlotOrder,
     multiplayer.room,
     online,
     wildsWorld,
@@ -1880,7 +2296,11 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         DEFAULT_FOG_REVEAL_RADIUS,
       );
       revealFogAt(nextFog, spawnPoint, DEFAULT_FOG_REVEAL_RADIUS);
-      revealFogAt(nextFog, preset.bossPoint, preset.arenaRadius + 3.5);
+      revealFogAt(
+        nextFog,
+        preset.bossPoint,
+        Math.max(preset.arenaRadius + 3.5, 9),
+      );
       gameplayRef.current = nextGameplay;
       stateRef.current = nextWanderer;
       cameraRef.current = createInitialCamera(spawnPoint);
@@ -1977,6 +2397,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         saveContainerToStorage(PACK_STORAGE_KEY, townGameplay.backpack);
       }
       saveWeaponArsenalToStorage(undefined);
+      handleResetActionSlotOrder();
       setHud(
         createInitialHud(
           getExploredPercent(townFog),
@@ -2007,7 +2428,14 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           }
         });
     },
-    [audio, clientServiceCallers, closeJournal, homeWorld.bounds, multiplayer],
+    [
+      audio,
+      clientServiceCallers,
+      closeJournal,
+      handleResetActionSlotOrder,
+      homeWorld.bounds,
+      multiplayer,
+    ],
   );
 
   /** Opens the Moonlighter-style Return Home confirmation dialog (or jumps straight into the portal transition). */
@@ -2330,6 +2758,53 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     });
   }, [audio]);
 
+  const handleLevelDownToPreviousEvolution = useCallback(() => {
+    const reverted = revertToPreviousEvolutionMilestone(gameplayRef.current);
+    const nextGameplay = reverted.gameplay;
+    if (nextGameplay.evolutionFormId) {
+      ensureBranchHeroVisualSetRegistered(nextGameplay.evolutionFormId);
+    }
+    gameplayRef.current = nextGameplay;
+    const nextStats = nextGameplay.stats;
+    stateRef.current = {
+      ...stateRef.current,
+      health: Math.min(nextStats.maxHealth, stateRef.current.health),
+      mana: Math.min(nextStats.maxMana, stateRef.current.mana),
+      maxHealth: nextStats.maxHealth,
+      maxMana: nextStats.maxMana,
+    };
+    setHud((cur) => ({
+      ...cur,
+      affinityPath: nextGameplay.affinityPath,
+      attackDamage: nextStats.attackDamage,
+      burnDamagePerSecond: nextStats.burnDamagePerSecond,
+      characterScale: nextStats.characterScale,
+      evolutionFormId: nextGameplay.evolutionFormId ?? null,
+      evolutionTier: nextGameplay.evolutionTier,
+      evolutionTier2FormId: nextGameplay.evolutionTier2FormId ?? null,
+      evolutionTier3FormId: nextGameplay.evolutionTier3FormId ?? null,
+      frostBonusDamage: nextStats.frostBonusDamage,
+      health: stateRef.current.health,
+      inkNovaDamage: nextStats.inkNovaDamage,
+      leechHealPerHit: nextStats.leechHealPerHit,
+      level: nextGameplay.level,
+      maxHealth: nextStats.maxHealth,
+      maxMana: nextStats.maxMana,
+      moveSpeed: nextStats.moveSpeed,
+      pendingEvolutionChoice: nextGameplay.pendingEvolutionChoice,
+      toast: nextGameplay.toast,
+      unspentStatPoints: nextGameplay.unspentStatPoints,
+      xp: nextGameplay.xp,
+      xpToNextLevel: nextGameplay.xpToNextLevel,
+    }));
+    setEvolutionOpen(false);
+    setInspectedEvolutionGemId(null);
+    audio.playEffect(THE_WANDERERS_AUDIO_IDS.statAllocate, {
+      pitchJitter: 0.04,
+      volumeScale: 0.8,
+    });
+  }, [audio]);
+
   const handleSelectEvolution = useCallback(
     (
       choice: AffinityPath,
@@ -2339,6 +2814,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       if (formId) {
         ensureBranchHeroVisualSetRegistered(formId);
       }
+      const beforeTier = gameplayRef.current.evolutionTier ?? 0;
       const beforeAffinity = gameplayRef.current.affinityPath;
       const beforeFormId = gameplayRef.current.evolutionFormId ?? null;
       const result = selectEvolutionChoice(
@@ -2382,6 +2858,10 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       setEvolutionOpen(false);
       setInspectedEvolutionGemId(null);
 
+      if (result.gameplay.evolutionTier === beforeTier) {
+        return;
+      }
+
       // Launch the full-screen hand-drawn ceremonial Evolution transformation!
       const resolvedAffinity = result.gameplay.affinityPath ?? choice;
       const resolvedTier = Math.max(
@@ -2422,6 +2902,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         beforeFormId,
         color: spec.color,
         id: `evo-cutscene-${Date.now()}`,
+        parentTier2FormId: result.gameplay.evolutionTier2FormId ?? null,
         statChips: chips,
         tier: resolvedTier,
       });
@@ -2442,7 +2923,13 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           target.isContentEditable);
       if (isTextField && event.code !== "Escape") return;
       if (
-        (debugOpen || enemyLabOpen || bossLabOpen || npcModalOpen) &&
+        (debugOpen ||
+          enemyLabOpen ||
+          bossLabOpen ||
+          npcModalOpen ||
+          chestOpen ||
+          enterWildsConfirmOpen ||
+          returnHomeFlow !== null) &&
         !["Escape", "Backquote", "F2", "F3", "F4"].includes(event.code)
       )
         return;
@@ -2610,11 +3097,28 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     [audio, menuOpen, world],
   );
 
+  const isStartupLoading = isStartupBlockingInput(startupState.phase);
+  const anyModalOpen =
+    isStartupLoading ||
+    menuOpen ||
+    page !== null ||
+    evolutionOpen ||
+    coopOpen ||
+    debugOpen ||
+    enemyLabOpen ||
+    bossLabOpen ||
+    npcModalOpen ||
+    chestOpen ||
+    enterWildsConfirmOpen ||
+    Boolean(returnHomeFlow);
+
   const handleTriggerDodge = () => {
     if (
-      menuOpen ||
+      anyModalOpen ||
       gameplayRef.current.runStatus === "dead" ||
-      gameplayRef.current.runStatus === "downed"
+      gameplayRef.current.runStatus === "downed" ||
+      findActiveBossIntro(gameplayRef.current, stateRef.current.position) !==
+        null
     )
       return;
     if (online && !coopSessionRef.current) {
@@ -2631,9 +3135,10 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       if (castRes.castSucceeded) {
         gameplayRef.current = castRes.gameplay;
         stateRef.current = castRes.wanderer;
-        audio.playEffect(THE_WANDERERS_AUDIO_IDS.dodge, {
-          pitchJitter: 0.06,
-        });
+        playMovementCastSound(
+          getEquippedMovementAbility(gameplayRef.current)?.id,
+          audio.playEffect,
+        );
       }
       return;
     }
@@ -2651,9 +3156,12 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
 
   const handleTriggerAbilitySlot = (slotIndex: HotbarSlotIndex) => {
     if (
-      menuOpen ||
+      anyModalOpen ||
+      !isHotbarSlotUnlocked(gameplayRef.current, slotIndex) ||
       gameplayRef.current.runStatus === "dead" ||
-      gameplayRef.current.runStatus === "downed"
+      gameplayRef.current.runStatus === "downed" ||
+      findActiveBossIntro(gameplayRef.current, stateRef.current.position) !==
+        null
     )
       return;
     if (online && !coopSessionRef.current) {
@@ -2680,6 +3188,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           ),
       );
       gameplayRef.current = punch.gameplay;
+      playCombatEventSounds(punch.events, audio.playEffect);
       return;
     }
     if (slotAb?.powerRecipe) {
@@ -2689,6 +3198,12 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         slotIndex,
         { x: stateRef.current.facing, y: 0 },
         world,
+      );
+      playLivePowerCastSounds(
+        slotAb,
+        gameplayRef.current,
+        cast,
+        audio.playEffect,
       );
       gameplayRef.current = cast.gameplay;
       stateRef.current = cast.wanderer;
@@ -2720,9 +3235,16 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           mana: Math.max(0, stateRef.current.mana - castRes.manaSpent),
           maxHealth: castRes.gameplay.stats.maxHealth,
         };
-        audio.playEffect(THE_WANDERERS_AUDIO_IDS.dodgeReady, {
-          pitchJitter: 0.08,
-        });
+        playCombatEventSounds(castRes.events, audio.playEffect);
+        if (coopSessionRef.current && zoneRef.current !== "home") {
+          for (const cue of collectRelayablePartyCues(castRes.events)) {
+            queuePartySound(
+              coopSessionRef.current,
+              cue,
+              stateRef.current.position,
+            );
+          }
+        }
       }
       return;
     }
@@ -2733,9 +3255,11 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
 
   const handleTriggerInkNova = () => {
     if (
-      menuOpen ||
+      anyModalOpen ||
       gameplayRef.current.runStatus === "dead" ||
-      gameplayRef.current.runStatus === "downed"
+      gameplayRef.current.runStatus === "downed" ||
+      findActiveBossIntro(gameplayRef.current, stateRef.current.position) !==
+        null
     )
       return;
     if (online && !coopSessionRef.current) {
@@ -2767,9 +3291,16 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         mana: Math.max(0, stateRef.current.mana - result.manaSpent),
         maxHealth: result.gameplay.stats.maxHealth,
       };
-      audio.playEffect(THE_WANDERERS_AUDIO_IDS.dodgeReady, {
-        pitchJitter: 0.08,
-      });
+      playCombatEventSounds(result.events, audio.playEffect);
+      if (coopSessionRef.current && zoneRef.current !== "home") {
+        for (const cue of collectRelayablePartyCues(result.events)) {
+          queuePartySound(
+            coopSessionRef.current,
+            cue,
+            stateRef.current.position,
+          );
+        }
+      }
     }
   };
 
@@ -2872,11 +3403,15 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     boostPickups: GameplayState["boostPickups"];
     dyingCount: number;
     enemyCount: number;
+    evolutionGemPickups: GameplayState["evolutionGemPickups"];
     finds: ReturnType<typeof nearbyGear>;
     foragePickups: GameplayState["foragePickups"];
     gemPickups: GameplayState["gemPickups"];
     itemPickups: GameplayState["itemPickups"];
     lootPickups: GameplayState["lootPickups"];
+    nearestEvolutionGem:
+      | NonNullable<GameplayState["evolutionGemPickups"]>[number]
+      | null;
     posGridX: number;
     posGridY: number;
     runStatus: GameplayState["runStatus"];
@@ -2889,6 +3424,8 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     !pickupCacheRef.current ||
     pickupCacheRef.current.posGridX !== posGridX ||
     pickupCacheRef.current.posGridY !== posGridY ||
+    pickupCacheRef.current.evolutionGemPickups !==
+      inventoryGame.evolutionGemPickups ||
     pickupCacheRef.current.gemPickups !== inventoryGame.gemPickups ||
     pickupCacheRef.current.weaponPickups !== inventoryGame.weaponPickups ||
     pickupCacheRef.current.itemPickups !== inventoryGame.itemPickups ||
@@ -2899,27 +3436,44 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     pickupCacheRef.current.enemyCount !== inventoryGame.enemies.length ||
     pickupCacheRef.current.dyingCount !== inventoryGame.dyingEnemies.length
   ) {
+    let nearestEvoGem:
+      | NonNullable<GameplayState["evolutionGemPickups"]>[number]
+      | null = null;
+    let nearestEvoDist = Number.POSITIVE_INFINITY;
+    for (const orb of inventoryGame.evolutionGemPickups ?? []) {
+      const d = Math.hypot(
+        orb.point.x - inventoryPosition.x,
+        orb.point.y - inventoryPosition.y,
+      );
+      if (d <= GEAR_INTERACT_RADIUS && d < nearestEvoDist) {
+        nearestEvoDist = d;
+        nearestEvoGem = orb;
+      }
+    }
     const nextFinds = nearbyGear(inventoryGame, inventoryPosition);
     const nextNearest = nextFinds[0];
     pickupCacheRef.current = {
       boostPickups: inventoryGame.boostPickups,
       dyingCount: inventoryGame.dyingEnemies.length,
       enemyCount: inventoryGame.enemies.length,
+      evolutionGemPickups: inventoryGame.evolutionGemPickups,
       finds: nextFinds,
       foragePickups: inventoryGame.foragePickups,
       gemPickups: inventoryGame.gemPickups,
       itemPickups: inventoryGame.itemPickups,
       lootPickups: inventoryGame.lootPickups,
+      nearestEvolutionGem: nearestEvoGem,
       posGridX,
       posGridY,
       runStatus: inventoryGame.runStatus,
       weaponPickups: inventoryGame.weaponPickups,
-      worldPrompt: nextNearest
-        ? null
-        : findNearestWorldPrompt(inventoryGame, inventoryPosition),
+      worldPrompt:
+        nearestEvoGem || nextNearest
+          ? null
+          : findNearestWorldPrompt(inventoryGame, inventoryPosition),
     };
   }
-  const { finds, worldPrompt } = pickupCacheRef.current;
+  const { finds, nearestEvolutionGem, worldPrompt } = pickupCacheRef.current;
   const nearest = finds[0];
   const pending = finds.find((f) => f.id === findId);
   /** Collect the nearest (or clicked) treasure, supply, or consumable within `[G]` reach into the Pack. */
@@ -2971,6 +3525,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       stateRef.current.position,
       pending.id,
       action,
+      actionBindings,
     );
     if (!result.ok) return;
     setPlaced({
@@ -3003,8 +3558,15 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
   };
   const placements = useMemo(
     () =>
-      pending ? gearPlacements(inventoryGame, inventoryPosition, pending) : [],
-    [inventoryGame, inventoryPosition, pending],
+      pending
+        ? gearPlacements(
+            inventoryGame,
+            inventoryPosition,
+            pending,
+            actionBindings,
+          )
+        : [],
+    [actionBindings, inventoryGame, inventoryPosition, pending],
   );
   /** Show the destination under the pointer without transferring the item. */
   const previewPlacement = (id: string, explicit = false) => {
@@ -3027,20 +3589,6 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         weaponId: item.weapon?.instanceId ?? cur.weaponId,
       }));
   };
-  const isStartupLoading = isStartupBlockingInput(startupState.phase);
-  const anyModalOpen =
-    isStartupLoading ||
-    menuOpen ||
-    page !== null ||
-    evolutionOpen ||
-    coopOpen ||
-    debugOpen ||
-    enemyLabOpen ||
-    bossLabOpen ||
-    npcModalOpen ||
-    chestOpen ||
-    enterWildsConfirmOpen ||
-    Boolean(returnHomeFlow);
 
   return (
     <main
@@ -3079,7 +3627,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           releaseOverlay?.playerVisualSet ??
           getHeroVisualSetForEvolution(hud.affinityPath, hud.evolutionFormId)
         }
-        showCoordinates={showGuides}
+        showCoordinates={false}
         stateRef={stateRef}
         teammatesRef={activeTeammatesRef}
         viewportSizeRef={viewportSizeRef}
@@ -3227,34 +3775,36 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       {/* Bottom-left vitals frame + Pack quick shortcut + right-justified status tray */}
       <div className={styles.bottomLeftStack}>
         <div className={styles.bottomLeftTopRow}>
-          <button
-            aria-label="Open Pack (B)"
-            className={styles.packQuickShortcut}
-            data-has-haul={(hud.backpackHaulCount ?? 0) > 0}
-            onClick={() => setPage("Pack")}
-            title={
-              zone === "wilds"
-                ? "Items in your Pack come home with you [B]"
-                : "Open your Pack [B]"
-            }
-            type="button"
-          >
-            <span className={styles.packShortcutIcon}>
-              <Backpack aria-hidden="true" size={14} strokeWidth={2.5} />
-            </span>
-            <span className={styles.packShortcutLabel}>
-              Pack{" "}
-              <strong>
-                {hud.backpackHaulStacks ?? 0}/{hud.backpackCapacity ?? 12}
-              </strong>
-            </span>
-            {(hud.backpackHaulValue ?? 0) > 0 ? (
-              <span className={styles.packShortcutValue}>
-                ~{hud.backpackHaulValue}g
+          <div className={styles.bottomLeftQuickTags}>
+            <button
+              aria-label="Open Pack (B)"
+              className={styles.packQuickShortcut}
+              data-has-haul={(hud.backpackHaulCount ?? 0) > 0}
+              onClick={() => setPage("Pack")}
+              title={
+                zone === "wilds"
+                  ? "Items in your Pack come home with you [B]"
+                  : "Open your Pack [B]"
+              }
+              type="button"
+            >
+              <span className={styles.packShortcutIcon}>
+                <Backpack aria-hidden="true" size={14} strokeWidth={2.5} />
               </span>
-            ) : null}
-            <kbd className={styles.packShortcutKey}>B</kbd>
-          </button>
+              <span className={styles.packShortcutLabel}>
+                Pack{" "}
+                <strong>
+                  {hud.backpackHaulStacks ?? 0}/{hud.backpackCapacity ?? 12}
+                </strong>
+              </span>
+              {(hud.backpackHaulValue ?? 0) > 0 ? (
+                <span className={styles.packShortcutValue}>
+                  ~{hud.backpackHaulValue}g
+                </span>
+              ) : null}
+              <kbd className={styles.packShortcutKey}>B</kbd>
+            </button>
+          </div>
           <StatusBadgeTray
             ariaLabel="Active player status effects"
             badges={hud.playerStatuses}
@@ -3335,7 +3885,13 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
                 XP {hud.xp}/{hud.xpToNextLevel}
               </span>
             </div>
-            <VitalMeter label="Health" max={hud.maxHealth} value={hud.health} />
+            <VitalMeter
+              label="Health"
+              max={hud.maxHealth}
+              shield={hud.barrierAmount ?? 0}
+              shieldRemainingSeconds={hud.barrierRemainingSeconds ?? 0}
+              value={hud.health}
+            />
             <VitalMeter
               cost={DEFAULT_WANDERER_CONFIG.dodgeManaCost}
               label="Mana"
@@ -3354,7 +3910,31 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       </div>
 
       {/* Bottom-center nearby Pickup / NPC / Portal interact prompt */}
-      {nearest && !anyModalOpen ? (
+      {nearestEvolutionGem && !anyModalOpen ? (
+        <button
+          className={styles.npcInteractPrompt}
+          onClick={() => {
+            setInspectedEvolutionGemId(nearestEvolutionGem.id);
+            setEvolutionOpen(true);
+          }}
+          type="button"
+        >
+          <kbd>G</kbd>
+          <Sparkles color={nearestEvolutionGem.color} size={16} />
+          <span>{nearestEvolutionGem.label}</span>
+          {coopSessionRef.current !== null ? (
+            <span
+              aria-label="Private to you"
+              className={styles.privateDropIcon}
+              role="img"
+              title="Private — only you can see or take this gem"
+            >
+              <Lock aria-hidden="true" size={12} strokeWidth={2.6} />
+            </span>
+          ) : null}
+        </button>
+      ) : null}
+      {!nearestEvolutionGem && nearest && !anyModalOpen ? (
         <button
           className={styles.npcInteractPrompt}
           onClick={() => inspectFind(nearest.id)}
@@ -3375,11 +3955,27 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           ) : (
             <Sparkles color={nearest.def.color} size={16} />
           )}
-          {nearest.def.name}
-          {finds.length > 1 ? ` (+${finds.length - 1})` : ""}
+          <span>
+            {nearest.def.name}
+            {finds.length > 1 ? ` (+${finds.length - 1})` : ""}
+          </span>
+          {coopSessionRef.current !== null &&
+          isPerPlayerBossDrop(nearest.id) ? (
+            <span
+              aria-label="Private to you"
+              className={styles.privateDropIcon}
+              role="img"
+              title="Private — only you can take this boss drop"
+            >
+              <Lock aria-hidden="true" size={12} strokeWidth={2.6} />
+            </span>
+          ) : null}
         </button>
       ) : null}
-      {!nearest && worldPrompt?.kind === "loot" && !anyModalOpen ? (
+      {!nearestEvolutionGem &&
+      !nearest &&
+      worldPrompt?.kind === "loot" &&
+      !anyModalOpen ? (
         <button
           className={styles.npcInteractPrompt}
           onClick={() => collectWorldLoot(worldPrompt.id)}
@@ -3390,7 +3986,8 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           {worldPrompt.label}
         </button>
       ) : null}
-      {!nearest &&
+      {!nearestEvolutionGem &&
+      !nearest &&
       worldPrompt &&
       worldPrompt.kind !== "loot" &&
       !anyModalOpen ? (
@@ -3400,7 +3997,11 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           {worldPrompt.label}
         </div>
       ) : null}
-      {!nearest && !worldPrompt && hud.nearbyNpc && !anyModalOpen ? (
+      {!nearestEvolutionGem &&
+      !nearest &&
+      !worldPrompt &&
+      hud.nearbyNpc &&
+      !anyModalOpen ? (
         <button
           className={styles.npcInteractPrompt}
           onClick={() => {
@@ -3537,7 +4138,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           );
         })()}
 
-        {zone === "home" && !online ? (
+        {zone === "home" ? (
           <div className={styles.townSafePill}>
             <Home aria-hidden="true" size={14} />
             Haven Town · Safe Zone
@@ -3552,30 +4153,56 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
               const content = actionBindings.slotOrder[btnIdx];
               if (content === "movement") {
                 return (
-                  <button
-                    aria-label={dodgeAriaLabel}
-                    className={styles.abilitySlot}
-                    data-state={dodgeState}
-                    key={`btn-${btnIdx}`}
-                    onClick={handleTriggerDodge}
-                    style={slotStyle}
-                    title={movementTitle}
-                    type="button"
-                  >
-                    {isOnCooldown ? (
-                      <span
-                        aria-hidden="true"
-                        className={styles.cooldownRadial}
-                      />
-                    ) : null}
-                    {dodgeButtonContent}
+                  <div className={styles.slotWrap} key={`btn-${btnIdx}`}>
+                    <button
+                      aria-label={dodgeAriaLabel}
+                      className={styles.abilitySlot}
+                      data-state={dodgeState}
+                      onClick={handleTriggerDodge}
+                      style={slotStyle}
+                      title={movementTitle}
+                      type="button"
+                    >
+                      {isOnCooldown ? (
+                        <span
+                          aria-hidden="true"
+                          className={styles.cooldownRadial}
+                        />
+                      ) : null}
+                      {dodgeButtonContent}
+                    </button>
                     <span aria-hidden="true" className={styles.slotKey}>
                       {keyLabel}
                     </span>
-                  </button>
+                  </div>
                 );
               }
               const slotIdx = content;
+              const isSlotUnlocked = isHotbarSlotUnlocked(
+                hud.evolutionTier ?? 0,
+                slotIdx,
+              );
+              if (!isSlotUnlocked) {
+                const unlockLevel = getHotbarSlotUnlockLevel(slotIdx);
+                return (
+                  <div className={styles.slotWrap} key={keyLabel}>
+                    <div
+                      aria-label={`${keyLabel} locked until Lv. ${unlockLevel} evolution`}
+                      className={styles.lockedSlot}
+                      role="img"
+                      title={`${keyLabel} · Unlocks at Lv. ${unlockLevel} evolution`}
+                    >
+                      <Lock aria-hidden="true" size={13} strokeWidth={2.2} />
+                      <span className={styles.lockedSlotLevel}>
+                        Lv.{unlockLevel}
+                      </span>
+                    </div>
+                    <span aria-hidden="true" className={styles.slotKeyMuted}>
+                      {keyLabel}
+                    </span>
+                  </div>
+                );
+              }
               const equipped = hud.equippedAbilitySlots[slotIdx];
               if (equipped) {
                 const cdRatio =
@@ -3600,45 +4227,46 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
                   borderColor: equipped.color,
                 };
                 return (
-                  <button
-                    aria-label={`${equipped.name} (${keyLabel}), costs ${equipped.manaCost} mana`}
-                    className={styles.abilitySlot}
-                    data-state={slotVisualState}
-                    key={keyLabel}
-                    onClick={() => handleTriggerAbilitySlot(slotIdx)}
-                    style={abSlotStyle}
-                    title={`${equipped.name} (${keyLabel}) · ${equipped.manaCost} MP — ${equipped.description}`}
-                    type="button"
-                  >
-                    {isSlotCd ? (
-                      <span
-                        aria-hidden="true"
-                        className={styles.cooldownRadial}
-                      />
-                    ) : null}
-                    {isSlotCd ? (
-                      <span className={styles.slotTimer}>
-                        {Math.max(0.1, equipped.cooldownRemaining).toFixed(1)}
-                      </span>
-                    ) : (
-                      <AbilitySlotIcon
-                        color={equipped.color}
-                        iconUrl={
-                          equipped.iconUrl ??
-                          resolveAbilityWeaponIconUrl(
-                            getEquippedAbilityInSlot(
-                              gameplayRef.current,
-                              slotIdx,
-                            ),
-                            gameplayRef.current.weaponArsenal?.weapons.find(
-                              (w) => w.equippedSlot === slotIdx,
-                            )?.weaponKey,
-                          )
-                        }
-                        key={equipped.iconUrl ?? equipped.id}
-                        shortCode={equipped.name.slice(0, 3).toUpperCase()}
-                      />
-                    )}
+                  <div className={styles.slotWrap} key={keyLabel}>
+                    <button
+                      aria-label={`${equipped.name} (${keyLabel}), costs ${equipped.manaCost} mana`}
+                      className={styles.abilitySlot}
+                      data-state={slotVisualState}
+                      onClick={() => handleTriggerAbilitySlot(slotIdx)}
+                      style={abSlotStyle}
+                      title={`${equipped.name} (${keyLabel}) · ${equipped.manaCost} MP — ${equipped.description}`}
+                      type="button"
+                    >
+                      {isSlotCd ? (
+                        <span
+                          aria-hidden="true"
+                          className={styles.cooldownRadial}
+                        />
+                      ) : null}
+                      {isSlotCd ? (
+                        <span className={styles.slotTimer}>
+                          {Math.max(0.1, equipped.cooldownRemaining).toFixed(1)}
+                        </span>
+                      ) : (
+                        <AbilitySlotIcon
+                          color={equipped.color}
+                          iconUrl={
+                            equipped.iconUrl ??
+                            resolveAbilityWeaponIconUrl(
+                              getEquippedAbilityInSlot(
+                                gameplayRef.current,
+                                slotIdx,
+                              ),
+                              gameplayRef.current.weaponArsenal?.weapons.find(
+                                (w) => w.equippedSlot === slotIdx,
+                              )?.weaponKey,
+                            )
+                          }
+                          key={equipped.iconUrl ?? equipped.id}
+                          shortCode={equipped.name.slice(0, 3).toUpperCase()}
+                        />
+                      )}
+                    </button>
                     {equipped.maxCharges && equipped.maxCharges > 1 ? (
                       <span className={styles.slotChargeBadge}>
                         {equipped.charges ?? 0}
@@ -3647,53 +4275,55 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
                     <span aria-hidden="true" className={styles.slotKey}>
                       {keyLabel}
                     </span>
-                  </button>
+                  </div>
                 );
               }
               if (slotIdx === 2 && hasInkNova) {
                 return (
-                  <button
-                    aria-label={`Ink Nova, costs ${INK_NOVA_MANA_COST} mana`}
-                    className={styles.abilitySlot}
-                    data-state={novaState}
-                    key={keyLabel}
-                    onClick={handleTriggerInkNova}
-                    style={novaSlotStyle}
-                    title={`Ink Nova (Q) · ${INK_NOVA_MANA_COST} MP`}
-                    type="button"
-                  >
-                    {isNovaOnCooldown ? (
-                      <span
-                        aria-hidden="true"
-                        className={styles.cooldownRadial}
-                      />
-                    ) : null}
-                    {isNovaOnCooldown ? (
-                      <span className={styles.slotTimer}>
-                        {hud.novaCooldownRemaining.toFixed(1)}
-                      </span>
-                    ) : (
-                      // biome-ignore lint/performance/noImgElement: static hand-drawn Ink Nova icon under public/the-wanderers/abilities/
-                      <img
-                        alt=""
-                        aria-hidden="true"
-                        className={styles.slotWeaponIcon}
-                        draggable={false}
-                        src={getAbilityIconSrc("ink-nova")}
-                      />
-                    )}
+                  <div className={styles.slotWrap} key={keyLabel}>
+                    <button
+                      aria-label={`Ink Nova, costs ${INK_NOVA_MANA_COST} mana`}
+                      className={styles.abilitySlot}
+                      data-state={novaState}
+                      onClick={handleTriggerInkNova}
+                      style={novaSlotStyle}
+                      title={`Ink Nova (Q) · ${INK_NOVA_MANA_COST} MP`}
+                      type="button"
+                    >
+                      {isNovaOnCooldown ? (
+                        <span
+                          aria-hidden="true"
+                          className={styles.cooldownRadial}
+                        />
+                      ) : null}
+                      {isNovaOnCooldown ? (
+                        <span className={styles.slotTimer}>
+                          {hud.novaCooldownRemaining.toFixed(1)}
+                        </span>
+                      ) : (
+                        // biome-ignore lint/performance/noImgElement: static hand-drawn Ink Nova icon under public/the-wanderers/abilities/
+                        <img
+                          alt=""
+                          aria-hidden="true"
+                          className={styles.slotWeaponIcon}
+                          draggable={false}
+                          src={getAbilityIconSrc("ink-nova")}
+                        />
+                      )}
+                    </button>
                     <span aria-hidden="true" className={styles.slotKey}>
                       {keyLabel}
                     </span>
-                  </button>
+                  </div>
                 );
               }
               return (
                 <div
                   aria-hidden="true"
-                  className={styles.emptySlot}
+                  className={`${styles.slotWrap} ${styles.slotWrapEmpty}`}
                   key={keyLabel}
                 >
+                  <div className={styles.emptySlot} />
                   <span className={styles.slotKeyMuted}>{keyLabel}</span>
                 </div>
               );
@@ -3721,12 +4351,11 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         <PauseMenuModal
           actionKeybinds={actionBindings.keybinds}
           actionSlotSummaries={actionSlotSummaries}
-          hasConstructEnemies={gameplayRef.current.enemies.some((e) =>
-            Boolean(e.construct),
-          )}
+          evolutionTier={hud.evolutionTier}
           level={hud.level}
+          musicVolume={audio.musicVolume}
           muted={audio.muted}
-          onExit={onExit}
+          onLevelDownToPreviousEvolution={handleLevelDownToPreviousEvolution}
           onLevelToNextEvolution={handleLevelToNextEvolution}
           online={Boolean(online)}
           onOpenBossLab={() => {
@@ -3753,11 +4382,10 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           }}
           onPreviewBoss={handlePreviewBoss}
           onRebindActionButton={handleRebindActionButton}
-          onReset={handleReset}
           onResetActionKeybinds={handleResetActionKeybinds}
           onResume={() => setMenuOpen(false)}
-          onToggleGuides={() => setShowGuides((current) => !current)}
-          onToggleMute={audio.toggleMuted}
+          onSetMusicVolume={audio.setMusicVolume}
+          onSetSfxVolume={audio.setSfxVolume}
           onToggleZone={() => {
             if (zone === "home") {
               handleEnterWilds();
@@ -3765,30 +4393,13 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
               requestReturnHome();
             }
           }}
-          onTriggerEnemyAttack={() => {
-            const res = triggerEnemyConstructAttack(
-              gameplayRef.current,
-              stateRef.current.position,
-              (pt) =>
-                resolveWorldPosition(
-                  pt,
-                  world,
-                  0.42,
-                  gameplayRef.current.defeatedEncounterIds,
-                ),
-            );
-            if (res.triggeredCount > 0) {
-              gameplayRef.current = res.gameplay;
-            }
-            setMenuOpen(false);
-          }}
           partyLabel={
             multiplayer.room
               ? `Party ${multiplayer.room.players.length}/${multiplayer.room.maxPlayers}`
               : null
           }
           regionName={hud.regionName}
-          showGuides={showGuides}
+          sfxVolume={audio.sfxVolume}
           zone={zone}
         />
       ) : null}
@@ -3957,17 +4568,28 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           onClose={() => setDebugOpen(false)}
           onLevelToNextEvolution={handleLevelToNextEvolution}
           onOpenEvolution={() => {
-            gameplayRef.current = ensureEvolutionGemOrbsSpawned(
-              {
-                ...gameplayRef.current,
-                pendingEvolutionChoice: true,
-              },
-              stateRef.current.position,
-            );
-            setHud((cur) => ({ ...cur, pendingEvolutionChoice: true }));
+            const cur = gameplayRef.current;
+            const prepared =
+              (cur.evolutionTier ?? 0) === 0
+                ? ensureEvolutionGemOrbsSpawned(
+                    { ...cur, pendingEvolutionChoice: true },
+                    stateRef.current.position,
+                  )
+                : advanceToNextEvolutionMilestone(
+                    cur,
+                    stateRef.current.position,
+                  ).gameplay;
+            gameplayRef.current = prepared;
+            setHud((h) => ({
+              ...h,
+              level: prepared.level,
+              pendingEvolutionChoice: prepared.pendingEvolutionChoice,
+            }));
             setDebugOpen(false);
             setInspectedEvolutionGemId(null);
-            setEvolutionOpen(true);
+            if (prepared.pendingEvolutionChoice) {
+              setEvolutionOpen(true);
+            }
           }}
           onOpenPack={() => setPage("Pack")}
           onOpenWeaponForge={() => setPage("Weapons")}
@@ -4032,6 +4654,8 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
             pending ? (
               <CompareFind
                 accept={acceptPendingFind}
+                actionKeybinds={actionBindings.keybinds}
+                actionSlotOrder={actionBindings.slotOrder}
                 find={pending}
                 game={gameplayRef.current}
                 hasSelectedTarget={hasSelectedTarget}
@@ -4671,17 +5295,133 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           onTransitionComplete={finishReturnHomeTransition}
         />
       ) : null}
+      {/* Co-op Haven Town Tower Gate Vote Banner */}
+      {online && zone === "home" && coopTowerVotes.length > 0
+        ? (() => {
+            const roster =
+              multiplayer.serverRoom?.players ?? roomRosterRef.current;
+            const totalCount = Math.max(1, roster.length);
+            const hasLocalVoted = coopTowerVotes.includes(localPlayer.id);
+            const voterNames = coopTowerVotes.map(
+              (id) =>
+                roster.find((p) => p.id === id)?.name ??
+                (id === localPlayer.id ? localPlayer.name : "Ally"),
+            );
+            return (
+              <div
+                role="status"
+                style={{
+                  alignItems: "center",
+                  background: "#fffaf0",
+                  border: "2.5px solid #263349",
+                  borderRadius: 16,
+                  boxShadow:
+                    "0 4px #263349, 0 12px 28px rgba(24, 33, 50, 0.25)",
+                  color: "#263349",
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: 12,
+                  justifyContent: "center",
+                  left: "50%",
+                  padding: "10px 16px",
+                  position: "fixed",
+                  top: 18,
+                  transform: "translateX(-50%)",
+                  zIndex: 45,
+                }}
+              >
+                <div style={{ fontSize: "0.9rem", fontWeight: 700 }}>
+                  Tower Gate Vote · {coopTowerVotes.length}/{totalCount} Ready
+                  <span
+                    style={{
+                      color: "#475569",
+                      fontSize: "0.8rem",
+                      fontWeight: 500,
+                      marginLeft: 8,
+                    }}
+                  >
+                    ({voterNames.join(", ")})
+                  </span>
+                </div>
+                {hasLocalVoted ? (
+                  <button
+                    onClick={() => handleCastCoopTowerVote("cancel")}
+                    style={{
+                      background: "#fffaf0",
+                      border: "2px solid #263349",
+                      borderRadius: 999,
+                      boxShadow: "0 2px #263349",
+                      color: "#263349",
+                      cursor: "pointer",
+                      fontSize: "0.82rem",
+                      fontWeight: 700,
+                      padding: "6px 14px",
+                    }}
+                    type="button"
+                  >
+                    Cancel Vote
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => handleCastCoopTowerVote("enter")}
+                    style={{
+                      background: "#ffdb57",
+                      border: "2px solid #263349",
+                      borderRadius: 999,
+                      boxShadow: "0 2px #263349",
+                      color: "#263349",
+                      cursor: "pointer",
+                      fontSize: "0.82rem",
+                      fontWeight: 800,
+                      padding: "6px 14px",
+                    }}
+                    type="button"
+                  >
+                    Agree &amp; Enter Tower
+                  </button>
+                )}
+              </div>
+            );
+          })()
+        : null}
       {/* Enter the Wilds Confirmation */}
-      {enterWildsConfirmOpen ? (
-        <EnterWildsModal
-          gameplay={gameplayRef.current}
-          onCancel={() => setEnterWildsConfirmOpen(false)}
-          onConfirm={() => {
-            setEnterWildsConfirmOpen(false);
-            handleEnterWilds();
-          }}
-        />
-      ) : null}
+      {enterWildsConfirmOpen
+        ? (() => {
+            const roster =
+              multiplayer.serverRoom?.players ?? roomRosterRef.current;
+            const coopVote = online
+              ? {
+                  hasLocalVoted: coopTowerVotes.includes(localPlayer.id),
+                  readyCount: coopTowerVotes.length,
+                  totalCount: Math.max(1, roster.length),
+                  voterNames: coopTowerVotes.map(
+                    (id) =>
+                      roster.find((p) => p.id === id)?.name ??
+                      (id === localPlayer.id ? localPlayer.name : "Ally"),
+                  ),
+                }
+              : undefined;
+            return (
+              <EnterWildsModal
+                coopVote={coopVote}
+                gameplay={gameplayRef.current}
+                onCancel={() => setEnterWildsConfirmOpen(false)}
+                onCancelVote={
+                  online ? () => handleCastCoopTowerVote("cancel") : undefined
+                }
+                onConfirm={() => {
+                  if (online) {
+                    handleCastCoopTowerVote("enter");
+                    setEnterWildsConfirmOpen(false);
+                    return;
+                  }
+                  setEnterWildsConfirmOpen(false);
+                  handleEnterWilds();
+                }}
+              />
+            );
+          })()
+        : null}
       {/* Initial Mount / Refresh Loading Curtain */}
       <WanderersLoadingScreen
         heroPortraitSrc={getHeroPortraitForEvolution(

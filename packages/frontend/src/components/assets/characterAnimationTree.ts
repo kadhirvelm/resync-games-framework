@@ -1,4 +1,5 @@
 import type { CharacterAnimationAsset } from "@resync-game-framework/api";
+import { getEvolutionOrbVisualPath } from "../the-wanderers/data/pickupVisualSet";
 
 /** Elemental branch key used for grouping evolution animations. */
 export type AnimationBranchElement = "earth" | "fire" | "frost";
@@ -36,6 +37,29 @@ const BRANCH_ORDER: ReadonlyArray<{
 
 const TIER_RE =
   /^(Fire|Frost|Earth)\s+Lv\.(\d+)\s*·\s*([^(]+?)(?:\s*\(from\s+([^)]+)\))?$/i;
+
+const EVOLUTION_GEM_ID_RE =
+  /^wanderers-(ember|frost|verdant|earth)-(hero|[a-z0-9-]+)$/;
+
+/**
+ * Resolves the matching evolution orb / gem PNG for a character animation asset
+ * using The Wanderers' canonical pickup visual map.
+ * @param assetId - Stored character animation folder id (e.g. `"wanderers-frost-monarch"`)
+ * @returns Root-relative gem PNG path for evolved forms, or `null` for base/custom uploads
+ */
+export function getEvolutionGemUrl(assetId: string): string | null {
+  const match = EVOLUTION_GEM_ID_RE.exec(assetId.trim().toLowerCase());
+  if (!match) return null;
+  const rawElement = match[1];
+  const suffix = match[2];
+  if (!rawElement || !suffix) return null;
+  const affinity: "ember" | "frost" | "verdant" =
+    rawElement === "earth" ? "verdant" : (rawElement as "ember" | "frost");
+  if (suffix === "hero") {
+    return getEvolutionOrbVisualPath(affinity);
+  }
+  return getEvolutionOrbVisualPath(affinity, `${affinity}-${suffix}`);
+}
 
 /**
  * Extracts a concise card display name from a full evolution manifest title.
@@ -196,7 +220,7 @@ export interface CharacterGraphLayout {
   width: number;
 }
 
-const NODE_WIDTH = 174;
+const NODE_WIDTH = 224;
 const NODE_HEIGHT = 76;
 const ROOT_WIDTH = 182;
 const ROOT_HEIGHT = 96;
