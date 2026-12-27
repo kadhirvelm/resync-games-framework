@@ -10,10 +10,16 @@ import {
   resolveProjectilePayloads,
   stepExtendedProjectileState,
 } from "../logic/projectileBehaviors";
+import {
+  BASE_RANGED_ATTACK_SPEC,
+  composeRangedSpec,
+  spawnRangedProjectiles,
+  stepPlayerProjectiles,
+} from "../logic/rangedProjectiles";
 
 describe("projectileBehaviors", () => {
-  test("catalog defines all 14 advanced ranged behaviors", () => {
-    expect(Object.keys(PROJECTILE_BEHAVIOR_CATALOG)).toHaveLength(14);
+  test("catalog defines all 15 advanced ranged behaviors", () => {
+    expect(Object.keys(PROJECTILE_BEHAVIOR_CATALOG)).toHaveLength(15);
   });
 
   test("accelerating, growing, oscillating, spiral, trailing, and intercepting behave cleanly", () => {
@@ -276,5 +282,94 @@ describe("projectileBehaviors", () => {
       5,
     );
     expect(replay.explosions).toHaveLength(0);
+  });
+
+  test("orbit-seeker + homing + sticky + delayed-explosion works as a reusable ranged foundation", () => {
+    const spec = composeRangedSpec(BASE_RANGED_ATTACK_SPEC, [
+      { kind: "weapon", weaponKind: "arcane-bolt" },
+      { count: 3, kind: "multi-shot", pattern: "cone", spreadRad: 0.7 },
+      { acquireRadius: 12, kind: "homing", turnRateRadPerSec: 12 },
+      {
+        effect: { durationSeconds: 4, kind: "poison", magnitude: 6 },
+        kind: "status",
+      },
+    ]);
+    const idRef = { value: 1 };
+    const spawned = spawnRangedProjectiles(
+      spec,
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      0,
+      idRef,
+      {
+        extendedBehaviors: [
+          {
+            angularSpeedRadPerSec: 3.4,
+            kind: "orbit-seeker",
+            maxLifetimeSeconds: 10,
+            orbitRadius: 2.35,
+          },
+          { attachDurationSeconds: 0.5, detonateOnDeath: true, kind: "sticky" },
+          {
+            damageMultiplier: 2,
+            delaySeconds: 0.5,
+            kind: "delayed-explosion",
+            knockbackDist: 1.8,
+            radius: 2.5,
+          },
+        ],
+      },
+    );
+
+    // Step 2s with no enemies: projectiles stay alive in guard orbit around the moving player
+    let projs = spawned.projectiles;
+    let pending = spawned.pending;
+    const playerPos = { x: 2, y: 1 };
+    for (let i = 0; i < 120; i += 1) {
+      const step = stepPlayerProjectiles(
+        projs,
+        pending,
+        [],
+        playerPos,
+        1 / 60,
+        idRef,
+      );
+      projs = step.nextProjectiles;
+      pending = step.nextPending;
+    }
+    expect(projs).toHaveLength(3);
+    expect(projs.every((p) => p.isOrbitWaiting)).toBe(true);
+
+    // Enemy enters range: projectiles break orbit, latch onto enemy, and detonate with knockback + poison
+    const enemy = { id: "e-1", position: { x: 7, y: 1 }, radius: 0.6 };
+    let sawAttached = false;
+    let detonations = 0;
+    let lastKnockback = 0;
+    let lastHasPoison = false;
+    for (let i = 0; i < 120; i += 1) {
+      const step = stepPlayerProjectiles(
+        projs,
+        pending,
+        [enemy],
+        playerPos,
+        1 / 60,
+        idRef,
+      );
+      projs = step.nextProjectiles;
+      pending = step.nextPending;
+      if (projs.some((p) => p.extendedState?.attachedEnemyId === "e-1")) {
+        sawAttached = true;
+      }
+      for (const exp of step.explosions ?? []) {
+        detonations += 1;
+        lastKnockback = exp.knockbackDist ?? 0;
+        lastHasPoison =
+          exp.statusEffects?.some((s) => s.kind === "poison") ?? false;
+      }
+    }
+    expect(sawAttached).toBe(true);
+    expect(detonations).toBeGreaterThanOrEqual(1);
+    expect(lastKnockback).toBe(1.8);
+    expect(lastHasPoison).toBe(true);
   });
 });

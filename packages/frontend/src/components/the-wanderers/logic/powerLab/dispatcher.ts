@@ -1,4 +1,4 @@
-import { ENEMY_ARCHETYPES } from "../../data/regionContent";
+import { type AffinityPath, ENEMY_ARCHETYPES } from "../../data/regionContent";
 import { evaluateBossIncomingHit } from "../bossLab";
 import {
   DEFAULT_ACTIVATION_BUDGET_PER_TICK,
@@ -20,6 +20,7 @@ import {
   isRegionVictoryBoss,
   MAX_CHARACTER_LEVEL,
 } from "../gameplayLoop";
+import { enemyImpactMaterial } from "../gameplayTypes";
 import type { ExtendedMeleeBehavior } from "../meleeBehaviors";
 import { MAX_PAYLOAD_ACTIVATIONS_PER_STEP } from "../projectileBehaviors";
 import {
@@ -205,6 +206,14 @@ export interface AuthoritativeHitRequest {
 
 /** Mutable working combat context mutated deterministically within one step. */
 export interface WorkingCombatArena {
+  characterAffinity?: {
+    affinityPath: AffinityPath;
+    attackColor: string;
+    burnDamagePerSecond: number;
+    frostBonusDamage: number;
+    leechHealPerHit: number;
+  };
+  leechHealAccumulated?: number;
   wildsTraits?: DerivedCharacterStats["wildsTraits"];
   activeEffects: ActiveAttackEffect[];
   alphaBonusPoints: number;
@@ -308,6 +317,19 @@ export function resolveAuthoritativeEnemyHit(
     ? Math.max(1.75, req.critMultiplier)
     : Math.max(1, req.critMultiplier);
   const critMult = isCrit ? effectiveCritMult : 1;
+  const isDirectPlayerAttack =
+    req.team === "player" &&
+    (req.originEntityKind === "player" ||
+      req.originEntityKind === "projectile") &&
+    !req.tags.includes("dot");
+  const isMovementHit = req.tags.some((t) => t.startsWith("movement:"));
+  const charAffinity = isDirectPlayerAttack
+    ? arena.characterAffinity
+    : undefined;
+  const frostFlatBonus =
+    charAffinity?.affinityPath === "frost" && !isMovementHit
+      ? charAffinity.frostBonusDamage
+      : 0;
   const unmitigatedDamage = Math.max(
     1,
     Math.round(
@@ -317,17 +339,30 @@ export function resolveAuthoritativeEnemyHit(
         preMods.incomingDamageMultiplier *
         vulnRes.damageMultiplier *
         critMult,
-    ),
+    ) + frostFlatBonus,
   );
   const finalDamage = applyArenaDamageResistance(
     unmitigatedDamage,
     arena.arenaRules,
   );
+  if (
+    charAffinity?.affinityPath === "verdant" &&
+    charAffinity.leechHealPerHit > 0
+  ) {
+    arena.leechHealAccumulated =
+      (arena.leechHealAccumulated ?? 0) + charAffinity.leechHealPerHit;
+  }
   const preHitHp = target.health;
   const rebirthPending =
     !bossRuntime?.rebirthTriggered &&
     target.bossConstruct?.phases.some((p) => p.transition === "rebirth-bar");
-  const postHitHp = Math.max(rebirthPending ? 1 : 0, preHitHp - finalDamage);
+  const isImmortalDummy = Boolean(
+    target.construct?.interactionTraits.includes("target-dummy"),
+  );
+  const postHitHp = Math.max(
+    rebirthPending || isImmortalDummy ? 1 : 0,
+    preHitHp - finalDamage,
+  );
 
   // Emit damage event
   const dmgEvent = emitDomainEvent(arena.eventBuffer, {
@@ -352,10 +387,12 @@ export function resolveAuthoritativeEnemyHit(
   });
 
   arena.legacyEvents.push("enemy-hit");
+  const material = enemyImpactMaterial(target);
+  if (material) arena.legacyEvents.push(material);
   if (isCrit) arena.legacyEvents.push("crit");
 
   arena.floatingTexts.push({
-    color: isCrit ? "#facc15" : "#ef4444",
+    color: isCrit ? "#facc15" : (charAffinity?.attackColor ?? "#ef4444"),
     durationSeconds: 0.72,
     emphasis: "heavy",
     id: `ft-${arena.nextEffectIdRef.value}`,
@@ -367,9 +404,9 @@ export function resolveAuthoritativeEnemyHit(
 
   const arch = ENEMY_ARCHETYPES[target.kind];
   arena.activeEffects.push({
-    affinity: null,
+    affinity: charAffinity?.affinityPath ?? null,
     angle: Math.atan2(req.knockbackDir.y, req.knockbackDir.x),
-    color: isCrit ? "#facc15" : "#38bdf8",
+    color: isCrit ? "#facc15" : (charAffinity?.attackColor ?? "#38bdf8"),
     durationSeconds: 0.2,
     id: `hit-${arena.nextEffectIdRef.value}`,
     kind: "hit-spark",
@@ -381,6 +418,28 @@ export function resolveAuthoritativeEnemyHit(
 
   // 2. Ordered status application & ALL 12 elemental reaction evaluations
   let workingStatuses = [...vulnRes.statuses];
+  if (
+    charAffinity?.affinityPath === "ember" &&
+    charAffinity.burnDamagePerSecond > 0 &&
+    !isStatusImmuneByArenaRules(arena.arenaRules, "burn")
+  ) {
+    workingStatuses = applyExtendedStatus(workingStatuses, "burn", {
+      durationSeconds: 2.5,
+      magnitude: charAffinity.burnDamagePerSecond,
+      sourceActorId: req.actorId,
+      sourcePosition: req.origin,
+      stacks: 1,
+    });
+  } else if (
+    charAffinity?.affinityPath === "frost" &&
+    !isStatusImmuneByArenaRules(arena.arenaRules, "chill")
+  ) {
+    workingStatuses = applyExtendedStatus(workingStatuses, "chill", {
+      durationSeconds: 2.5,
+      sourceActorId: req.actorId,
+      sourcePosition: req.origin,
+    });
+  }
   const pendingConductParentPos = { ...target.position };
   let triggerConductJump = false;
   const pendingReactionSecondaries: Array<{
@@ -579,9 +638,25 @@ export function resolveAuthoritativeEnemyHit(
       y:
         target.position.y + req.knockbackDir.y * req.knockbackDist * resistance,
     });
+    const nextBehaviorState =
+      isImmortalDummy && finalDamage > 0 && target.behaviorState
+        ? {
+            ...target.behaviorState,
+            dummyCombatSeconds:
+              (target.behaviorState.dummyCombatSeconds ?? 0) +
+              ((target.behaviorState.dummyTotalDamage ?? 0) > 0
+                ? Math.min(1.5, target.behaviorState.timeSinceDamagedSeconds)
+                : 0),
+            dummyPendingReport: null,
+            dummyTotalDamage:
+              (target.behaviorState.dummyTotalDamage ?? 0) + finalDamage,
+            timeSinceDamagedSeconds: 0,
+          }
+        : target.behaviorState;
     const updatedEnemy = syncLegacyStatusesOnEnemy(
       {
         ...target,
+        ...(nextBehaviorState ? { behaviorState: nextBehaviorState } : {}),
         bossRuntime,
         health: postHitHp,
         hitFlashSeconds: ENEMY_HIT_FLASH_SECONDS,

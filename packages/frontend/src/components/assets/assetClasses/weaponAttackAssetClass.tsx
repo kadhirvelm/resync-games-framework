@@ -27,6 +27,7 @@ export const WEAPON_ATTACK_ASSET_CLASS: AssetClassDefinition = {
     submitLabel: "Generate attack kit",
   },
   Gallery: WeaponAttackGallery,
+  gameId: "the-wanderers",
   generate: () =>
     Promise.resolve({
       code: "BAD_REQUEST",

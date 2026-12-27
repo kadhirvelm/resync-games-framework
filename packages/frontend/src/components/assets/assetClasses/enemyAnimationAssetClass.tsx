@@ -22,6 +22,7 @@ export const ENEMY_ANIMATION_ASSET_CLASS: AssetClassDefinition = {
     submitLabel: "Done",
   },
   Gallery: EnemyAnimationGallery,
+  gameId: "the-wanderers",
   generate: () =>
     Promise.resolve({
       code: "BAD_REQUEST",

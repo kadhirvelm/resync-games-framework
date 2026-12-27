@@ -96,7 +96,7 @@ describe("Wanderers co-op reliability", () => {
       "sock-ally",
     );
     const started = await service.startRun(
-      { mode: "coop-wilds", roomId, seed: 7 },
+      { initialZone: "wilds", mode: "coop-wilds", roomId, seed: 7 },
       "sock-host",
     );
     if (!started.ok) throw new Error(started.error.message);
@@ -297,5 +297,99 @@ describe("Wanderers co-op reliability", () => {
     expect(sync.snapshot?.roomState.members[HOST.id]?.position).toEqual(
       savedPosition,
     );
+  });
+
+  test("coop-wilds starts in Haven Town and requires unanimous vote to enter the Tower", async () => {
+    const fresh = await service.startRun(
+      { mode: "coop-wilds", roomId, seed: 11 },
+      "sock-host",
+    );
+    expect(fresh.ok).toBe(true);
+    if (!fresh.ok) return;
+    const homeRunId = fresh.snapshot?.roomState.runId ?? "";
+    expect(fresh.snapshot?.roomState.zone).toBe("home");
+    expect(fresh.snapshot?.roomState.towerVotePlayerIds).toEqual([]);
+
+    // Host votes to enter: 1/2 stays in Haven Town.
+    const hostVote = await service.syncCoopFrame(
+      {
+        events: [
+          {
+            actorId: HOST.id,
+            eventId: "vote-1",
+            kind: "tower-vote",
+            vote: "enter",
+          },
+        ],
+        player: player(HOST.id, 1),
+        roomId,
+        runId: homeRunId,
+      },
+      "sock-host",
+    );
+    expect(hostVote.ok).toBe(true);
+    expect(frames[frames.length - 1]?.zone).toBe("home");
+    expect(frames[frames.length - 1]?.towerVotePlayerIds).toEqual([HOST.id]);
+
+    // Host can cancel their vote before everyone agrees.
+    await service.syncCoopFrame(
+      {
+        events: [
+          {
+            actorId: HOST.id,
+            eventId: "vote-2",
+            kind: "tower-vote",
+            vote: "cancel",
+          },
+        ],
+        player: player(HOST.id, 2),
+        roomId,
+        runId: homeRunId,
+      },
+      "sock-host",
+    );
+    expect(frames[frames.length - 1]?.towerVotePlayerIds).toEqual([]);
+
+    // Both host and ally vote to enter: 2/2 transitions everyone into the Tower!
+    await service.syncCoopFrame(
+      {
+        events: [
+          {
+            actorId: HOST.id,
+            eventId: "vote-3",
+            kind: "tower-vote",
+            vote: "enter",
+          },
+        ],
+        player: player(HOST.id, 3),
+        roomId,
+        runId: homeRunId,
+      },
+      "sock-host",
+    );
+    const allyVote = await service.syncCoopFrame(
+      {
+        events: [
+          {
+            actorId: ALLY.id,
+            eventId: "vote-4",
+            kind: "tower-vote",
+            vote: "enter",
+          },
+        ],
+        player: player(ALLY.id, 1),
+        roomId,
+        runId: homeRunId,
+      },
+      "sock-ally",
+    );
+    expect(allyVote.ok).toBe(true);
+    expect(frames[frames.length - 1]?.zone).toBe("wilds");
+    expect(frames[frames.length - 1]?.towerVotePlayerIds).toEqual([]);
+    if (allyVote.ok) {
+      expect(allyVote.snapshot?.roomState.zone).toBe("wilds");
+      // Stale Haven Town coordinates are cleared on transition.
+      expect(Object.keys(allyVote.snapshot?.coopPlayers ?? {})).toEqual([]);
+    }
   });
 });

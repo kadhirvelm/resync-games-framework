@@ -1,6 +1,6 @@
 .overlay {
   align-items: center;
-  cursor: default;
+  cursor: pointer;
   display: flex;
   flex-direction: column;
   inset: 0;
@@ -9,10 +9,6 @@
   pointer-events: auto;
   position: fixed;
   z-index: 60;
-
-  &[data-phase="reveal"] {
-    cursor: pointer;
-  }
 }
 
 .vignette {
@@ -55,70 +51,45 @@
   }
 }
 
+.orbBackdropAura {
+  filter: blur(26px) saturate(1.25);
+  height: min(112vmin, 980px);
+  mask-image: radial-gradient(circle, #000 32%, rgb(0 0 0 / 0%) 72%);
+  object-fit: contain;
+  opacity: 0.16;
+  pointer-events: none;
+  position: absolute;
+  transform: scale(0.92);
+  transition:
+    opacity 520ms ease,
+    transform 680ms cubic-bezier(0.18, 0.9, 0.28, 1);
+  width: min(112vmin, 980px);
+  z-index: 0;
+
+  .overlay[data-phase="morph"] & {
+    animation: evo-aura-pulse 640ms ease-in-out infinite alternate;
+    opacity: 0.42;
+  }
+
+  .overlay[data-phase="reveal"] & {
+    animation: evo-aura-breathe 4.4s ease-in-out infinite;
+    opacity: 0.46;
+    transform: scale(1.06);
+  }
+}
+
 .stage {
   align-items: center;
   display: flex;
-  height: 390px;
+  height: 410px;
   justify-content: center;
-  margin-top: -46px;
+  margin-top: -54px;
   position: relative;
-  width: 390px;
+  width: 410px;
   z-index: 2;
 
   .overlay[data-phase="flash"] & {
     animation: evo-stage-shake 340ms ease-out;
-  }
-}
-
-.runeCircle {
-  animation: evo-spin-slow 14s linear infinite;
-  height: 340px;
-  object-fit: contain;
-  opacity: 0.78;
-  pointer-events: none;
-  position: absolute;
-  transform: scale(0.75);
-  transition:
-    transform 450ms cubic-bezier(0.2, 0.9, 0.3, 1),
-    opacity 300ms ease;
-  width: 340px;
-  z-index: 1;
-
-  .overlay[data-phase="morph"] & {
-    animation: evo-spin-fast 2.2s linear infinite;
-    filter: drop-shadow(0 0 22px #fef08a);
-    opacity: 0.96;
-    transform: scale(1.06);
-  }
-
-  .overlay[data-phase="reveal"] & {
-    animation: evo-spin-slow 18s linear infinite;
-    filter: drop-shadow(0 0 18px var(--evo-color, #facc15));
-    opacity: 0.6;
-    transform: scale(1.22);
-  }
-}
-
-.floorRuneCircle {
-  bottom: 18px;
-  height: 290px;
-  object-fit: contain;
-  opacity: 0.68;
-  pointer-events: none;
-  position: absolute;
-  transform: perspective(500px) rotateX(68deg) scale(0.95);
-  width: 290px;
-  z-index: 1;
-
-  .overlay[data-phase="morph"] & {
-    filter: drop-shadow(0 0 20px #fef08a);
-    opacity: 0.95;
-  }
-
-  .overlay[data-phase="reveal"] & {
-    opacity: 0.85;
-    transform: perspective(500px) rotateX(68deg) scale(1.18);
-    transition: transform 420ms cubic-bezier(0.18, 0.95, 0.3, 1.1);
   }
 }
 
@@ -157,11 +128,11 @@
   z-index: 4;
 
   .overlay[data-phase="charge"] & {
-    animation: evo-tremble 820ms ease-in forwards;
+    animation: evo-tremble 700ms ease-in forwards;
   }
 
   .overlay[data-phase="morph"] & {
-    animation: evo-morph-pulse 260ms ease-in-out infinite alternate;
+    animation: none;
   }
 
   .overlay[data-phase="reveal"] & {
@@ -169,13 +140,42 @@
   }
 }
 
+.morphPulseRing {
+  animation: evo-morph-ring 260ms ease-out forwards;
+  border: 5px solid #fff;
+  border-radius: 50%;
+  box-shadow:
+    0 0 24px #fff,
+    0 0 42px var(--evo-color, #facc15);
+  height: 190px;
+  pointer-events: none;
+  position: absolute;
+  width: 190px;
+  z-index: -1;
+
+  &[data-morph-new="true"] {
+    border-color: color-mix(in srgb, var(--evo-color, #facc15) 65%, #fff);
+    height: 250px;
+    width: 250px;
+  }
+}
+
 .heroSprite {
   filter: drop-shadow(0 12px 18px rgb(0 0 0 / 45%));
-  transition: filter 90ms ease;
+  transition: filter 70ms ease;
 
   &[data-silhouette="true"] {
+    filter: brightness(0) invert(1) opacity(0.88)
+      drop-shadow(0 0 14px rgb(255 255 255 / 90%));
+    transform: scale(0.76, 0.84) translateY(10px);
+    transition: none;
+  }
+
+  &[data-silhouette="true"][data-morph-new="true"] {
     filter: brightness(0) invert(1) drop-shadow(0 0 24px #fff)
-      drop-shadow(0 0 42px var(--evo-color, #facc15));
+      drop-shadow(0 0 56px var(--evo-color, #facc15));
+    transform: scale(1.24, 1.18) translateY(-10px);
+    transition: none;
   }
 }
 
@@ -183,13 +183,24 @@
   align-items: center;
   animation: evo-banner-slam 460ms cubic-bezier(0.16, 1.18, 0.3, 1) forwards;
   display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: -4px;
-  max-width: min(92vw, 640px);
+  flex-direction: row;
+  gap: 16px;
+  justify-content: center;
+  margin-top: -6px;
+  max-width: min(92vw, 720px);
   position: relative;
   text-align: center;
   z-index: 6;
+}
+
+.bannerGem {
+  animation: evo-crest-float 4.2s ease-in-out infinite;
+  filter: drop-shadow(0 5px 0 #263349)
+    drop-shadow(0 0 22px var(--evo-color, #facc15));
+  flex-shrink: 0;
+  height: clamp(50px, 7vw, 74px);
+  object-fit: contain;
+  width: clamp(50px, 7vw, 74px);
 }
 
 .formName {
@@ -203,14 +214,6 @@
   text-shadow:
     0 5px 0 #263349,
     0 0 30px var(--evo-color, #facc15);
-}
-
-.continueHint {
-  color: rgb(255 250 240 / 72%);
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  margin-top: 8px;
 }
 
 .impactFlash {
@@ -296,13 +299,15 @@
   }
 }
 
-@keyframes evo-morph-pulse {
-  from {
-    transform: scale(0.96, 1.05);
+@keyframes evo-morph-ring {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.55);
   }
 
-  to {
-    transform: scale(1.12, 0.94);
+  100% {
+    opacity: 0;
+    transform: scale(1.45);
   }
 }
 
@@ -386,5 +391,89 @@
 
   100% {
     transform: translate(0, 0);
+  }
+}
+
+@keyframes evo-aura-pulse {
+  from {
+    transform: scale(0.95);
+  }
+
+  to {
+    transform: scale(1.1);
+  }
+}
+
+@keyframes evo-aura-breathe {
+  0%,
+  100% {
+    opacity: 0.44;
+    transform: scale(1.04);
+  }
+
+  50% {
+    opacity: 0.56;
+    transform: scale(1.12);
+  }
+}
+
+@keyframes evo-crest-swell {
+  0% {
+    opacity: 0;
+    transform: scale(0.32) rotate(-14deg);
+  }
+
+  65% {
+    opacity: 0.5;
+    transform: scale(0.96) rotate(4deg);
+  }
+
+  100% {
+    opacity: 0.62;
+    transform: scale(1.06) rotate(0deg);
+  }
+}
+
+@keyframes evo-crest-bloom {
+  0% {
+    opacity: 0.92;
+    transform: scale(0.72) rotate(-8deg);
+  }
+
+  45% {
+    opacity: 0.88;
+    transform: scale(1.16) rotate(2deg);
+  }
+
+  100% {
+    opacity: 0.78;
+    transform: scale(1.08) rotate(0deg);
+  }
+}
+
+@keyframes evo-crest-float {
+  0%,
+  100% {
+    transform: scale(1.08) translateY(0);
+  }
+
+  50% {
+    transform: scale(1.11) translateY(-6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overlay[data-phase] .orbBackdropAura,
+  .overlay[data-phase] .lightRays,
+  .overlay[data-phase] .orbCrestBackdrop,
+  .overlay[data-phase] .runeCircle,
+  .overlay[data-phase] .heroWrap,
+  .overlay[data-phase] .revealBanner {
+    animation: none;
+  }
+
+  .overlay[data-phase] .orbCrestBackdrop {
+    opacity: 0.75;
+    transform: scale(1.06);
   }
 }

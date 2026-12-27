@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import {
   BOSS_PREVIEW_PRESETS,
   buildBossPreviewState,
+  FLOOR_1_EARTH_CREATURE_PREVIEWS,
+  FLOOR_PREVIEW_GROUPS,
   GUARDIAN_PREVIEW_PRESETS,
   getBossPreviewPreset,
 } from "../logic/bossPreview";
@@ -268,5 +270,34 @@ describe("bossPreview", () => {
     expect(
       castKill.gameplay.activeEffects.some((fx) => fx.kind === "death"),
     ).toBe(true);
+  });
+
+  test("exposes Floor 1 Earth per-floor previews for every creature, guardian, and boss", () => {
+    expect(FLOOR_PREVIEW_GROUPS.map((g) => g.id)).toEqual(["floor-1-earth"]);
+    expect(FLOOR_1_EARTH_CREATURE_PREVIEWS.map((p) => p.bossId)).toEqual([
+      "slime-1",
+      "earth-scout-1",
+      "earth-burrower-0",
+      "earth-caller-1",
+      "earth-mimic-0",
+      "sprite-3",
+      "boss-meadow-golem",
+    ]);
+
+    for (const preset of FLOOR_1_EARTH_CREATURE_PREVIEWS) {
+      expect(getBossPreviewPreset(preset.bossId)).toBeDefined();
+      const { gameplay, spawnPoint } = buildBossPreviewState(preset, world);
+      const target = gameplay.enemies.find((e) => e.id === preset.bossId);
+      expect(target).toBeDefined();
+      expect(target?.health).toBe(target?.maxHealth);
+      const dist = target
+        ? Math.hypot(
+            target.position.x - spawnPoint.x,
+            target.position.y - spawnPoint.y,
+          )
+        : Number.POSITIVE_INFINITY;
+      expect(dist).toBeGreaterThan(2);
+      expect(dist).toBeLessThan(20);
+    }
   });
 });

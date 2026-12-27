@@ -325,7 +325,10 @@ describe("Weapon & Gem Foundation", () => {
   });
 
   test("recompiles equipped hotbar slot whenever gems change", () => {
-    let state = createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1);
+    let state: ReturnType<typeof createInitialGameplayState> = {
+      ...createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1),
+      evolutionTier: 2,
+    };
     const katanaRes = grantWeaponToArsenal(state, "melee:katana");
     state = equipWeaponToSlot(
       katanaRes.gameplay,
@@ -354,7 +357,10 @@ describe("Weapon & Gem Foundation", () => {
   });
 
   test("walking over gear does not take it; explicit pickup takes one reachable find", () => {
-    let state = createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1);
+    let state: ReturnType<typeof createInitialGameplayState> = {
+      ...createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1),
+      evolutionTier: 2,
+    };
     state = { ...state, gemPickups: [], weaponPickups: [] };
     state = spawnWorldWeaponPickup(state, "ranged:sniper-rifle", {
       x: 5,
@@ -399,7 +405,10 @@ describe("Weapon & Gem Foundation", () => {
   });
   test("compares and swaps a ground gem (equip-or-lose discards displaced gem and rejects invalid swaps)", () => {
     const pos = { x: 0, y: 0 };
-    const initial = createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1);
+    const initial = {
+      ...createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1),
+      evolutionTier: 2 as const,
+    };
     const bow = grantWeaponToArsenal(initial, "ranged:bow", {
       equipSlot: 2,
       preInstalledGemIds: [
@@ -440,7 +449,10 @@ describe("Weapon & Gem Foundation", () => {
   test("equipping a weapon over an occupied slot replaces the old weapon while carrying over compatible gems", () => {
     const pos = { x: 0, y: 0 };
     const bow = grantWeaponToArsenal(
-      createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1),
+      {
+        ...createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1),
+        evolutionTier: 2 as const,
+      },
       "ranged:bow",
       {
         equipSlot: 2,
@@ -479,7 +491,10 @@ describe("Weapon & Gem Foundation", () => {
   });
 
   test("moves and swaps equipped weapons across all 4 slots (LMB / RMB / Q / E)", () => {
-    let state = createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1);
+    let state: ReturnType<typeof createInitialGameplayState> = {
+      ...createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1),
+      evolutionTier: 3,
+    };
     const bow = grantWeaponToArsenal(state, "ranged:bow", { equipSlot: 2 });
     state = bow.gameplay;
 
@@ -605,9 +620,12 @@ describe("Weapon & Gem Foundation", () => {
 
   test("spawned aura/ability pickups do not auto-equip on walkover and instead use the [G] equip menu flow", () => {
     const pos = { x: 0, y: 0 };
-    const base = withDefaultLoadout(
-      createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1),
-    );
+    const base = {
+      ...withDefaultLoadout(
+        createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1),
+      ),
+      evolutionTier: 2 as const,
+    };
     const auraDrop = {
       hidden: false,
       id: "lab-drop-aura-test",
@@ -672,7 +690,10 @@ describe("Weapon & Gem Foundation", () => {
   });
 
   test("moves gems between compatible weapons and reorders sockets on the same weapon", () => {
-    let state = createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1);
+    let state: ReturnType<typeof createInitialGameplayState> = {
+      ...createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1),
+      evolutionTier: 3,
+    };
     const punchId = getWeaponArsenal(state).weapons[0]?.instanceId ?? "";
     const hammerRes = grantWeaponToArsenal(state, "melee:warhammer");
     const hammerId = hammerRes.weapon?.instanceId ?? "";
@@ -792,5 +813,74 @@ describe("Weapon & Gem Foundation", () => {
     expect(
       dropped.gameplay.gemPickups?.some((g) => g.gemId === "gem:status:shock"),
     ).toBe(true);
+  });
+
+  test("gearPlacements and takeGear use swapped actionBindings labels instead of default Q/Space", async () => {
+    const {
+      DEFAULT_ACTION_KEYBINDS,
+      DEFAULT_ACTION_SLOT_ORDER,
+      swapActionButtonSlots,
+    } = await import("../logic/actionBindings");
+    const { selectEvolutionChoice } = await import("../logic/gameplayLoop");
+    const { MOVEMENT_WEAPON_TARGET_ID } = await import("../logic/weaponGems");
+
+    const pos = { x: 0, y: 0 };
+    const base = {
+      ...createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1),
+      evolutionTier: 2 as const,
+    };
+    // Swap slot 2 (default Q) onto button 0 (LMB) and Movement (default Space) onto button 2 (Q)
+    const customBindings = {
+      keybinds: DEFAULT_ACTION_KEYBINDS,
+      slotOrder: swapActionButtonSlots(
+        swapActionButtonSlots(DEFAULT_ACTION_SLOT_ORDER, 0, 2),
+        4,
+        2,
+      ),
+    };
+
+    // Weapon placement label for slot 2 reflects LMB, not Q
+    let state = spawnWorldWeaponPickup(base, "melee:polearm", pos);
+    const weaponFind = nearbyGear(state, pos)[0];
+    expect(weaponFind?.kind).toBe("weapon");
+    if (!weaponFind) return;
+    const weaponTargets = gearPlacements(
+      state,
+      pos,
+      weaponFind,
+      customBindings,
+    );
+    expect(weaponTargets.find((t) => t.id === "slot-2")?.label).toBe("LMB");
+    const equipped = takeGear(
+      state,
+      pos,
+      weaponFind.id,
+      { kind: "equip", slot: 2 },
+      customBindings,
+    );
+    expect(equipped.ok).toBe(true);
+    expect(equipped.message).toContain("Equipped on LMB.");
+
+    // Movement gem placement label reflects Q instead of Space
+    state = selectEvolutionChoice(
+      {
+        ...equipped.gameplay,
+        evolutionTier: 0,
+        level: 10,
+        pendingEvolutionChoice: true,
+      },
+      "ember",
+    ).gameplay;
+    state = spawnWorldGemPickup(state, "gem:status:shock", pos);
+    const gemFind = nearbyGear(state, pos).find((f) => f.kind === "gem");
+    expect(gemFind?.kind).toBe("gem");
+    if (!gemFind) return;
+    const gemTargets = gearPlacements(state, pos, gemFind, customBindings);
+    const moveTarget = gemTargets.find(
+      (t) =>
+        t.action.kind === "install" &&
+        t.action.weaponId === MOVEMENT_WEAPON_TARGET_ID,
+    );
+    expect(moveTarget?.label.startsWith("Q · ")).toBe(true);
   });
 });

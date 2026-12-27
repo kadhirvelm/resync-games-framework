@@ -426,6 +426,9 @@ export function isRoleCoopSupported(role: ContentRoleKind): boolean {
 /** Mode for a Wanderers room run (`"arena"` = compact server arena; `"coop-wilds"` = full synchronized Wilds experience). */
 export type WanderersRunMode = "arena" | "coop-wilds";
 
+/** Active world zone for a `coop-wilds` room (`"home"` = Haven Town outside world, `"wilds"` = inside the Tower). */
+export type WanderersCoopZone = "home" | "wilds";
+
 /** Live state for one co-op player across the full Wilds open world. */
 export interface WanderersCoopPlayerState {
   activity: "dodging" | "idle" | "walking";
@@ -546,8 +549,30 @@ export interface WanderersCoopDroppedPickup {
   quantity?: number;
 }
 
+/** One audible enemy action, emitted on execution rather than during wind-up. */
+export interface WanderersEnemyAction {
+  action:
+    | "slime"
+    | "thorn"
+    | "burrow"
+    | "mimic"
+    | "root"
+    | "briar"
+    | "volley"
+    | "snare"
+    | "lunge"
+    | "boss-dash"
+    | "boss-roar"
+    | "boss-leap"
+    | "boss-slam"
+    | "boss-donut-ring"
+    | "boss-fissure";
+  origin: WanderersPoint;
+}
+
 /** Discrete co-op gameplay event shared immediately between party members. */
 export type WanderersCoopEvent =
+  | (WanderersEnemyAction & { kind: "enemy-action"; eventId: string })
   | {
       attackerId: string;
       bleedDps?: number;
@@ -628,6 +653,8 @@ export type WanderersCoopEvent =
       origin: WanderersPoint;
       radius: number;
       range?: number;
+      /** Hand-drawn ability art slot, so teammates see the same burst. */
+      visualSlot?: string;
       variant?: "combo-1" | "combo-2" | "dash-strike" | "finisher";
       weaponKind?: string;
     }
@@ -639,6 +666,19 @@ export type WanderersCoopEvent =
       kind: "enemy-aoe";
       radius: number;
       shape: "beam" | "circle";
+    }
+  | {
+      actorId: string;
+      cue: string;
+      eventId: string;
+      kind: "party-sound";
+      origin: WanderersPoint;
+    }
+  | {
+      actorId: string;
+      eventId: string;
+      kind: "tower-vote";
+      vote: "cancel" | "enter";
     };
 
 /** Host-authoritative Wilds world checkpoint synced at ~15–20 Hz and cached for late join / reconnect. */
@@ -684,6 +724,10 @@ export interface WanderersServerRoomState {
   runNonce: number;
   seed: number;
   tick: number;
+  /** Connected player IDs who currently voted to enter the Tower from Haven Town. */
+  towerVotePlayerIds?: string[];
+  /** Current world zone for `coop-wilds` rooms (`"home"` outside world or `"wilds"` inside the Tower). */
+  zone?: WanderersCoopZone;
 }
 
 /** Incremental delta broadcast between periodic recovery snapshots. */

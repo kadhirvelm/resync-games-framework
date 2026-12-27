@@ -29,7 +29,9 @@ import type { MeleeSkillSpec } from "../../meleeSkills";
 import {
   type ActiveMovementEffect,
   type BurrowState,
+  computeChargedLeapStats,
   type LeapState,
+  launchChargingLeap,
   MAX_DASH_CLONES,
   MAX_MOVEMENT_TRAIL_SEGMENTS,
   type MovementDashClone,
@@ -303,16 +305,28 @@ export function consumeRangedStepEvents(
       })
       .map((e) => e.id);
     for (const enemyId of hitIds) {
+      const target = arena.enemies.find((e) => e.id === enemyId);
+      const dx = (target?.position.x ?? exp.position.x) - exp.position.x;
+      const dy = (target?.position.y ?? exp.position.y) - exp.position.y;
+      const dist = Math.hypot(dx, dy);
+      const knockbackDir =
+        dist > 0.01 ? { x: dx / dist, y: dy / dist } : { x: 1, y: 0 };
+      const expStatuses: ExtendedStatusId[] = [
+        ...owner.statuses,
+        ...(exp.statusEffects ?? []).map(
+          (s) => s.kind as unknown as ExtendedStatusId,
+        ),
+      ];
       resolveAuthoritativeEnemyHit(arena, {
         actorId: owner.actorId,
         castId: owner.castId,
         critChance: 0,
         critMultiplier: 1,
         depth: owner.depth + 1,
-        impactStatuses: owner.statuses,
+        impactStatuses: expStatuses,
         impactStatusSpecs: owner.statusSpecs,
-        knockbackDir: { x: 1, y: 0 },
-        knockbackDist: 0.45,
+        knockbackDir,
+        knockbackDist: exp.knockbackDist ?? 0.45,
         origin: { ...exp.position },
         originEntityKind: "projectile",
         rawDamage: dmg,
@@ -329,6 +343,20 @@ export function consumeRangedStepEvents(
   for (const sat of rangedStep.satelliteHits ?? []) {
     const actorId = sat.ownerActorId ?? "player";
     const castId = sat.castId ?? "ranged-sat";
+    pushVisualCue(
+      arena.visualCues,
+      arena.nextCueRef,
+      arena.budgets.maxVisualCues,
+      {
+        color: "#a78bfa",
+        durationSeconds: 0.22,
+        kind: "reaction-pop",
+        layer: "hit",
+        origin: { ...sat.orbPosition },
+        radius: 0.45,
+        remainingSeconds: 0.22,
+      },
+    );
     resolveAuthoritativeEnemyHit(arena, {
       actorId,
       castId,
@@ -2129,6 +2157,12 @@ export function executeDefenseDelivery(
   } else if (mode === "haste") {
     nextDefense = {
       ...nextDefense,
+      tempMoveSpeedMaxSeconds: Math.max(
+        (nextDefense.tempMoveSpeedRemainingSeconds ?? 0) > 0
+          ? (nextDefense.tempMoveSpeedMaxSeconds ?? 0)
+          : 0,
+        6.0,
+      ),
       tempMoveSpeedRatio: Math.max(nextDefense.tempMoveSpeedRatio ?? 0, 0.5),
       tempMoveSpeedRemainingSeconds: Math.max(
         nextDefense.tempMoveSpeedRemainingSeconds ?? 0,
@@ -2241,6 +2275,12 @@ export function executeDefenseDelivery(
       ),
       tempMaxHealthRemainingSeconds: Math.max(
         nextDefense.tempMaxHealthRemainingSeconds ?? 0,
+        5.0,
+      ),
+      tempMoveSpeedMaxSeconds: Math.max(
+        (nextDefense.tempMoveSpeedRemainingSeconds ?? 0) > 0
+          ? (nextDefense.tempMoveSpeedMaxSeconds ?? 0)
+          : 0,
         5.0,
       ),
       tempMoveSpeedRatio: Math.max(nextDefense.tempMoveSpeedRatio ?? 0, 0.25),
@@ -2437,7 +2477,10 @@ export function executeCompanionDelivery(
   const archetype =
     COMPANION_ARCHETYPES[archId] ?? Object.values(COMPANION_ARCHETYPES)[0];
   if (!archetype) return gameplay;
-  if (gameplay.companions.length >= Math.max(1, gameplay.maxCompanions)) {
+  const permanentCount = gameplay.companions.filter(
+    (c) => !c.isTemporary,
+  ).length;
+  if (permanentCount >= Math.max(1, gameplay.maxCompanions)) {
     return gameplay;
   }
   const nextIdRef = { value: gameplay.nextEffectId };
@@ -3020,6 +3063,7 @@ export function stepAndDispatchConditionalTriggers(
   rng: SeededRng,
   resolveCollision: (point: GridPoint) => GridPoint,
   actor?: WandererState,
+  baseAttackDamage = 10,
 ): {
   conditionalCooldowns: Record<string, number>;
   delayedTriggers: NonNullable<PowerLabRuntimeState["delayedTriggers"]>;
@@ -3059,7 +3103,10 @@ export function stepAndDispatchConditionalTriggers(
           origin: { ...act.origin },
           originEntityKind: "world",
           parentEventId: act.parentEventId,
-          rawDamage: Math.max(1, Math.round(10 * act.damageRatio)),
+          rawDamage: Math.max(
+            1,
+            Math.round(baseAttackDamage * act.damageRatio),
+          ),
           resolveCollision,
           rng,
           tags: ["conditional-trigger", act.ruleId],
@@ -3153,7 +3200,10 @@ export function stepAndDispatchConditionalTriggers(
           origin: { ...act.origin },
           originEntityKind: "world",
           parentEventId: act.parentEventId,
-          rawDamage: Math.max(1, Math.round(10 * act.damageRatio)),
+          rawDamage: Math.max(
+            1,
+            Math.round(baseAttackDamage * act.damageRatio),
+          ),
           resolveCollision,
           rng,
           tags: ["conditional-trigger", act.ruleId],
@@ -3242,6 +3292,105 @@ function resolveTeleportThroughInterior(
 }
 
 /**
+ * Marks any active `bull-rush` effect as released so hold-to-charge dashes
+ * decelerate into their end shockwave slam once past minimum hold duration.
+ * @param runtime - Current Power Lab runtime state
+ * @returns Updated runtime state (or the same reference when nothing changed)
+ */
+export function releaseActiveBullRush(
+  runtime: PowerLabRuntimeState | undefined,
+): PowerLabRuntimeState | undefined {
+  if (!runtime?.activeMovementEffects?.length) return runtime;
+  let changed = false;
+  const nextEffects = runtime.activeMovementEffects.map((fx) => {
+    if (fx.kind !== "bull-rush" || fx.releaseRequested) return fx;
+    changed = true;
+    return { ...fx, releaseRequested: true };
+  });
+  return changed ? { ...runtime, activeMovementEffects: nextEffects } : runtime;
+}
+
+/**
+ * Marks any charging hold-to-charge `activeLeap` as released so it launches
+ * skyward immediately with its accumulated distance and slam power.
+ * @param runtime - Current Power Lab runtime state
+ * @returns Updated runtime state (or the same reference when nothing changed)
+ */
+export function releaseActiveLeap(
+  runtime: PowerLabRuntimeState | undefined,
+): PowerLabRuntimeState | undefined {
+  const leap = runtime?.activeLeap;
+  if (!runtime || !leap?.active || !leap.charging || leap.releaseRequested) {
+    return runtime;
+  }
+  return {
+    ...runtime,
+    activeLeap: { ...leap, releaseRequested: true },
+  };
+}
+
+/**
+ * Marks any charging hold-to-charge `ramming-roll` effect as released so it
+ * immediately rolls out in its aimed direction at its accumulated size.
+ * @param runtime - Current Power Lab runtime state
+ * @returns Updated runtime state (or the same reference when nothing changed)
+ */
+export function releaseActiveRammingRoll(
+  runtime: PowerLabRuntimeState | undefined,
+): PowerLabRuntimeState | undefined {
+  if (!runtime?.activeMovementEffects?.length) return runtime;
+  let changed = false;
+  const nextEffects = runtime.activeMovementEffects.map((fx) => {
+    if (
+      fx.kind !== "ramming-roll" ||
+      !fx.heldMode ||
+      fx.phase !== "charging" ||
+      fx.releaseRequested
+    ) {
+      return fx;
+    }
+    changed = true;
+    return { ...fx, releaseRequested: true };
+  });
+  return changed ? { ...runtime, activeMovementEffects: nextEffects } : runtime;
+}
+
+/**
+ * Smoothly rotates a unit heading toward a non-zero input direction at a bounded turn rate
+ * so held bull-rush charges feel weighty yet steerable.
+ * @param currentDir - Current unit heading
+ * @param targetInput - Live directional input vector
+ * @param maxTurnRad - Maximum angular turn in radians for this tick
+ * @returns Updated unit heading
+ */
+function steerChargeHeading(
+  currentDir: GridPoint,
+  targetInput: GridPoint | undefined,
+  maxTurnRad: number,
+): GridPoint {
+  if (!targetInput) return currentDir;
+  const inputLen = Math.hypot(targetInput.x, targetInput.y);
+  if (inputLen < 0.15) return currentDir;
+  const curAngle = Math.atan2(currentDir.y, currentDir.x);
+  const tgtAngle = Math.atan2(
+    targetInput.y / inputLen,
+    targetInput.x / inputLen,
+  );
+  let delta = tgtAngle - curAngle;
+  while (delta > Math.PI) delta -= Math.PI * 2;
+  while (delta < -Math.PI) delta += Math.PI * 2;
+  const clamped = Math.max(-maxTurnRad, Math.min(maxTurnRad, delta));
+  const nextAngle = curAngle + clamped;
+  return { x: Math.cos(nextAngle), y: Math.sin(nextAngle) };
+}
+
+/** Maximum breadcrumb points kept for curved bull-rush wakes. */
+const MAX_BULL_RUSH_PATH_POINTS = 24;
+
+/** Maximum turning speed (radians/sec) while steering a held bull-rush charge. */
+const BULL_RUSH_TURN_RATE_RAD_PER_SEC = 2.4;
+
+/**
  * Steps active B5 movement runtime entities (`activeLeap`, `movementTrailSegments`,
  * `dashClones`, and `pendingPerfectDodgeWindowSeconds`) inside `stepPowerLabTick`.
  */
@@ -3256,10 +3405,12 @@ export function stepMovementRuntimeForTick(
   playerDamageTaken = 0,
   worldBounds?: { maxX: number; maxY: number; minX: number; minY: number },
   resolveHardBoundary?: (from: GridPoint, to: GridPoint) => GridPoint,
+  playerMoveInput?: GridPoint,
 ): {
   activeBurrow: BurrowState | null;
   activeLeap: LeapState | null;
   activeMovementEffects: ActiveMovementEffect[];
+  completedCooldowns: Array<{ abilityId: string; cooldownSeconds: number }>;
   dashClones: MovementDashClone[];
   manaRefund: number;
   movementTrailSegments: MovementTrailSegment[];
@@ -3274,55 +3425,159 @@ export function stepMovementRuntimeForTick(
   let nextBurrow = runtime.activeBurrow ?? null;
   let playerPositionOverride: GridPoint | undefined;
   let playerPositionOverrideIgnoresInterior = false;
+  const completedCooldowns: Array<{
+    abilityId: string;
+    cooldownSeconds: number;
+  }> = [];
 
-  // 1. Step active parabolic Leap arc & trigger landing slam AoE once on touchdown
-  if (nextLeap?.active) {
+  // 1. Step active parabolic / hold-to-charge sky-crash Leap arc & trigger landing slam AoE once on touchdown
+  if (nextLeap?.active && nextLeap.charging) {
+    const maxCharge = Math.max(0.15, nextLeap.maxChargeSeconds ?? 1.25);
+    const nextChargeElapsed = Math.min(
+      maxCharge,
+      (nextLeap.chargeElapsedSeconds ?? 0) + dtSeconds,
+    );
+    const nextChargeRatio = Math.min(1, nextChargeElapsed / maxCharge);
+    const stats = computeChargedLeapStats(nextLeap, nextChargeRatio);
+    const rawAim = nextLeap.aimDir ?? {
+      x: nextLeap.to.x - nextLeap.from.x,
+      y: nextLeap.to.y - nextLeap.from.y,
+    };
+    const rawLen = Math.hypot(rawAim.x, rawAim.y) || 1;
+    const baseDir: GridPoint = { x: rawAim.x / rawLen, y: rawAim.y / rawLen };
+    // Track mouse aim direction instantaneously while holding Space.
+    const inputLen = playerMoveInput
+      ? Math.hypot(playerMoveInput.x, playerMoveInput.y)
+      : 0;
+    const steeredDir: GridPoint =
+      playerMoveInput && inputLen > 0.05
+        ? { x: playerMoveInput.x / inputLen, y: playerMoveInput.y / inputLen }
+        : baseDir;
+    const desiredTarget: GridPoint = {
+      x: nextLeap.from.x + steeredDir.x * stats.distance,
+      y: nextLeap.from.y + steeredDir.y * stats.distance,
+    };
+    const clampedTarget = resolveCollision(desiredTarget);
+    const updatedChargeState: LeapState = {
+      ...nextLeap,
+      aimDir: steeredDir,
+      chargeElapsedSeconds: nextChargeElapsed,
+      chargeRatio: nextChargeRatio,
+      currentDistance: stats.distance,
+      durationSeconds: stats.durationSeconds,
+      peakHeight: stats.peakHeight,
+      slamDamageRatio: stats.slamDamageRatio,
+      slamRadius: stats.slamRadius,
+      to: clampedTarget,
+    };
+    playerPositionOverride = { ...nextLeap.from };
+    if (nextLeap.releaseRequested) {
+      nextLeap = launchChargingLeap(updatedChargeState);
+      emitDomainEvent(arena.eventBuffer, {
+        actorId: "player",
+        amount: nextChargeRatio,
+        castId: "leap-launch",
+        depth: 0,
+        kind: "airborne-launched",
+        origin: { ...nextLeap.from },
+        originEntityKind: "player",
+        tags: [
+          "movement:leap",
+          ...(nextLeap.visualTheme ? [`visual:${nextLeap.visualTheme}`] : []),
+        ],
+        team: "player",
+      });
+      if (nextLeap.visualTheme === "monolith") {
+        // Brief ground launch burst right beneath feet as the Monarch rockets skyward
+        pushVisualCue(
+          arena.visualCues,
+          arena.nextCueRef,
+          arena.budgets.maxVisualCues,
+          {
+            color: "#f59e0b",
+            durationSeconds: 0.42,
+            kind: "ground-bounce-ring",
+            label: "Launch!",
+            layer: "hit",
+            origin: { ...nextLeap.from },
+            radius: 1.55 + nextChargeRatio * 0.7,
+            remainingSeconds: 0.42,
+          },
+        );
+      }
+    } else {
+      nextLeap = updatedChargeState;
+    }
+  } else if (nextLeap?.active) {
     const steppedLeap = stepLeapState(nextLeap, dtSeconds);
     nextLeap = steppedLeap.state;
     playerPositionOverride = steppedLeap.position;
+    playerPositionOverrideIgnoresInterior = true;
 
     if (steppedLeap.landed) {
       const landingPos = steppedLeap.position;
       const slamRadius = steppedLeap.state.slamRadius;
+      const isMonolith = steppedLeap.state.visualTheme === "monolith";
+      const chargeRatio = Math.min(
+        1,
+        Math.max(0, steppedLeap.state.chargeRatio ?? 0),
+      );
       const slamDmg = Math.max(
         1,
         Math.round(baseAttackDamage * steppedLeap.state.slamDamageRatio),
       );
       emitDomainEvent(arena.eventBuffer, {
         actorId: "player",
+        amount: isMonolith ? chargeRatio : undefined,
         castId: "leap-land",
         depth: 0,
         kind: "airborne-landed",
         origin: { ...landingPos },
         originEntityKind: "player",
-        tags: ["movement:leap", "landing-slam"],
+        tags: [
+          "movement:leap",
+          "landing-slam",
+          ...(isMonolith ? ["visual:monolith"] : []),
+        ],
         team: "player",
       });
-      pushVisualCue(
-        arena.visualCues,
-        arena.nextCueRef,
-        arena.budgets.maxVisualCues,
-        {
-          color: "#22c55e",
-          durationSeconds: 0.4,
-          kind: "ground-bounce-ring",
-          label: "Leap Slam",
-          layer: "hit",
-          origin: { ...landingPos },
-          radius: slamRadius,
-          remainingSeconds: 0.4,
-        },
-      );
+      const fxDuration = isMonolith ? 1.45 + chargeRatio * 0.35 : 0.3;
+      const fxColor = isMonolith ? "#f59e0b" : "#22c55e";
+      if (!isMonolith) {
+        pushVisualCue(
+          arena.visualCues,
+          arena.nextCueRef,
+          arena.budgets.maxVisualCues,
+          {
+            color: fxColor,
+            durationSeconds: 0.4,
+            kind: "ground-bounce-ring",
+            label: "Leap Slam",
+            layer: "hit",
+            origin: { ...landingPos },
+            radius: slamRadius,
+            remainingSeconds: 0.4,
+          },
+        );
+      }
       arena.activeEffects.push({
-        affinity: null,
+        affinity: isMonolith ? "verdant" : null,
         angle: 0,
-        color: "#22c55e",
-        durationSeconds: 0.3,
-        id: `leap-slam-${arena.nextEffectIdRef.value}`,
+        color: fxColor,
+        durationSeconds: fxDuration,
+        id: isMonolith
+          ? `monolith-crash-${arena.nextEffectIdRef.value}`
+          : `leap-slam-${arena.nextEffectIdRef.value}`,
         kind: "nova",
         origin: { ...landingPos },
         radius: slamRadius,
-        remainingSeconds: 0.3,
+        remainingSeconds: fxDuration,
+        ...(isMonolith
+          ? {
+              visualParticleSlot: "evo-quake-crater",
+              visualSourceKey: "player-ability" as const,
+            }
+          : {}),
       });
       arena.nextEffectIdRef.value += 1;
 
@@ -3350,9 +3605,9 @@ export function stepMovementRuntimeForTick(
             critChance: 0,
             critMultiplier: 1,
             depth: 0,
-            impactStatuses: [],
+            impactStatuses: isMonolith ? ["stun"] : [],
             knockbackDir: { x: dx / len, y: dy / len },
-            knockbackDist: 0.45,
+            knockbackDist: isMonolith ? 0.9 + chargeRatio * 0.95 : 0.45,
             origin: { ...landingPos },
             originEntityKind: "player",
             rawDamage: slamDmg,
@@ -3364,6 +3619,16 @@ export function stepMovementRuntimeForTick(
           });
         }
       }
+      if (
+        steppedLeap.state.deferredCooldownAbilityId &&
+        typeof steppedLeap.state.deferredCooldownSeconds === "number" &&
+        steppedLeap.state.deferredCooldownSeconds > 0
+      ) {
+        completedCooldowns.push({
+          abilityId: steppedLeap.state.deferredCooldownAbilityId,
+          cooldownSeconds: steppedLeap.state.deferredCooldownSeconds,
+        });
+      }
       nextLeap = null;
     }
   }
@@ -3373,6 +3638,58 @@ export function stepMovementRuntimeForTick(
     const steppedBurrow = stepBurrowState(nextBurrow, dtSeconds);
     nextBurrow = steppedBurrow.state;
     playerPositionOverride = steppedBurrow.position;
+
+    // Spawn branching mycelium offshoots that shoot out sideways and drop Seeds along the tunnel
+    if (
+      nextBurrow.visualTheme === "mycelium" &&
+      steppedBurrow.spawnedOffshoots.length > 0
+    ) {
+      for (const branch of steppedBurrow.spawnedOffshoots) {
+        const bdx = branch.tip.x - branch.origin.x;
+        const bdy = branch.tip.y - branch.origin.y;
+        const bLen = Math.hypot(bdx, bdy);
+        const bAngle = Math.atan2(bdy, bdx);
+        emitDomainEvent(arena.eventBuffer, {
+          actorId: "player",
+          castId: "burrow-offshoot",
+          depth: 0,
+          kind: "movement-executed",
+          origin: { ...branch.tip },
+          originEntityKind: "player",
+          tags: ["movement:burrow", "mycelium-seed-offshoot"],
+          team: "player",
+        });
+        pushVisualCue(
+          arena.visualCues,
+          arena.nextCueRef,
+          arena.budgets.maxVisualCues,
+          {
+            color: "#fbbf24",
+            durationSeconds: 0.42,
+            kind: "field-ring",
+            label: "Spore Offshoot",
+            layer: "hit",
+            origin: { ...branch.tip },
+            radius: 0.95,
+            remainingSeconds: 0.42,
+          },
+        );
+        arena.activeEffects.push({
+          affinity: "verdant",
+          angle: bAngle,
+          color: "#a855f7",
+          durationSeconds: 1.05,
+          id: `mycelium-offshoot-${arena.nextEffectIdRef.value}`,
+          kind: "nova",
+          origin: { ...branch.origin },
+          radius: bLen,
+          remainingSeconds: 1.05,
+          visualParticleSlot: "evo-mycelium-bloom",
+          visualSourceKey: "player-ability",
+        });
+        arena.nextEffectIdRef.value += 1;
+      }
+    }
 
     // Disrupt any enemy passed beneath along this tick's tunnel segment (once per enemy per burrow)
     const passedSet = new Set(nextBurrow.passedEnemyIds);
@@ -3408,15 +3725,32 @@ export function stepMovementRuntimeForTick(
         const originPos = enemy
           ? { ...enemy.position }
           : { ...steppedBurrow.position };
+        const isWorldtreeBurrow = nextBurrow.visualTheme === "worldtree";
+        const isMyceliumBurrow = nextBurrow.visualTheme === "mycelium";
+        const isQuakeBurrow =
+          nextBurrow.visualTheme === "quake" ||
+          nextBurrow.visualTheme === "obelisk";
+        let passColor = "#a16207";
+        let passLabel = "Rumble";
+        if (isWorldtreeBurrow) {
+          passColor = "#16a34a";
+          passLabel = "Root Surge";
+        } else if (isMyceliumBurrow) {
+          passColor = "#9333ea";
+          passLabel = "Spore Surge";
+        } else if (isQuakeBurrow) {
+          passColor = "#f59e0b";
+          passLabel = "Quake Rumble";
+        }
         pushVisualCue(
           arena.visualCues,
           arena.nextCueRef,
           arena.budgets.maxVisualCues,
           {
-            color: "#a16207",
+            color: passColor,
             durationSeconds: 0.3,
             kind: "field-ring",
-            label: "Rumble",
+            label: passLabel,
             layer: "hit",
             origin: originPos,
             radius: 0.9,
@@ -3452,6 +3786,11 @@ export function stepMovementRuntimeForTick(
         Math.round(baseAttackDamage * steppedBurrow.state.eruptDamageRatio),
       );
       const knockbackDist = steppedBurrow.state.eruptKnockbackDist;
+      const isWorldtreeBurrow = steppedBurrow.state.visualTheme === "worldtree";
+      const isMyceliumBurrow = steppedBurrow.state.visualTheme === "mycelium";
+      const isQuakeBurrow =
+        steppedBurrow.state.visualTheme === "quake" ||
+        steppedBurrow.state.visualTheme === "obelisk";
       emitDomainEvent(arena.eventBuffer, {
         actorId: "player",
         castId: "burrow-erupt",
@@ -3459,34 +3798,87 @@ export function stepMovementRuntimeForTick(
         kind: "airborne-landed",
         origin: { ...eruptPos },
         originEntityKind: "player",
-        tags: ["movement:burrow", "erupt"],
+        tags: [
+          "movement:burrow",
+          "erupt",
+          ...(isMyceliumBurrow ? ["visual:mycelium"] : []),
+        ],
         team: "player",
       });
+      let eruptColor = "#a16207";
+      let eruptLabel = "Burrow Erupt!";
+      let eruptCueSeconds = 0.45;
+      let eruptFxSeconds = 0.35;
+      if (isWorldtreeBurrow) {
+        eruptColor = "#16a34a";
+        eruptLabel = "Rootbloom!";
+        eruptCueSeconds = 0.55;
+        eruptFxSeconds = 0.6;
+      } else if (isMyceliumBurrow) {
+        eruptColor = "#9333ea";
+        eruptLabel = "Royal Bloom!";
+        eruptCueSeconds = 0.65;
+        eruptFxSeconds = 0.85;
+      } else if (isQuakeBurrow) {
+        eruptColor = "#f59e0b";
+        eruptLabel = "Quake Erupt!";
+        eruptCueSeconds = 0.55;
+        eruptFxSeconds = 1.05;
+      }
       pushVisualCue(
         arena.visualCues,
         arena.nextCueRef,
         arena.budgets.maxVisualCues,
         {
-          color: "#a16207",
-          durationSeconds: 0.45,
+          color: eruptColor,
+          durationSeconds: eruptCueSeconds,
           kind: "ground-bounce-ring",
-          label: "Burrow Erupt!",
+          label: eruptLabel,
           layer: "hit",
           origin: { ...eruptPos },
           radius: eruptRadius,
-          remainingSeconds: 0.45,
+          remainingSeconds: eruptCueSeconds,
         },
       );
+      let eruptParticleSlot: string | undefined;
+      if (isWorldtreeBurrow) eruptParticleSlot = "rootway-bloom";
+      else if (isMyceliumBurrow) eruptParticleSlot = "evo-mycelium-bloom";
+      else if (isQuakeBurrow) eruptParticleSlot = "evo-quake-crater";
+      if (isMyceliumBurrow) {
+        arena.activeEffects.push({
+          affinity: "verdant",
+          angle: 0,
+          color: "#9333ea",
+          durationSeconds: 1.05,
+          id: `burrow-mycelium-court-${arena.nextEffectIdRef.value}`,
+          kind: "nova",
+          origin: { ...eruptPos },
+          radius: eruptRadius * 1.12,
+          remainingSeconds: 1.05,
+          visualParticleSlot: "evo-mycelium-court",
+          visualSourceKey: "player-ability",
+        });
+        arena.nextEffectIdRef.value += 1;
+      }
       arena.activeEffects.push({
-        affinity: null,
+        affinity:
+          isWorldtreeBurrow || isQuakeBurrow || isMyceliumBurrow
+            ? "verdant"
+            : null,
         angle: 0,
-        color: "#a16207",
-        durationSeconds: 0.35,
+        color: isWorldtreeBurrow ? "#22c55e" : eruptColor,
+        durationSeconds: eruptFxSeconds,
         id: `burrow-erupt-${arena.nextEffectIdRef.value}`,
         kind: "nova",
         origin: { ...eruptPos },
         radius: eruptRadius,
-        remainingSeconds: 0.35,
+        remainingSeconds: eruptFxSeconds,
+        ...(eruptParticleSlot
+          ? {
+              visualParticleSlot: eruptParticleSlot,
+              visualSourceKey: "player-ability",
+            }
+          : {}),
       });
       arena.nextEffectIdRef.value += 1;
 
@@ -3588,15 +3980,91 @@ export function stepMovementRuntimeForTick(
     }
 
     if (fx.kind === "bull-rush") {
-      const nextElapsed = Math.min(
-        fx.durationSeconds,
-        fx.elapsedSeconds + dtSeconds,
-      );
-      const t = nextElapsed / fx.durationSeconds;
-      const pos: GridPoint = {
-        x: fx.from.x + (fx.to.x - fx.from.x) * t,
-        y: fx.from.y + (fx.to.y - fx.from.y) * t,
+      const nextElapsed = fx.elapsedSeconds + dtSeconds;
+      const isHeld = Boolean(fx.heldMode);
+      const rawDirX = fx.to.x - fx.from.x;
+      const rawDirY = fx.to.y - fx.from.y;
+      const rawLen = Math.hypot(rawDirX, rawDirY) || 1;
+      const fallbackDir: GridPoint = {
+        x: rawDirX / rawLen,
+        y: rawDirY / rawLen,
       };
+
+      let pos: GridPoint;
+      let aimDir = fx.aimDir ?? fallbackDir;
+      let nextSpeed = fx.currentSpeed ?? fx.baseSpeed ?? 8.5;
+      let speedRatio = fx.speedRatio ?? 0;
+      let shouldSlam = false;
+      let pathPoints = fx.pathPoints;
+
+      if (isHeld) {
+        const baseSpeed = Math.max(4, fx.baseSpeed ?? 8.5);
+        const maxSpeed = Math.max(baseSpeed, fx.maxSpeed ?? 21);
+        const accel = Math.max(2, fx.accelPerSecond ?? 12);
+        const minHold = Math.max(0.12, fx.minHoldDurationSeconds ?? 0.38);
+        const maxHold =
+          typeof fx.maxHoldDurationSeconds === "number" &&
+          fx.maxHoldDurationSeconds > 0
+            ? Math.max(minHold, fx.maxHoldDurationSeconds)
+            : undefined;
+        aimDir = steerChargeHeading(
+          aimDir,
+          playerMoveInput,
+          BULL_RUSH_TURN_RATE_RAD_PER_SEC * dtSeconds,
+        );
+        nextSpeed = Math.min(maxSpeed, nextSpeed + accel * dtSeconds);
+        speedRatio =
+          maxSpeed > baseSpeed
+            ? Math.max(
+                0,
+                Math.min(1, (nextSpeed - baseSpeed) / (maxSpeed - baseSpeed)),
+              )
+            : 1;
+        const stepDist = nextSpeed * dtSeconds;
+        const candidate: GridPoint = {
+          x: fx.position.x + aimDir.x * stepDist,
+          y: fx.position.y + aimDir.y * stepDist,
+        };
+        const swept = sweepPointWithCollision(
+          fx.position,
+          candidate,
+          resolveCollision,
+        );
+        pos = swept.position;
+        const movedDist = Math.hypot(
+          pos.x - fx.position.x,
+          pos.y - fx.position.y,
+        );
+        const hitWall =
+          nextElapsed >= 0.14 && stepDist > 0.01 && movedDist < stepDist * 0.18;
+        const hitMaxHold = maxHold !== undefined && nextElapsed >= maxHold;
+        shouldSlam =
+          hitWall ||
+          hitMaxHold ||
+          (Boolean(fx.releaseRequested) && nextElapsed >= minHold);
+
+        const prevPts = pathPoints ?? [{ ...fx.from }];
+        const lastPt = prevPts[prevPts.length - 1];
+        if (!lastPt || Math.hypot(pos.x - lastPt.x, pos.y - lastPt.y) >= 0.45) {
+          pathPoints =
+            prevPts.length >= MAX_BULL_RUSH_PATH_POINTS
+              ? [...prevPts.slice(-(MAX_BULL_RUSH_PATH_POINTS - 1)), { ...pos }]
+              : [...prevPts, { ...pos }];
+        } else {
+          pathPoints = prevPts;
+        }
+      } else {
+        const clampedElapsed = Math.min(fx.durationSeconds, nextElapsed);
+        const t = clampedElapsed / fx.durationSeconds;
+        pos = {
+          x: fx.from.x + (fx.to.x - fx.from.x) * t,
+          y: fx.from.y + (fx.to.y - fx.from.y) * t,
+        };
+        speedRatio = Math.min(1, t);
+        shouldSlam =
+          clampedElapsed >= fx.durationSeconds || Boolean(fx.releaseRequested);
+      }
+
       playerPositionOverride = pos;
       const dragIds = new Set(fx.draggedEnemyIds);
       for (let i = 0; i < arena.enemies.length; i += 1) {
@@ -3609,28 +4077,45 @@ export function stepMovementRuntimeForTick(
             fx.radius + arch.radius * (e.isAlpha ? 1.28 : 1)
         ) {
           dragIds.add(e.id);
-          const dirX = fx.to.x - fx.from.x;
-          const dirY = fx.to.y - fx.from.y;
-          const len = Math.hypot(dirX, dirY) || 1;
           arena.enemies[i] = {
             ...e,
             position: resolveCollision({
-              x: pos.x + (dirX / len) * 0.75,
-              y: pos.y + (dirY / len) * 0.75,
+              x: pos.x + aimDir.x * 0.85,
+              y: pos.y + aimDir.y * 0.85,
             }),
           };
         }
       }
-      if (nextElapsed < fx.durationSeconds) {
+      if (!shouldSlam) {
         survivingEffects.push({
           ...fx,
+          aimDir,
+          currentSpeed: nextSpeed,
           draggedEnemyIds: [...dragIds],
           elapsedSeconds: nextElapsed,
+          pathPoints,
           position: pos,
+          speedRatio,
+          to: isHeld
+            ? { x: pos.x + aimDir.x * 2.5, y: pos.y + aimDir.y * 2.5 }
+            : fx.to,
         });
         continue;
       }
-      // End shockwave slam + stun
+      // End shockwave slam + stun (stronger when charged up faster)
+      const slamRadius = fx.shockwaveRadius * (1 + speedRatio * 0.25);
+      const slamScale = isHeld ? 1 + speedRatio * 0.65 : 1;
+      emitDomainEvent(arena.eventBuffer, {
+        actorId: "player",
+        amount: speedRatio,
+        castId: `rush-${fx.id}`,
+        depth: 0,
+        kind: "movement-executed",
+        origin: { ...pos },
+        originEntityKind: "player",
+        tags: ["movement:bull-rush", "bull-rush-slam"],
+        team: "player",
+      });
       pushVisualCue(
         arena.visualCues,
         arena.nextCueRef,
@@ -3639,21 +4124,24 @@ export function stepMovementRuntimeForTick(
           color: "#b45309",
           durationSeconds: 0.45,
           kind: "ground-bounce-ring",
-          label: "SLAM!",
+          label: speedRatio >= 0.7 ? "CRASH!" : "SLAM!",
           layer: "hit",
           origin: pos,
-          radius: fx.shockwaveRadius,
+          radius: slamRadius,
           remainingSeconds: 0.45,
         },
       );
-      const dmg = Math.max(1, Math.round(baseAttackDamage * fx.damageRatio));
+      const dmg = Math.max(
+        1,
+        Math.round(baseAttackDamage * fx.damageRatio * slamScale),
+      );
       const hitIds = arena.enemies
         .filter((e) => {
           const arch = ENEMY_ARCHETYPES[e.kind];
           return (
             dragIds.has(e.id) ||
             Math.hypot(e.position.x - pos.x, e.position.y - pos.y) <=
-              fx.shockwaveRadius + arch.radius * (e.isAlpha ? 1.28 : 1)
+              slamRadius + arch.radius * (e.isAlpha ? 1.28 : 1)
           );
         })
         .map((e) => e.id);
@@ -3665,8 +4153,8 @@ export function stepMovementRuntimeForTick(
           critMultiplier: 1,
           depth: 0,
           impactStatuses: ["stun"],
-          knockbackDir: { x: 1, y: 0 },
-          knockbackDist: 0.85,
+          knockbackDir: aimDir,
+          knockbackDist: 0.85 + speedRatio * 0.65,
           origin: pos,
           originEntityKind: "player",
           rawDamage: dmg,
@@ -3675,6 +4163,16 @@ export function stepMovementRuntimeForTick(
           tags: ["movement:bull-rush", "slam"],
           targetEnemyId: enemyId,
           team: "player",
+        });
+      }
+      if (
+        fx.deferredCooldownAbilityId &&
+        typeof fx.deferredCooldownSeconds === "number" &&
+        fx.deferredCooldownSeconds > 0
+      ) {
+        completedCooldowns.push({
+          abilityId: fx.deferredCooldownAbilityId,
+          cooldownSeconds: fx.deferredCooldownSeconds,
         });
       }
       continue;
@@ -3851,11 +4349,85 @@ export function stepMovementRuntimeForTick(
     }
 
     if (fx.kind === "ramming-roll") {
+      if (fx.heldMode && fx.phase === "charging") {
+        const nextElapsed = fx.elapsedSeconds + dtSeconds;
+        const maxCharge = Math.max(0.35, fx.maxChargeSeconds ?? 1.35);
+        const chargeRatio = Math.min(1, nextElapsed / maxCharge);
+        const inputLen = playerMoveInput
+          ? Math.hypot(playerMoveInput.x, playerMoveInput.y)
+          : 0;
+        const nextAimDir =
+          fx.visualTheme === "crag" && playerMoveInput && inputLen > 0.1
+            ? {
+                x: playerMoveInput.x / inputLen,
+                y: playerMoveInput.y / inputLen,
+              }
+            : steerChargeHeading(
+                fx.aimDir ?? fx.dir,
+                playerMoveInput,
+                5.0 * dtSeconds,
+              );
+        playerPositionOverride = fx.position;
+
+        if (!fx.releaseRequested) {
+          survivingEffects.push({
+            ...fx,
+            aimDir: nextAimDir,
+            chargeRatio,
+            dir: nextAimDir,
+            elapsedSeconds: nextElapsed,
+          });
+          continue;
+        }
+
+        // Release: transition into rolling boulder phase locked in aimed direction,
+        // scaling speed, travel duration, size, damage, and knockback with charge!
+        const rollDir = nextAimDir;
+        const rollRadius =
+          fx.baseRadius + (fx.maxRadius - fx.baseRadius) * chargeRatio;
+        const baseDur = fx.baseDurationSeconds ?? fx.durationSeconds;
+        const maxDur = fx.maxDurationSeconds ?? baseDur;
+        const baseSpd = fx.baseSpeed ?? fx.speed;
+        const maxSpd = fx.maxSpeed ?? baseSpd;
+        survivingEffects.push({
+          ...fx,
+          aimDir: rollDir,
+          chargeRatio,
+          damageRatio:
+            (fx.baseDamageRatio ?? fx.damageRatio) +
+            ((fx.maxDamageRatio ?? fx.damageRatio * 1.8) -
+              (fx.baseDamageRatio ?? fx.damageRatio)) *
+              chargeRatio,
+          dir: rollDir,
+          durationSeconds: baseDur + (maxDur - baseDur) * chargeRatio,
+          elapsedSeconds: nextElapsed,
+          knockbackDist:
+            (fx.baseKnockbackDist ?? fx.knockbackDist) +
+            ((fx.maxKnockbackDist ?? fx.knockbackDist * 1.9) -
+              (fx.baseKnockbackDist ?? fx.knockbackDist)) *
+              chargeRatio,
+          maxRadius: Math.max(fx.baseRadius, rollRadius),
+          phase: "rolling",
+          rollElapsedSeconds: 0,
+          speed: baseSpd + (maxSpd - baseSpd) * chargeRatio,
+          visitedEnemyIds: [],
+        });
+        continue;
+      }
+
+      const isHeldRoll = Boolean(fx.heldMode && fx.phase === "rolling");
+      const nextRollElapsed = isHeldRoll
+        ? (fx.rollElapsedSeconds ?? 0) + dtSeconds
+        : fx.elapsedSeconds + dtSeconds;
       const nextElapsed = fx.elapsedSeconds + dtSeconds;
-      const progress = Math.min(1, nextElapsed / fx.durationSeconds);
-      const speedNow = fx.speed * (0.65 + progress * 0.75);
-      const curRadius =
-        fx.baseRadius + (fx.maxRadius - fx.baseRadius) * progress;
+      const progress = Math.min(1, nextRollElapsed / fx.durationSeconds);
+      const chargeRatio = fx.chargeRatio ?? progress;
+      const speedNow = isHeldRoll
+        ? fx.speed * (1.0 - progress * 0.16)
+        : fx.speed * (0.65 + progress * 0.75);
+      const curRadius = isHeldRoll
+        ? fx.maxRadius
+        : fx.baseRadius + (fx.maxRadius - fx.baseRadius) * progress;
       const rawNext = {
         x: fx.position.x + fx.dir.x * speedNow * dtSeconds,
         y: fx.position.y + fx.dir.y * speedNow * dtSeconds,
@@ -3879,43 +4451,164 @@ export function stepMovementRuntimeForTick(
       );
       const clampedNext = swept.position;
       playerPositionOverride = clampedNext;
+      const stepDist = Math.hypot(
+        rawNext.x - fx.position.x,
+        rawNext.y - fx.position.y,
+      );
+      const movedDist = Math.hypot(
+        clampedNext.x - fx.position.x,
+        clampedNext.y - fx.position.y,
+      );
       const hitWall =
         swept.blocked ||
-        Math.hypot(clampedNext.x - rawNext.x, clampedNext.y - rawNext.y) > 0.05;
-      const hitEnemy = arena.enemies.find((e) => {
-        const arch = ENEMY_ARCHETYPES[e.kind];
-        return (
-          Math.hypot(
-            e.position.x - clampedNext.x,
-            e.position.y - clampedNext.y,
-          ) <=
-          curRadius + arch.radius * (e.isAlpha ? 1.28 : 1)
-        );
-      });
-      if (!hitWall && !hitEnemy && nextElapsed < fx.durationSeconds) {
-        survivingEffects.push({
-          ...fx,
-          elapsedSeconds: nextElapsed,
-          position: clampedNext,
+        Math.hypot(clampedNext.x - rawNext.x, clampedNext.y - rawNext.y) >
+          0.03 ||
+        (stepDist > 0.02 && movedDist < stepDist * 0.55);
+
+      // Held Crag Roll plows through enemies for its full duration before exploding!
+      if (isHeldRoll) {
+        const visited = new Set(fx.visitedEnemyIds ?? []);
+        const plowHits = arena.enemies.filter((e) => {
+          if (visited.has(e.id)) return false;
+          const arch = ENEMY_ARCHETYPES[e.kind];
+          return (
+            Math.hypot(
+              e.position.x - clampedNext.x,
+              e.position.y - clampedNext.y,
+            ) <=
+            curRadius + arch.radius * (e.isAlpha ? 1.28 : 1)
+          );
         });
-        continue;
+        const bumpDmg = Math.max(
+          1,
+          Math.round(baseAttackDamage * (0.45 + chargeRatio * 0.4)),
+        );
+        for (const enemy of plowHits) {
+          visited.add(enemy.id);
+          const dx = enemy.position.x - clampedNext.x;
+          const dy = enemy.position.y - clampedNext.y;
+          const dlen = Math.hypot(dx, dy) || 1;
+          resolveAuthoritativeEnemyHit(arena, {
+            actorId: "player",
+            castId: `roll-plow-${fx.id}`,
+            critChance: 0,
+            critMultiplier: 1,
+            depth: 0,
+            impactStatuses: ["stun"],
+            knockbackDir: { x: dx / dlen, y: dy / dlen },
+            knockbackDist: 2.4 + chargeRatio * 2.4,
+            origin: clampedNext,
+            originEntityKind: "player",
+            rawDamage: bumpDmg,
+            resolveCollision,
+            rng,
+            tags: ["movement:ramming-roll", "plow"],
+            targetEnemyId: enemy.id,
+            team: "player",
+          });
+        }
+        if (!hitWall && nextRollElapsed < fx.durationSeconds) {
+          survivingEffects.push({
+            ...fx,
+            elapsedSeconds: nextElapsed,
+            position: clampedNext,
+            rollElapsedSeconds: nextRollElapsed,
+            visitedEnemyIds: [...visited],
+          });
+          continue;
+        }
+      } else {
+        const hitEnemy = arena.enemies.find((e) => {
+          const arch = ENEMY_ARCHETYPES[e.kind];
+          return (
+            Math.hypot(
+              e.position.x - clampedNext.x,
+              e.position.y - clampedNext.y,
+            ) <=
+            curRadius + arch.radius * (e.isAlpha ? 1.28 : 1)
+          );
+        });
+        if (!hitWall && !hitEnemy && nextRollElapsed < fx.durationSeconds) {
+          survivingEffects.push({
+            ...fx,
+            elapsedSeconds: nextElapsed,
+            position: clampedNext,
+          });
+          continue;
+        }
       }
-      // Impact burst + knockback
-      pushVisualCue(
-        arena.visualCues,
-        arena.nextCueRef,
-        arena.budgets.maxVisualCues,
-        {
+
+      // Explosion burst + massive radial knockback
+      const isCrag = fx.visualTheme === "crag";
+      const blastRadius = isHeldRoll
+        ? (fx.baseBlastRadius ?? 2.8) +
+          ((fx.maxBlastRadius ?? 4.6) - (fx.baseBlastRadius ?? 2.8)) *
+            chargeRatio
+        : curRadius + 1.0;
+
+      emitDomainEvent(arena.eventBuffer, {
+        actorId: "player",
+        amount: chargeRatio,
+        castId: `roll-${fx.id}`,
+        depth: 0,
+        kind: "movement-executed",
+        origin: { ...clampedNext },
+        originEntityKind: "player",
+        tags: [
+          "movement:ramming-roll",
+          "roll-detonate",
+          ...(isCrag ? ["crag-detonate"] : []),
+          ...(fx.visualTheme ? [`visual:${fx.visualTheme}`] : []),
+        ],
+        team: "player",
+      });
+      if (isCrag) {
+        arena.activeEffects.push({
+          affinity: "verdant",
+          angle: 0,
           color: "#f59e0b",
-          durationSeconds: 0.4,
-          kind: "ground-bounce-ring",
-          label: "IMPACT!",
-          layer: "hit",
-          origin: clampedNext,
-          radius: curRadius + 1.0,
-          remainingSeconds: 0.4,
-        },
-      );
+          durationSeconds: 0.95,
+          id: `crag-roll-crater-${arena.nextEffectIdRef.value}`,
+          kind: "nova",
+          origin: { ...clampedNext },
+          radius: blastRadius * 0.95,
+          remainingSeconds: 0.95,
+          visualParticleSlot: "evo-quake-crater",
+          visualSourceKey: "player-ability",
+        });
+        arena.nextEffectIdRef.value += 1;
+        arena.activeEffects.push({
+          affinity: "verdant",
+          angle: 0,
+          color: "#f59e0b",
+          durationSeconds: 0.65,
+          id: `crag-roll-burst-${arena.nextEffectIdRef.value}`,
+          kind: "nova",
+          origin: { ...clampedNext },
+          radius: blastRadius,
+          remainingSeconds: 0.65,
+          visualParticleSlot: "evo-crag-burst",
+          visualSourceKey: "player-ability",
+        });
+        arena.nextEffectIdRef.value += 1;
+      } else {
+        pushVisualCue(
+          arena.visualCues,
+          arena.nextCueRef,
+          arena.budgets.maxVisualCues,
+          {
+            color: "#f59e0b",
+            durationSeconds: 0.4,
+            kind: "ground-bounce-ring",
+            label: "IMPACT!",
+            layer: "hit",
+            origin: clampedNext,
+            radius: blastRadius,
+            remainingSeconds: 0.4,
+          },
+        );
+      }
+
       const dmg = Math.max(1, Math.round(baseAttackDamage * fx.damageRatio));
       const impactIds = arena.enemies
         .filter((e) => {
@@ -3925,19 +4618,26 @@ export function stepMovementRuntimeForTick(
               e.position.x - clampedNext.x,
               e.position.y - clampedNext.y,
             ) <=
-            curRadius + 1.0 + arch.radius * (e.isAlpha ? 1.28 : 1)
+            blastRadius + arch.radius * (e.isAlpha ? 1.28 : 1)
           );
         })
         .map((e) => e.id);
       for (const enemyId of impactIds) {
+        const enemy = arena.enemies.find((e) => e.id === enemyId);
+        const dx = enemy ? enemy.position.x - clampedNext.x : fx.dir.x;
+        const dy = enemy ? enemy.position.y - clampedNext.y : fx.dir.y;
+        const dlen = Math.hypot(dx, dy) || 1;
+        const knockbackDir = isHeldRoll
+          ? { x: dx / dlen, y: dy / dlen }
+          : fx.dir;
         resolveAuthoritativeEnemyHit(arena, {
           actorId: "player",
           castId: `roll-${fx.id}`,
           critChance: 0,
           critMultiplier: 1,
           depth: 0,
-          impactStatuses: [],
-          knockbackDir: fx.dir,
+          impactStatuses: isHeldRoll ? ["stun"] : [],
+          knockbackDir,
           knockbackDist: fx.knockbackDist,
           origin: clampedNext,
           originEntityKind: "player",
@@ -3947,6 +4647,16 @@ export function stepMovementRuntimeForTick(
           tags: ["movement:ramming-roll", "impact"],
           targetEnemyId: enemyId,
           team: "player",
+        });
+      }
+      if (
+        fx.deferredCooldownAbilityId &&
+        typeof fx.deferredCooldownSeconds === "number" &&
+        fx.deferredCooldownSeconds > 0
+      ) {
+        completedCooldowns.push({
+          abilityId: fx.deferredCooldownAbilityId,
+          cooldownSeconds: fx.deferredCooldownSeconds,
         });
       }
       continue;
@@ -4199,6 +4909,7 @@ export function stepMovementRuntimeForTick(
     activeBurrow: nextBurrow,
     activeLeap: nextLeap,
     activeMovementEffects: survivingEffects,
+    completedCooldowns,
     dashClones: cloneStep.clones,
     manaRefund,
     movementTrailSegments: nextSegments,

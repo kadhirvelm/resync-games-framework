@@ -54,6 +54,10 @@ export interface WanderersActiveRunSnapshot {
   evolutionTier2FormId?: string | null;
   /** Optional saved Tier-3 (Lv. 15) apex form ID for compounding stats. */
   evolutionTier3FormId?: string | null;
+  /** Optional saved evolution class ability IDs keyed by hotbar slot index string (`"0"`..`"3"`). */
+  equippedEvolutionAbilityIds?: Record<string, string>;
+  /** Optional saved evolution movement ability ID (`null` when keeping default Dodge Dash). */
+  equippedMovementAbilityId?: string | null;
   /** Optional saved non-weapon Power Lab recipes keyed by hotbar slot index string. */
   equippedRecipes?: Record<string, unknown>;
   /** Compact run-length or hex-encoded fog-of-war explored mask. */

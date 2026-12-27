@@ -10,7 +10,6 @@ import {
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { threeDSandboxHref } from "@/components/game-experiences/gameExperiencePaths";
 import { readReducedMotionPreference } from "@/lib/reducedMotionPreference";
 import { useClientServiceCallers } from "@/services/clientServiceCallers";
 import { readGlbUpload, threeDAssetCaller } from "@/services/threeDService";
@@ -18,7 +17,6 @@ import { ASHEN_GATE_3D_ASSETS } from "../../descent/data/layers/ashen_gate/three
 import {
   type AssetGameId,
   type AssetGameTag,
-  THREE_D_SANDBOX_TAG,
   threeDAssetGameTags,
 } from "../assetGameTags";
 import { GameFilterBar } from "../GameFilterBar";
@@ -65,6 +63,8 @@ const assetExamples: Record<ThreeDAssetKind, string[]> = {
 interface ThreeDWorkshopProps {
   /** Fixed asset category for a dedicated asset tab. */
   initialKind?: ThreeDAssetKind;
+  /** When set, restricts the model library to this game and hides the cross-game filter bar. */
+  lockedGameId?: AssetGameId;
   /** Worlds plans packages; assets generates and lists one fixed model kind. */
   mode?: "assets" | "worlds";
 }
@@ -90,6 +90,7 @@ function generationHint(
  */
 export function ThreeDWorkshop({
   initialKind,
+  lockedGameId,
   mode = "worlds",
 }: ThreeDWorkshopProps) {
   const { clientServiceCallers: callers } = useClientServiceCallers();
@@ -160,6 +161,8 @@ export function ThreeDWorkshop({
     return [...seen.values()];
   }, [taggedVisibleAssets]);
 
+  const activeGameFilter: AssetGameId | "all" = lockedGameId ?? gameFilter;
+
   const filteredAssets = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return taggedVisibleAssets.filter(({ asset, tags }) => {
@@ -168,15 +171,19 @@ export function ThreeDWorkshop({
         asset.provenance.provider !== providerFilter
       )
         return false;
-      if (gameFilter !== "all" && !tags.some((tag) => tag.id === gameFilter))
+      if (
+        activeGameFilter !== "all" &&
+        !tags.some((tag) => tag.id === activeGameFilter)
+      ) {
         return false;
+      }
       if (needle === "") return true;
       return (
         asset.name.toLowerCase().includes(needle) ||
         asset.prompt.toLowerCase().includes(needle)
       );
     });
-  }, [taggedVisibleAssets, query, providerFilter, gameFilter]);
+  }, [taggedVisibleAssets, query, providerFilter, activeGameFilter]);
 
   const rosterRows = useMemo(
     () =>
@@ -537,7 +544,6 @@ export function ThreeDWorkshop({
               <div className={styles.heading}>
                 <div className={styles.headingGroup}>
                   <h2>Your 3D worlds</h2>
-                  <GameTagList tags={[THREE_D_SANDBOX_TAG]} />
                 </div>
                 <div className={styles.actions}>
                   {visibleJobs.length > 0 ? (
@@ -559,7 +565,6 @@ export function ThreeDWorkshop({
                       )}
                     </button>
                   ) : null}
-                  <a href={threeDSandboxHref()}>Playground ↗</a>
                   <button
                     className={styles.primary}
                     onClick={() => setCreateOpen(true)}
@@ -602,9 +607,6 @@ export function ThreeDWorkshop({
                     >
                       Build missing assets
                     </button>
-                    <a href={threeDSandboxHref({ prototype: selected.id })}>
-                      Play this world ↗
-                    </a>
                     <button
                       onClick={() => {
                         const link = document.createElement("a");
@@ -751,7 +753,6 @@ export function ThreeDWorkshop({
                       )}
                     </button>
                   ) : null}
-                  <a href={threeDSandboxHref()}>Playground ↗</a>
                   <button
                     className={styles.primary}
                     onClick={() => setCreateOpen(true)}
@@ -761,11 +762,13 @@ export function ThreeDWorkshop({
                   </button>
                 </div>
               </div>
-              <GameFilterBar
-                activeGameId={gameFilter}
-                availableTags={availableGameTags}
-                onChange={setGameFilter}
-              />
+              {lockedGameId === undefined ? (
+                <GameFilterBar
+                  activeGameId={gameFilter}
+                  availableTags={availableGameTags}
+                  onChange={setGameFilter}
+                />
+              ) : null}
               <div className={styles.libraryFilters}>
                 <input
                   aria-label="Search saved models"
@@ -806,7 +809,9 @@ export function ThreeDWorkshop({
                       />
                     </button>
                     <h3>{asset.name}</h3>
-                    <GameTagList fallbackLabel="General" tags={tags} />
+                    {lockedGameId === undefined ? (
+                      <GameTagList fallbackLabel="General" tags={tags} />
+                    ) : null}
                     <p>
                       {Math.round(asset.validation.triangles).toLocaleString()}{" "}
                       triangles · {(asset.validation.bytes / 1024).toFixed(0)}{" "}
@@ -816,14 +821,6 @@ export function ThreeDWorkshop({
                     <div className={styles.actions}>
                       <a href={asset.url} rel="noreferrer" target="_blank">
                         GLB ↗
-                      </a>
-                      <a
-                        href={threeDSandboxHref({
-                          asset: asset.id,
-                          kind: asset.kind,
-                        })}
-                      >
-                        Try in playground
                       </a>
                       <button onClick={() => remixAsset(asset)} type="button">
                         Remix
@@ -847,7 +844,9 @@ export function ThreeDWorkshop({
               </div>
             </section>
           ) : null}
-          {!isWorldWorkshop && rosterRows.length > 0 ? (
+          {!isWorldWorkshop &&
+          rosterRows.length > 0 &&
+          (lockedGameId === undefined || lockedGameId === "descent") ? (
             <section className={styles.panel}>
               <div className={styles.heading}>
                 <div className={styles.headingGroup}>

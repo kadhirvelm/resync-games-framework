@@ -1,6 +1,7 @@
 import type { AssetGenerationPayload } from "./assetClassService";
 import type { AudioGenerationPayload } from "./audio";
 import type { CharacterAnimationGeneratePayload } from "./characterAnimation";
+import type { CutoutCleanupGeneratePayload } from "./cutoutCleanup";
 import type { FrameInbetweenGeneratePayload } from "./frameInbetween";
 import type { ImageVariationGeneratePayload } from "./imageVariation";
 import type { NpcCharacterGeneratePayload } from "./npcCharacter";
@@ -14,6 +15,7 @@ export const AGENT_ASSET_CLASSES = [
   "battle-background",
   "card-character",
   "character-animation",
+  "cutout-cleanup",
   "enemy",
   "frame-inbetween",
   "image-variation",
@@ -35,6 +37,7 @@ export type PromptAgentAssetClass = Exclude<
   AgentAssetClass,
   | "audio"
   | "character-animation"
+  | "cutout-cleanup"
   | "frame-inbetween"
   | "image-variation"
   | "npc-character"
@@ -106,10 +109,18 @@ export interface WeaponAttackAgentAssetGenerationRequest
   assetClass: "weapon-attack";
 }
 
+/** A deterministic cutout cleanup removing enclosed white pockets and halos. */
+export interface CutoutCleanupAgentAssetGenerationRequest
+  extends Partial<Pick<CutoutCleanupGeneratePayload, "generationId">>,
+    Omit<CutoutCleanupGeneratePayload, "generationId"> {
+  assetClass: "cutout-cleanup";
+}
+
 /** Body accepted by `POST /agent/assets/generations`. */
 export type AgentAssetGenerationRequest =
   | AudioAgentAssetGenerationRequest
   | CharacterAnimationAgentAssetGenerationRequest
+  | CutoutCleanupAgentAssetGenerationRequest
   | FrameInbetweenAgentAssetGenerationRequest
   | ImageVariationAgentAssetGenerationRequest
   | NpcCharacterAgentAssetGenerationRequest
@@ -186,6 +197,26 @@ export const AGENT_ASSET_CLASS_CATALOG: readonly AgentAssetClassDescriptor[] = [
     requiresProductNow: false,
     summary:
       "Generates 7 style-matched poses from one drawing and assembles normalized portrait + idle/walk/dodge/hit animation strips.",
+  },
+  {
+    assetClass: "cutout-cleanup",
+    medium: "2d",
+    notes:
+      "sourceImageDataUrl must be a base64 data:image/... URL of a PNG, JPEG, or WebP image or horizontal sprite strip. preset: white-body-character | single-body-character | prop-or-halo (default white-body-character). Pass frameWidth to clean each strip frame independently. Deterministic sharp post-processing with zero AI calls.",
+    optionalFields: [
+      "generationId",
+      "title",
+      "prompt",
+      "preset",
+      "frameWidth",
+      "defringePasses",
+      "preserveSparkles",
+      "stripExteriorWhite",
+    ],
+    requiredFields: ["sourceImageDataUrl"],
+    requiresProductNow: false,
+    summary:
+      "Removes enclosed trapped white background pockets and white edge halos from character sprites, props, halos, or sprite strips.",
   },
   {
     assetClass: "enemy",

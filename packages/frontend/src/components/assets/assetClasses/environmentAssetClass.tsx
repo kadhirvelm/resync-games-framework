@@ -22,6 +22,7 @@ export const ENVIRONMENT_ASSET_CLASS: AssetClassDefinition = {
     submitLabel: "Done",
   },
   Gallery: EnvironmentGallery,
+  gameId: "the-wanderers",
   generate: () =>
     Promise.resolve({
       code: "BAD_REQUEST",

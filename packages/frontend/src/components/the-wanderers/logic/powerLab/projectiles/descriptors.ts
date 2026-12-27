@@ -135,7 +135,38 @@ export function buildProjectileBehaviorFromNode(
           6,
         ),
         kind: "delayed-explosion",
+        knockbackDist: readNumber(
+          node,
+          "knockbackDist",
+          base.knockbackDist ?? 0.45,
+          0,
+          4,
+        ),
         radius: readNumber(node, "radius", base.radius, 0.5, 6),
+      };
+    }
+    case "orbit-seeker": {
+      const base = def as Extract<
+        ExtendedProjectileBehavior,
+        { kind: "orbit-seeker" }
+      >;
+      return {
+        angularSpeedRadPerSec: readNumber(
+          node,
+          "angularSpeedRadPerSec",
+          base.angularSpeedRadPerSec,
+          -12,
+          12,
+        ),
+        kind: "orbit-seeker",
+        maxLifetimeSeconds: readNumber(
+          node,
+          "maxLifetimeSeconds",
+          base.maxLifetimeSeconds,
+          2,
+          20,
+        ),
+        orbitRadius: readNumber(node, "orbitRadius", base.orbitRadius, 1, 6),
       };
     }
     case "growing": {
@@ -517,6 +548,18 @@ const PARAMETER_SPECS: Record<
       step: 0.1,
       unit: "x",
     },
+    {
+      defaultValue: 0.45,
+      explanation:
+        "Radial knockback distance applied to enemies caught in the blast.",
+      key: "knockbackDist",
+      kind: "number",
+      label: "Knockback",
+      max: 4,
+      min: 0,
+      step: 0.15,
+      unit: "u",
+    },
   ],
   growing: [
     {
@@ -632,6 +675,44 @@ const PARAMETER_SPECS: Record<
       label: "Max Wait",
       max: 30,
       min: 0.5,
+      step: 0.5,
+      unit: "s",
+    },
+  ],
+  "orbit-seeker": [
+    {
+      defaultValue: 2.35,
+      explanation:
+        "Radius of the guard orbit around you while waiting for a target.",
+      key: "orbitRadius",
+      kind: "number",
+      label: "Orbit Radius",
+      max: 6,
+      min: 1,
+      step: 0.15,
+      unit: "u",
+    },
+    {
+      defaultValue: 3.4,
+      explanation:
+        "Angular speed while orbiting (negative spins counter-clockwise).",
+      key: "angularSpeedRadPerSec",
+      kind: "number",
+      label: "Orbit Speed",
+      max: 12,
+      min: -12,
+      step: 0.2,
+      unit: "rad/s",
+    },
+    {
+      defaultValue: 10,
+      explanation:
+        "Seconds the seeker stays alive waiting in orbit or chasing prey.",
+      key: "maxLifetimeSeconds",
+      kind: "number",
+      label: "Wait Lifetime",
+      max: 20,
+      min: 2,
       step: 0.5,
       unit: "s",
     },
@@ -949,6 +1030,28 @@ const COMPATIBILITY_RULES: Record<
     ],
     synergyWith: ["proj-behavior:payload", "proj-behavior:delayed-explosion"],
   },
+  "orbit-seeker": {
+    autoFixFeatureId: "ranged-preset:homing",
+    incompatibleWith: [
+      "proj-behavior:lingering",
+      "proj-behavior:mine",
+      "ranged-preset:boomerang",
+      "ranged-preset:orbitGuard",
+      "ranged-preset:recallBlade",
+    ],
+    reasonByTarget: {
+      "ranged-preset:homing":
+        "Orbit Seeker needs Homing so orbiting projectiles lock onto and chase enemies entering range.",
+      "ranged-preset:orbitGuard":
+        "Orbit Seeker already provides its own guard orbit before breaking out to home on targets.",
+    },
+    requiresAnyOf: ["ranged-preset:homing"],
+    synergyWith: [
+      "ranged-preset:homing",
+      "proj-behavior:sticky",
+      "proj-behavior:delayed-explosion",
+    ],
+  },
   oscillating: {
     incompatibleWith: [
       "proj-behavior:mine",
@@ -1036,6 +1139,7 @@ const CUE_COLOR_BY_KIND: Record<ExtendedProjectileBehaviorKind, string> = {
   intercepting: "#22c55e",
   lingering: "#6366f1",
   mine: "#ef4444",
+  "orbit-seeker": "#eab308",
   oscillating: "#06b6d4",
   payload: "#ec4899",
   satellite: "#8b5cf6",
@@ -1056,6 +1160,7 @@ const CUE_KIND_BY_BEHAVIOR: Record<
   intercepting: "field-ring",
   lingering: "field-ring",
   mine: "field-ring",
+  "orbit-seeker": "field-ring",
   oscillating: "trail-segment",
   payload: "reaction-pop",
   satellite: "field-ring",
@@ -1117,6 +1222,18 @@ function buildExampleRecipe(kind: ExtendedProjectileBehaviorKind): PowerRecipe {
   const defaultParams: Record<string, boolean | number | string> = {};
   for (const param of PARAMETER_SPECS[kind]) {
     defaultParams[param.key] = param.defaultValue;
+  }
+
+  if (kind === "orbit-seeker") {
+    nodes.push({
+      category: "preset",
+      featureId: "ranged-preset:homing",
+      nodeId: "ex-orbit-seeker-homing",
+      originMode: "caster",
+      params: {},
+      targetMode: "hit-target",
+      timing: "on-cast",
+    });
   }
 
   nodes.push({

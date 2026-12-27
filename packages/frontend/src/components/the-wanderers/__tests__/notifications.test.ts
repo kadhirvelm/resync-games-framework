@@ -155,7 +155,7 @@ describe("Notification Center helpers & gameplay targets", () => {
 
     const result = takeGear(state, { x: 0, y: 0 }, find.id, {
       kind: "equip",
-      slot: 2,
+      slot: 0,
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;

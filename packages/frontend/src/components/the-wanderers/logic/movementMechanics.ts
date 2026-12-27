@@ -224,23 +224,89 @@ export interface MomentumStorageState {
 /** Active temporary phase or transformation state. */
 export interface MovementFormState {
   phaseRemainingSeconds: number;
+  /** Original full duration of the active transformation (`undefined` when inactive). */
+  transformDurationSeconds?: number;
   transformKind: MovementTransformKind | null;
   transformRemainingSeconds: number;
   transformSpeedMultiplier: number;
+  /** Optional visual theme override for active transformations (e.g. `"beast-shift"`). */
+  transformVisualTheme?: string;
 }
 
 /** Parabolic jump arc state for the `leap` mechanic. */
 export interface LeapState {
   active: boolean;
+  /** Live normalized aim direction while charging a held leap. */
+  aimDir?: GridPoint;
+  /** Air time at minimum (tap) charge in seconds. */
+  baseDurationSeconds?: number;
+  /** Apex height at minimum (tap) charge in world units. */
+  basePeakHeight?: number;
+  /** Slam damage ratio at minimum (tap) charge. */
+  baseSlamDamageRatio?: number;
+  /** Slam radius at minimum (tap) charge in world units. */
+  baseSlamRadius?: number;
+  /** Elapsed time holding Space before launching (seconds). */
+  chargeElapsedSeconds?: number;
+  /** Normalized hold charge progress in `[0, 1]`. */
+  chargeRatio?: number;
+  /** True while holding Space to extend the leap further before launching. */
+  charging?: boolean;
+  /** Current computed landing distance while charging (world units). */
+  currentDistance?: number;
+  /** Ability ID whose cooldown is deferred until this leap lands. */
+  deferredCooldownAbilityId?: string;
+  /** Cooldown seconds to start once this leap lands. */
+  deferredCooldownSeconds?: number;
   durationSeconds: number;
   elapsedSeconds: number;
   from: GridPoint;
   height: number;
+  /** Enables hold-to-charge distance scaling before launching. */
+  holdToCharge?: boolean;
+  /** Hold time in seconds required to reach maximum leap distance. */
+  maxChargeSeconds?: number;
+  /** Maximum leap distance reached at full charge (world units). */
+  maxDistance?: number;
+  /** Air time at full charge in seconds. */
+  maxDurationSeconds?: number;
+  /** Apex height reached at full charge (world units). */
+  maxPeakHeight?: number;
+  /** Slam damage ratio reached at full charge. */
+  maxSlamDamageRatio?: number;
+  /** Slam radius reached at full charge (world units). */
+  maxSlamRadius?: number;
+  /** Minimum leap distance on a quick tap (world units). */
+  minDistance?: number;
   peakHeight: number;
+  /** Set when Space is released to launch a charging leap. */
+  releaseRequested?: boolean;
   slamDamageRatio: number;
   slamRadius: number;
   to: GridPoint;
+  /** Optional visual theme override (`"monolith"` launches sky-high and crashes with tectonic ripples). */
+  visualTheme?: "default" | "monolith";
 }
+
+/** Branching side tendril spawned during a `mycelium` burrow to drop a Seed. */
+export interface BurrowOffshoot {
+  /** Seconds elapsed since the offshoot branched out (drives smooth animated growth). */
+  growSeconds: number;
+  /** Root anchor along the main tunnel where this offshoot branches out. */
+  origin: GridPoint;
+  /** Side offset sign (`-1` or `1`) perpendicular to tunnel travel direction. */
+  side: -1 | 1;
+  /** Whether this offshoot has already fired its Seed-drop event. */
+  spawned: boolean;
+  /** Final tip location where the Seed drops. */
+  tip: GridPoint;
+  /** Normalized burrow progress (`0..1`) when this offshoot branches out. */
+  triggerProgress: number;
+}
+
+/** Supported visual theme overrides for the `burrow` mechanic. */
+export type BurrowVisualTheme =
+  "default" | "mycelium" | "obelisk" | "quake" | "worldtree";
 
 /** Underground tunnel state for the `burrow` mechanic. */
 export interface BurrowState {
@@ -251,11 +317,15 @@ export interface BurrowState {
   eruptKnockbackDist: number;
   eruptRadius: number;
   from: GridPoint;
+  /** Branching mycelium offshoots scheduled along a `mycelium` burrow passage. */
+  offshoots?: BurrowOffshoot[];
   passDamageRatio: number;
   passedEnemyIds: string[];
   passRadius: number;
   position: GridPoint;
   to: GridPoint;
+  /** Optional visual theme override (`"worldtree"` for emerald rootway, `"quake"` for Stone Colossus, `"obelisk"` for Rune Citadel, `"mycelium"` for branching fungal passage). */
+  visualTheme?: BurrowVisualTheme;
 }
 
 /** Multi-tick animated movement effect tracked inside `PowerLabRuntimeState.activeMovementEffects`. */
@@ -269,16 +339,42 @@ export type ActiveMovementEffect =
       remainingSeconds: number;
     }
   | {
+      /** Speed increase per second while holding Space (world units/s²). */
+      accelPerSecond?: number;
+      /** Current normalized heading during held bull-rush steering. */
+      aimDir?: GridPoint;
+      /** Starting dash speed when entering a held bull-rush (world units/s). */
+      baseSpeed?: number;
+      /** Current instantaneous dash speed (world units/s). */
+      currentSpeed?: number;
       damageRatio: number;
+      /** Ability ID whose cooldown is deferred until this charge completes. */
+      deferredCooldownAbilityId?: string;
+      /** Cooldown seconds to start once this charge completes. */
+      deferredCooldownSeconds?: number;
       draggedEnemyIds: string[];
       durationSeconds: number;
       elapsedSeconds: number;
       from: GridPoint;
+      /** When true, keeps accelerating forward until `releaseRequested` or `maxHoldDurationSeconds`. */
+      heldMode?: boolean;
       id: string;
       kind: "bull-rush";
+      /** Maximum charge duration while holding Space in seconds (omit for continuous hold until release or wall impact). */
+      maxHoldDurationSeconds?: number;
+      /** Top dash speed reached during a sustained hold (world units/s). */
+      maxSpeed?: number;
+      /** Minimum charge time before a quick release triggers the end slam (seconds). */
+      minHoldDurationSeconds?: number;
+      /** Bounded breadcrumb trail for rendering the curved bulldozing wake. */
+      pathPoints?: GridPoint[];
       position: GridPoint;
       radius: number;
+      /** Set when the player releases the movement button or cancels the hold. */
+      releaseRequested?: boolean;
       shockwaveRadius: number;
+      /** Normalized speed ramp in `[0, 1]` driving VFX & slam intensity. */
+      speedRatio?: number;
       to: GridPoint;
     }
   | {
@@ -317,17 +413,43 @@ export type ActiveMovementEffect =
       visitedEnemyIds: string[];
     }
   | {
+      /** Live aim heading updated while holding Space during a charged `ramming-roll`. */
+      aimDir?: GridPoint;
+      baseBlastRadius?: number;
+      baseDamageRatio?: number;
+      baseDurationSeconds?: number;
+      baseKnockbackDist?: number;
       baseRadius: number;
+      baseSpeed?: number;
+      /** Accumulated hold-to-charge ratio (`0..1`). */
+      chargeRatio?: number;
       damageRatio: number;
+      deferredCooldownAbilityId?: string;
+      deferredCooldownSeconds?: number;
       dir: GridPoint;
       durationSeconds: number;
       elapsedSeconds: number;
+      /** True when hold-to-charge mode swells the player before releasing into the roll. */
+      heldMode?: boolean;
       id: string;
       kind: "ramming-roll";
       knockbackDist: number;
+      maxBlastRadius?: number;
+      maxChargeSeconds?: number;
+      maxDamageRatio?: number;
+      maxDurationSeconds?: number;
+      maxKnockbackDist?: number;
       maxRadius: number;
+      maxSpeed?: number;
+      /** Active sub-phase for held `ramming-roll` (`"charging"` -> `"rolling"`). */
+      phase?: "charging" | "rolling";
       position: GridPoint;
+      releaseRequested?: boolean;
+      rollElapsedSeconds?: number;
       speed: number;
+      /** Optional visual theme override (`"crag"` for Geo Behemoth magma boulder roll & burst). */
+      visualTheme?: string;
+      visitedEnemyIds?: string[];
     };
 
 /** Swept damaging/status trail segment spawned by `dash-trail`. */
@@ -724,38 +846,189 @@ export function computeGrappleStep(
 }
 
 /** Evaluates parabolic height for a Leap arc at progress `t` in `[0, 1]`. */
-export function computeLeapHeight(t: number, peakHeight = 2.0): number {
+export function computeLeapHeight(
+  t: number,
+  peakHeight = 2.0,
+  launchMode: "parabolic" | "sky-crash" = "parabolic",
+): number {
   const clamped = Math.min(1, Math.max(0, t));
+  if (launchMode === "sky-crash") {
+    // Rocket straight above the screen, hang briefly at zenith, then slam down like a meteor.
+    if (clamped < 0.34) {
+      const u = clamped / 0.34;
+      return (1 - (1 - u) ** 2.6) * peakHeight;
+    }
+    if (clamped <= 0.54) {
+      const u = (clamped - 0.34) / 0.2;
+      return (1 + Math.sin(u * Math.PI) * 0.14) * peakHeight;
+    }
+    const u = (clamped - 0.54) / 0.46;
+    return Math.max(0, 1 - u ** 3.2) * peakHeight;
+  }
   return Math.sin(clamped * Math.PI) * peakHeight;
 }
 
 /**
- * Creates a live parabolic Leap arc state from `from` to `to`.
+ * Computes horizontal travel progress `[0, 1]` for a leap arc.
+ * Monolith sky-crashes travel over the crater before plunging straight down.
+ * @param t - Normalized flight time in `[0, 1]`
+ * @param launchMode - Arc profile (`"parabolic"` or `"sky-crash"`)
+ * @returns Horizontal interpolation factor in `[0, 1]`
+ */
+export function computeLeapHorizontalProgress(
+  t: number,
+  launchMode: "parabolic" | "sky-crash" = "parabolic",
+): number {
+  const clamped = Math.min(1, Math.max(0, t));
+  if (launchMode !== "sky-crash") return clamped;
+  const arrivalT = 0.86;
+  if (clamped >= arrivalT) return 1;
+  const u = clamped / arrivalT;
+  return 1 - (1 - u) ** 1.65;
+}
+
+/**
+ * Interpolates a charging leap's dynamic reach, arc height, duration, and slam
+ * power from a normalized hold `chargeRatio` in `[0, 1]`.
+ * @param state - Charging `LeapState`
+ * @param chargeRatio - Normalized hold progress in `[0, 1]`
+ * @returns Derived leap tuning values for the current charge level
+ */
+export function computeChargedLeapStats(
+  state: LeapState,
+  chargeRatio: number,
+): {
+  distance: number;
+  durationSeconds: number;
+  peakHeight: number;
+  slamDamageRatio: number;
+  slamRadius: number;
+} {
+  const r = Math.min(1, Math.max(0, chargeRatio));
+  const minDist = state.minDistance ?? 4.6;
+  const maxDist = Math.max(minDist, state.maxDistance ?? minDist);
+  const baseDur = state.baseDurationSeconds ?? state.durationSeconds;
+  const maxDur = Math.max(baseDur, state.maxDurationSeconds ?? baseDur);
+  const basePeak = state.basePeakHeight ?? state.peakHeight;
+  const maxPeak = Math.max(basePeak, state.maxPeakHeight ?? basePeak);
+  const baseRadius = state.baseSlamRadius ?? state.slamRadius;
+  const maxRadius = Math.max(baseRadius, state.maxSlamRadius ?? baseRadius);
+  const baseDmg = state.baseSlamDamageRatio ?? state.slamDamageRatio;
+  const maxDmg = Math.max(baseDmg, state.maxSlamDamageRatio ?? baseDmg);
+  return {
+    distance: minDist + (maxDist - minDist) * r,
+    durationSeconds: baseDur + (maxDur - baseDur) * r,
+    peakHeight: basePeak + (maxPeak - basePeak) * r,
+    slamDamageRatio: baseDmg + (maxDmg - baseDmg) * r,
+    slamRadius: baseRadius + (maxRadius - baseRadius) * r,
+  };
+}
+
+/**
+ * Creates a live parabolic (or hold-to-charge sky-crash) Leap arc state from `from` to `to`.
  * @param from - Starting ground position
  * @param to - Validated landing ground position
- * @param options - Arc duration, peak height, and landing slam tuning
+ * @param options - Arc duration, peak height, landing slam, and optional hold-to-charge tuning
  * @returns Initialized `LeapState`
  */
 export function createLeapState(
   from: GridPoint,
   to: GridPoint,
   options?: {
+    aimDir?: GridPoint;
     durationSeconds?: number;
+    holdToCharge?: boolean;
+    maxChargeSeconds?: number;
+    maxDistance?: number;
+    maxDurationSeconds?: number;
+    maxPeakHeight?: number;
+    maxSlamDamageRatio?: number;
+    maxSlamRadius?: number;
+    minDistance?: number;
     peakHeight?: number;
     slamDamageRatio?: number;
     slamRadius?: number;
+    visualTheme?: "default" | "monolith";
   },
 ): LeapState {
+  const durationSeconds = Math.max(0.05, options?.durationSeconds ?? 0.45);
+  const peakHeight = Math.max(0.2, options?.peakHeight ?? 2.0);
+  const slamDamageRatio = Math.max(0, options?.slamDamageRatio ?? 0.8);
+  const slamRadius = Math.max(0.4, options?.slamRadius ?? 2.2);
+  const holdToCharge = Boolean(options?.holdToCharge);
+  const baseDist = Math.hypot(to.x - from.x, to.y - from.y);
+  const minDistance = Math.max(0.5, options?.minDistance ?? baseDist);
+  const maxDistance = Math.max(
+    minDistance,
+    options?.maxDistance ?? minDistance,
+  );
   return {
     active: true,
-    durationSeconds: Math.max(0.05, options?.durationSeconds ?? 0.45),
+    ...(options?.aimDir ? { aimDir: { ...options.aimDir } } : {}),
+    durationSeconds,
     elapsedSeconds: 0,
     from: { ...from },
     height: 0,
-    peakHeight: Math.max(0.2, options?.peakHeight ?? 2.0),
-    slamDamageRatio: Math.max(0, options?.slamDamageRatio ?? 0.8),
-    slamRadius: Math.max(0.4, options?.slamRadius ?? 2.2),
+    peakHeight,
+    slamDamageRatio,
+    slamRadius,
     to: { ...to },
+    ...(options?.visualTheme ? { visualTheme: options.visualTheme } : {}),
+    ...(holdToCharge
+      ? {
+          baseDurationSeconds: durationSeconds,
+          basePeakHeight: peakHeight,
+          baseSlamDamageRatio: slamDamageRatio,
+          baseSlamRadius: slamRadius,
+          chargeElapsedSeconds: 0,
+          chargeRatio: 0,
+          charging: true,
+          currentDistance: minDistance,
+          holdToCharge: true,
+          maxChargeSeconds: Math.max(0.15, options?.maxChargeSeconds ?? 1.25),
+          maxDistance,
+          maxDurationSeconds: Math.max(
+            durationSeconds,
+            options?.maxDurationSeconds ?? durationSeconds,
+          ),
+          maxPeakHeight: Math.max(
+            peakHeight,
+            options?.maxPeakHeight ?? peakHeight,
+          ),
+          maxSlamDamageRatio: Math.max(
+            slamDamageRatio,
+            options?.maxSlamDamageRatio ?? slamDamageRatio,
+          ),
+          maxSlamRadius: Math.max(
+            slamRadius,
+            options?.maxSlamRadius ?? slamRadius,
+          ),
+          minDistance,
+          releaseRequested: false,
+        }
+      : {}),
+  };
+}
+
+/**
+ * Transitions a charging leap into its airborne launch phase at the current charge level.
+ * @param state - Charging `LeapState`
+ * @returns Launched `LeapState` ready to soar into the sky
+ */
+export function launchChargingLeap(state: LeapState): LeapState {
+  if (!state.charging) return state;
+  const stats = computeChargedLeapStats(state, state.chargeRatio ?? 0);
+  return {
+    ...state,
+    charging: false,
+    currentDistance: stats.distance,
+    durationSeconds: stats.durationSeconds,
+    elapsedSeconds: 0,
+    height: 0,
+    peakHeight: stats.peakHeight,
+    releaseRequested: true,
+    slamDamageRatio: stats.slamDamageRatio,
+    slamRadius: stats.slamRadius,
   };
 }
 
@@ -772,6 +1045,9 @@ export function stepLeapState(
   if (!state.active) {
     return { landed: false, position: { ...state.to }, state };
   }
+  if (state.charging) {
+    return { landed: false, position: { ...state.from }, state };
+  }
   const dt = Math.max(0, dtSeconds);
   const nextElapsed = Math.min(
     state.durationSeconds,
@@ -779,9 +1055,15 @@ export function stepLeapState(
   );
   const progress = nextElapsed / state.durationSeconds;
   const landed = nextElapsed >= state.durationSeconds;
+  const launchMode =
+    state.visualTheme === "monolith" ? "sky-crash" : "parabolic";
+  const horizontalProgress = computeLeapHorizontalProgress(
+    progress,
+    launchMode,
+  );
   const position: GridPoint = {
-    x: state.from.x + (state.to.x - state.from.x) * progress,
-    y: state.from.y + (state.to.y - state.from.y) * progress,
+    x: state.from.x + (state.to.x - state.from.x) * horizontalProgress,
+    y: state.from.y + (state.to.y - state.from.y) * horizontalProgress,
   };
   return {
     landed,
@@ -790,7 +1072,9 @@ export function stepLeapState(
       ...state,
       active: !landed,
       elapsedSeconds: nextElapsed,
-      height: landed ? 0 : computeLeapHeight(progress, state.peakHeight),
+      height: landed
+        ? 0
+        : computeLeapHeight(progress, state.peakHeight, launchMode),
     },
   };
 }
@@ -799,6 +1083,62 @@ export function stepLeapState(
  * Creates a live underground `BurrowState` tunneling from `from` to `to`.
  * @param from - Dive-in origin
  * @param to - Validated eruption destination
+ * @param options - Tunnel duration, pass-through disruption, and eruption knockback tuning
+ * @returns Initialized `BurrowState`
+ */
+/**
+ * Precomputes three alternating branching offshoots along a `mycelium` burrow tunnel.
+ * Each branch forks outward perpendicular to travel with a slight forward lean so
+ * the fungal network reads organically as it races beneath the soil.
+ * @param from - Burrow start point
+ * @param to - Burrow exit point
+ * @returns Scheduled `BurrowOffshoot` entries ordered by `triggerProgress`
+ */
+function buildMyceliumBurrowOffshoots(
+  from: GridPoint,
+  to: GridPoint,
+): BurrowOffshoot[] {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const len = Math.hypot(dx, dy);
+  const dirX = len > 0.05 ? dx / len : 1;
+  const dirY = len > 0.05 ? dy / len : 0;
+  const perpX = -dirY;
+  const perpY = dirX;
+  const schedule: ReadonlyArray<{
+    forwardLean: number;
+    reach: number;
+    side: -1 | 1;
+    triggerProgress: number;
+  }> = [
+    { forwardLean: 0.45, reach: 1.9, side: -1, triggerProgress: 0.24 },
+    { forwardLean: 0.5, reach: 2.15, side: 1, triggerProgress: 0.52 },
+    { forwardLean: 0.4, reach: 1.85, side: -1, triggerProgress: 0.78 },
+  ];
+  return schedule.map(({ forwardLean, reach, side, triggerProgress }) => {
+    const origin: GridPoint = {
+      x: from.x + dx * triggerProgress,
+      y: from.y + dy * triggerProgress,
+    };
+    const tip: GridPoint = {
+      x: origin.x + perpX * side * reach + dirX * forwardLean,
+      y: origin.y + perpY * side * reach + dirY * forwardLean,
+    };
+    return {
+      growSeconds: 0,
+      origin,
+      side,
+      spawned: false,
+      tip,
+      triggerProgress,
+    };
+  });
+}
+
+/**
+ * Creates a `BurrowState` tunnel from `from` to `to`.
+ * @param from - Burrow entry point
+ * @param to - Burrow exit point
  * @param options - Tunnel duration, pass-through disruption, and eruption knockback tuning
  * @returns Initialized `BurrowState`
  */
@@ -812,8 +1152,13 @@ export function createBurrowState(
     eruptRadius?: number;
     passDamageRatio?: number;
     passRadius?: number;
+    visualTheme?: BurrowVisualTheme;
   },
 ): BurrowState {
+  const offshoots =
+    options?.visualTheme === "mycelium"
+      ? buildMyceliumBurrowOffshoots(from, to)
+      : undefined;
   return {
     active: true,
     durationSeconds: Math.max(0.1, options?.durationSeconds ?? 0.55),
@@ -822,19 +1167,22 @@ export function createBurrowState(
     eruptKnockbackDist: Math.max(0.2, options?.eruptKnockbackDist ?? 2.0),
     eruptRadius: Math.max(0.5, options?.eruptRadius ?? 2.4),
     from: { ...from },
+    ...(offshoots ? { offshoots } : {}),
     passDamageRatio: Math.max(0, options?.passDamageRatio ?? 0.55),
     passedEnemyIds: [],
     passRadius: Math.max(0.3, options?.passRadius ?? 1.05),
     position: { ...from },
     to: { ...to },
+    ...(options?.visualTheme ? { visualTheme: options.visualTheme } : {}),
   };
 }
 
 /**
- * Advances a `BurrowState` tunnel by `dtSeconds`, reporting `emerged: true` strictly once.
+ * Advances a `BurrowState` tunnel by `dtSeconds`, reporting `emerged: true` strictly once
+ * and listing any `mycelium` branching offshoots that fired on this tick.
  * @param state - Active or finished burrow state
  * @param dtSeconds - Elapsed time step in seconds
- * @returns Updated burrow state, previous/current positions, and emergence flag
+ * @returns Updated burrow state, previous/current positions, emergence flag, and newly spawned offshoots
  */
 export function stepBurrowState(
   state: BurrowState,
@@ -843,6 +1191,7 @@ export function stepBurrowState(
   emerged: boolean;
   position: GridPoint;
   prevPosition: GridPoint;
+  spawnedOffshoots: BurrowOffshoot[];
   state: BurrowState;
 } {
   if (!state.active) {
@@ -850,6 +1199,7 @@ export function stepBurrowState(
       emerged: false,
       position: { ...state.to },
       prevPosition: { ...state.position },
+      spawnedOffshoots: [],
       state,
     };
   }
@@ -865,14 +1215,32 @@ export function stepBurrowState(
     x: state.from.x + (state.to.x - state.from.x) * progress,
     y: state.from.y + (state.to.y - state.from.y) * progress,
   };
+  const spawnedOffshoots: BurrowOffshoot[] = [];
+  const nextOffshoots = state.offshoots?.map((branch) => {
+    if (branch.spawned) {
+      return { ...branch, growSeconds: branch.growSeconds + dt };
+    }
+    if (progress >= branch.triggerProgress || emerged) {
+      const fired: BurrowOffshoot = {
+        ...branch,
+        growSeconds: dt,
+        spawned: true,
+      };
+      spawnedOffshoots.push(fired);
+      return fired;
+    }
+    return branch;
+  });
   return {
     emerged,
     position,
     prevPosition,
+    spawnedOffshoots,
     state: {
       ...state,
       active: !emerged,
       elapsedSeconds: nextElapsed,
+      ...(nextOffshoots ? { offshoots: nextOffshoots } : {}),
       position,
     },
   };
@@ -1107,10 +1475,16 @@ export function stepMovementForm(
   const transformRemaining = Math.max(0, state.transformRemainingSeconds - dt);
   return {
     phaseRemainingSeconds: phaseRemaining,
+    ...(transformRemaining > 0 && state.transformDurationSeconds !== undefined
+      ? { transformDurationSeconds: state.transformDurationSeconds }
+      : {}),
     transformKind: transformRemaining > 0 ? state.transformKind : null,
     transformRemainingSeconds: transformRemaining,
     transformSpeedMultiplier:
       transformRemaining > 0 ? state.transformSpeedMultiplier : 1,
+    ...(transformRemaining > 0 && state.transformVisualTheme
+      ? { transformVisualTheme: state.transformVisualTheme }
+      : {}),
   };
 }
 
@@ -1140,6 +1514,7 @@ export function activatePhaseForm(
  * @param kind - Target transformation form
  * @param durationSeconds - Optional duration override
  * @param speedMultiplier - Optional speed multiplier override
+ * @param visualTheme - Optional visual theme override (e.g. `"beast-shift"`)
  * @returns Updated movement form state
  */
 export function activateTransformationForm(
@@ -1147,19 +1522,23 @@ export function activateTransformationForm(
   kind: MovementTransformKind,
   durationSeconds?: number,
   speedMultiplier?: number,
+  visualTheme?: string,
 ): MovementFormState {
   const meta = TRANSFORM_FORM_DEFAULTS[kind];
+  const resolvedDuration = Math.max(
+    0.1,
+    durationSeconds ?? meta.defaultDurationSeconds,
+  );
   return {
     ...state,
+    transformDurationSeconds: resolvedDuration,
     transformKind: kind,
-    transformRemainingSeconds: Math.max(
-      0.1,
-      durationSeconds ?? meta.defaultDurationSeconds,
-    ),
+    transformRemainingSeconds: resolvedDuration,
     transformSpeedMultiplier: Math.max(
       0.5,
       speedMultiplier ?? meta.speedMultiplier,
     ),
+    ...(visualTheme ? { transformVisualTheme: visualTheme } : {}),
   };
 }
 

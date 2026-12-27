@@ -11,15 +11,25 @@ export {
   drawChargeIndicator,
   drawCombatShards,
   drawEnemyProjectiles,
+  drawEvolutionEchoes,
   drawFloatingTexts,
   drawGroundHazards,
+  drawMonolithLeapGroundOverlay,
+  drawMonolithLeapSkyIndicator,
+  drawObeliskForm,
   drawPerfectDodgeEmpowerRing,
   drawPlayerHurtVignette,
   drawPlayerProjectiles,
+  drawRuneCitadelPillar,
+  drawRuneCitadelsGround,
+  drawRuneCitadelsPillars,
+  drawRuneCitadelWallEdge,
+  drawWorldtreeCanopy,
 } from "./canvas/combatVfxRenderer";
 export { drawNpc } from "./canvas/npcsRenderer";
 export {
   drawBeamChargeTelegraph,
+  drawBeastShiftForm,
   drawPowerLabVisualCues,
 } from "./canvas/powerLabVfxRenderer";
 export {

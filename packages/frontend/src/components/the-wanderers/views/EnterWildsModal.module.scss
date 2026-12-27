@@ -1,0 +1,528 @@
+.backdrop {
+  align-items: center;
+  backdrop-filter: blur(6px);
+  background: rgb(24 33 50 / 48%);
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  padding: 18px;
+  position: fixed;
+  z-index: 48;
+}
+
+.dismiss {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  inset: 0;
+  position: absolute;
+}
+
+.modal {
+  background: #fffaf0;
+  border: 3px solid #263349;
+  border-radius: 24px;
+  box-shadow:
+    0 6px #263349,
+    0 24px 60px #18213250;
+  color: #263349;
+  display: grid;
+  grid-template-columns: 36% minmax(0, 1fr);
+  max-height: min(86vh, 660px);
+  overflow: hidden;
+  position: relative;
+  width: min(820px, 100%);
+  z-index: 1;
+}
+
+/* LEFT PANE — Colossal Tower Spire stage */
+.leftPane {
+  background:
+    url("/the-wanderers/ui/tower-stage-bg.webp?v=1") center bottom / cover
+      no-repeat,
+    #cbd5e1;
+  border-right: 3px solid #263349;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+}
+
+.spireStage {
+  align-items: flex-end;
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  min-height: 0;
+  overflow: hidden;
+  padding: 16px 12px 10px;
+  position: relative;
+}
+
+.spireImg {
+  display: block;
+  filter: drop-shadow(0 6px 14px rgb(38 51 73 / 16%));
+  height: 420px;
+  max-height: 100%;
+  max-width: 100%;
+  object-fit: contain;
+  object-position: bottom center;
+  position: relative;
+  width: auto;
+  z-index: 2;
+}
+
+.spirePortalGlow {
+  background: radial-gradient(
+    ellipse at center,
+    rgb(167 139 250 / 55%) 0%,
+    rgb(124 58 237 / 24%) 46%,
+    rgb(124 58 237 / 0%) 74%
+  );
+  border-radius: 50%;
+  bottom: 24px;
+  height: 112px;
+  pointer-events: none;
+  position: absolute;
+  width: 116px;
+  z-index: 1;
+}
+
+.spirePad {
+  background: radial-gradient(
+    ellipse at center,
+    rgb(38 51 35 / 38%) 0%,
+    rgb(38 51 35 / 16%) 58%,
+    rgb(38 51 35 / 0%) 100%
+  );
+  border-radius: 50%;
+  bottom: 10px;
+  height: 28px;
+  pointer-events: none;
+  position: absolute;
+  width: 220px;
+  z-index: 1;
+}
+
+/* RIGHT PANE — Twilight parchment invitation & illustrated portal plaque */
+.rightPane {
+  align-items: center;
+  background:
+    url("/the-wanderers/ui/tower-enter-backdrop.webp?v=1") center / cover
+      no-repeat,
+    #fffaf0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 440px;
+  padding: 52px 34px 44px;
+  position: relative;
+  text-align: center;
+}
+
+.closeBtn {
+  align-items: center;
+  background: #fffaf0;
+  border: 2px solid #263349;
+  border-radius: 10px;
+  box-shadow: 0 2px #263349;
+  color: #263349;
+  cursor: pointer;
+  display: inline-flex;
+  height: 34px;
+  justify-content: center;
+  position: absolute;
+  right: 18px;
+  top: 18px;
+  transition:
+    background-color 120ms ease,
+    box-shadow 120ms ease,
+    transform 120ms ease;
+  width: 34px;
+  z-index: 4;
+
+  &:hover {
+    background: #fff1af;
+  }
+
+  &:active {
+    box-shadow: 0 1px #263349;
+    transform: translateY(1px);
+  }
+
+  &:focus-visible {
+    outline: 3px solid #6d28d9;
+    outline-offset: 2px;
+  }
+}
+
+.eyebrowPill {
+  background: #263349;
+  border-radius: 6px;
+  color: #ffe494;
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  margin-bottom: 10px;
+  padding: 4px 12px;
+  text-transform: uppercase;
+}
+
+.title {
+  color: #263349;
+  font-family: var(--font-display), Georgia, "Times New Roman", serif;
+  font-size: clamp(32px, 3.8vw, 42px);
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.08;
+  margin: 0;
+}
+
+.subtitle {
+  color: #4b586d;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.5;
+  margin: 10px auto 24px;
+  max-width: 340px;
+  text-wrap: balance;
+}
+
+.voteStatus {
+  color: #3f4b5e;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  margin: 10px auto 22px;
+  max-width: 340px;
+}
+
+.voteNames {
+  color: #5b21b6;
+  display: block;
+  font-size: 12.5px;
+  font-weight: 700;
+  margin-top: 4px;
+}
+
+/* Illustrated Portal Plaque Button */
+.plaqueWrap {
+  align-items: center;
+  display: inline-flex;
+  justify-content: center;
+  max-width: 420px;
+  position: relative;
+  width: 100%;
+}
+
+.plaqueAura {
+  background: radial-gradient(
+    ellipse at center,
+    rgb(139 92 246 / 44%) 0%,
+    rgb(250 204 21 / 16%) 46%,
+    rgb(139 92 246 / 0%) 72%
+  );
+  border-radius: 50%;
+  filter: blur(10px);
+  inset: -14% -8%;
+  opacity: 0.72;
+  pointer-events: none;
+  position: absolute;
+  transition:
+    opacity 220ms ease,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 0;
+}
+
+.plaqueBtn {
+  appearance: none;
+  aspect-ratio: 880 / 355;
+  background: transparent;
+  border: 0;
+  border-radius: 40px;
+  color: #fffaf0;
+  cursor: pointer;
+  display: grid;
+  padding: 0;
+  place-items: center;
+  position: relative;
+  transition:
+    transform 170ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 170ms ease;
+  width: 100%;
+  z-index: 2;
+
+  &:focus-visible {
+    outline: 3px solid #6d28d9;
+    outline-offset: 6px;
+  }
+
+  &:disabled {
+    cursor: default;
+    filter: saturate(0.65) brightness(0.96);
+    opacity: 0.88;
+  }
+
+  &:hover:not(:disabled) {
+    filter: brightness(1.08) saturate(1.08);
+    transform: translateY(-3px) scale(1.022);
+  }
+
+  &:active:not(:disabled) {
+    filter: brightness(0.98);
+    transform: translateY(2px) scale(0.985);
+  }
+}
+
+.plaqueWrap:has(.plaqueBtn:focus-visible) .plaqueAura,
+.plaqueWrap:has(.plaqueBtn:hover:not(:disabled)) .plaqueAura {
+  opacity: 1;
+  transform: scale(1.08);
+}
+
+.plaqueImg {
+  display: block;
+  filter: drop-shadow(0 8px 18px rgb(38 51 73 / 28%))
+    drop-shadow(0 2px 4px rgb(38 51 73 / 20%));
+  height: 100%;
+  inset: 0;
+  object-fit: contain;
+  pointer-events: none;
+  position: absolute;
+  user-select: none;
+  width: 100%;
+  z-index: 1;
+}
+
+.plaqueSheen {
+  border-radius: 999px;
+  inset: 24% 10%;
+  overflow: hidden;
+  pointer-events: none;
+  position: absolute;
+  z-index: 2;
+
+  &::after {
+    background: linear-gradient(
+      110deg,
+      transparent 28%,
+      rgb(255 244 196 / 28%) 48%,
+      rgb(255 255 255 / 44%) 52%,
+      transparent 70%
+    );
+    content: "";
+    inset: -20%;
+    position: absolute;
+    transform: translateX(-115%);
+    transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+.plaqueBtn:focus-visible .plaqueSheen::after,
+.plaqueBtn:hover:not(:disabled) .plaqueSheen::after {
+  transform: translateX(115%);
+}
+
+.plaqueLabel {
+  align-items: center;
+  color: #fffaf0;
+  display: inline-flex;
+  font-family: var(--font-display), Georgia, "Times New Roman", serif;
+  font-size: clamp(23px, 2.8vw, 31px);
+  font-weight: 700;
+  inset: 25% 13%;
+  justify-content: center;
+  letter-spacing: 0.015em;
+  line-height: 1.05;
+  padding: 0 8px;
+  pointer-events: none;
+  position: absolute;
+  text-shadow:
+    0 2px 6px rgb(36 12 72 / 88%),
+    0 0 18px rgb(255 228 148 / 55%);
+  transition:
+    color 160ms ease,
+    text-shadow 160ms ease;
+  z-index: 3;
+}
+
+.plaqueLabel[data-compact="true"] {
+  font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+  font-size: clamp(13.5px, 1.5vw, 15.5px);
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.plaqueBtn:hover:not(:disabled) .plaqueLabel {
+  color: #fff6cf;
+  text-shadow:
+    0 2px 8px rgb(36 12 72 / 92%),
+    0 0 24px rgb(255 228 148 / 85%);
+}
+
+/* Twinkling storybook star motes framing the plaque */
+.moteLeft,
+.moteRight,
+.moteTop {
+  color: #d49b28;
+  filter: drop-shadow(0 0 6px rgb(250 204 21 / 60%));
+  pointer-events: none;
+  position: absolute;
+  z-index: 3;
+}
+
+.moteLeft {
+  height: 14px;
+  left: -4px;
+  top: 12%;
+  width: 14px;
+}
+
+.moteRight {
+  bottom: 14%;
+  color: #7c3aed;
+  filter: drop-shadow(0 0 6px rgb(167 139 250 / 70%));
+  height: 13px;
+  right: -4px;
+  width: 13px;
+}
+
+.moteTop {
+  height: 11px;
+  right: 12%;
+  top: 2px;
+  width: 11px;
+}
+
+.cancelVoteBtn {
+  background: #fffaf0;
+  border: 2px solid #263349;
+  border-radius: 999px;
+  box-shadow: 0 2px #263349;
+  color: #263349;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 750;
+  margin-top: 14px;
+  padding: 8px 20px;
+  transition:
+    background-color 120ms ease,
+    box-shadow 120ms ease,
+    transform 120ms ease;
+
+  &:hover {
+    background: #fff1af;
+  }
+
+  &:active {
+    box-shadow: 0 1px #263349;
+    transform: translateY(1px);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .modal {
+    animation: tower-modal-enter 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .plaqueAura {
+    animation: tower-aura-pulse 3.4s ease-in-out infinite;
+  }
+
+  .spirePortalGlow {
+    animation: tower-door-pulse 3.4s ease-in-out infinite;
+  }
+
+  .moteLeft {
+    animation: tower-twinkle 2.8s ease-in-out infinite;
+  }
+
+  .moteRight {
+    animation: tower-twinkle 3.2s ease-in-out 0.9s infinite;
+  }
+
+  .moteTop {
+    animation: tower-twinkle 2.4s ease-in-out 0.4s infinite;
+  }
+}
+
+@keyframes tower-modal-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tower-aura-pulse {
+  0%,
+  100% {
+    opacity: 0.62;
+    transform: scale(0.97);
+  }
+
+  50% {
+    opacity: 0.9;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes tower-door-pulse {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: scale(0.96);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes tower-twinkle {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+
+@media (width <= 680px) {
+  .modal {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .leftPane {
+    border-bottom: 3px solid #263349;
+    border-right: 0;
+    max-height: 220px;
+  }
+
+  .spireStage {
+    min-height: 200px;
+    padding: 12px 12px 8px;
+  }
+
+  .spireImg {
+    height: 196px;
+    max-height: 196px;
+    width: auto;
+  }
+
+  .rightPane {
+    min-height: 300px;
+    padding: 46px 22px 32px;
+  }
+}

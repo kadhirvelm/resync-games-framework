@@ -3,16 +3,15 @@ import type {
   ListAudioResponse,
   StaticImageAsset,
   ThreeDAsset,
-  ThreeDPrototype,
 } from "@resync-game-framework/api";
 import {
   audioGameTags,
   CROSSWORD_CRYPT_TAG,
   DESCENT_TAG,
+  ensureGamePromptTag,
   isInspirationStaticImage,
   staticImageGameTags,
   THE_WANDERERS_TAG,
-  THREE_D_SANDBOX_TAG,
   TOWERS_OF_COREBORN_TAG,
   threeDAssetGameTags,
 } from "../assetGameTags";
@@ -175,34 +174,31 @@ describe("audioGameTags", () => {
 });
 
 describe("threeDAssetGameTags", () => {
-  it("tags Descent roster models and 3D Sandbox prototype slot models", () => {
-    const prototype: ThreeDPrototype = {
-      createdAt: "2026-11-01T00:00:00.000Z",
-      id: "proto-1",
-      name: "Jade Garden",
-      objective: "Explore",
-      prompt: "A jade garden",
-      slots: [
-        {
-          assetId: "3d-1",
-          id: "slot-1",
-          kind: "prop",
-          name: "Shrine",
-          position: [0, 0, 0],
-          prompt: "Shrine",
-        },
-      ],
-    };
-
-    expect(threeDAssetGameTags(baseThreeDAsset, [prototype])).toEqual([
-      THREE_D_SANDBOX_TAG,
-    ]);
+  it("tags Descent roster and Descent-prompted models and leaves unrelated models untagged", () => {
+    expect(threeDAssetGameTags(baseThreeDAsset)).toEqual([]);
 
     expect(
-      threeDAssetGameTags(
-        { ...baseThreeDAsset, id: "3d-2", name: "Descent Villager" },
-        [prototype],
-      ),
+      threeDAssetGameTags({
+        ...baseThreeDAsset,
+        id: "3d-2",
+        name: "Descent Villager",
+      }),
     ).toEqual([DESCENT_TAG]);
+  });
+});
+
+describe("ensureGamePromptTag", () => {
+  it("adds a canonical game tag when missing and avoids double-tagging", () => {
+    const taggedAudio = ensureGamePromptTag("Heavy iron door", "descent");
+    expect(taggedAudio).toBe("[Descent] Heavy iron door");
+    expect(audioGameTags({ ...baseAudio, prompt: taggedAudio })).toEqual([
+      DESCENT_TAG,
+    ]);
+
+    const alreadyTagged = ensureGamePromptTag(
+      "The Wanderers grassy footstep",
+      "the-wanderers",
+    );
+    expect(alreadyTagged).toBe("The Wanderers grassy footstep");
   });
 });

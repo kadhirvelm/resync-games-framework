@@ -31,6 +31,7 @@ mock.module("@/services/multiplayer/useWanderersRoom", () => ({
 function startedRoomState(
   playerId: string,
   name: string,
+  zone: "home" | "wilds" = "wilds",
 ): WanderersServerRoomState {
   return {
     allowLabMutations: false,
@@ -59,6 +60,8 @@ function startedRoomState(
     runNonce: 1,
     seed: 42,
     tick: 0,
+    towerVotePlayerIds: [],
+    zone,
   };
 }
 
@@ -85,9 +88,17 @@ function createContextStub(): unknown {
 /** Scripted server that records every co-op frame the client sends. */
 class FakeServer implements WanderersRoomTransport {
   public frames: WanderersCoopSyncPayload[] = [];
+  public initialZone: "home" | "wilds" = "wilds";
   /** Live record for the local player, as sent to someone reconnecting. */
   public livePosition: { x: number; y: number } | null = null;
   public onStarted: () => void = () => undefined;
+  public emitCoopFrame(frame: unknown): void {
+    for (const listener of this.gameListeners.get(
+      EVENTS.serverToClient.wanderersCoopFrame,
+    ) ?? []) {
+      listener(frame);
+    }
+  }
   private room: MultiplayerRoomState<WanderersServerRoomState> | null = null;
   private readonly gameListeners = new Map<
     string,
@@ -154,7 +165,11 @@ class FakeServer implements WanderersRoomTransport {
     if (event === EVENTS.clientToServer.wanderersStartRun && this.room) {
       const player = this.room.players[0];
       if (!player) throw new Error("The host must be in the room.");
-      const roomState = startedRoomState(player.id, player.name);
+      const roomState = startedRoomState(
+        player.id,
+        player.name,
+        this.initialZone,
+      );
       this.room = { ...this.room, gameState: roomState, revision: 2 };
       const snapshot: WanderersCompactSnapshot = { roomState, seq: 1 };
       if (this.livePosition) {
@@ -304,5 +319,40 @@ describe("co-op spawn", () => {
     const last = server.frames.at(-1)?.player.position;
     expect(last?.x).toBeGreaterThan(-180);
     expect(last?.x).toBeLessThan(-160);
+  });
+
+  test("starts in Haven Town when zone is home and enters the Tower once the room agrees", async () => {
+    const server = new FakeServer();
+    server.initialZone = "home";
+    const game = await mountGame(server);
+    await game.click(/open menu/i);
+    await game.click(/co-?op/i);
+    await game.click(/create co-op room/i);
+    await game.click(/start|begin|embark/i);
+    await act(async () => game.pump(40));
+
+    expect(server.frames.length).toBeGreaterThan(0);
+    const homePos = server.frames.at(-1)?.player.position;
+    expect(Math.abs(homePos?.x ?? 999)).toBeLessThanOrEqual(12);
+    expect(Math.abs(homePos?.y ?? 999)).toBeLessThanOrEqual(9);
+    expect(server.frames.every((f) => f.world === undefined)).toBe(true);
+
+    // Server broadcasts zone transition to "wilds" after unanimous Tower vote.
+    const samplePlayer = server.frames.at(-1)?.player;
+    await act(async () => {
+      server.emitCoopFrame({
+        events: [],
+        phase: "playing",
+        player: { ...samplePlayer, id: "ally-2", name: "Ally", seq: 1 },
+        roomId: "ABC234",
+        runId: "run-1",
+        towerVotePlayerIds: [],
+        zone: "wilds",
+      });
+      game.pump(40);
+    });
+
+    const wildsPos = server.frames.at(-1)?.player.position;
+    expect(wildsPos?.x).toBeLessThan(-224);
   });
 });

@@ -10,6 +10,7 @@ import type {
   CompanionModifier,
   PackFormation,
 } from "./companions";
+import type { EvolutionVersus } from "./evolutionSkills";
 import type { EnemyMarkKind, MarkApplication } from "./marks";
 import type { MeleeModifier, MeleeStatusApplication } from "./meleeSkills";
 import type { ProjectileModifier } from "./rangedProjectiles";
@@ -22,19 +23,41 @@ export type GroundHazardKind = "flame" | "poison" | "web";
 export type GroundTrailStyle =
   "earth-roots" | "fire" | "frost" | "lightning" | "poison" | "shadow";
 
+/** Contagious mycelium infection payload attached to bursts and ground hazards. */
+export interface MyceliumInfectConfig {
+  /** Power multiplier carried into the next corpse-explosion cascade (`1` → `0.5` → `0.25`...). */
+  cascadePower?: number;
+  damagePerSecond: number;
+  generations: number;
+  seconds: number;
+  spreadRadius: number;
+}
+
 /** Live persistent ground zone dropped by abilities or dodge triggers. */
 export interface GroundHazard {
   color: string;
   damagePerTick: number;
+  /** When true, `velocity` eases down toward zero over the zone's lifetime. */
+  driftDecelerates?: boolean;
   durationSeconds: number;
+  /** Multiplier applied to `startRadius` at the end of the zone's lifetime. */
+  endRadiusRatio?: number;
+  /** Keeps the zone centered on the player. */
+  followPlayer?: boolean;
   id: string;
   kind: GroundHazardKind;
+  /** Optional contagious mycelium infection applied to enemies standing inside this zone. */
+  myceliumInfect?: MyceliumInfectConfig;
+  /** World units enemies are pulled toward the center each tick. */
+  pullPerTick?: number;
   ownerTeam?: "enemy" | "player";
   position: GridPoint;
   radius: number;
   remainingSeconds: number;
   /** Optional movement slow (`0`..`0.75`) applied to units stepping inside this hazard (defaults to `0.5` for `web`). */
   slowRatio?: number;
+  /** Initial radius recorded when `endRadiusRatio` animates zone size over time. */
+  startRadius?: number;
   statusEffect?: MeleeStatusApplication;
   tickAccumulator: number;
   tickIntervalSeconds: number;
@@ -42,6 +65,8 @@ export interface GroundHazard {
   trailGroupId?: string;
   /** Optional ribbon visual theme when rendered as a continuous sprouting trail. */
   trailStyle?: GroundTrailStyle;
+  /** World units per second the zone travels. */
+  velocity?: GridPoint;
   /** Optional boss particle slot override (e.g. `"bramble-web-zone"`). */
   visualParticleSlot?: string;
   /** Optional boss visual key owning custom particle art (e.g. `"mossroot-golem"`). */
@@ -103,6 +128,7 @@ export interface PlayerDefensiveState {
   tempDefenseRemainingSeconds?: number;
   tempMaxHealthBonus?: number;
   tempMaxHealthRemainingSeconds?: number;
+  tempMoveSpeedMaxSeconds?: number;
   tempMoveSpeedRatio?: number;
   tempMoveSpeedRemainingSeconds?: number;
 }
@@ -144,6 +170,7 @@ export const EMPTY_DEFENSIVE_STATE: PlayerDefensiveState = {
   tempDefenseRemainingSeconds: 0,
   tempMaxHealthBonus: 0,
   tempMaxHealthRemainingSeconds: 0,
+  tempMoveSpeedMaxSeconds: 0,
   tempMoveSpeedRatio: 0,
   tempMoveSpeedRemainingSeconds: 0,
 };
@@ -273,14 +300,33 @@ export function getOrbitShieldPositions(
 /** Discriminated effect payload executed by either an active ability slot or a passive trigger. */
 export type AbilityEffect =
   | {
+      /** Timed steps looked up in `evolutionSkills.ts` by ability ID. */
+      kind: "evolution-skill";
+    }
+  | {
       /** Radial AoE burst scaling with Base ATK and/or Max HP (Crab Body Slam / Sephiria Cleave). */
       color: string;
       damageScale: number;
       hpScale?: number;
+      /** Fallback push unit vector when an enemy sits directly on `pushFromOrigin`. */
+      fallbackPushDir?: GridPoint;
       kind: "aoe-burst";
+      /** Positive pushes away from the origin, negative pulls toward it. */
       knockbackDist?: number;
+      /** When set with a positive knockback, guarantees enemies end up at least this far from the push origin. */
+      minOuterPushRadius?: number;
+      /** Optional contagious mycelium infection applied on burst impact. */
+      myceliumInfect?: MyceliumInfectConfig;
+      /** Optional fixed center point used for outward radial knockback instead of each burst spike position. */
+      pushFromOrigin?: GridPoint;
       radius: number;
+      /** Optional fixed width scale (world units) drawing one rising spire instead of splitting large radii into a cluster. */
+      singleSpriteScale?: number;
       statusEffect?: MeleeStatusApplication;
+      /** Bonus damage against enemies already in a given state. */
+      versus?: EvolutionVersus;
+      /** Hand-drawn burst art that overrides the color-based default. */
+      visualSlot?: string;
     }
   | {
       /** Grants temporary damage absorption + optional contact thorns (Sephiria Barrier / Crab Turtle Down). */
@@ -293,11 +339,24 @@ export type AbilityEffect =
       /** Drops a persistent ground hazard (Crab Spinnerets / Pedal Glands / Sephiria Flame Ground). */
       color: string;
       damagePerTick: number;
+      /** When true, `velocity` eases down toward zero over the zone's lifetime. */
+      driftDecelerates?: boolean;
       durationSeconds: number;
+      /** Multiplier applied to initial `radius` at the end of the zone's lifetime. */
+      endRadiusRatio?: number;
+      /** Keeps the zone centered on the player. */
+      followPlayer?: boolean;
       kind: "ground-zone";
+      /** Optional contagious mycelium infection applied to enemies in the zone. */
+      myceliumInfect?: MyceliumInfectConfig;
+      /** World units enemies are pulled toward the center each tick. */
+      pullPerTick?: number;
       radius: number;
       statusEffect?: MeleeStatusApplication;
       tickIntervalSeconds: number;
+      /** World units per second the zone travels. */
+      velocity?: GridPoint;
+      visualSlot?: string;
       zoneKind: GroundHazardKind;
     }
   | {
@@ -501,6 +560,8 @@ export type AbilityEffect =
 
 /** Slotted active ability definition (mapped to ability bar slots 1–3). */
 export interface ActiveAbilityDefinition {
+  /** Original weapon identity, including beams without weapon nodes. */
+  weaponKey?: import("./weaponGems/types").WeaponBaseKey;
   color: string;
   /** Optional authored content definition identifier bound to this ability. */
   contentDefId?: string;
@@ -647,7 +708,7 @@ export const ABILITY_CATALOG = {
     color: "#06b6d4",
     cooldownSeconds: 5.5,
     description:
-      "Push enemies back in a 4.0u ring, clear enemy shots, and gain a 15-HP shield.",
+      "Push enemies back in a 4.0m ring, clear enemy shots, and gain a 15-HP shield.",
     effect: {
       barrierAmount: 15,
       kind: "denial-wave",
@@ -708,7 +769,7 @@ export const ABILITY_CATALOG = {
     color: "#38bdf8",
     cooldownSeconds: 6.0,
     description:
-      "Awaken a Frost Veil aura that slows and chills all enemies around you.",
+      "Awaken a persistent Frost Veil aura that damages, slows, and chills enemies around you.",
     effect: { auraId: "frost-veil-aura", kind: "activate-aura" },
     id: "frost-veil",
     manaCost: 20,
@@ -987,8 +1048,7 @@ export const ABILITY_CATALOG = {
   "shatter-throw": {
     color: "#f59e0b",
     cooldownSeconds: 3.4,
-    description:
-      "Throw a volatile shard that splits into 3 piercing splinters on hit.",
+    description: "Throw a volatile shard that splits into 3 splinters on hit.",
     effect: {
       kind: "ranged-cast",
       modifiers: [
@@ -1042,7 +1102,7 @@ export const ABILITY_CATALOG = {
     color: "#38bdf8",
     cooldownSeconds: 3.2,
     description:
-      "Call down chain lightning striking up to 3 nearby enemies instantly.",
+      "Call down chain lightning striking up to 3 nearby enemies and briefly stunning them.",
     effect: {
       color: "#38bdf8",
       damageScale: 1.5,

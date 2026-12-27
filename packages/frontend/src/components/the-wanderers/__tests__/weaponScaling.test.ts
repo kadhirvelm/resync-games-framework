@@ -134,7 +134,7 @@ describe("Weapon & Character Stat Scaling", () => {
     const equipped = equipWeaponToSlot(
       granted.gameplay,
       granted.weapon.instanceId,
-      2,
+      0,
     );
     expect(getEquippedWeaponDefenseBonus(equipped)).toBeGreaterThan(
       starterBonus,
@@ -189,11 +189,11 @@ describe("Weapon & Character Stat Scaling", () => {
     const slottedFast = equipWeaponToSlot(
       granted.gameplay,
       greatsword.instanceId,
-      2,
+      0,
     );
     const castResult = castEquippedAbility(
       slottedFast,
-      2,
+      0,
       { x: 0, y: 0 },
       { x: 1, y: 0 },
       100,

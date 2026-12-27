@@ -64,6 +64,8 @@ export interface RangedWeaponDefinition {
   label: string;
   radiusMultiplier: number;
   rangeMultiplier: number;
+  /** Backward kickback push distance (in world units) applied to the shooter on fire. */
+  recoilDistance: number;
   signatureLabel: string;
   speedMultiplier: number;
   weaponClass?: "classic" | "firearm";
@@ -261,6 +263,16 @@ export interface PlayerProjectile {
   affinity: AffinityPath | null;
   angle: number;
   baseSpeed: number;
+  /** Per-boulder cooldowns (seconds) preventing billiard re-collision jitter. */
+  billiardHitCooldowns?: Record<string, number>;
+  /** Launch speed when this boulder is struck like a billiard ball. */
+  billiardLaunchSpeed?: number;
+  /** Shared ID for boulders erupted in the same radial burst so siblings don't collide on launch. */
+  boulderCastId?: string;
+  /** Smooth rolling ground friction per second for momentum-driven boulders. */
+  boulderFriction?: number;
+  /** Accumulated visual spin angle (radians) tied directly to rolling speed. */
+  boulderSpinAngle?: number;
   boomerang: BoomerangConfig | null;
   castId?: string;
   centerPosition?: GridPoint;
@@ -274,6 +286,10 @@ export interface PlayerProjectile {
   depth?: number;
   distanceTraveled: number;
   elapsedSeconds: number;
+  /** Brief ground pop-up emergence phase before launching outward. */
+  eruptDurationSeconds?: number;
+  /** Optional hand-drawn evolution VFX sprite slot rendered on delayed/sticky detonation. */
+  explosionVisualSlot?: string;
   extendedBehaviors?: readonly ExtendedProjectileBehavior[];
   extendedState?: ExtendedProjectileState;
   hitCooldowns: Record<string, number>;
@@ -282,7 +298,11 @@ export interface PlayerProjectile {
   /** Optional safe icon URL for HUD previews. */
   iconUrl?: string;
   id: string;
+  /** True while an `orbit-seeker` projectile has no target in range and is orbiting the player awaiting prey. */
+  isOrbitWaiting?: boolean;
   isSplitChild: boolean;
+  /** Parked boulder waiting on the ground to be launched by another boulder. */
+  isStationaryBoulder?: boolean;
   knockbackMultiplier?: number;
   lateralOffset?: GridPoint;
   maxLifetimeSeconds: number;
@@ -296,6 +316,8 @@ export interface PlayerProjectile {
   position: GridPoint;
   radius: number;
   recall: RecallConfig | null;
+  /** Seconds this boulder rests as a solid barrier after reaching max range. */
+  restAsBarrierSeconds?: number;
   speed: number;
   split: SplitConfig | null;
   statusEffects?: readonly MeleeStatusApplication[];
@@ -303,6 +325,8 @@ export interface PlayerProjectile {
   velocity: GridPoint;
   /** Optional renderer-neutral visual set overriding procedural projectile art. */
   visualSet?: VisualSetDefinition;
+  /** Optional hand-drawn evolution VFX sprite slot for this projectile. */
+  visualSlot?: string;
   weaponKind?: RangedWeaponKind;
 }
 
@@ -375,6 +399,8 @@ export interface StepPlayerProjectilesOptions {
     radius?: number;
   }[];
   payloadBudget?: PayloadBudget;
+  /** Optional world-wall resolver (without parked boulder barriers) for bouncing boulders off interior walls, pillars, and gates. */
+  resolveWallCollision?: (point: GridPoint) => GridPoint;
   satelliteHitCooldownSeconds?: number;
   walls?: readonly WallSegment[];
 }
@@ -417,6 +443,7 @@ export const RANGED_WEAPON_CATALOG: Record<
     label: "Wand",
     radiusMultiplier: 1.0,
     rangeMultiplier: 1.0,
+    recoilDistance: 0.1,
     signatureLabel: "Steady Bolt: balanced speed, hit size, and charge scaling",
     speedMultiplier: 1.0,
   },
@@ -434,6 +461,7 @@ export const RANGED_WEAPON_CATALOG: Record<
     label: "Bow",
     radiusMultiplier: 0.92,
     rangeMultiplier: 1.42,
+    recoilDistance: 0.14,
     signatureLabel:
       "Piercing Shot: +1 pierce, +42% range, +38% speed & +18% crit",
     speedMultiplier: 1.38,
@@ -456,6 +484,7 @@ export const RANGED_WEAPON_CATALOG: Record<
     label: "Chakram",
     radiusMultiplier: 1.42,
     rangeMultiplier: 1.05,
+    recoilDistance: 0.11,
     signatureLabel:
       "Return Pass: pierces up to 4 targets & boomerangs back to hit again",
     speedMultiplier: 1.12,
@@ -474,6 +503,7 @@ export const RANGED_WEAPON_CATALOG: Record<
     label: "Crossbow",
     radiusMultiplier: 1.15,
     rangeMultiplier: 1.28,
+    recoilDistance: 0.24,
     signatureLabel:
       "Heavy Bolt: +65% damage, fast flight, +1 pierce & 2.1× knockback",
     speedMultiplier: 1.55,
@@ -504,8 +534,9 @@ export const RANGED_WEAPON_CATALOG: Record<
     label: "Grenade Launcher",
     radiusMultiplier: 1.38,
     rangeMultiplier: 1.02,
+    recoilDistance: 0.42,
     signatureLabel:
-      "Dirty Gunpowder: detonates in a 2.35u blast radius & slows targets",
+      "Dirty Gunpowder: detonates in a 2.35m blast radius & slows targets",
     speedMultiplier: 0.94,
     weaponClass: "firearm",
   },
@@ -529,6 +560,7 @@ export const RANGED_WEAPON_CATALOG: Record<
     label: "Hand Cannon",
     radiusMultiplier: 1.22,
     rangeMultiplier: 0.92,
+    recoilDistance: 0.54,
     signatureLabel:
       "Blazing Slug: +72% damage, 2.35× knockback, +1 pierce & applies burn",
     speedMultiplier: 1.48,
@@ -553,6 +585,7 @@ export const RANGED_WEAPON_CATALOG: Record<
     label: "Machine Gun",
     radiusMultiplier: 0.64,
     rangeMultiplier: 1.05,
+    recoilDistance: 0.18,
     signatureLabel:
       "Suppression Barrage: fires 5 rapid automatic rounds per trigger pull",
     speedMultiplier: 1.5,
@@ -572,6 +605,7 @@ export const RANGED_WEAPON_CATALOG: Record<
     label: "Pistol",
     radiusMultiplier: 0.72,
     rangeMultiplier: 1.1,
+    recoilDistance: 0.28,
     signatureLabel:
       "Quick Draw: 35% faster cadence, +58% bullet speed & +22% crit chance",
     speedMultiplier: 1.58,
@@ -595,6 +629,7 @@ export const RANGED_WEAPON_CATALOG: Record<
     label: "Repeater",
     radiusMultiplier: 0.86,
     rangeMultiplier: 1.12,
+    recoilDistance: 0.16,
     signatureLabel: "Quick Volley: fires 3 staggered bolts per cast",
     speedMultiplier: 1.32,
   },
@@ -618,6 +653,7 @@ export const RANGED_WEAPON_CATALOG: Record<
     label: "Shotgun",
     radiusMultiplier: 0.72,
     rangeMultiplier: 0.68,
+    recoilDistance: 0.5,
     signatureLabel:
       "Buckshot Blast: 5-pellet cone at close range with 1.85× knockback",
     speedMultiplier: 1.38,
@@ -648,7 +684,8 @@ export const RANGED_WEAPON_CATALOG: Record<
     label: "Fire Skull",
     radiusMultiplier: 1.6,
     rangeMultiplier: 0.96,
-    signatureLabel: "Blast Hit: explodes in a 1.85u area & burns hit targets",
+    recoilDistance: 0.36,
+    signatureLabel: "Blast Hit: explodes in a 1.85m area & burns hit targets",
     speedMultiplier: 0.86,
   },
   "sniper-rifle": {
@@ -680,6 +717,7 @@ export const RANGED_WEAPON_CATALOG: Record<
     label: "Sniper Rifle",
     radiusMultiplier: 0.78,
     rangeMultiplier: 1.85,
+    recoilDistance: 0.6,
     signatureLabel:
       "Precision Shot: +3 pierce, +85% range, +32% crit, stun & 2.8× full-charge shot",
     speedMultiplier: 2.25,
@@ -704,6 +742,7 @@ export const RANGED_WEAPON_CATALOG: Record<
     label: "Throwing Cards",
     radiusMultiplier: 0.9,
     rangeMultiplier: 1.05,
+    recoilDistance: 0.08,
     signatureLabel:
       "Card Fan: throws 3 cards in a tight cone with +22% crit chance",
     speedMultiplier: 1.28,
@@ -735,6 +774,7 @@ export const RANGED_WEAPON_CATALOG: Record<
     label: "Torches",
     radiusMultiplier: 1.08,
     rangeMultiplier: 1.02,
+    recoilDistance: 0.12,
     signatureLabel:
       "Seeking Flames: twin parallel flames steer toward foes & apply burn",
     speedMultiplier: 0.92,
@@ -1498,6 +1538,9 @@ function buildSingleProjectile(
   );
   const lingerCfg = extendedBehaviors?.find((b) => b.kind === "lingering");
   const mineCfg = extendedBehaviors?.find((b) => b.kind === "mine");
+  const orbitSeekerCfg = extendedBehaviors?.find(
+    (b) => b.kind === "orbit-seeker",
+  );
   const bounceCfg = extendedBehaviors?.find((b) => b.kind === "wall-bounce");
   const accelCfg = extendedBehaviors?.find((b) => b.kind === "accelerating");
 
@@ -1506,6 +1549,12 @@ function buildSingleProjectile(
     : spec.speed;
   const travelLifetime = spec.maxRange / Math.max(0.5, spec.speed);
   let maxLifetimeSeconds = travelLifetime + 0.25;
+  if (orbitSeekerCfg) {
+    maxLifetimeSeconds = Math.max(
+      maxLifetimeSeconds,
+      orbitSeekerCfg.maxLifetimeSeconds,
+    );
+  }
   if (spec.boomerang) {
     maxLifetimeSeconds = travelLifetime * 2.6 + 0.6;
   } else if (spec.recall) {
@@ -1784,6 +1833,8 @@ export function stepPlayerProjectiles(
   nextIdRef: { value: number },
   options?: StepPlayerProjectilesOptions,
 ): {
+  billiardClacks?: GridPoint[];
+  boulderCrumbles?: Array<{ position: GridPoint; radius: number }>;
   explosions?: DelayedExplosionEvent[];
   hits: ProjectileHit[];
   interceptedEnemyProjectileIds?: string[];
@@ -1850,6 +1901,8 @@ export function stepPlayerProjectiles(
   const nextProjectiles: PlayerProjectile[] = [];
   const splitChildren: PlayerProjectile[] = [];
   const hits: ProjectileHit[] = [];
+  const wallClacks: GridPoint[] = [];
+  const boulderCrumbles: Array<{ position: GridPoint; radius: number }> = [];
   const explosions: DelayedExplosionEvent[] = [];
   const trails: TrailEmission[] = [];
   const lingerTicks: LingerTickEvent[] = [];
@@ -1861,7 +1914,49 @@ export function stepPlayerProjectiles(
   for (const proj of activePool) {
     const elapsed = proj.elapsedSeconds + dt;
     if (elapsed >= proj.maxLifetimeSeconds) {
+      if (
+        proj.billiardLaunchSpeed !== undefined ||
+        proj.visualSlot === "evo-crag-boulder"
+      ) {
+        boulderCrumbles.push({
+          position: { ...proj.position },
+          radius: proj.radius,
+        });
+      }
       firePayloadHook(proj.extendedState, "on-expire", proj.position);
+      continue;
+    }
+
+    // Tick down billiard-pair cooldowns so colliding boulders separate cleanly.
+    const nextBilliardCooldowns: Record<string, number> = {};
+    if (proj.billiardHitCooldowns) {
+      for (const [otherId, cd] of Object.entries(proj.billiardHitCooldowns)) {
+        const nextCd = cd - dt;
+        if (nextCd > 0) nextBilliardCooldowns[otherId] = nextCd;
+      }
+    }
+
+    // Hold position briefly while popping out of the ground before launching outward.
+    if (
+      proj.eruptDurationSeconds &&
+      proj.eruptDurationSeconds > 0 &&
+      elapsed < proj.eruptDurationSeconds
+    ) {
+      nextProjectiles.push({
+        ...proj,
+        billiardHitCooldowns: nextBilliardCooldowns,
+        elapsedSeconds: elapsed,
+      });
+      continue;
+    }
+
+    // Parked Seed boulder waits on the ground until struck like a billiard ball.
+    if (proj.isStationaryBoulder) {
+      nextProjectiles.push({
+        ...proj,
+        billiardHitCooldowns: nextBilliardCooldowns,
+        elapsedSeconds: elapsed,
+      });
       continue;
     }
 
@@ -1879,8 +1974,10 @@ export function stepPlayerProjectiles(
     let damage = proj.damage;
     let maxRange = proj.maxRange;
     let orbitAngle = proj.orbitAngle;
+    let isOrbitWaiting = Boolean(proj.isOrbitWaiting);
     let distanceTraveled = proj.distanceTraveled;
     let hitEnemyIds = proj.hitEnemyIds;
+    let boulderCastId = proj.boulderCastId;
     let pierceRemaining = proj.pierceRemaining;
     let chainRemaining = proj.chainRemaining;
     let velocity = proj.velocity;
@@ -1923,7 +2020,15 @@ export function stepPlayerProjectiles(
         pos = { ...extStep.attachedPosition };
       }
       if (extStep.explosions.length > 0) {
-        explosions.push(...extStep.explosions);
+        explosions.push(
+          ...extStep.explosions.map((exp) => ({
+            ...exp,
+            affinity: exp.affinity ?? proj.affinity,
+            color: exp.color ?? proj.color,
+            statusEffects: exp.statusEffects ?? proj.statusEffects,
+            visualSlot: exp.visualSlot ?? proj.explosionVisualSlot,
+          })),
+        );
       }
       if (extStep.lingerTick) {
         lingerTicks.push({
@@ -2048,8 +2153,66 @@ export function stepPlayerProjectiles(
       lateralOffset = { x: 0, y: 0 };
       pos = { ...centerPos };
     } else {
-      // Outbound flight — apply optional bounded angular homing steering on centerline
-      if (proj.homing) {
+      // Outbound flight — `orbit-seeker` projectiles circle the player until an enemy enters homing range
+      const orbitSeeker = proj.extendedBehaviors?.find(
+        (b) => b.kind === "orbit-seeker",
+      );
+      let waitingInOrbitThisTick = false;
+      if (orbitSeeker && proj.homing) {
+        const target =
+          findNearestTarget(
+            centerPos,
+            targets,
+            proj.homing.acquireRadius,
+            hitEnemyIds,
+          ) ??
+          findNearestTarget(
+            playerPos,
+            targets,
+            proj.homing.acquireRadius,
+            hitEnemyIds,
+          );
+        if (target) {
+          isOrbitWaiting = false;
+          speed = Math.max(speed, proj.baseSpeed);
+          const desiredAngle = Math.atan2(
+            target.position.y - centerPos.y,
+            target.position.x - centerPos.x,
+          );
+          const maxTurn = proj.homing.turnRateRadPerSec * dt;
+          const delta = wrapAngleDelta(desiredAngle - angle);
+          angle += Math.max(-maxTurn, Math.min(maxTurn, delta));
+          velocity = { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed };
+        } else {
+          if (!isOrbitWaiting) {
+            // Spread multiple orbit-waiting seekers cleanly around the player using golden-angle phase offset
+            const idNum = Number.parseInt(proj.id.replace(/\D/g, ""), 10) || 0;
+            orbitAngle =
+              Math.atan2(centerPos.y - playerPos.y, centerPos.x - playerPos.x) +
+              (idNum % 7) * 0.9;
+            isOrbitWaiting = true;
+          }
+          orbitAngle += orbitSeeker.angularSpeedRadPerSec * dt;
+          const desiredPos = {
+            x: playerPos.x + Math.cos(orbitAngle) * orbitSeeker.orbitRadius,
+            y: playerPos.y + Math.sin(orbitAngle) * orbitSeeker.orbitRadius,
+          };
+          const blend = Math.min(1, dt * 8.5);
+          const nextX = centerPos.x + (desiredPos.x - centerPos.x) * blend;
+          const nextY = centerPos.y + (desiredPos.y - centerPos.y) * blend;
+          velocity =
+            dt > 0
+              ? { x: (nextX - centerPos.x) / dt, y: (nextY - centerPos.y) / dt }
+              : { x: 0, y: 0 };
+          if (Math.hypot(velocity.x, velocity.y) > 0.01) {
+            angle = Math.atan2(velocity.y, velocity.x);
+          }
+          centerPos = { x: nextX, y: nextY };
+          pos = { ...centerPos };
+          lateralOffset = { x: 0, y: 0 };
+          waitingInOrbitThisTick = true;
+        }
+      } else if (proj.homing) {
         const target = findNearestTarget(
           centerPos,
           targets,
@@ -2068,9 +2231,13 @@ export function stepPlayerProjectiles(
         }
       }
 
+      if (waitingInOrbitThisTick) {
+        enteredNonFlyingExtPhase = true;
+      }
+
       const dirVec = { x: Math.cos(angle), y: Math.sin(angle) };
       const prevDistanceTraveled = distanceTraveled;
-      let reachedMaxRange = distanceTraveled >= maxRange;
+      let reachedMaxRange = !orbitSeeker && distanceTraveled >= maxRange;
 
       if (extState) {
         const extSpeedCfg = extState.behaviors.find(
@@ -2088,14 +2255,92 @@ export function stepPlayerProjectiles(
         }
       }
 
-      if (distanceTraveled < maxRange) {
+      if (
+        distanceTraveled < maxRange ||
+        (proj.boulderFriction ?? 0) > 0 ||
+        (Boolean(orbitSeeker) && !waitingInOrbitThisTick)
+      ) {
+        const friction = proj.boulderFriction ?? 0;
+        if (friction > 0) {
+          speed *= Math.exp(-friction * dt);
+          velocity = { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed };
+        }
         const stepDist = speed * dt;
         centerPos = {
           x: centerPos.x + velocity.x * dt,
           y: centerPos.y + velocity.y * dt,
         };
         distanceTraveled += stepDist;
-        reachedMaxRange = distanceTraveled >= maxRange;
+        reachedMaxRange = orbitSeeker
+          ? false
+          : friction > 0
+            ? speed <= 0.65
+            : distanceTraveled >= maxRange;
+
+        // Bounce momentum boulders smoothly off real interior walls, pillars, gates, and world bounds
+        if (friction > 0 && options?.resolveWallCollision) {
+          const resolveWall = options.resolveWallCollision;
+          const prevC = prevCenter;
+          const subSteps = stepDist > 0.3 ? Math.ceil(stepDist / 0.3) : 1;
+          let cur = prevC;
+          const sx = (centerPos.x - prevC.x) / subSteps;
+          const sy = (centerPos.y - prevC.y) / subSteps;
+          for (let s = 0; s < subSteps; s += 1) {
+            const candidate = { x: cur.x + sx, y: cur.y + sy };
+            const resolved = resolveWall(candidate);
+            const px = resolved.x - candidate.x;
+            const py = resolved.y - candidate.y;
+            const pLen = Math.hypot(px, py);
+            if (pLen > 0.015) {
+              const nx = px / pLen;
+              const ny = py / pLen;
+              const vn = velocity.x * nx + velocity.y * ny;
+              cur = resolved;
+              if (vn < 0) {
+                velocity = {
+                  x: (velocity.x - 2 * vn * nx) * 0.78,
+                  y: (velocity.y - 2 * vn * ny) * 0.78,
+                };
+                speed = Math.hypot(velocity.x, velocity.y);
+                angle = Math.atan2(velocity.y, velocity.x);
+                boulderCastId = undefined;
+                if (Math.abs(vn) > 1.8) {
+                  wallClacks.push({ x: cur.x, y: cur.y });
+                }
+              }
+              break;
+            }
+            cur = candidate;
+          }
+          centerPos = cur;
+        } else if (friction > 0 && options?.bounds) {
+          const b = options.bounds;
+          const pad = radius * 0.5;
+          let bounced = false;
+          if (centerPos.x < b.minX + pad) {
+            centerPos.x = b.minX + pad;
+            velocity.x = Math.abs(velocity.x) * 0.78;
+            bounced = true;
+          } else if (centerPos.x > b.maxX - pad) {
+            centerPos.x = b.maxX - pad;
+            velocity.x = -Math.abs(velocity.x) * 0.78;
+            bounced = true;
+          }
+          if (centerPos.y < b.minY + pad) {
+            centerPos.y = b.minY + pad;
+            velocity.y = Math.abs(velocity.y) * 0.78;
+            bounced = true;
+          } else if (centerPos.y > b.maxY - pad) {
+            centerPos.y = b.maxY - pad;
+            velocity.y = -Math.abs(velocity.y) * 0.78;
+            bounced = true;
+          }
+          if (bounced) {
+            speed = Math.hypot(velocity.x, velocity.y);
+            angle = Math.atan2(velocity.y, velocity.x);
+            hitEnemyIds = [];
+          }
+        }
       }
 
       if (extState) {
@@ -2203,6 +2448,27 @@ export function stepPlayerProjectiles(
         } else if (proj.recall && elapsed <= proj.recall.recallWindowSeconds) {
           // Hover briefly at maxRange awaiting player recast to yank back
           velocity = { x: 0, y: 0 };
+        } else if (proj.restAsBarrierSeconds && proj.restAsBarrierSeconds > 0) {
+          // Smoothly come to rest as a solid boulder barrier (still billiard-launchable!).
+          nextProjectiles.push({
+            ...proj,
+            billiardHitCooldowns: nextBilliardCooldowns,
+            boulderCastId: undefined,
+            boulderSpinAngle:
+              (proj.boulderSpinAngle ?? proj.angle) +
+              speed * dt * (velocity.x >= 0 ? 1 : -1) * 0.9,
+            centerPosition: { ...centerPos },
+            distanceTraveled,
+            elapsedSeconds: elapsed,
+            hitCooldowns,
+            hitEnemyIds: [],
+            isStationaryBoulder: true,
+            maxLifetimeSeconds: elapsed + proj.restAsBarrierSeconds,
+            position: { ...pos },
+            speed: 0,
+            velocity: { x: 0, y: 0 },
+          });
+          continue;
         } else if (!bounceOccurred) {
           firePayloadHook(extState, "on-expire", pos);
           continue;
@@ -2339,12 +2605,22 @@ export function stepPlayerProjectiles(
             extState.behaviors.some((b) => b.kind === "delayed-explosion"))
         ) {
           const isSticky = extState.behaviors.some((b) => b.kind === "sticky");
-          const attachOffset = isSticky
-            ? {
-                x: swept.hitPoint.x - target.position.x,
-                y: swept.hitPoint.y - target.position.y,
-              }
-            : { x: 0, y: 0 };
+          let attachOffset = { x: 0, y: 0 };
+          if (isSticky) {
+            const rawOff = {
+              x: swept.hitPoint.x - target.position.x,
+              y: swept.hitPoint.y - target.position.y,
+            };
+            const maxOff = Math.max(0.25, target.radius * 0.72);
+            const offDist = Math.hypot(rawOff.x, rawOff.y);
+            attachOffset =
+              offDist > maxOff
+                ? {
+                    x: (rawOff.x / offDist) * maxOff,
+                    y: (rawOff.y / offDist) * maxOff,
+                  }
+                : rawOff;
+          }
           const attachStep = stepExtendedProjectileState(
             extState,
             swept.hitPoint,
@@ -2357,8 +2633,12 @@ export function stepPlayerProjectiles(
             },
           );
           extState = attachStep.state;
-          centerPos = { ...swept.hitPoint };
-          pos = { ...swept.hitPoint };
+          isOrbitWaiting = false;
+          centerPos = {
+            x: target.position.x + attachOffset.x,
+            y: target.position.y + attachOffset.y,
+          };
+          pos = { ...centerPos };
           lateralOffset = { x: 0, y: 0 };
           velocity = { x: 0, y: 0 };
           speed = 0;
@@ -2417,9 +2697,18 @@ export function stepPlayerProjectiles(
 
     if (consumed) continue;
 
+    const dirSign = velocity.x >= 0 ? 1 : -1;
+    const nextSpin =
+      (proj.boulderFriction ?? 0) > 0
+        ? (proj.boulderSpinAngle ?? angle) + speed * dt * dirSign * 0.9
+        : proj.boulderSpinAngle;
+
     nextProjectiles.push({
       ...proj,
       angle,
+      billiardHitCooldowns: nextBilliardCooldowns,
+      boulderCastId,
+      boulderSpinAngle: nextSpin,
       centerPosition: centerPos,
       chainRemaining,
       damage,
@@ -2428,7 +2717,15 @@ export function stepPlayerProjectiles(
       extendedState: extState,
       hitCooldowns,
       hitEnemyIds,
+      isOrbitWaiting,
       lateralOffset,
+      maxLifetimeSeconds:
+        extState?.phase === "attached"
+          ? Math.max(
+              proj.maxLifetimeSeconds,
+              elapsed + (extState.explosionTimerSeconds ?? 1) + 0.5,
+            )
+          : proj.maxLifetimeSeconds,
       maxRange,
       orbitAngle,
       phase,
@@ -2436,19 +2733,27 @@ export function stepPlayerProjectiles(
       position: pos,
       radius,
       speed,
-      trail: appendTrail(proj.trail, pos),
+      trail: extState?.phase === "attached" ? [] : appendTrail(proj.trail, pos),
       velocity,
     });
   }
 
+  const allNextProjectiles = [...nextProjectiles, ...splitChildren];
+  const billiardClacks = [
+    ...wallClacks,
+    ...resolveBoulderBilliardCollisions(allNextProjectiles),
+  ];
+
   return {
+    billiardClacks: billiardClacks.length > 0 ? billiardClacks : undefined,
+    boulderCrumbles: boulderCrumbles.length > 0 ? boulderCrumbles : undefined,
     explosions: explosions.length > 0 ? explosions : undefined,
     hits,
     interceptedEnemyProjectileIds:
       interceptedSet.size > 0 ? [...interceptedSet] : undefined,
     lingerTicks: lingerTicks.length > 0 ? lingerTicks : undefined,
     nextPending,
-    nextProjectiles: [...nextProjectiles, ...splitChildren],
+    nextProjectiles: allNextProjectiles,
     payloadActivations:
       payloadActivations.length > 0 ? payloadActivations : undefined,
     payloadBudgetExhaustedCount:
@@ -2456,6 +2761,281 @@ export function stepPlayerProjectiles(
     satelliteHits: satelliteHits.length > 0 ? satelliteHits : undefined,
     trails: trails.length > 0 ? trails : undefined,
   };
+}
+
+/**
+ * Resolves real equal-mass elastic billiard-ball collisions between magma boulders.
+ * Momentum transfers naturally along the line of centers so stationary boulders
+ * roll away smoothly, moving boulders carom off each other, and chains cascade
+ * across the arena with organic rolling friction.
+ * @param projectiles - Mutable list of active projectiles for the current tick
+ * @returns World coordinates where high-energy boulder clacks occurred
+ */
+function resolveBoulderBilliardCollisions(
+  projectiles: PlayerProjectile[],
+): GridPoint[] {
+  const clacks: GridPoint[] = [];
+  const cooldownSeconds = 0.14;
+  const restitution = 0.92;
+  const wakeSpeedThreshold = 0.72;
+
+  for (let i = 0; i < projectiles.length; i += 1) {
+    const a = projectiles[i];
+    if (!a || a.billiardLaunchSpeed === undefined) continue;
+    const aEmerging =
+      (a.eruptDurationSeconds ?? 0) > 0 &&
+      a.elapsedSeconds < (a.eruptDurationSeconds ?? 0);
+    if (aEmerging) continue;
+
+    for (let j = i + 1; j < projectiles.length; j += 1) {
+      const b = projectiles[j];
+      if (!b || b.billiardLaunchSpeed === undefined) continue;
+      const bEmerging =
+        (b.eruptDurationSeconds ?? 0) > 0 &&
+        b.elapsedSeconds < (b.eruptDurationSeconds ?? 0);
+      if (bEmerging) continue;
+      if (a.isStationaryBoulder && b.isStationaryBoulder) continue;
+      // Sibling boulders erupting from the same radial burst pass cleanly outward
+      // without colliding into each other on launch until rested or wall-bounced.
+      if (
+        a.boulderCastId &&
+        a.boulderCastId === b.boulderCastId &&
+        !a.isStationaryBoulder &&
+        !b.isStationaryBoulder
+      ) {
+        continue;
+      }
+      if (
+        (a.billiardHitCooldowns?.[b.id] ?? 0) > 0 ||
+        (b.billiardHitCooldowns?.[a.id] ?? 0) > 0
+      ) {
+        continue;
+      }
+
+      const dx = b.position.x - a.position.x;
+      const dy = b.position.y - a.position.y;
+      const dist = Math.hypot(dx, dy);
+      const touchDist = (a.radius + b.radius) * 0.82;
+      if (dist > touchDist) continue;
+
+      const nx = dist > 0.001 ? dx / dist : 1;
+      const ny = dist > 0.001 ? dy / dist : 0;
+
+      // Relative velocity along line of centers (only resolve when closing)
+      const avx = a.isStationaryBoulder ? 0 : a.velocity.x;
+      const avy = a.isStationaryBoulder ? 0 : a.velocity.y;
+      const bvx = b.isStationaryBoulder ? 0 : b.velocity.x;
+      const bvy = b.isStationaryBoulder ? 0 : b.velocity.y;
+      const relVn = (avx - bvx) * nx + (avy - bvy) * ny;
+      if (relVn <= 0.05) continue;
+
+      // Push apart symmetrically so they never stick or re-overlap
+      const overlap = Math.max(0.04, touchDist - dist) * 0.54;
+      const impulse = (1 + restitution) * relVn * 0.5;
+      let nextAvx = avx - impulse * nx;
+      let nextAvy = avy - impulse * ny;
+      let nextBvx = bvx + impulse * nx;
+      let nextBvy = bvy + impulse * ny;
+
+      // Give freshly struck stationary boulders a punchy minimum roll boost
+      if (b.isStationaryBoulder) {
+        const minBoost = Math.max(
+          Math.hypot(nextBvx, nextBvy),
+          (b.billiardLaunchSpeed ?? 13) * 0.82,
+        );
+        const curB = Math.hypot(nextBvx, nextBvy) || 1;
+        nextBvx = (nextBvx / curB) * minBoost;
+        nextBvy = (nextBvy / curB) * minBoost;
+      } else if (a.isStationaryBoulder) {
+        const minBoost = Math.max(
+          Math.hypot(nextAvx, nextAvy),
+          (a.billiardLaunchSpeed ?? 13) * 0.82,
+        );
+        const curA = Math.hypot(nextAvx, nextAvy) || 1;
+        nextAvx = (nextAvx / curA) * minBoost;
+        nextAvy = (nextAvy / curA) * minBoost;
+      }
+
+      if (relVn > 1.2) {
+        clacks.push({
+          x: (a.position.x + b.position.x) * 0.5,
+          y: (a.position.y + b.position.y) * 0.5,
+        });
+      }
+
+      const applyImpulse = (
+        ball: PlayerProjectile,
+        otherId: string,
+        vx: number,
+        vy: number,
+        pushX: number,
+        pushY: number,
+      ): PlayerProjectile => {
+        const newSpeed = Math.hypot(vx, vy);
+        const awake = newSpeed >= wakeSpeedThreshold;
+        const restSecs = ball.restAsBarrierSeconds ?? 10;
+        const nextPos = {
+          x: ball.position.x + pushX,
+          y: ball.position.y + pushY,
+        };
+        return {
+          ...ball,
+          angle: awake ? Math.atan2(vy, vx) : ball.angle,
+          billiardHitCooldowns: {
+            ...(ball.billiardHitCooldowns ?? {}),
+            [otherId]: cooldownSeconds,
+          },
+          centerPosition: nextPos,
+          distanceTraveled: awake ? 0 : ball.distanceTraveled,
+          hitEnemyIds:
+            awake && ball.isStationaryBoulder ? [] : ball.hitEnemyIds,
+          isStationaryBoulder: !awake,
+          maxLifetimeSeconds: Math.max(
+            ball.maxLifetimeSeconds,
+            ball.elapsedSeconds + restSecs,
+          ),
+          pierceRemaining: awake
+            ? Math.max(ball.pierceRemaining, 6)
+            : ball.pierceRemaining,
+          position: nextPos,
+          speed: awake ? newSpeed : 0,
+          velocity: awake ? { x: vx, y: vy } : { x: 0, y: 0 },
+        };
+      };
+
+      projectiles[i] = applyImpulse(
+        a,
+        b.id,
+        nextAvx,
+        nextAvy,
+        -nx * overlap,
+        -ny * overlap,
+      );
+      projectiles[j] = applyImpulse(
+        b,
+        a.id,
+        nextBvx,
+        nextBvy,
+        nx * overlap,
+        ny * overlap,
+      );
+    }
+  }
+
+  return clacks;
+}
+
+/**
+ * Pushes or blasts magma boulders touched by a rolling or exploding Crag Roll
+ * so Geo Behemoth can ram its own boulders around like bowling balls.
+ * @param projectiles - Active player projectiles
+ * @param origin - Center of the rolling ball or explosion
+ * @param radius - Effective contact/blast radius in world units
+ * @param launchSpeed - Outward launch speed imparted to struck boulders
+ * @param rollDir - Optional roll heading to bias forward shoves during plowing
+ * @returns Updated projectiles and world coordinates of boulder clacks
+ */
+export function pushBouldersWithCragRoll(
+  projectiles: readonly PlayerProjectile[],
+  origin: GridPoint,
+  radius: number,
+  launchSpeed: number,
+  rollDir?: GridPoint,
+): { clacks: GridPoint[]; projectiles: PlayerProjectile[] } {
+  const clacks: GridPoint[] = [];
+  let changed = false;
+
+  const next = projectiles.map((proj) => {
+    if (proj.billiardLaunchSpeed === undefined) return proj;
+    const emerging =
+      (proj.eruptDurationSeconds ?? 0) > 0 &&
+      proj.elapsedSeconds < (proj.eruptDurationSeconds ?? 0);
+    if (emerging) return proj;
+
+    const dx = proj.position.x - origin.x;
+    const dy = proj.position.y - origin.y;
+    const dist = Math.hypot(dx, dy);
+    const contactDist = radius + proj.radius * 0.78;
+    if (dist > contactDist) return proj;
+
+    const nx = dist > 0.001 ? dx / dist : (rollDir?.x ?? 1);
+    const ny = dist > 0.001 ? dy / dist : (rollDir?.y ?? 0);
+    const bx = rollDir ? nx * 0.55 + rollDir.x * 0.45 : nx;
+    const by = rollDir ? ny * 0.55 + rollDir.y * 0.45 : ny;
+    const bLen = Math.hypot(bx, by) || 1;
+    const dirX = bx / bLen;
+    const dirY = by / bLen;
+    const pushDist = Math.max(0.08, contactDist - dist) * 0.55;
+    const nextPos = {
+      x: proj.position.x + dirX * pushDist,
+      y: proj.position.y + dirY * pushDist,
+    };
+    const restSecs = proj.restAsBarrierSeconds ?? 10;
+
+    changed = true;
+    clacks.push({
+      x: (origin.x + proj.position.x) * 0.5,
+      y: (origin.y + proj.position.y) * 0.5,
+    });
+    return {
+      ...proj,
+      angle: Math.atan2(dirY, dirX),
+      baseSpeed: Math.max(proj.baseSpeed, launchSpeed),
+      centerPosition: nextPos,
+      distanceTraveled: 0,
+      hitEnemyIds: [],
+      isStationaryBoulder: false,
+      maxLifetimeSeconds: Math.max(
+        proj.maxLifetimeSeconds,
+        proj.elapsedSeconds + restSecs,
+      ),
+      pierceRemaining: Math.max(proj.pierceRemaining, 6),
+      position: nextPos,
+      speed: launchSpeed,
+      velocity: { x: dirX * launchSpeed, y: dirY * launchSpeed },
+    };
+  });
+
+  return { clacks, projectiles: changed ? next : [...projectiles] };
+}
+
+/**
+ * Pushes an actor outside any parked boulder barrier (`isStationaryBoulder`) so
+ * players and enemies cannot walk through resting boulder walls.
+ * @param point - Candidate world position
+ * @param actorRadius - Actor collision radius in world units
+ * @param projectiles - Active player projectiles containing parked boulder barriers
+ * @returns Position clamped outside overlapping boulder barriers
+ */
+export function resolveBoulderBarrierCollision(
+  point: GridPoint,
+  actorRadius: number,
+  projectiles: readonly PlayerProjectile[] | undefined,
+): GridPoint {
+  if (!projectiles || projectiles.length === 0) return point;
+  let x = point.x;
+  let y = point.y;
+  let changed = false;
+
+  for (const proj of projectiles) {
+    if (!proj.isStationaryBoulder) continue;
+    const dx = x - proj.position.x;
+    const dy = y - proj.position.y;
+    const minDist = proj.radius * 0.78 + actorRadius;
+    const distSq = dx * dx + dy * dy;
+    if (distSq >= minDist * minDist) continue;
+
+    changed = true;
+    if (distSq < 0.00001) {
+      x = proj.position.x + minDist;
+      continue;
+    }
+    const dist = Math.sqrt(distSq);
+    x = proj.position.x + (dx / dist) * minDist;
+    y = proj.position.y + (dy / dist) * minDist;
+  }
+
+  return changed ? { x, y } : point;
 }
 
 /**

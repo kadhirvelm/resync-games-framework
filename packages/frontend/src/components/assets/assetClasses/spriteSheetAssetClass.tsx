@@ -41,6 +41,7 @@ export const SPRITE_SHEET_ASSET_CLASS: AssetClassDefinition = {
     submitLabel: "Generate sprite sheet",
   },
   Gallery: SpriteSheetGallery,
+  gameId: "towers-of-coreborn",
   generate: (callers, prompt, generationId) =>
     callers.spriteSheet.generate({ generationId, prompt }),
   generateButtonLabel: "+ Generate sprite sheet",

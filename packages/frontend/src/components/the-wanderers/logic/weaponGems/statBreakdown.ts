@@ -337,13 +337,34 @@ export function computeAbilityStatBreakdowns(
     };
 
     if (delivery === "movement") {
+      const moveNode = ability.powerRecipe.nodes.find((node) =>
+        node.featureId.startsWith("movement:"),
+      );
+      const rawMaxHold = moveNode?.params?.maxHoldDurationSeconds;
+      const maxHoldSeconds =
+        typeof rawMaxHold === "number" && rawMaxHold > 0
+          ? rawMaxHold
+          : undefined;
+      if (maxHoldSeconds !== undefined) {
+        traits.push(`Max hold ${maxHoldSeconds}s`);
+      }
       return {
         breakdowns: {
           cooldown: cd.breakdown,
           defense: defenseInfo?.breakdown,
           mana: manaBreakdown,
           primary: {
-            rows: [{ label: "Type", value: "Mobility skill" }],
+            rows: [
+              { label: "Type", value: "Mobility skill" },
+              ...(maxHoldSeconds !== undefined
+                ? [
+                    {
+                      label: "Max hold duration",
+                      value: `${maxHoldSeconds}s`,
+                    },
+                  ]
+                : []),
+            ],
             title: "Power",
             totalLabel: "Role",
             totalValue: "Mobility",

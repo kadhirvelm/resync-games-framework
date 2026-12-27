@@ -21,6 +21,7 @@ import {
   type AnimationBranchElement,
   buildCharacterAnimationTree,
   getAnimationLevelBadge,
+  getEvolutionGemUrl,
   getShortAnimationName,
 } from "./characterAnimationTree";
 
@@ -57,6 +58,7 @@ function CharacterNodeCard({
 }) {
   const shortName = getShortAnimationName(asset.title);
   const levelBadge = getAnimationLevelBadge(asset.title);
+  const gemUrl = getEvolutionGemUrl(asset.id);
 
   return (
     <button
@@ -75,6 +77,15 @@ function CharacterNodeCard({
           loading="lazy"
           src={asset.portraitUrl}
         />
+        {gemUrl ? (
+          // biome-ignore lint/performance/noImgElement: static evolution gem orb
+          <img
+            alt={`${shortName} evolution gem`}
+            className={styles.nodeGemBadge}
+            loading="lazy"
+            src={gemUrl}
+          />
+        ) : null}
         {levelBadge ? (
           <span className={styles.nodeLevelBadge}>{levelBadge}</span>
         ) : null}
@@ -205,6 +216,7 @@ export function CharacterAnimationPanel({
     selected?.clips.find((clip) => clip.clipKey === activeClipKey) ??
     selected?.clips[0] ??
     null;
+  const selectedGemUrl = selected ? getEvolutionGemUrl(selected.id) : null;
 
   return (
     <div className={styles.panel}>
@@ -528,6 +540,17 @@ export function CharacterAnimationPanel({
                   />
                   <span className={styles.poseLabel}>Original</span>
                 </div>
+                {selectedGemUrl ? (
+                  <div className={styles.poseCard}>
+                    {/* biome-ignore lint/performance/noImgElement: static evolution gem orb */}
+                    <img
+                      alt={`${getShortAnimationName(selected.title)} evolution gem`}
+                      className={styles.poseImage}
+                      src={selectedGemUrl}
+                    />
+                    <span className={styles.poseLabel}>Evolution gem</span>
+                  </div>
+                ) : null}
                 {selected.poses.map((pose) => (
                   <div className={styles.poseCard} key={pose.key}>
                     {/* biome-ignore lint/performance/noImgElement: generated pose */}

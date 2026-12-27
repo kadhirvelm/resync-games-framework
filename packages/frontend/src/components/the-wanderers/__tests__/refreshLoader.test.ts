@@ -69,7 +69,7 @@ describe("refreshLoader", () => {
     const initial = createInitialStartupLoadState(false);
     const dest = resolveStartupDestination({
       isCoop: false,
-      position: { x: -240, y: 0 },
+      position: { x: -233, y: 0 },
       regionName: "Origin Clearing",
       zone: "wilds",
     });

@@ -1,17 +1,77 @@
 import type { AudioCue, AudioRole } from "@resync-game-framework/api";
+import type { WeaponBaseKey } from "../logic/weaponGems/types";
 import type { GroundSurface } from "../logic/worldMap";
 
 /** Canonical generated audio clip identifiers for The Wanderers. */
 export const THE_WANDERERS_AUDIO_IDS = {
   ambience: "meadow-ambience",
+  anchor: "combat-anchor",
+  arc: "combat-arc",
+  automatic: "combat-automatic",
+  briar: "combat-briar",
+  burrow: "combat-burrow",
+  cannon: "combat-cannon",
+  cards: "combat-cards",
+  chain: "combat-chain",
+  claws: "combat-claws",
+  collapse: "combat-collapse",
+  crit: "combat-crit",
+  crossbow: "combat-crossbow",
   dodge: "dodge-dash",
   dodgeReady: "dodge-ready",
   enemyHit: "enemy-hit",
   enemyKilled: "enemy-killed",
+  evoAurora: "evo-aurora",
+  evoBlizzard: "evo-blizzard",
+  evoBoulderClack: "evo-boulder-clack",
+  evoBoulderCrumble: "evo-boulder-crumble",
+  evoBramble: "evo-bramble",
+  evoBriarAmbush: "evo-briar-ambush",
+  evoCinderPlant: "evo-cinder-plant",
+  evoCinderPop: "evo-cinder-pop",
+  evoCitadelWard: "evo-citadel-ward",
+  evoCragCharge: "evo-crag-charge",
+  evoCragDetonate: "evo-crag-detonate",
+  evoCragStomp: "evo-crag-stomp",
+  evoCrystalPlant: "evo-crystal-plant",
+  evoCrystalPop: "evo-crystal-pop",
+  evoCurse: "evo-curse",
+  evoErupt: "evo-erupt",
+  evoFreeze: "evo-freeze",
+  evoGlacier: "evo-glacier",
+  evoGuillotine: "evo-guillotine",
+  evoIronwoodCrown: "evo-ironwood-crown",
+  evoMagma: "evo-magma",
+  evoMeteor: "evo-meteor",
+  evoMonolithCharge: "evo-monolith-charge",
+  evoMonolithCrash: "evo-monolith-crash",
+  evoMonolithLaunch: "evo-monolith-launch",
+  evoMoveEmber: "evo-move-ember",
+  evoMoveFrost: "evo-move-frost",
+  evoMoveVerdant: "evo-move-verdant",
+  evoObelisk: "evo-obelisk",
+  evoObeliskShatter: "evo-obelisk-shatter",
+  evoPetals: "evo-petals",
+  evoPhoenix: "evo-phoenix",
+  evoQuake: "evo-quake",
+  evoReap: "evo-reap",
+  evoSeedBloom: "evo-seed-bloom",
+  evoSeedPlant: "evo-seed-plant",
+  evoShards: "evo-shards",
+  evoSpores: "evo-spores",
+  evoStagCharge: "evo-stag-charge",
+  evoSun: "evo-sun",
+  evoTectonicBurst: "evo-tectonic-burst",
+  evoTectonicTear: "evo-tectonic-tear",
+  evoWorldtree: "evo-worldtree",
+  finisher: "combat-finisher",
   footstepDirt: "footstep-dirt",
   footstepGrass: "footstep-grass",
   footstepStone: "footstep-stone",
   footstepWood: "footstep-wood",
+  frostRay: "combat-frostray",
+  gel: "impact-gel",
+  gelAlt: "impact-gelalt",
   gemSocket: "gem-socket",
   gemUnsocket: "gem-unsocket",
   golemDash: "golem-dash",
@@ -20,18 +80,54 @@ export const THE_WANDERERS_AUDIO_IDS = {
   golemLeap: "golem-leap",
   golemRoar: "golem-roar",
   golemSlam: "golem-slam",
+  greatsword: "combat-greatsword",
+  grenade: "combat-grenade",
   itemPickup: "item-pickup",
   levelUp: "level-up",
+  lunge: "combat-lunge",
+  mimic: "combat-mimic",
   musicEarth: "music-earth",
   musicFire: "music-fire",
   musicFrost: "music-frost",
   musicSanctuary: "music-sanctuary",
+  nova: "combat-nova",
+  parry: "combat-parry",
   playerHurt: "player-hurt",
+  polearm: "combat-polearm",
+  punch: "combat-punch",
+  repeater: "combat-repeater",
+  root: "combat-root",
+  scatter: "combat-scatter",
+  scythe: "combat-scythe",
+  shield: "combat-shield",
+  skull: "combat-skull",
+  slime: "combat-slime",
+  snare: "combat-snare",
+  sniper: "combat-sniper",
+  solar: "combat-solar",
+  spear: "combat-spear",
   statAllocate: "stat-allocate",
+  stone: "impact-stone",
+  stoneAlt: "impact-stonealt",
+  thorn: "combat-thorn",
+  torch: "combat-torch",
+  void: "combat-void",
+  volley: "combat-volley",
   waypoint: "waypoint-tap",
+  weaponBeamCast: "weapon-beam-cast",
   weaponEquip: "weapon-equip",
+  weaponMeleeBlade: "weapon-melee-blade",
+  weaponMeleeHeavy: "weapon-melee-heavy",
+  weaponMeleeLight: "weapon-melee-light",
   weaponPickup: "weapon-pickup",
+  weaponRangedArcane: "weapon-ranged-arcane",
+  weaponRangedBow: "weapon-ranged-bow",
+  weaponRangedFirearm: "weapon-ranged-firearm",
+  weaponRangedThrow: "weapon-ranged-throw",
   weaponUnequip: "weapon-unequip",
+  whip: "combat-whip",
+  wood: "impact-wood",
+  woodAlt: "impact-woodalt",
 } as const;
 
 /** One The Wanderers audio clip identifier. */
@@ -71,8 +167,616 @@ export interface TheWanderersAudioSpec {
   volume: number;
 }
 
+/** Short, dry combat transients leave room for overlapping hits and movement. */
+const combatSpecs = [
+  {
+    cue: "attack",
+    design:
+      "Small hot coal dropped and catching flame, soft fwip and crackle, 0.3s",
+    id: THE_WANDERERS_AUDIO_IDS.evoCinderPlant,
+    volume: 0.26,
+  },
+  {
+    cue: "attack",
+    design: "Ember coal bursting, tight fiery pop with bright sparks, 0.4s",
+    id: THE_WANDERERS_AUDIO_IDS.evoCinderPop,
+    volume: 0.38,
+  },
+  {
+    cue: "attack",
+    design:
+      "Volcanic ground eruption, deep whump and roaring flame plume, 0.9s",
+    id: THE_WANDERERS_AUDIO_IDS.evoErupt,
+    volume: 0.46,
+  },
+  {
+    cue: "attack",
+    design:
+      "Meteor whistling down for a split second then crashing with rocky explosion, 0.9s",
+    id: THE_WANDERERS_AUDIO_IDS.evoMeteor,
+    volume: 0.46,
+  },
+  {
+    cue: "attack",
+    design:
+      "Heavy stone slab cracking up through the ground with wet lava spatter, 0.8s",
+    id: THE_WANDERERS_AUDIO_IDS.evoMagma,
+    volume: 0.46,
+  },
+  {
+    cue: "attack",
+    design:
+      "Radiant sun igniting, swelling golden whoosh with warm choral shimmer texture, 1.2s",
+    id: THE_WANDERERS_AUDIO_IDS.evoSun,
+    volume: 0.46,
+  },
+  {
+    cue: "attack",
+    design:
+      "Ghostly blue flame curse igniting, hollow reversed whoosh and dark crackle, 1s",
+    id: THE_WANDERERS_AUDIO_IDS.evoCurse,
+    volume: 0.46,
+  },
+  {
+    cue: "attack",
+    design:
+      "Phoenix wings unfurling, fiery feather flap with a rising bright shimmer, 0.9s",
+    id: THE_WANDERERS_AUDIO_IDS.evoPhoenix,
+    volume: 0.46,
+  },
+  {
+    cue: "attack",
+    design:
+      "Tiny ice crystal forming, delicate glassy chime and frost creak, 0.3s",
+    id: THE_WANDERERS_AUDIO_IDS.evoCrystalPlant,
+    volume: 0.26,
+  },
+  {
+    cue: "attack",
+    design: "Ice crystal shattering into bright glass shards, crisp, 0.4s",
+    id: THE_WANDERERS_AUDIO_IDS.evoCrystalPop,
+    volume: 0.38,
+  },
+  {
+    cue: "attack",
+    design: "Volley of ice shards launched, fast glassy whooshes, 0.5s",
+    id: THE_WANDERERS_AUDIO_IDS.evoShards,
+    volume: 0.46,
+  },
+  {
+    cue: "attack",
+    design:
+      "Massive ice pillars slamming up, deep glacial crack and crunch, 0.9s",
+    id: THE_WANDERERS_AUDIO_IDS.evoGlacier,
+    volume: 0.46,
+  },
+  {
+    cue: "attack",
+    design: "Icy gale surging, howling wind burst with sleet hiss, 1.2s",
+    id: THE_WANDERERS_AUDIO_IDS.evoBlizzard,
+    volume: 0.46,
+  },
+  {
+    cue: "attack",
+    design: "Shimmering aurora sweep, airy crystalline glissando whoosh, 1s",
+    id: THE_WANDERERS_AUDIO_IDS.evoAurora,
+    volume: 0.46,
+  },
+  {
+    cue: "attack",
+    design:
+      "Huge icy scythe sweep, broad low blade whoosh ending in a cold ring, 0.7s",
+    id: THE_WANDERERS_AUDIO_IDS.evoReap,
+    volume: 0.46,
+  },
+  {
+    cue: "attack",
+    design:
+      "Everything freezing solid at once, air sucked inward then hard ice snap, 1s",
+    id: THE_WANDERERS_AUDIO_IDS.evoFreeze,
+    volume: 0.46,
+  },
+  {
+    cue: "attack",
+    design: "Seed pushed into soft soil with a tiny sprout pop, 0.3s",
+    id: THE_WANDERERS_AUDIO_IDS.evoSeedPlant,
+    volume: 0.48,
+  },
+  {
+    cue: "attack",
+    design:
+      "Punchy fantasy RPG plant-sprout whoosh: crisp springy soil-pop transient launching immediately into a brisk, juicy rising leafy whoosh and swirling foliage burst as vines shoot upward. Bold, loud, clear, energetic across warm low-mid body and bright rushing leaf highs. No bells, no chimes, no harp, no dings, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoSeedBloom,
+    volume: 0.58,
+  },
+  {
+    cue: "attack",
+    design:
+      "Thorny vines tearing up through soil, creaking wood and rustling leaves, 0.9s",
+    id: THE_WANDERERS_AUDIO_IDS.evoBramble,
+    volume: 0.56,
+  },
+  {
+    cue: "attack",
+    design:
+      "Heavy fantasy Briar Guillotine executioner blade plunging downward: rapid downward metallic cleaver whoosh slamming straight into earth with a colossal heavy ironwood-and-steel chop, snapping thorny vines, and a crisp venomous hiss, 0.85s",
+    id: THE_WANDERERS_AUDIO_IDS.evoGuillotine,
+    volume: 0.64,
+  },
+  {
+    cue: "attack",
+    design:
+      "Swift dark-briar shadow ambush teleport: snappy rustling vine-root whip zip launching into a sharp thorny bramble burst and quick venomous sting, 0.42s",
+    id: THE_WANDERERS_AUDIO_IDS.evoBriarAmbush,
+    volume: 0.54,
+  },
+  {
+    cue: "attack",
+    design:
+      "Regal ironwood antler wave erupting radially: punchy resonant hardwood crack and twisting gnarled timber surge sweeping outward with snapping branches and seismic wood shockwave, 0.65s",
+    id: THE_WANDERERS_AUDIO_IDS.evoIronwoodCrown,
+    volume: 0.6,
+  },
+  {
+    cue: "attack",
+    design:
+      "Thunderous ironwood stag antler charge: heavy galloping woody hoofbeats accelerating with rushing wind and rattling gnarled antlers, 0.65s",
+    id: THE_WANDERERS_AUDIO_IDS.evoStagCharge,
+    volume: 0.56,
+  },
+  {
+    cue: "attack",
+    design: "Earthquake slam, deep ground thud with rolling rubble, 1s",
+    id: THE_WANDERERS_AUDIO_IDS.evoQuake,
+    volume: 0.56,
+  },
+  {
+    cue: "attack",
+    design:
+      "Punchy 0.9s non-looping fantasy RPG sound effect, close-miked and dry: a massive stone behemoth stomps the ground and eight giant obsidian boulders heave violently up out of cracked earth! Deep seismic thud at 0.00 fused with heavy granite cracking and boulders rumbling upward through soil, weighty and crisp, fades cleanly by 0.9s. No voice, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoCragStomp,
+    volume: 0.64,
+  },
+  {
+    cue: "attack",
+    design:
+      "Short 0.3s non-looping fantasy RPG foley sound effect, close-miked and dry: two huge solid granite boulders slamming sharply together like giant heavy billiard balls! One tight resonant stone-on-stone clack and heavy knock at 0.00 with a brief crisp pebble scatter, punchy and clean, fully silent by 0.3s. No voice, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoBoulderClack,
+    volume: 0.52,
+  },
+  {
+    cue: "attack",
+    design:
+      "Short 0.65s non-looping fantasy RPG foley sound effect, close-miked and dry: a large cracked boulder crumbling and collapsing softly into rubble and dust! Crisp dry rock crack breaking apart into trickling gravel pebbles and a gentle dusty settling puff fading to silence by 0.65s. No voice, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoBoulderCrumble,
+    volume: 0.36,
+  },
+  {
+    cue: "attack",
+    design:
+      "Short 0.85s non-looping fantasy RPG sound effect, close-miked and dry: a living obsidian mountain swelling larger as it charges up a giant rolling boulder dash! Deep subterranean magma rumble rising steadily in pitch and intensity with gritty grinding basalt rock slabs pressing outward, taut rising energy, no voice, no music, no chimes.",
+    id: THE_WANDERERS_AUDIO_IDS.evoCragCharge,
+    volume: 0.44,
+  },
+  {
+    cue: "attack",
+    design:
+      "Massive 1.1s non-looping fantasy RPG explosion sound effect: a giant molten-cracked obsidian boulder detonates outward! Instant sharp shattering granite blast fused with a deep seismic sub-bass boom at 0.00, fiery magma whoosh, and heavy rock chunks scattering into a short fading rumble. Bold, punchy, fully gone by 1.1s. No voice, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoCragDetonate,
+    volume: 0.68,
+  },
+  {
+    cue: "attack",
+    design:
+      "Short 0.9s non-looping fantasy RPG sound effect, close-miked and dry: a massive boulder creature crouching down to charge up a giant leap, low rumbling bedrock tremor rising slowly in tension with gritty stone slabs grinding softly together, crisp subtle crystal hum climbing slightly at the end. No voice, no music, no chimes.",
+    id: THE_WANDERERS_AUDIO_IDS.evoMonolithCharge,
+    volume: 0.42,
+  },
+  {
+    cue: "attack",
+    design:
+      "Punchy 0.8s non-looping fantasy RPG sound effect: colossal stone monarch rockets straight up into the sky! Massive deep rock push-off thud at 0.00 fused directly into an intense rising upward wind blast and whipping air rush fading up into the clouds, dry tactile low-mid punch with crisp soaring highs. No voice, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoMonolithLaunch,
+    volume: 0.56,
+  },
+  {
+    cue: "attack",
+    design:
+      "Massive 1.5s non-looping fantasy RPG impact sound effect: a giant crystal-armored stone monolith crashes straight down from the sky! Instant sharp cracking stone impact fused with a huge deep seismic sub-bass slam at 0.00, brief shimmering golden crystal burst, and gritty broken boulders tumbling outward into a dwindling earthquake rumble. Bold, weighty, punchy, fully gone by 1.5s. No voice, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoMonolithCrash,
+    volume: 0.78,
+  },
+  {
+    cue: "attack",
+    design:
+      "Crisp 0.65s non-looping fantasy RPG telegraph sound effect: three glowing crystal fault lines tearing rapidly outward across stone ground! Fast snapping rock fracture zip at 0.00 racing outward with gritty scraping pebbles and a rising taut amber-crystal resonance hum building tension just before detonation. Dry, sharp, dramatic, no voice, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoTectonicTear,
+    volume: 0.52,
+  },
+  {
+    cue: "attack",
+    design:
+      "Punchy 1.1s non-looping fantasy RPG explosion sound effect: jagged golden crystal spires and mossy boulders erupt straight upward out of a cracked fault line! Snappy shattering stone-and-crystal blast fused with a tight heavy earth boom and bright sparkling mineral shards scattering downward. Clear, crunchy, energetic, fades cleanly by 1.1s. No voice, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoTectonicBurst,
+    volume: 0.62,
+  },
+  {
+    cue: "attack",
+    design:
+      "Punchy 0.9s non-looping fantasy RPG spore cloud launch sound effect: crisp bulbous mushroom puffball burst launching immediately into a bold, forceful rushing blast of pressurized mist and dense fizzy green spore clouds blowing outward, then tapering off softly into airy crackling hiss as the cloud slows down. No voices, no bells, no chimes, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoSpores,
+    volume: 0.66,
+  },
+  {
+    cue: "attack",
+    design:
+      "Punchy fantasy RPG giant tree eruption: crisp woody trunk crack and resonant wooden creak launching immediately into a brisk rising rush of thickening branches and a bright, lush burst of rustling fluttering leaves. Loud, clear, energetic across warm wooden midrange and crisp airy foliage highs without sub-bass rumble. No bells, no chimes, no harp, no dings, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoWorldtree,
+    volume: 0.72,
+  },
+  {
+    cue: "attack",
+    design:
+      "Stone obelisk landing with a heavy thud and a resonant rune hum, 0.9s",
+    id: THE_WANDERERS_AUDIO_IDS.evoObelisk,
+    volume: 0.56,
+  },
+  {
+    cue: "impact",
+    design:
+      "Magical carved stone ward barrier deflecting an incoming bolt: crisp golden rune chime over a short muted stone ring, 0.35s",
+    id: THE_WANDERERS_AUDIO_IDS.evoCitadelWard,
+    volume: 0.42,
+  },
+  {
+    cue: "impact",
+    design:
+      "Heavy ancient rune obelisk cracking and bursting open outward: chunky stone shatter crunch with a deep warm golden shield swell activating right after, 0.75s",
+    id: THE_WANDERERS_AUDIO_IDS.evoObeliskShatter,
+    volume: 0.52,
+  },
+  {
+    cue: "attack",
+    design:
+      "Whirl of petals, silky flutter gust with a gentle bell sparkle, 0.8s",
+    id: THE_WANDERERS_AUDIO_IDS.evoPetals,
+    volume: 0.54,
+  },
+  {
+    cue: "attack",
+    design: "Fast fiery dash, flame whoosh with trailing crackle, 0.4s",
+    id: THE_WANDERERS_AUDIO_IDS.evoMoveEmber,
+    volume: 0.32,
+  },
+  {
+    cue: "attack",
+    design: "Quick icy teleport, glassy blink and cold air puff, 0.35s",
+    id: THE_WANDERERS_AUDIO_IDS.evoMoveFrost,
+    volume: 0.32,
+  },
+  {
+    cue: "attack",
+    design: "Diving through soil, earthy burrow scoop with leafy rush, 0.45s",
+    id: THE_WANDERERS_AUDIO_IDS.evoMoveVerdant,
+    volume: 0.68,
+  },
+  {
+    cue: "impact",
+    design:
+      "Sharp flint chip over a solid boulder thud, short gritty crunch. Loud, dry, one tight contact at time zero, 0.15s decay",
+    id: THE_WANDERERS_AUDIO_IDS.stoneAlt,
+    volume: 0.55,
+  },
+  {
+    cue: "impact",
+    design:
+      "Heavy stone impact with a crisp granite crack and tiny gravel ticks. Loud, dry, one tight contact at time zero, 0.15s decay",
+    id: THE_WANDERERS_AUDIO_IDS.stone,
+    volume: 0.55,
+  },
+  {
+    cue: "impact",
+    design:
+      "Full hollow knock into a tree trunk, bark crunch and quick twig snap. Loud, dry, one tight contact at time zero, 0.15s decay",
+    id: THE_WANDERERS_AUDIO_IDS.woodAlt,
+    volume: 0.55,
+  },
+  {
+    cue: "impact",
+    design:
+      "Hard woody whack splitting a dry branch with a crisp splinter crack. Loud, dry, one tight contact at time zero, 0.15s decay",
+    id: THE_WANDERERS_AUDIO_IDS.wood,
+    volume: 0.55,
+  },
+  {
+    cue: "impact",
+    design:
+      "Strong springy squelch, bursting water balloon over a tight punchy smack. Loud, dry, one tight contact at time zero, 0.15s decay",
+    id: THE_WANDERERS_AUDIO_IDS.gelAlt,
+    volume: 0.55,
+  },
+  {
+    cue: "impact",
+    design:
+      "Punchy rubbery slap into a dense gelatinous slime, wet pop with a tight bass thump. Loud, dry, one tight contact at time zero, 0.15s decay",
+    id: THE_WANDERERS_AUDIO_IDS.gel,
+    volume: 0.55,
+  },
+  {
+    cue: "attack",
+    design:
+      "Crisp playing cards flicked at speed, papery snap followed by a slicing flutter. Full volume, punchy from the first millisecond, 0.25s",
+    id: THE_WANDERERS_AUDIO_IDS.cards,
+    volume: 0.78,
+  },
+  {
+    cue: "attack",
+    design:
+      "Quick double bowstring snaps with ratchet clicks from a repeating crossbow. Full volume, punchy from the first millisecond, 0.25s",
+    id: THE_WANDERERS_AUDIO_IDS.repeater,
+    volume: 0.58,
+  },
+  {
+    cue: "attack",
+    design:
+      "Short three-shot burst of tight staccato arcade gunfire with punchy mechanical chatter. Full volume, punchy from the first millisecond, 0.25s",
+    id: THE_WANDERERS_AUDIO_IDS.automatic,
+    volume: 0.63,
+  },
+  {
+    cue: "attack",
+    design:
+      "Grenade tube launch, punchy compressed air thunk with a hollow resonant tail. Full volume, punchy from the first millisecond, 0.25s",
+    id: THE_WANDERERS_AUDIO_IDS.grenade,
+    volume: 0.5,
+  },
+  {
+    cue: "attack",
+    design:
+      "Sweeping crescent blade, eerie descending metal hiss with a sharp leading slice. Full volume, punchy from the first millisecond, 0.25s",
+    id: THE_WANDERERS_AUDIO_IDS.scythe,
+    volume: 0.55,
+  },
+  {
+    cue: "attack",
+    design:
+      "Fast polearm sweep with a wooden whirl and metallic cutting edge. Full volume, punchy from the first millisecond, 0.25s",
+    id: THE_WANDERERS_AUDIO_IDS.polearm,
+    volume: 0.55,
+  },
+  {
+    cue: "attack",
+    design:
+      "A single spear thrust, airy pointed zip and short woody shaft knock. Full volume, punchy from the first millisecond, 0.25s",
+    id: THE_WANDERERS_AUDIO_IDS.spear,
+    volume: 0.64,
+  },
+  {
+    cue: "attack",
+    design:
+      "Three fast talon scratches fused into a crisp ripping swipe. Full volume, punchy from the first millisecond, 0.25s",
+    id: THE_WANDERERS_AUDIO_IDS.claws,
+    volume: 0.47,
+  },
+  {
+    cue: "attack",
+    design:
+      "Massive two handed sword swing, deep broad blade whoosh with a sharp steel edge. Full volume, punchy from the first millisecond, 0.25s",
+    id: THE_WANDERERS_AUDIO_IDS.greatsword,
+    volume: 0.48,
+  },
+  {
+    cue: "attack",
+    design:
+      "Heavy iron anchor swung through air with a chain tug and weighty metal clunk. Full volume, punchy from the first millisecond, 0.25s",
+    id: THE_WANDERERS_AUDIO_IDS.anchor,
+    volume: 0.51,
+  },
+  {
+    cue: "attack",
+    design:
+      "Fast martial arts fist punch whoosh through air, crisp sharp air swoosh with tight weighty snap, 0.18s",
+    id: THE_WANDERERS_AUDIO_IDS.punch,
+    volume: 0.57,
+  },
+  {
+    cue: "attack",
+    design:
+      "Powerful uppercut, fast rising whoosh into bassy padded wallop, 0.32s",
+    id: THE_WANDERERS_AUDIO_IDS.finisher,
+    volume: 0.65,
+  },
+  {
+    cue: "attack",
+    design: "Bullwhip uncoils with a crisp rounded leather crack, 0.22s",
+    id: THE_WANDERERS_AUDIO_IDS.whip,
+    volume: 0.56,
+  },
+  {
+    cue: "attack",
+    design:
+      "Nunchaku spin with a pair of woody clacks and tiny chain rattle, 0.24s",
+    id: THE_WANDERERS_AUDIO_IDS.chain,
+    volume: 0.59,
+  },
+  {
+    cue: "attack",
+    design: "Chunky oak shield bash with muted bronze rim clonk, 0.23s",
+    id: THE_WANDERERS_AUDIO_IDS.shield,
+    volume: 0.52,
+  },
+  {
+    cue: "attack",
+    design:
+      "Mechanical crossbow latch click into taut wood snap and bolt hiss, 0.2s",
+    id: THE_WANDERERS_AUDIO_IDS.crossbow,
+    volume: 0.48,
+  },
+  {
+    cue: "attack",
+    design:
+      "Hand cannon discharge, low punchy brass bark and short smoky tail, 0.32s",
+    id: THE_WANDERERS_AUDIO_IDS.cannon,
+    volume: 0.73,
+  },
+  {
+    cue: "attack",
+    design:
+      "Short chunky shotgun blast with a tight scattering of pellets and wooden pump clack, 0.33s",
+    id: THE_WANDERERS_AUDIO_IDS.scatter,
+    volume: 0.51,
+  },
+  {
+    cue: "attack",
+    design: "Sharp rifle report with a narrow whistling air trail, 0.3s",
+    id: THE_WANDERERS_AUDIO_IDS.sniper,
+    volume: 0.76,
+  },
+  {
+    cue: "attack",
+    design:
+      "Hollow bone clatter and ghostly compressed air burst launching a skull, 0.3s",
+    id: THE_WANDERERS_AUDIO_IDS.skull,
+    volume: 0.77,
+  },
+  {
+    cue: "attack",
+    design:
+      "Flaming torch flung through air, brief fire rush with ember crackle, 0.24s",
+    id: THE_WANDERERS_AUDIO_IDS.torch,
+    volume: 0.75,
+  },
+  {
+    cue: "attack",
+    design:
+      "Icy beam ignition, crisp frost crackling into a thin glassy hiss, 0.36s",
+    id: THE_WANDERERS_AUDIO_IDS.frostRay,
+    volume: 0.54,
+  },
+  {
+    cue: "attack",
+    design: "Electric beam snaps on with a bright forked lightning zap, 0.28s",
+    id: THE_WANDERERS_AUDIO_IDS.arc,
+    volume: 0.58,
+  },
+  {
+    cue: "attack",
+    design: "Focused sunbeam erupts with a hot rushing flare, 0.35s",
+    id: THE_WANDERERS_AUDIO_IDS.solar,
+    volume: 0.54,
+  },
+  {
+    cue: "attack",
+    design:
+      "Dark sucking beam, reversed air rush into a deep hollow pulse, 0.38s",
+    id: THE_WANDERERS_AUDIO_IDS.void,
+    volume: 0.46,
+  },
+  {
+    cue: "attack",
+    design:
+      "Ink magic bursting outward in a wide splash with a warm bass wave, 0.45s",
+    id: THE_WANDERERS_AUDIO_IDS.nova,
+    volume: 0.39,
+  },
+  {
+    cue: "impact",
+    design:
+      "Critical hit accent, sharp split wood crack with bright flecks of crystal, 0.2s",
+    id: THE_WANDERERS_AUDIO_IDS.crit,
+    volume: 0.37,
+  },
+  {
+    cue: "impact",
+    design:
+      "Perfect deflection, clean bright steel ping and soft recoil, 0.25s",
+    id: THE_WANDERERS_AUDIO_IDS.parry,
+    volume: 0.36,
+  },
+  {
+    cue: "attack",
+    design:
+      "Bouncy moss slime belly flop, rubbery plop and wet leafy splat, 0.26s",
+    id: THE_WANDERERS_AUDIO_IDS.slime,
+    volume: 0.44,
+  },
+  {
+    cue: "attack",
+    design:
+      "Tiny mushroom archer shoots a thorn, springy stalk snap into a dart zip, 0.2s",
+    id: THE_WANDERERS_AUDIO_IDS.thorn,
+    volume: 0.42,
+  },
+  {
+    cue: "attack",
+    design:
+      "Mole erupts through loose soil with gravel crunch and low earthy thud, 0.4s",
+    id: THE_WANDERERS_AUDIO_IDS.burrow,
+    volume: 0.48,
+  },
+  {
+    cue: "attack",
+    design:
+      "Stone chest monster bites shut, creaky hinge into chunky rock jaw clack, 0.3s",
+    id: THE_WANDERERS_AUDIO_IDS.mimic,
+    volume: 0.48,
+  },
+  {
+    cue: "attack",
+    design:
+      "Forest summoning spell, twisted roots sprout rapidly with woody creaks and magical pollen fizz, 0.46s",
+    id: THE_WANDERERS_AUDIO_IDS.root,
+    volume: 0.44,
+  },
+  {
+    cue: "attack",
+    design:
+      "Briar sniper fires a single high velocity barb, taut vine snap and narrow whistling hiss, 0.33s",
+    id: THE_WANDERERS_AUDIO_IDS.briar,
+    volume: 0.46,
+  },
+  {
+    cue: "attack",
+    design:
+      "Three tiny fire seeds spat in a rapid fan, crackling pops and airy zip, 0.3s",
+    id: THE_WANDERERS_AUDIO_IDS.volley,
+    volume: 0.46,
+  },
+  {
+    cue: "attack",
+    design:
+      "Thorny roots snap upward and constrict, crunchy vines and leaf rustle, 0.35s",
+    id: THE_WANDERERS_AUDIO_IDS.snare,
+    volume: 0.46,
+  },
+  {
+    cue: "attack",
+    design:
+      "Bramble beast lunges, rushing foliage into a woody shoulder check, 0.3s",
+    id: THE_WANDERERS_AUDIO_IDS.lunge,
+    volume: 0.46,
+  },
+  {
+    cue: "death",
+    design:
+      "Massive stone forest golem collapses, deep boulder crash with a shower of gravel and snapping branches, 1.1s",
+    id: THE_WANDERERS_AUDIO_IDS.collapse,
+    volume: 0.45,
+  },
+] as const;
+
 /** Canonical audio roster for The Wanderers (`the-wanderers`). */
 export const THE_WANDERERS_AUDIO_SPECS: readonly TheWanderersAudioSpec[] = [
+  ...combatSpecs.map(
+    ({ id, cue, volume, design }): TheWanderersAudioSpec => ({
+      cue,
+      id,
+      loop: false,
+      prompt: `${theWanderersAudioTag(id)} ${design}. One immediate isolated action RPG sound effect, close and tactile with a clear transient, then silence. No voices, ambience or music.`,
+      role: "effect",
+      volume,
+    }),
+  ),
   {
     cue: "impact",
     id: THE_WANDERERS_AUDIO_IDS.footstepGrass,
@@ -135,7 +839,7 @@ export const THE_WANDERERS_AUDIO_SPECS: readonly TheWanderersAudioSpec[] = [
     loop: false,
     prompt: `${theWanderersAudioTag(THE_WANDERERS_AUDIO_IDS.enemyHit)} Crisp punchy cartoon melee impact smack with a bright woody snap and soft squishy thump, 0.2s gesture followed by silence, hand-drawn 2D action game hit SFX.`,
     role: "effect",
-    volume: 0.25,
+    volume: 0.4,
   },
   {
     cue: "impact",
@@ -186,6 +890,70 @@ export const THE_WANDERERS_AUDIO_SPECS: readonly TheWanderersAudioSpec[] = [
     volume: 0.14,
   },
   {
+    cue: "attack",
+    id: THE_WANDERERS_AUDIO_IDS.weaponMeleeLight,
+    loop: false,
+    prompt: `${theWanderersAudioTag(THE_WANDERERS_AUDIO_IDS.weaponMeleeLight)} Subtle crisp light melee flick whoosh for daggers, claws, or whip: soft airy cloth snap and gentle low impulse, quiet non-fatiguing 0.18s gesture followed by silence, cozy hand-drawn 2D action RPG SFX.`,
+    role: "effect",
+    volume: 0.57,
+  },
+  {
+    cue: "attack",
+    id: THE_WANDERERS_AUDIO_IDS.weaponMeleeBlade,
+    loop: false,
+    prompt: `${theWanderersAudioTag(THE_WANDERERS_AUDIO_IDS.weaponMeleeBlade)} Subtle sleek steel blade slice whisper for katana, spear, or scythe: gentle airy metallic swish without harsh ringing, quiet 0.2s gesture followed by silence, cozy hand-drawn 2D action RPG SFX.`,
+    role: "effect",
+    volume: 0.56,
+  },
+  {
+    cue: "attack",
+    id: THE_WANDERERS_AUDIO_IDS.weaponMeleeHeavy,
+    loop: false,
+    prompt: `${theWanderersAudioTag(THE_WANDERERS_AUDIO_IDS.weaponMeleeHeavy)} Subtle warm heavy weapon swing for greatsword, warhammer, or anchor: low muffled air swoosh with a soft muted weight impulse, restrained 0.26s gesture followed by silence, cozy hand-drawn 2D action RPG SFX.`,
+    role: "effect",
+    volume: 0.47,
+  },
+  {
+    cue: "attack",
+    id: THE_WANDERERS_AUDIO_IDS.weaponRangedBow,
+    loop: false,
+    prompt: `${theWanderersAudioTag(THE_WANDERERS_AUDIO_IDS.weaponRangedBow)} Subtle soft wooden bowstring release twang and brief feathery arrow zip, quiet non-intrusive 0.18s gesture followed by silence, cozy hand-drawn 2D action RPG SFX.`,
+    role: "effect",
+    volume: 0.51,
+  },
+  {
+    cue: "attack",
+    id: THE_WANDERERS_AUDIO_IDS.weaponRangedThrow,
+    loop: false,
+    prompt: `${theWanderersAudioTag(THE_WANDERERS_AUDIO_IDS.weaponRangedThrow)} Subtle light spinning throw flick for chakram, throwing cards, or torch: brief soft airy spin swish, quiet 0.16s gesture followed by silence, cozy hand-drawn 2D action RPG SFX.`,
+    role: "effect",
+    volume: 0.62,
+  },
+  {
+    cue: "attack",
+    id: THE_WANDERERS_AUDIO_IDS.weaponRangedArcane,
+    loop: false,
+    prompt: `${theWanderersAudioTag(THE_WANDERERS_AUDIO_IDS.weaponRangedArcane)} Subtle warm hollow magical bolt cast pop with a tiny delicate shimmer tail for wand or arcane projectile, quiet 0.2s gesture followed by silence, cozy hand-drawn 2D action RPG SFX.`,
+    role: "effect",
+    volume: 0.58,
+  },
+  {
+    cue: "attack",
+    id: THE_WANDERERS_AUDIO_IDS.weaponRangedFirearm,
+    loop: false,
+    prompt: `${theWanderersAudioTag(THE_WANDERERS_AUDIO_IDS.weaponRangedFirearm)} Subtle dampened storybook brass pop-snap shot for pistol or rifle, soft muffled percussion without loud gunshot harshness, quiet 0.16s gesture followed by silence, cozy hand-drawn 2D action RPG SFX.`,
+    role: "effect",
+    volume: 0.41,
+  },
+  {
+    cue: "attack",
+    id: THE_WANDERERS_AUDIO_IDS.weaponBeamCast,
+    loop: false,
+    prompt: `${theWanderersAudioTag(THE_WANDERERS_AUDIO_IDS.weaponBeamCast)} Subtle gentle crystalline beam hum pulse with a soft harmonic shimmer for prism staff or laser ray, quiet non-fatiguing 0.24s gesture followed by silence, cozy hand-drawn 2D action RPG SFX.`,
+    role: "effect",
+    volume: 0.43,
+  },
+  {
     cue: "build",
     id: THE_WANDERERS_AUDIO_IDS.gemSocket,
     loop: false,
@@ -221,9 +989,9 @@ export const THE_WANDERERS_AUDIO_SPECS: readonly TheWanderersAudioSpec[] = [
     cue: "attack",
     id: THE_WANDERERS_AUDIO_IDS.golemRoar,
     loop: false,
-    prompt: `${theWanderersAudioTag(THE_WANDERERS_AUDIO_IDS.golemRoar)} Colossal ancient mossy stone golem roaring deeply in a cavernous forest ruin, monstrous low gravelly boulder rumble rising into a thunderous earth-shaking bellow with grinding tectonic rock resonance and scattered falling pebbles, dramatic 1.45s boss taunt SFX followed by silence, hand-drawn fantasy action RPG.`,
+    prompt: `${theWanderersAudioTag(THE_WANDERERS_AUDIO_IDS.golemRoar)} Powerful primal monster boss roar of a giant mossy gorilla-like forest golem: deep guttural beast bellow and fierce resonant chest growl layered over a subtle low seismic earth rumble, ferocious 1.35s boss battle cry SFX followed by clean silence, no music, fantasy action RPG.`,
     role: "effect",
-    volume: 0.42,
+    volume: 0.36,
   },
   {
     cue: "attack",
@@ -343,4 +1111,72 @@ export function getMusicAudioIdForRegion(
  */
 export function shouldPlayMeadowAmbienceInRegion(regionName: string): boolean {
   return regionName !== "Ember Caldera" && regionName !== "Frostspire Reach";
+}
+
+/** Resolved weapon cast sound effect id and playback tuning. */
+export interface WeaponAttackSoundCue {
+  id: TheWanderersAudioId;
+  pitchJitter: number;
+  volumeScale: number;
+}
+
+const ids = THE_WANDERERS_AUDIO_IDS;
+/** Each base weapon has its own attack sample. Gains above balance the initial transient, not the silent tail. */
+export const WEAPON_SOUNDS = {
+  anchor: ids.anchor,
+  "arc-conduit": ids.arc,
+  "arcane-bolt": ids.weaponRangedArcane,
+  bow: ids.weaponRangedBow,
+  chakram: ids.weaponRangedThrow,
+  claws: ids.claws,
+  crossbow: ids.crossbow,
+  "frost-ray": ids.frostRay,
+  greatsword: ids.greatsword,
+  "grenade-launcher": ids.grenade,
+  "hand-cannon": ids.cannon,
+  katana: ids.weaponMeleeBlade,
+  "machine-gun": ids.automatic,
+  nunchucks: ids.chain,
+  pistol: ids.weaponRangedFirearm,
+  polearm: ids.polearm,
+  "prism-staff": ids.weaponBeamCast,
+  punch: ids.punch,
+  "repeater-crossbow": ids.repeater,
+  scythe: ids.scythe,
+  shield: ids.shield,
+  shotgun: ids.scatter,
+  "skull-cannon": ids.skull,
+  "sniper-rifle": ids.sniper,
+  "solar-lance": ids.solar,
+  spear: ids.spear,
+  "throwing-cards": ids.cards,
+  torches: ids.torch,
+  "twin-daggers": ids.weaponMeleeLight,
+  "void-siphon": ids.void,
+  warhammer: ids.weaponMeleeHeavy,
+  whip: ids.whip,
+} satisfies Record<WeaponBaseKey, TheWanderersAudioId>;
+
+/** Resolve a forged weapon or custom recipe, giving rapid volleys more headroom. */
+export function resolveWeaponAttackSound(
+  recipe: { delivery: string; nodes?: ReadonlyArray<{ featureId?: string }> },
+  options?: { chargeRatio?: number; weaponKey?: WeaponBaseKey },
+): WeaponAttackSoundCue {
+  const node = recipe.nodes?.find((n) => n.featureId?.includes("-weapon:"));
+  const key = options?.weaponKey ?? node?.featureId?.split(":")[1];
+  const boost = Math.max(0, Math.min(1, options?.chargeRatio ?? 0));
+  let id: TheWanderersAudioId = ids.weaponRangedArcane;
+  if (key && Object.hasOwn(WEAPON_SOUNDS, key))
+    id = WEAPON_SOUNDS[key as WeaponBaseKey];
+  else if (recipe.delivery === "beam") id = ids.weaponBeamCast;
+  else if (recipe.delivery === "melee") id = ids.weaponMeleeLight;
+  else if (recipe.delivery === "movement") id = ids.dodge;
+  else if (recipe.delivery === "area") id = ids.nova;
+  if (key === "punch" && boost >= 0.45) id = ids.finisher;
+  const rapid = key === "machine-gun" || key === "repeater-crossbow";
+  return {
+    id,
+    pitchJitter: rapid ? 0.12 : 0.075,
+    volumeScale: rapid ? 0.68 : 1 + boost * 0.22,
+  };
 }

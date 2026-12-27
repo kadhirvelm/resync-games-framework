@@ -1,0 +1,291 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+}
+
+.composerCard {
+  background: #fff;
+  border: 1px solid #e7e5e4;
+  border-radius: 18px;
+  display: grid;
+  gap: 20px;
+  grid-template-columns: minmax(220px, 280px) 1fr;
+  padding: 20px;
+
+  @media (width <= 760px) {
+    grid-template-columns: 1fr;
+  }
+}
+
+.dropzone {
+  align-items: center;
+  background:
+    linear-gradient(45deg, rgb(24 24 27 / 4%) 25%, transparent 25%),
+    linear-gradient(-45deg, rgb(24 24 27 / 4%) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgb(24 24 27 / 4%) 75%),
+    linear-gradient(-45deg, transparent 75%, rgb(24 24 27 / 4%) 75%),
+    #f5f5f4;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
+  background-size: 16px 16px;
+  border: 1.5px dashed #d6d3d1;
+  border-radius: 14px;
+  color: #52525b;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  justify-content: center;
+  min-height: 220px;
+  overflow: hidden;
+  padding: 16px;
+  position: relative;
+  text-align: center;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease;
+
+  &:hover {
+    border-color: #18181b;
+  }
+}
+
+.dropzonePreview {
+  height: 188px;
+  object-fit: contain;
+  width: 100%;
+}
+
+.dropzoneInput {
+  display: none;
+}
+
+.dropzoneLabel {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dropzoneHint {
+  color: #71717a;
+  font-size: 12px;
+}
+
+.clearPreviewBtn {
+  align-items: center;
+  background: rgb(255 255 255 / 92%);
+  border: 1px solid #d6d3d1;
+  border-radius: 999px;
+  color: #18181b;
+  cursor: pointer;
+  display: inline-flex;
+  height: 28px;
+  justify-content: center;
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  width: 28px;
+}
+
+.controls {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fieldGrid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+}
+
+.fieldLabel {
+  color: #3f3f46;
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+  font-weight: 600;
+  gap: 6px;
+}
+
+.textInput,
+.selectInput {
+  background: #fafaf9;
+  border: 1px solid #d6d3d1;
+  border-radius: 10px;
+  color: #18181b;
+  font-size: 13px;
+  font-weight: 400;
+  padding: 9px 12px;
+}
+
+.checkboxRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.checkboxLabel {
+  align-items: center;
+  color: #3f3f46;
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 12.5px;
+  font-weight: 500;
+  gap: 8px;
+}
+
+.helperText {
+  color: #71717a;
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0;
+}
+
+.cardGrid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+}
+
+.resultCard {
+  background: #fff;
+  border: 1px solid #e7e5e4;
+  border-radius: 16px;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  text-align: left;
+  transition:
+    border-color 140ms ease,
+    transform 140ms ease,
+    box-shadow 140ms ease;
+
+  &:hover {
+    border-color: #18181b;
+    box-shadow: 0 8px 20px rgb(24 24 27 / 8%);
+    transform: translateY(-1px);
+  }
+}
+
+.cardStage {
+  align-items: center;
+  display: flex;
+  height: 168px;
+  justify-content: center;
+  padding: 12px;
+}
+
+.cardImage {
+  max-height: 144px;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.cardMeta {
+  border-top: 1px solid #f4f4f5;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+}
+
+.cardTitle {
+  color: #18181b;
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cardSub {
+  color: #71717a;
+  font-size: 12px;
+}
+
+.compareStack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.compareGrid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+
+  @media (width <= 680px) {
+    grid-template-columns: 1fr;
+  }
+}
+
+.comparePane {
+  border: 1px solid #e4e4e7;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.compareHeader {
+  background: #fafafa;
+  border-bottom: 1px solid #e4e4e7;
+  color: #3f3f46;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 12px;
+}
+
+.compareStage {
+  align-items: center;
+  display: flex;
+  justify-content: center;
+  min-height: 280px;
+  overflow: auto;
+  padding: 16px;
+}
+
+.compareImage {
+  max-height: 320px;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.statsRow {
+  color: #52525b;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  gap: 12px;
+}
+
+.stageMeadow {
+  background-color: #6f9460;
+}
+
+.stageDark {
+  background-color: #243041;
+}
+
+.stageChecker {
+  background:
+    linear-gradient(45deg, rgb(24 24 27 / 7%) 25%, transparent 25%),
+    linear-gradient(-45deg, rgb(24 24 27 / 7%) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgb(24 24 27 / 7%) 75%),
+    linear-gradient(-45deg, transparent 75%, rgb(24 24 27 / 7%) 75%),
+    #f4f4f5;
+  background-position:
+    0 0,
+    0 10px,
+    10px -10px,
+    -10px 0;
+  background-size: 20px 20px;
+}

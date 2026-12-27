@@ -33,7 +33,9 @@ export interface BossPreviewPreset {
   evolutionTier: 0 | 1 | 2 | 3;
   /** Whether the preset targets a roaming Alpha Relic Guardian rather than a dormant boss. */
   isAlphaGuardian?: boolean;
-  /** Optional explicit spawn point for non-arena Alpha guardian previews. */
+  /** Optional role classification for per-level Admin preview UI and toast copy. */
+  previewKind?: "boss" | "creature" | "guardian";
+  /** Optional explicit spawn point for non-arena creature or Alpha guardian previews. */
   spawnPointOverride?: GridPoint;
   itemIds: readonly string[];
   label: string;
@@ -42,6 +44,15 @@ export interface BossPreviewPreset {
   statShares: AllocatedStats;
   subtitle: string;
   weapons: readonly BossPreviewWeaponSpec[];
+}
+
+/** One floor's jumpable creature, guardian, and boss previews in the Admin modal. */
+export interface FloorPreviewGroup {
+  accentColor: string;
+  id: string;
+  label: string;
+  presets: readonly BossPreviewPreset[];
+  regionName: string;
 }
 
 /** Ready-to-preview boss presets aligned with the 4 curated Wilds boss arenas. */
@@ -237,14 +248,164 @@ export const GUARDIAN_PREVIEW_PRESETS: readonly BossPreviewPreset[] = [
 ];
 
 /**
- * Finds a boss or Alpha Relic Guardian preview preset by spawn ID.
- * @param bossId - Spawn ID from `REGION_CONSTRUCT_BOSS_SPAWNS` or `GUARDIAN_PREVIEW_PRESETS`
+ * Floor 1 · Earth (Mossroot Hollow) creature previews covering every distinct
+ * creature type, the Alpha Relic Guardian, and the floor boss.
+ */
+export const FLOOR_1_EARTH_CREATURE_PREVIEWS: readonly BossPreviewPreset[] = [
+  {
+    accentColor: "#65a30d",
+    affinity: null,
+    arenaRadius: 0,
+    bossId: "slime-1",
+    bossPoint: { x: -217, y: -6.5 },
+    evolutionTier: 0,
+    itemIds: [],
+    label: "Moss Slime",
+    level: 1,
+    previewKind: "creature",
+    priorEncounterIds: [],
+    spawnPointOverride: { x: -222.5, y: -6.5 },
+    statShares: { attack: 1, defense: 0, health: 1, mana: 0, speed: 0 },
+    subtitle: "Room 1A · Creature",
+    weapons: [],
+  },
+  {
+    accentColor: "#15803d",
+    affinity: null,
+    arenaRadius: 0,
+    bossId: "earth-scout-1",
+    bossPoint: { x: -206, y: -9 },
+    evolutionTier: 0,
+    itemIds: [],
+    label: "Bramble Skirmisher",
+    level: 2,
+    previewKind: "creature",
+    priorEncounterIds: [],
+    spawnPointOverride: { x: -211.5, y: -9 },
+    statShares: { attack: 2, defense: 1, health: 1, mana: 0, speed: 0 },
+    subtitle: "Room 1A · Creature",
+    weapons: [
+      {
+        baseWeaponId: "melee:spear",
+        gemIds: [],
+        slotIndex: 0,
+      },
+    ],
+  },
+  {
+    accentColor: "#785a2e",
+    affinity: null,
+    arenaRadius: 0,
+    bossId: "earth-burrower-0",
+    bossPoint: { x: -204.5, y: 16.5 },
+    evolutionTier: 0,
+    itemIds: [],
+    label: "Loam Burrower",
+    level: 3,
+    previewKind: "creature",
+    priorEncounterIds: [],
+    spawnPointOverride: { x: -210.5, y: 16.5 },
+    statShares: { attack: 2, defense: 1, health: 2, mana: 0, speed: 0 },
+    subtitle: "Room 1A · Creature",
+    weapons: [
+      {
+        baseWeaponId: "melee:spear",
+        gemIds: [],
+        slotIndex: 0,
+      },
+    ],
+  },
+  {
+    accentColor: "#3f6212",
+    affinity: null,
+    arenaRadius: 0,
+    bossId: "earth-caller-1",
+    bossPoint: { x: -154.5, y: -15 },
+    evolutionTier: 0,
+    itemIds: ["clover-locket"],
+    label: "Rootcaller",
+    level: 4,
+    previewKind: "creature",
+    priorEncounterIds: [],
+    spawnPointOverride: { x: -160.5, y: -15 },
+    statShares: { attack: 2, defense: 2, health: 2, mana: 1, speed: 0 },
+    subtitle: "Room 1C · Creature",
+    weapons: [
+      {
+        baseWeaponId: "melee:spear",
+        gemIds: [],
+        slotIndex: 0,
+      },
+      {
+        baseWeaponId: "ranged:bow",
+        gemIds: [],
+        slotIndex: 2,
+      },
+    ],
+  },
+  {
+    accentColor: "#65604d",
+    affinity: null,
+    arenaRadius: 0,
+    bossId: "earth-mimic-0",
+    bossPoint: { x: -162.5, y: 1.5 },
+    evolutionTier: 0,
+    itemIds: ["stoneward-locket"],
+    label: "Stoneback Mimic",
+    level: 5,
+    previewKind: "creature",
+    priorEncounterIds: [],
+    spawnPointOverride: { x: -168.5, y: 1.5 },
+    statShares: { attack: 3, defense: 2, health: 2, mana: 1, speed: 0 },
+    subtitle: "Room 1C · Creature",
+    weapons: [
+      {
+        baseWeaponId: "melee:spear",
+        gemIds: ["gem:melee-preset:wideCleave"],
+        slotIndex: 0,
+      },
+      {
+        baseWeaponId: "ranged:bow",
+        gemIds: [],
+        slotIndex: 2,
+      },
+    ],
+  },
+  ...GUARDIAN_PREVIEW_PRESETS.map((preset) => ({
+    ...preset,
+    previewKind: "guardian" as const,
+  })),
+  ...BOSS_PREVIEW_PRESETS.filter(
+    (preset) => preset.bossId === "boss-meadow-golem",
+  ).map((preset) => ({
+    ...preset,
+    previewKind: "boss" as const,
+  })),
+];
+
+/** Per-floor preview groups exposed in the Admin modal (currently Floor 1 · Earth only). */
+export const FLOOR_PREVIEW_GROUPS: readonly FloorPreviewGroup[] = [
+  {
+    accentColor: "#366931",
+    id: "floor-1-earth",
+    label: "Floor 1 · Earth",
+    presets: FLOOR_1_EARTH_CREATURE_PREVIEWS,
+    regionName: "Mossroot Hollow",
+  },
+];
+
+/**
+ * Finds a boss, Alpha Relic Guardian, or creature preview preset by spawn ID.
+ * @param bossId - Spawn ID from `FLOOR_PREVIEW_GROUPS`, `BOSS_PREVIEW_PRESETS`, or `GUARDIAN_PREVIEW_PRESETS`
  * @returns Matching preset, or `undefined` if not found
  */
 export function getBossPreviewPreset(
   bossId: string,
 ): BossPreviewPreset | undefined {
   return (
+    FLOOR_1_EARTH_CREATURE_PREVIEWS.find(
+      (preset) => preset.bossId === bossId,
+    ) ??
     BOSS_PREVIEW_PRESETS.find((preset) => preset.bossId === bossId) ??
     GUARDIAN_PREVIEW_PRESETS.find((preset) => preset.bossId === bossId)
   );
@@ -418,6 +579,18 @@ export function buildBossPreviewState(
     gameplay.evolutionTier2FormId ?? null,
     gameplay.evolutionTier3FormId ?? null,
   );
+  let toastTitle = `Boss Preview · ${preset.label} (Lv. ${preset.level})`;
+  let toastBody =
+    "Step right into the arena to trigger the intro cutscene & fight.";
+  if (preset.previewKind === "creature") {
+    toastTitle = `Creature Preview · ${preset.label} (Lv. ${preset.level})`;
+    toastBody = `Head east to fight and preview ${preset.label}.`;
+  } else if (preset.isAlphaGuardian || preset.previewKind === "guardian") {
+    toastTitle = `Guardian Preview · ${preset.label} (Lv. ${preset.level})`;
+    toastBody =
+      "Head east inside Bramble Thicket to fight the Act 1 Relic Guardian.";
+  }
+
   gameplay = {
     ...gameplay,
     pendingEvolutionChoice: false,
@@ -425,13 +598,9 @@ export function buildBossPreviewState(
     stats: finalStats,
     toast: {
       accentColor: preset.accentColor,
-      body: preset.isAlphaGuardian
-        ? "Head east inside Bramble Thicket to fight the Act 1 Relic Guardian."
-        : "Step right into the arena to trigger the intro cutscene & fight.",
+      body: toastBody,
       remainingSeconds: 4.5,
-      title: preset.isAlphaGuardian
-        ? `Guardian Preview · ${preset.label} (Lv. ${preset.level})`
-        : `Boss Preview · ${preset.label} (Lv. ${preset.level})`,
+      title: toastTitle,
     },
   };
 

@@ -6,18 +6,20 @@ import {
   drawPaintedRingDecal,
   getSharedEnemyVfxImage,
 } from "../../data/bossParticleSet";
+import {
+  getChargePlowVfxImage,
+  getChargeWakeVfxImage,
+} from "../../data/chargeVisualSet";
+import { getEvolutionVfxImage } from "../../data/evolutionSkillArt";
+import { getSwiftWindVfxImage } from "../../data/swiftVisualSet";
 import { getWeaponVisualImage } from "../../data/weaponVisualSet";
 import type { GameplayState } from "../../logic/gameplayLoop";
-import {
-  SPATIAL_ENTITY_CATALOG,
-  type SpatialEntity,
-} from "../../logic/spatialFields";
+import type { SpatialEntity } from "../../logic/spatialFields";
 import {
   type GridPoint,
   type WorldCamera,
   worldToScreen,
 } from "../../logic/wandererSimulation";
-import { drawWorldLabel } from "./canvasHelpers";
 import {
   drawGroundTrailRibbon,
   type GroundTrailStyle,
@@ -29,6 +31,9 @@ const TRAIL_CROP_RECTS: Readonly<
   "burrow-trail": [0, 193, 512, 126],
   "fire-trail": [0, 201, 512, 109],
   "frost-blink-trail": [0, 201, 512, 109],
+  "mycelium-burrow-trail": [0, 195, 512, 123],
+  "quake-burrow-trail": [0, 174, 512, 167],
+  "rootway-trail": [0, 180, 512, 153],
 };
 
 /**
@@ -73,6 +78,65 @@ function drawPaintedTrailStrip(
       -thicknessPx * 0.25,
       -thicknessPx * 0.52,
       len + thicknessPx * 0.5,
+      thicknessPx,
+    );
+  }
+  ctx.restore();
+  return true;
+}
+
+/**
+ * Reveals a horizontal trail strip at its natural aspect ratio (repeating if
+ * longer than one tile) clipped strictly between `fromSp` and `toSp` so the
+ * stones never squash/stretch and both ends tuck cleanly under the crater and
+ * Wanderer.
+ * @param ctx - Canvas 2D rendering context
+ * @param slot - Ability VFX trail slot
+ * @param fromSp - Entry point in screen coordinates
+ * @param toSp - Current Wanderer foot point in screen coordinates
+ * @param thicknessPx - Drawn strip thickness in screen pixels
+ * @param alpha - Draw opacity (`0..1`)
+ * @returns `true` if the sprite was loaded and drawn
+ */
+function drawRevealedTrailStrip(
+  ctx: CanvasRenderingContext2D,
+  slot: AbilityVfxSlot,
+  fromSp: GridPoint,
+  toSp: GridPoint,
+  thicknessPx: number,
+  alpha: number,
+): boolean {
+  const img = getAbilityVfxImage(slot);
+  if (!img) return false;
+  const dx = toSp.x - fromSp.x;
+  const dy = toSp.y - fromSp.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 4) return false;
+  const crop = TRAIL_CROP_RECTS[slot];
+  const srcX = crop ? crop[0] : 0;
+  const srcY = crop ? crop[1] : 0;
+  const srcW = crop ? crop[2] : 512;
+  const srcH = crop ? crop[3] : 512;
+  const tileW = Math.max(8, thicknessPx * (srcW / srcH));
+  const angle = Math.atan2(dy, dx);
+
+  ctx.save();
+  ctx.translate(fromSp.x, fromSp.y);
+  ctx.rotate(angle);
+  ctx.globalAlpha = alpha;
+  ctx.beginPath();
+  ctx.rect(0, -thicknessPx * 0.5, len, thicknessPx);
+  ctx.clip();
+  for (let x = 0; x < len; x += tileW) {
+    ctx.drawImage(
+      img,
+      srcX,
+      srcY,
+      srcW,
+      srcH,
+      x,
+      -thicknessPx * 0.5,
+      tileW,
       thicknessPx,
     );
   }
@@ -437,7 +501,7 @@ export function drawBeamChargeTelegraph(
   width: number,
   height: number,
   hideHud = false,
-  label?: string,
+  _label?: string,
 ): void {
   const ratio = Math.max(0, Math.min(1, chargeRatio));
   const isFull = ratio >= 0.99;
@@ -514,16 +578,8 @@ export function drawBeamChargeTelegraph(
   ctx.arc(originSp.x, originSp.y, orbR * 0.72, 0, Math.PI * 2);
   ctx.fill();
 
-  if (!hideHud && label) {
-    drawWorldLabel(
-      ctx,
-      originSp.x,
-      originSp.y - gaugeR - 14,
-      label,
-      isFull ? "#263349" : "#fffaf0",
-      isFull ? "#facc15" : "#0284c7",
-    );
-  }
+  void hideHud;
+  void _label;
 
   ctx.restore();
 }
@@ -731,17 +787,6 @@ function drawSpatialConstruct(
         timeSeconds * 4 + Math.PI * 1.35,
       );
       ctx.stroke();
-
-      if (!hideHud) {
-        drawWorldLabel(
-          ctx,
-          portal.pt.x,
-          portal.pt.y - rPx - 8,
-          portal.label,
-          "#fffaf0",
-          field.color,
-        );
-      }
     }
   } else if (field.kind === "turret") {
     ctx.strokeStyle = field.color;
@@ -1085,39 +1130,443 @@ function drawSpatialConstruct(
     ctx.setLineDash([]);
   }
 
-  if (!hideHud && field.kind !== "portal-pair") {
-    let label = SPATIAL_ENTITY_CATALOG[field.kind].label;
-    if (field.kind === "elemental-field" && field.fieldElement) {
-      label = `${field.fieldElement.toUpperCase()} FIELD`;
-    } else if (field.kind === "black-hole" && field.absorbedProjectiles > 0) {
-      label = `Black Hole (${field.absorbedProjectiles})`;
-    } else if (field.kind === "amplification-field") {
-      label = `×${(field.amplificationMultiplier ?? 1.35).toFixed(2)}`;
-    }
-    const isSegment =
-      field.kind === "temporary-wall" ||
-      field.kind === "reflective-wall" ||
-      field.kind === "tether" ||
-      field.kind === "tripwire";
-    const isPylon =
-      field.kind === "turret" ||
-      field.kind === "totem" ||
-      field.kind === "decoy";
-    const endSp = field.anchorB
-      ? worldToScreen(field.anchorB, camera, width, height)
-      : a;
-    let labelX = a.x;
-    let labelY = a.y - rPx - 8;
-    if (isPylon) {
-      labelY = a.y - 34;
-    } else if (isSegment) {
-      labelX = (a.x + endSp.x) * 0.5;
-      labelY = (a.y + endSp.y) * 0.5 - 16;
-    }
-    drawWorldLabel(ctx, labelX, labelY, label, "#fffaf0", field.color);
+  void hideHud;
+
+  ctx.restore();
+}
+
+type PlayerStateBadgeGlyph =
+  | "bat"
+  | "burrow"
+  | "death-ward"
+  | "evasion"
+  | "fortify"
+  | "invuln"
+  | "phase"
+  | "reflect"
+  | "spirit";
+
+interface PlayerStateBadge {
+  accentColor: string;
+  bgColor: string;
+  glyph: PlayerStateBadgeGlyph;
+  maxDurationSeconds: number;
+  remainingSeconds: number;
+}
+
+/**
+ * Draws the bespoke Grove Archdruid Beast Shift aura wreath beneath the player,
+ * combining the hand-drawn `evo-beast-shift` ring with gentle rotation, a soft
+ * emerald-gold ground glow, and orbiting spore motes. Falls back cleanly to a
+ * painted vine-and-spore wreath before the PNG finishes decoding.
+ */
+function drawBeastShiftAura(
+  ctx: CanvasRenderingContext2D,
+  centerX: number,
+  centerY: number,
+  ppu: number,
+  remainingSeconds: number,
+  timeSeconds: number,
+): void {
+  const fade = Math.min(1, remainingSeconds / 0.25);
+  const pulse = 1 + Math.sin(timeSeconds * 8.5) * 0.06;
+  const radius = ppu * 1.48 * pulse;
+  const img = getEvolutionVfxImage("evo-beast-shift");
+
+  ctx.save();
+  ctx.translate(centerX, centerY);
+
+  // Soft emerald ground glow bed so the antlers and spores pop on any biome
+  const glow = ctx.createRadialGradient(
+    0,
+    0,
+    radius * 0.22,
+    0,
+    0,
+    radius * 1.15,
+  );
+  glow.addColorStop(0, `rgba(190, 242, 100, ${0.18 * fade})`);
+  glow.addColorStop(0.55, `rgba(132, 204, 22, ${0.34 * fade})`);
+  glow.addColorStop(1, "rgba(77, 124, 15, 0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, radius * 1.15, radius * 0.8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Hand-drawn circular wreath squashed into ground perspective
+  ctx.save();
+  ctx.scale(1, 0.72);
+  ctx.rotate(timeSeconds * 1.15);
+  if (img) {
+    ctx.globalAlpha = 0.96 * fade;
+    ctx.drawImage(img, -radius, -radius, radius * 2, radius * 2);
+  } else {
+    ctx.globalAlpha = 0.9 * fade;
+    ctx.strokeStyle = "#4d7c0f";
+    ctx.lineWidth = Math.max(4, ppu * 0.14);
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.78, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = "#bef264";
+    ctx.lineWidth = Math.max(2, ppu * 0.06);
+    ctx.setLineDash([10, 7]);
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.72, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.restore();
+
+  // Orbiting emerald-lime and warm gold lantern spore motes
+  for (let i = 0; i < 6; i++) {
+    const angle = timeSeconds * 3.1 + (i * Math.PI * 2) / 6;
+    const ox = Math.cos(angle) * radius * 0.86;
+    const oy =
+      Math.sin(angle) * radius * 0.56 -
+      Math.abs(Math.sin(angle * 2)) * ppu * 0.1;
+    ctx.globalAlpha = (0.7 + 0.3 * Math.sin(timeSeconds * 10 + i)) * fade;
+    ctx.fillStyle = i % 2 === 0 ? "#bef264" : "#fef08a";
+    ctx.beginPath();
+    ctx.arc(
+      ox,
+      oy,
+      Math.max(2.2, ppu * (i % 2 === 0 ? 0.075 : 0.055)),
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
   }
 
   ctx.restore();
+}
+
+/**
+ * Draws the Grove Archdruid's transformed **Beast Shift** wolf-stag sprite in
+ * place of the standing hero, complete with snappy morph-in overshoot, gliding
+ * sprint tilt + spore streaks, and a snappy morph-out burst back into the hero.
+ * Falls back cleanly to a painted silhouette until `evo-beast-form.png` loads.
+ * @param ctx - Canvas 2D context
+ * @param position - Live player world position
+ * @param facing - Horizontal facing sign (`-1` left, `1` right)
+ * @param velocity - Current player movement velocity for lean & trail direction
+ * @param form - Active `MovementFormState` carrying remaining/total duration
+ * @param camera - Active world camera
+ * @param width - Canvas CSS width
+ * @param height - Canvas CSS height
+ * @param timeSeconds - Animation clock in seconds
+ */
+export function drawBeastShiftForm(
+  ctx: CanvasRenderingContext2D,
+  position: GridPoint,
+  facing: -1 | 1,
+  velocity: GridPoint,
+  form: {
+    transformDurationSeconds?: number;
+    transformRemainingSeconds: number;
+  },
+  camera: WorldCamera,
+  width: number,
+  height: number,
+  timeSeconds: number,
+): void {
+  const sp = worldToScreen(position, camera, width, height);
+  const ppu = camera.pixelsPerUnit * camera.zoom;
+  const total = Math.max(0.4, form.transformDurationSeconds ?? 1.5);
+  const remaining = Math.max(0, form.transformRemainingSeconds);
+  const elapsed = Math.max(0, total - remaining);
+  const morphInDur = 0.16;
+  const morphOutDur = 0.18;
+
+  // Snappy spring-in / squash-out scale curves
+  let scaleX = 1;
+  let scaleY = 1;
+  let flashAlpha = 0;
+  let flashProgress = 0;
+  if (elapsed < morphInDur) {
+    const t = Math.min(1, elapsed / morphInDur);
+    // Overshoot pop from narrow/tall -> wide leaping beast
+    const ease = 1 - (1 - t) ** 3;
+    const pop = Math.sin(t * Math.PI) * 0.28;
+    scaleX = 0.55 + ease * 0.45 + pop;
+    scaleY = 1.28 - ease * 0.28 - pop * 0.35;
+    flashAlpha = (1 - t) * 0.92;
+    flashProgress = t;
+  } else if (remaining < morphOutDur) {
+    const t = Math.min(1, 1 - remaining / morphOutDur);
+    // Snappy squash-back pop into Archdruid
+    const pop = Math.sin(t * Math.PI) * 0.24;
+    scaleX = 1 - t * 0.42 + pop * 0.3;
+    scaleY = 1 + t * 0.28 - pop * 0.25;
+    flashAlpha = t * 0.95;
+    flashProgress = t;
+  }
+
+  const speed = Math.hypot(velocity.x, velocity.y);
+  const moveTilt = Math.max(
+    -0.14,
+    Math.min(0.14, (velocity.y / Math.max(1, speed || 1)) * 0.12),
+  );
+  const slideBob = Math.sin(timeSeconds * 16) * (speed > 0.3 ? 3.5 : 1.5);
+  const beastHeight = Math.max(66, Math.min(132, ppu * 1.65));
+  const img = getEvolutionVfxImage("evo-beast-form");
+  const imgW =
+    img && "naturalWidth" in img && (img as HTMLImageElement).naturalWidth > 0
+      ? (img as HTMLImageElement).naturalWidth
+      : 512;
+  const imgH =
+    img && "naturalHeight" in img && (img as HTMLImageElement).naturalHeight > 0
+      ? (img as HTMLImageElement).naturalHeight
+      : 288;
+  const beastWidth = beastHeight * (imgW / imgH);
+
+  // Ground contact shadow
+  ctx.save();
+  ctx.fillStyle = "rgba(26, 46, 5, 0.28)";
+  ctx.beginPath();
+  ctx.ellipse(
+    sp.x,
+    sp.y + 4,
+    beastWidth * 0.36 * scaleX,
+    beastHeight * 0.14,
+    0,
+    0,
+    Math.PI * 2,
+  );
+  ctx.fill();
+  ctx.restore();
+
+  // Streaming emerald-gold spore wisps behind the sliding beast
+  const trailDirX = speed > 0.25 ? -velocity.x / speed : -facing;
+  const trailDirY = speed > 0.25 ? -velocity.y / speed : 0;
+  ctx.save();
+  for (let i = 0; i < 6; i++) {
+    const phase = (timeSeconds * 4.2 + i / 6) % 1;
+    const dist = phase * beastWidth * 0.65;
+    const spreadY = Math.sin(i * 2.4 + timeSeconds * 8) * ppu * 0.28;
+    const wx = sp.x + trailDirX * dist;
+    const wy = sp.y - beastHeight * 0.38 + trailDirY * dist + spreadY;
+    ctx.globalAlpha = (1 - phase) * 0.85;
+    ctx.fillStyle = i % 2 === 0 ? "#bef264" : "#fef08a";
+    ctx.beginPath();
+    ctx.arc(wx, wy, Math.max(2, ppu * (1 - phase) * 0.13), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Transformed Beast sprite (or procedural silhouette fallback)
+  ctx.save();
+  ctx.translate(sp.x, sp.y - 4 + slideBob);
+  ctx.rotate(moveTilt * facing);
+  ctx.scale(facing * scaleX, scaleY);
+  if (img) {
+    ctx.drawImage(
+      img,
+      -beastWidth * 0.5,
+      -beastHeight * 0.88,
+      beastWidth,
+      beastHeight,
+    );
+  } else {
+    ctx.fillStyle = "#ecfccb";
+    ctx.strokeStyle = "#365314";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(
+      0,
+      -beastHeight * 0.36,
+      beastWidth * 0.28,
+      beastHeight * 0.22,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#4d7c0f";
+    ctx.beginPath();
+    ctx.arc(
+      beastWidth * 0.18,
+      -beastHeight * 0.48,
+      beastHeight * 0.18,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Snappy emerald-gold morph flash ring & burst on entry / exit
+  if (flashAlpha > 0.02) {
+    const burstR = ppu * (0.65 + flashProgress * 1.15);
+    ctx.save();
+    ctx.translate(sp.x, sp.y - ppu * 0.42);
+    const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, burstR);
+    glow.addColorStop(0, `rgba(254, 249, 195, ${flashAlpha * 0.85})`);
+    glow.addColorStop(0.5, `rgba(163, 230, 53, ${flashAlpha * 0.55})`);
+    glow.addColorStop(1, "rgba(77, 124, 15, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, burstR, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = `rgba(217, 249, 157, ${flashAlpha})`;
+    ctx.lineWidth = Math.max(2, ppu * 0.09 * (1 - flashProgress * 0.5));
+    ctx.beginPath();
+    ctx.arc(0, 0, burstR * 0.82, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/**
+ * Draws a centered vector glyph inside an overhead player state icon badge.
+ */
+function drawPlayerStateGlyph(
+  ctx: CanvasRenderingContext2D,
+  glyph: PlayerStateBadgeGlyph,
+  color: string,
+  size: number,
+): void {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.strokeStyle = color;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = Math.max(1.5, size * 0.28);
+
+  if (glyph === "phase") {
+    ctx.beginPath();
+    ctx.moveTo(0, -size * 0.95);
+    ctx.lineTo(size * 0.85, 0);
+    ctx.lineTo(0, size * 0.95);
+    ctx.lineTo(-size * 0.85, 0);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 0.26, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (glyph === "bat") {
+    ctx.beginPath();
+    ctx.moveTo(0, size * 0.25);
+    ctx.quadraticCurveTo(-size * 0.5, -size * 0.75, -size * 1.05, -size * 0.15);
+    ctx.quadraticCurveTo(-size * 0.55, size * 0.15, -size * 0.25, size * 0.45);
+    ctx.lineTo(0, size * 0.2);
+    ctx.lineTo(size * 0.25, size * 0.45);
+    ctx.quadraticCurveTo(size * 0.55, size * 0.15, size * 1.05, -size * 0.15);
+    ctx.quadraticCurveTo(size * 0.5, -size * 0.75, 0, size * 0.25);
+    ctx.closePath();
+    ctx.fill();
+  } else if (glyph === "spirit") {
+    ctx.beginPath();
+    ctx.moveTo(0, -size * 0.95);
+    ctx.quadraticCurveTo(size * 0.8, -size * 0.25, size * 0.55, size * 0.65);
+    ctx.quadraticCurveTo(size * 0.2, size * 0.35, 0, size * 0.8);
+    ctx.quadraticCurveTo(-size * 0.2, size * 0.35, -size * 0.55, size * 0.65);
+    ctx.quadraticCurveTo(-size * 0.8, -size * 0.25, 0, -size * 0.95);
+    ctx.closePath();
+    ctx.fill();
+  } else if (glyph === "burrow") {
+    ctx.beginPath();
+    ctx.arc(0, size * 0.45, size * 0.82, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-size * 0.45, -size * 0.55);
+    ctx.lineTo(0, -size * 0.15);
+    ctx.lineTo(size * 0.45, -size * 0.55);
+    ctx.stroke();
+  } else if (glyph === "fortify" || glyph === "reflect") {
+    ctx.beginPath();
+    ctx.moveTo(0, -size * 0.9);
+    ctx.lineTo(size * 0.78, -size * 0.5);
+    ctx.lineTo(size * 0.6, size * 0.35);
+    ctx.lineTo(0, size * 0.9);
+    ctx.lineTo(-size * 0.6, size * 0.35);
+    ctx.lineTo(-size * 0.78, -size * 0.5);
+    ctx.closePath();
+    if (glyph === "fortify") ctx.fill();
+    else ctx.stroke();
+  } else if (glyph === "invuln" || glyph === "death-ward") {
+    ctx.beginPath();
+    for (let i = 0; i < 8; i += 1) {
+      const a = (i * Math.PI) / 4 - Math.PI / 2;
+      const r = i % 2 === 0 ? size * 0.95 : size * 0.38;
+      if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+      else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(-size * 0.85, size * 0.15);
+    ctx.quadraticCurveTo(0, -size * 0.65, size * 0.85, -size * 0.15);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-size * 0.65, size * 0.55);
+    ctx.quadraticCurveTo(size * 0.05, size * 0.05, size * 0.65, size * 0.35);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Draws compact Hades-style circular status icon badges with radial duration
+ * sweeps above the player for non-obvious active forms and buffs.
+ */
+function drawOverheadPlayerStateBadges(
+  ctx: CanvasRenderingContext2D,
+  badges: readonly PlayerStateBadge[],
+  centerX: number,
+  rowY: number,
+  radius = 10.5,
+): void {
+  if (badges.length === 0) return;
+  const visible = badges.slice(0, 5);
+  const spacing = radius * 2 + 6;
+  const startX = centerX - ((visible.length - 1) * spacing) / 2;
+
+  for (let i = 0; i < visible.length; i += 1) {
+    const badge = visible[i];
+    if (!badge) continue;
+    const cx = startX + i * spacing;
+    const ratio = Math.max(
+      0,
+      Math.min(
+        1,
+        badge.remainingSeconds / Math.max(0.1, badge.maxDurationSeconds),
+      ),
+    );
+    ctx.save();
+    ctx.fillStyle = badge.bgColor;
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, rowY, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    if (ratio > 0) {
+      ctx.strokeStyle = badge.accentColor;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(
+        cx,
+        rowY,
+        radius - 1.5,
+        -Math.PI / 2,
+        -Math.PI / 2 + Math.PI * 2 * ratio,
+      );
+      ctx.stroke();
+    }
+
+    ctx.translate(cx, rowY);
+    drawPlayerStateGlyph(ctx, badge.glyph, badge.accentColor, radius * 0.56);
+    ctx.restore();
+  }
 }
 
 /**
@@ -1130,6 +1579,9 @@ function drawSpatialConstruct(
  * @param camera - Active world camera
  * @param width - Viewport width in CSS pixels
  * @param height - Viewport height in CSS pixels
+ * @param hideHud - Whether HUD overlays should be hidden
+ * @param layer - Optional draw layer filter (`"ground"` renders quake burrow & Beast Shift aura beneath actors, `"overhead"` renders everything else, `"all"` default)
+ * @param playerPosition - Optional live player world position so ground auras track frame-0 with zero lag
  */
 export function drawPowerLabVisualCues(
   ctx: CanvasRenderingContext2D,
@@ -1138,6 +1590,8 @@ export function drawPowerLabVisualCues(
   width: number,
   height: number,
   hideHud = false,
+  layer: "all" | "ground" | "overhead" = "all",
+  playerPosition?: GridPoint,
 ): void {
   const lab = gameplay.powerLab;
   if (!lab) return;
@@ -1147,222 +1601,454 @@ export function drawPowerLabVisualCues(
 
   const timeSeconds = lab.elapsedSeconds;
 
-  for (const field of lab.spatialEntities) {
-    drawSpatialConstruct(
+  // Grove Archdruid Beast Shift aura renders on the ground plane beneath actors
+  const beastShiftAnchor =
+    gameplay.studyPosition ?? playerPosition ?? lab.previousPosition;
+  const isBeastShiftActive = Boolean(
+    beastShiftAnchor &&
+      lab.movementForm.transformKind &&
+      lab.movementForm.transformRemainingSeconds > 0 &&
+      lab.movementForm.transformVisualTheme === "beast-shift",
+  );
+  if (
+    isBeastShiftActive &&
+    beastShiftAnchor &&
+    (layer === "ground" || layer === "all")
+  ) {
+    const bSp = worldToScreen(beastShiftAnchor, camera, width, height);
+    drawBeastShiftAura(
       ctx,
-      field,
-      camera,
-      width,
-      height,
-      hideHud,
+      bSp.x,
+      bSp.y,
+      ppu,
+      lab.movementForm.transformRemainingSeconds,
       timeSeconds,
     );
   }
-  // 1. Airborne shadows, height lift rings, and active extended status pills on enemies
-  for (const enemy of gameplay.enemies) {
-    const rt = lab.enemyRuntime[enemy.id];
-    if (!rt) continue;
-    const sp = worldToScreen(enemy.position, camera, width, height);
 
-    if (rt.airborne && rt.airborne.height > 0.01) {
-      const liftPx = rt.airborne.height * ppu * 0.85;
-      ctx.fillStyle = "rgba(38, 51, 73, 0.25)";
-      ctx.beginPath();
-      ctx.ellipse(sp.x, sp.y + 4, ppu * 0.42, ppu * 0.18, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = "#f97316";
-      ctx.lineWidth = 2.2;
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ctx.moveTo(sp.x, sp.y);
-      ctx.lineTo(sp.x, sp.y - liftPx);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      ctx.fillStyle = "rgba(249, 115, 22, 0.28)";
-      ctx.strokeStyle = "#f97316";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(sp.x, sp.y - liftPx, ppu * 0.45, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    }
-
-    if (!hideHud && rt.extendedStatuses.length > 0) {
-      const tagText = rt.extendedStatuses
-        .slice(0, 3)
-        .map((s) => s.id.toUpperCase())
-        .join(" · ");
-      drawWorldLabel(
+  if (layer !== "ground") {
+    for (const field of lab.spatialEntities) {
+      drawSpatialConstruct(
         ctx,
-        sp.x,
-        sp.y - ppu * 0.95,
-        tagText,
-        "#fffaf0",
-        "#0284c7",
+        field,
+        camera,
+        width,
+        height,
+        hideHud,
+        timeSeconds,
       );
+    }
+    // 1. Airborne shadows, height lift rings, and active extended status pills on enemies
+    for (const enemy of gameplay.enemies) {
+      const rt = lab.enemyRuntime[enemy.id];
+      if (!rt) continue;
+      const sp = worldToScreen(enemy.position, camera, width, height);
+
+      if (rt.airborne && rt.airborne.height > 0.01) {
+        const liftPx = rt.airborne.height * ppu * 0.85;
+        ctx.fillStyle = "rgba(38, 51, 73, 0.25)";
+        ctx.beginPath();
+        ctx.ellipse(sp.x, sp.y + 4, ppu * 0.42, ppu * 0.18, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = "#f97316";
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(sp.x, sp.y);
+        ctx.lineTo(sp.x, sp.y - liftPx);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = "rgba(249, 115, 22, 0.28)";
+        ctx.strokeStyle = "#f97316";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y - liftPx, ppu * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      if (!hideHud && rt.extendedStatuses.length > 0) {
+        const visible = rt.extendedStatuses.slice(0, 4);
+        const pipR = 4.5;
+        const gap = 12;
+        const startX = sp.x - ((visible.length - 1) * gap) / 2;
+        const pipY = sp.y - ppu * 0.92;
+        for (let i = 0; i < visible.length; i += 1) {
+          ctx.save();
+          ctx.fillStyle = "#38bdf8";
+          ctx.strokeStyle = "#1e293b";
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(startX + i * gap, pipY, pipR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
     }
   }
 
   // 1b. Persistent movement runtime entities: Underground Burrow mound, Dash Trail corridors & Dash Clones
   if (lab.activeBurrow?.active) {
     const burrow = lab.activeBurrow;
-    const fromSp = worldToScreen(burrow.from, camera, width, height);
-    const curSp = worldToScreen(burrow.position, camera, width, height);
-    const toSp = worldToScreen(burrow.to, camera, width, height);
-    const tunnelDx = curSp.x - fromSp.x;
-    const tunnelDy = curSp.y - fromSp.y;
-    const tunnelLen = Math.hypot(tunnelDx, tunnelDy);
-
-    const craterImg = getSharedEnemyVfxImage("burrow-mound");
-    const ridgeImg = getAbilityVfxImage("burrow-ridge") ?? craterImg;
-
-    // Hand-painted dug-earth furrow trail from dive point to moving crest
-    const trailH = Math.max(24, burrow.passRadius * 1.45 * ppu);
-    if (
-      !drawPaintedTrailStrip(
-        ctx,
-        "burrow-trail",
-        fromSp,
-        curSp,
-        trailH,
-        0.92,
-      ) &&
-      tunnelLen > 2
-    ) {
-      ctx.lineCap = "round";
-      ctx.globalAlpha = 0.42;
-      ctx.strokeStyle = "#854d0e";
-      ctx.lineWidth = Math.max(10, burrow.passRadius * 1.15 * ppu);
-      ctx.beginPath();
-      ctx.moveTo(fromSp.x, fromSp.y);
-      ctx.lineTo(curSp.x, curSp.y);
-      ctx.stroke();
-
-      ctx.globalAlpha = 0.82;
-      ctx.strokeStyle = "#ca8a04";
-      ctx.lineWidth = 3;
-      ctx.setLineDash([6, 5]);
-      ctx.beginPath();
-      ctx.moveTo(fromSp.x, fromSp.y);
-      ctx.lineTo(curSp.x, curSp.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    // Entry crater mound where the hero dove underground
-    if (craterImg) {
-      const entryW = ppu * 1.35;
-      const entryH = entryW * 0.64;
-      ctx.save();
-      ctx.globalAlpha = 0.72;
-      ctx.drawImage(
-        craterImg,
-        fromSp.x - entryW * 0.5,
-        fromSp.y - entryH * 0.62,
-        entryW,
-        entryH,
-      );
-      ctx.restore();
-    }
-
-    // Hand-painted mossy target eruption preview ring
-    const eruptR = burrow.eruptRadius * ppu;
-    if (
-      !drawPaintedRingDecal(
-        ctx,
-        toSp.x,
-        toSp.y,
-        eruptR,
-        "safe-ring",
-        0.58,
-        burrow.elapsedSeconds * 0.65,
-        0.86,
-      )
-    ) {
-      ctx.globalAlpha = 0.32;
-      ctx.strokeStyle = "#a16207";
-      ctx.lineWidth = 1.8;
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ctx.arc(toSp.x, toSp.y, eruptR, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    // Hand-painted bulging moving earth ridge at current underground position
-    const tremorX = Math.sin(burrow.elapsedSeconds * 44) * 2.4;
-    const heave = 1 + Math.sin(burrow.elapsedSeconds * 26) * 0.06;
-    if (ridgeImg) {
-      const ridgeW = ppu * 1.72 * heave;
-      const isClosedRidge = ridgeImg === getAbilityVfxImage("burrow-ridge");
-      const ridgeH = isClosedRidge ? ridgeW * (325 / 512) : ridgeW * 0.76;
-      ctx.save();
-      ctx.globalAlpha = 0.98;
-      if (isClosedRidge) {
-        ctx.drawImage(
-          ridgeImg,
-          0,
-          94,
-          512,
-          325,
-          curSp.x + tremorX - ridgeW * 0.5,
-          curSp.y - ridgeH * 0.68,
-          ridgeW,
-          ridgeH,
-        );
-      } else {
-        ctx.drawImage(
-          ridgeImg,
-          curSp.x + tremorX - ridgeW * 0.5,
-          curSp.y - ridgeH * 0.68,
-          ridgeW,
-          ridgeH,
-        );
+    const isWorldtreeBurrow = burrow.visualTheme === "worldtree";
+    const isMyceliumBurrow = burrow.visualTheme === "mycelium";
+    const isQuakeBurrow =
+      burrow.visualTheme === "quake" || burrow.visualTheme === "obelisk";
+    const drawThisBurrow =
+      (layer === "ground" && isQuakeBurrow) ||
+      (layer === "overhead" && !isQuakeBurrow) ||
+      layer === "all";
+    if (!drawThisBurrow) {
+      if (layer === "ground") {
+        ctx.restore();
+        return;
       }
-      ctx.restore();
     } else {
-      ctx.globalAlpha = 0.95;
-      ctx.fillStyle = "#78350f";
-      ctx.strokeStyle = "#263349";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.ellipse(
-        curSp.x + tremorX,
-        curSp.y + 2,
-        ppu * 0.56,
-        ppu * 0.28,
-        0,
-        Math.PI,
-        Math.PI * 2,
-      );
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+      const fromSp = worldToScreen(burrow.from, camera, width, height);
+      const curSp = worldToScreen(burrow.position, camera, width, height);
+      const toSp = worldToScreen(burrow.to, camera, width, height);
+      const tunnelDx = curSp.x - fromSp.x;
+      const tunnelDy = curSp.y - fromSp.y;
+      const tunnelLen = Math.hypot(tunnelDx, tunnelDy);
 
-      const phase = burrow.elapsedSeconds * 16;
-      ctx.fillStyle = "#b45309";
-      for (let i = 0; i < 4; i += 1) {
-        const angle = phase + (i * Math.PI) / 2;
-        const px = curSp.x + Math.cos(angle) * ppu * 0.42;
-        const py = curSp.y - 4 - Math.abs(Math.sin(angle * 1.3)) * ppu * 0.32;
+      const quakeCraterImg = isQuakeBurrow
+        ? getEvolutionVfxImage("evo-quake-crater")
+        : null;
+      const quakeWaveImg = isQuakeBurrow
+        ? getEvolutionVfxImage("evo-quake-wave")
+        : null;
+      const myceliumCourtImg = isMyceliumBurrow
+        ? getEvolutionVfxImage("evo-mycelium-court")
+        : null;
+      let craterImg = getSharedEnemyVfxImage("burrow-mound");
+      if (isWorldtreeBurrow) {
+        craterImg =
+          getAbilityVfxImage("rootway-bloom") ??
+          getSharedEnemyVfxImage("burrow-mound");
+      } else if (isMyceliumBurrow && myceliumCourtImg) {
+        craterImg = myceliumCourtImg;
+      } else if (quakeCraterImg) {
+        craterImg = quakeCraterImg;
+      }
+      const rootwayRidgeImg = isWorldtreeBurrow
+        ? getAbilityVfxImage("rootway-ridge")
+        : null;
+      const myceliumRidgeImg = isMyceliumBurrow
+        ? getAbilityVfxImage("mycelium-burrow-ridge")
+        : null;
+      const baseBurrowRidgeImg = getAbilityVfxImage("burrow-ridge");
+      const ridgeImg =
+        myceliumRidgeImg ?? rootwayRidgeImg ?? baseBurrowRidgeImg ?? craterImg;
+      let trailSlot: AbilityVfxSlot = "burrow-trail";
+      if (isWorldtreeBurrow) trailSlot = "rootway-trail";
+      else if (isMyceliumBurrow) trailSlot = "mycelium-burrow-trail";
+      else if (isQuakeBurrow) trailSlot = "quake-burrow-trail";
+
+      // Hand-painted furrow / rootway / mycelium highway / quake fault trail from dive point to moving crest
+      let trailH = Math.max(
+        isWorldtreeBurrow ? 32 : 24,
+        burrow.passRadius * (isWorldtreeBurrow ? 1.85 : 1.45) * ppu,
+      );
+      if (isQuakeBurrow) {
+        trailH = Math.max(22, burrow.passRadius * 0.9 * ppu);
+      } else if (isMyceliumBurrow) {
+        trailH = Math.max(30, burrow.passRadius * 1.15 * ppu);
+      }
+      const drewTrail =
+        isQuakeBurrow || isMyceliumBurrow
+          ? drawRevealedTrailStrip(ctx, trailSlot, fromSp, curSp, trailH, 0.96)
+          : drawPaintedTrailStrip(ctx, trailSlot, fromSp, curSp, trailH, 0.96);
+      if (!drewTrail && tunnelLen > 2) {
+        ctx.lineCap = "round";
+        ctx.globalAlpha = 0.48;
+        if (isMyceliumBurrow) ctx.strokeStyle = "#581c87";
+        else ctx.strokeStyle = isWorldtreeBurrow ? "#15803d" : "#854d0e";
+        ctx.lineWidth = Math.max(10, burrow.passRadius * 1.15 * ppu);
         ctx.beginPath();
-        ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+        ctx.moveTo(fromSp.x, fromSp.y);
+        ctx.lineTo(curSp.x, curSp.y);
+        ctx.stroke();
+
+        ctx.globalAlpha = 0.88;
+        if (isMyceliumBurrow) ctx.strokeStyle = "#fde047";
+        else ctx.strokeStyle = isWorldtreeBurrow ? "#4ade80" : "#ca8a04";
+        ctx.lineWidth = isMyceliumBurrow ? 4 : 3;
+        ctx.setLineDash([6, 5]);
+        ctx.beginPath();
+        ctx.moveTo(fromSp.x, fromSp.y);
+        ctx.lineTo(curSp.x, curSp.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Branching mycelium offshoots render once via `mycelium-offshoot-*` on the
+      // ground layer using the hand-painted `mycelium-offshoot-branch` sprite (no double-draw).
+
+      // Entry crater mound (or blooming vine wreath / royal mycelium court / shattered amber bedrock crater)
+      if (craterImg) {
+        let entryScale = 1.35;
+        let entryAspect = 0.64;
+        let entryAlpha = 0.72;
+        let entryAnchorY = 0.62;
+        if (isWorldtreeBurrow) {
+          entryScale = 1.65;
+          entryAspect = 0.82;
+          entryAlpha = 0.84;
+          entryAnchorY = 0.5;
+        } else if (isMyceliumBurrow && myceliumCourtImg) {
+          entryScale = 1.9;
+          entryAspect = 0.82;
+          entryAlpha = 0.88;
+          entryAnchorY = 0.5;
+        } else if (isQuakeBurrow && quakeCraterImg) {
+          entryScale = 1.95;
+          entryAspect = 0.78;
+          entryAlpha = 0.9;
+          entryAnchorY = 0.52;
+        }
+        const entryW = ppu * entryScale;
+        const entryH = entryW * entryAspect;
+        ctx.save();
+        ctx.globalAlpha = entryAlpha;
+        ctx.drawImage(
+          craterImg,
+          fromSp.x - entryW * 0.5,
+          fromSp.y - entryH * entryAnchorY,
+          entryW,
+          entryH,
+        );
+        ctx.restore();
+      }
+
+      // Hand-painted target eruption preview ring
+      const eruptR = burrow.eruptRadius * ppu;
+      if (isMyceliumBurrow && myceliumCourtImg) {
+        const myceliumWaveImg = getEvolutionVfxImage("evo-mycelium-wave");
+        const pulse = 0.94 + Math.sin(burrow.elapsedSeconds * 11) * 0.06;
+        const courtW = eruptR * 2.05 * pulse;
+        const courtH = courtW * 0.78;
+        ctx.save();
+        ctx.globalAlpha = 0.48;
+        ctx.translate(toSp.x, toSp.y);
+        ctx.rotate(burrow.elapsedSeconds * 0.35);
+        ctx.drawImage(
+          myceliumCourtImg,
+          -courtW * 0.5,
+          -courtH * 0.5,
+          courtW,
+          courtH,
+        );
+        ctx.restore();
+        if (myceliumWaveImg) {
+          const waveSize = eruptR * 2.25 * pulse;
+          ctx.save();
+          ctx.globalAlpha = 0.72;
+          ctx.translate(toSp.x, toSp.y);
+          ctx.scale(1, 0.78);
+          ctx.rotate(-burrow.elapsedSeconds * 0.65);
+          ctx.drawImage(
+            myceliumWaveImg,
+            -waveSize * 0.5,
+            -waveSize * 0.5,
+            waveSize,
+            waveSize,
+          );
+          ctx.restore();
+        }
+      } else if (isQuakeBurrow && quakeWaveImg) {
+        const pulse = 0.92 + Math.sin(burrow.elapsedSeconds * 10) * 0.06;
+        const ringSize = eruptR * 2.15 * pulse;
+        ctx.save();
+        ctx.globalAlpha = 0.56;
+        ctx.translate(toSp.x, toSp.y);
+        ctx.scale(1, 0.72);
+        ctx.rotate(burrow.elapsedSeconds * 0.55);
+        ctx.drawImage(
+          quakeWaveImg,
+          -ringSize * 0.5,
+          -ringSize * 0.5,
+          ringSize,
+          ringSize,
+        );
+        ctx.restore();
+      } else if (
+        !drawPaintedRingDecal(
+          ctx,
+          toSp.x,
+          toSp.y,
+          eruptR,
+          isQuakeBurrow ? "telegraph-ring" : "safe-ring",
+          0.58,
+          burrow.elapsedSeconds * 0.65,
+          0.86,
+        )
+      ) {
+        ctx.globalAlpha = 0.32;
+        let fallbackColor = "#a16207";
+        if (isWorldtreeBurrow) fallbackColor = "#22c55e";
+        else if (isMyceliumBurrow) fallbackColor = "#c084fc";
+        else if (isQuakeBurrow) fallbackColor = "#f59e0b";
+        ctx.strokeStyle = fallbackColor;
+        ctx.lineWidth = 1.8;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(toSp.x, toSp.y, eruptR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Hand-painted bulging moving earth ridge or surging Worldtree / Mycelium / Quake wave crest
+      const tremorX =
+        Math.sin(burrow.elapsedSeconds * 44) * (isQuakeBurrow ? 4.2 : 2.4);
+      const heave = 1 + Math.sin(burrow.elapsedSeconds * 26) * 0.06;
+      if (isQuakeBurrow && quakeWaveImg) {
+        // Hand-painted expanding seismic shockwave ring rippling around Stone Colossus
+        const ringT = (burrow.elapsedSeconds * 2.8) % 1;
+        const haloSize = ppu * (1.2 + ringT * 1.9);
+        ctx.save();
+        ctx.globalAlpha = (1 - ringT) * 0.74;
+        ctx.translate(curSp.x, curSp.y);
+        ctx.scale(1, 0.7);
+        ctx.rotate(ringT * 0.35);
+        ctx.drawImage(
+          quakeWaveImg,
+          -haloSize * 0.5,
+          -haloSize * 0.5,
+          haloSize,
+          haloSize,
+        );
+        ctx.restore();
+      }
+      if (isQuakeBurrow) {
+        // Stone Colossus stays visible during Quake Burrow instead of morphing into a rock wave.
+      } else if (myceliumRidgeImg) {
+        const waveSize = ppu * 2.35 * heave;
+        const facingLeft = burrow.to.x < burrow.from.x;
+        ctx.save();
+        ctx.translate(curSp.x + tremorX * 0.55, curSp.y);
+        if (facingLeft) {
+          ctx.scale(-1, 1);
+        }
+        ctx.globalAlpha = 0.98;
+        ctx.drawImage(
+          myceliumRidgeImg,
+          -waveSize * 0.5,
+          -waveSize * 0.8,
+          waveSize,
+          waveSize,
+        );
+        ctx.restore();
+
+        // Soft glowing spore motes trailing the surging fungal crest
+        ctx.save();
+        for (let i = 0; i < 5; i += 1) {
+          const ang = burrow.elapsedSeconds * 5.8 + (i / 5) * Math.PI * 2;
+          const dist = ppu * (0.44 + (i % 3) * 0.22);
+          const wx = curSp.x + Math.cos(ang) * dist;
+          const wy =
+            curSp.y -
+            ppu * 0.45 +
+            Math.sin(ang * 1.4) * ppu * 0.28 -
+            (i % 2) * 8;
+          const wR = 7.5 + (i % 2) * 2.5;
+          const wAlpha = 0.62 + Math.sin(ang * 2) * 0.22;
+          const grad = ctx.createRadialGradient(wx, wy, 0, wx, wy, wR);
+          grad.addColorStop(0, `rgba(254, 249, 195, ${wAlpha})`);
+          grad.addColorStop(0.45, `rgba(251, 191, 36, ${wAlpha * 0.45})`);
+          grad.addColorStop(1, "rgba(168, 85, 247, 0)");
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(wx, wy, wR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      } else if (rootwayRidgeImg) {
+        const waveSize = ppu * 2.15 * heave;
+        const facingLeft = burrow.to.x < burrow.from.x;
+        ctx.save();
+        ctx.translate(curSp.x + tremorX * 0.6, curSp.y);
+        if (facingLeft) {
+          ctx.scale(-1, 1);
+        }
+        ctx.globalAlpha = 0.98;
+        ctx.drawImage(
+          rootwayRidgeImg,
+          -waveSize * 0.5,
+          -waveSize * 0.82,
+          waveSize,
+          waveSize,
+        );
+        ctx.restore();
+      } else if (ridgeImg) {
+        const ridgeW = ppu * 1.72 * heave;
+        const isClosedRidge =
+          ridgeImg === baseBurrowRidgeImg && baseBurrowRidgeImg !== null;
+        const ridgeH = isClosedRidge ? ridgeW * (325 / 512) : ridgeW * 0.76;
+        ctx.save();
+        ctx.globalAlpha = 0.98;
+        if (isClosedRidge) {
+          ctx.drawImage(
+            ridgeImg,
+            0,
+            94,
+            512,
+            325,
+            curSp.x + tremorX - ridgeW * 0.5,
+            curSp.y - ridgeH * 0.68,
+            ridgeW,
+            ridgeH,
+          );
+        } else {
+          ctx.drawImage(
+            ridgeImg,
+            curSp.x + tremorX - ridgeW * 0.5,
+            curSp.y - ridgeH * 0.68,
+            ridgeW,
+            ridgeH,
+          );
+        }
+        ctx.restore();
+      } else {
+        ctx.globalAlpha = 0.95;
+        ctx.fillStyle = "#78350f";
+        ctx.strokeStyle = "#263349";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(
+          curSp.x + tremorX,
+          curSp.y + 2,
+          ppu * 0.56,
+          ppu * 0.28,
+          0,
+          Math.PI,
+          Math.PI * 2,
+        );
+        ctx.closePath();
         ctx.fill();
+        ctx.stroke();
+
+        const phase = burrow.elapsedSeconds * 16;
+        ctx.fillStyle = "#b45309";
+        for (let i = 0; i < 4; i += 1) {
+          const angle = phase + (i * Math.PI) / 2;
+          const px = curSp.x + Math.cos(angle) * ppu * 0.42;
+          const py = curSp.y - 4 - Math.abs(Math.sin(angle * 1.3)) * ppu * 0.32;
+          ctx.beginPath();
+          ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
-
-    if (!hideHud) {
-      drawWorldLabel(
-        ctx,
-        curSp.x,
-        curSp.y - ppu * 0.95,
-        "BURROW",
-        "#fffaf0",
-        "#78350f",
-      );
+    if (layer === "ground") {
+      ctx.restore();
+      return;
     }
+  } else if (layer === "ground") {
+    ctx.restore();
+    return;
   }
 
   // 1b2. Active multi-tick movement effects (backstep-bombs, bull-rush, flicker-strike, cyclone, ramming-roll, delayed-warp)
@@ -1391,20 +2077,121 @@ export function drawPowerLabVisualCues(
     } else if (fx.kind === "bull-rush") {
       const sp = worldToScreen(fx.position, camera, width, height);
       const fromSp = worldToScreen(fx.from, camera, width, height);
-      ctx.globalAlpha = 0.45;
-      ctx.strokeStyle = "#b45309";
-      ctx.lineWidth = ppu * 0.95;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(fromSp.x, fromSp.y);
-      ctx.lineTo(sp.x, sp.y);
-      ctx.stroke();
-      ctx.globalAlpha = 0.95;
-      ctx.strokeStyle = "#f59e0b";
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(sp.x, sp.y, fx.radius * ppu, 0, Math.PI * 2);
-      ctx.stroke();
+      const speedRatio = Math.max(0, Math.min(1, fx.speedRatio ?? 0.35));
+      const wakePts =
+        fx.pathPoints && fx.pathPoints.length >= 2
+          ? fx.pathPoints
+          : [fx.from, fx.position];
+      const tailPt = wakePts[0] ?? fx.from;
+      const tailSp = worldToScreen(tailPt, camera, width, height);
+      const fallbackDx = sp.x - fromSp.x;
+      const fallbackDy = sp.y - fromSp.y;
+      const aimX = fx.aimDir ? fx.aimDir.x : fallbackDx;
+      const aimY = fx.aimDir ? -fx.aimDir.y : fallbackDy;
+      const angle =
+        Math.hypot(aimX, aimY) > 0.001
+          ? Math.atan2(aimY, aimX)
+          : Math.atan2(fallbackDy, fallbackDx);
+
+      // 1. Hand-drawn trailing speed & bulldozed dust wake ribbon
+      const wakeImg = getChargeWakeVfxImage();
+      const wakeLenPx = Math.hypot(sp.x - tailSp.x, sp.y - tailSp.y);
+      if (wakeImg && wakeLenPx > 8) {
+        const wakeAngle = Math.atan2(sp.y - tailSp.y, sp.x - tailSp.x);
+        const drawLen = Math.min(
+          wakeLenPx * 1.15,
+          ppu * (4.6 + speedRatio * 2.2),
+        );
+        const drawH = ppu * (1.28 + speedRatio * 0.42);
+        ctx.save();
+        ctx.translate(sp.x, sp.y - ppu * 0.14);
+        ctx.rotate(wakeAngle);
+        ctx.globalAlpha = 0.68 + speedRatio * 0.28;
+        ctx.drawImage(wakeImg, -drawLen, -drawH * 0.66, drawLen, drawH);
+        ctx.restore();
+      } else if (wakeLenPx > 4) {
+        // Subtle fallback while hand-drawn wake sprite loads
+        ctx.save();
+        ctx.globalAlpha = 0.28;
+        ctx.strokeStyle = "#a8a29e";
+        ctx.lineWidth = ppu * 0.42;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(tailSp.x, tailSp.y);
+        ctx.lineTo(sp.x, sp.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 2. Swirling wind halo around the charging hero as speed ramps up
+      const windImg = getSwiftWindVfxImage();
+      if (windImg && speedRatio > 0.2) {
+        const windPulse = 1 + Math.sin(fx.elapsedSeconds * 24) * 0.05;
+        const w = ppu * (1.75 + speedRatio * 0.65) * windPulse;
+        const h = ppu * (0.95 + speedRatio * 0.22) * windPulse;
+        ctx.save();
+        ctx.translate(sp.x, sp.y - ppu * 0.18);
+        ctx.rotate(angle * 0.15);
+        ctx.globalAlpha = 0.34 + speedRatio * 0.34;
+        ctx.drawImage(windImg, -w * 0.5, -h * 0.5, w, h);
+        ctx.restore();
+      }
+
+      // 3. Hand-drawn forward bulldozing wind-and-earth plow bow wave
+      const plowImg = getChargePlowVfxImage();
+      const plowPulse = 1 + Math.sin(fx.elapsedSeconds * 28) * 0.045;
+      const forwardOffsetPx = ppu * (0.42 + speedRatio * 0.18);
+      if (plowImg) {
+        const plowH = fx.radius * ppu * (2.05 + speedRatio * 0.6) * plowPulse;
+        const plowW = plowH * 0.9;
+        ctx.save();
+        ctx.translate(
+          sp.x + Math.cos(angle) * forwardOffsetPx,
+          sp.y - ppu * 0.34 + Math.sin(angle) * forwardOffsetPx,
+        );
+        ctx.rotate(angle);
+        ctx.globalAlpha = 0.86 + speedRatio * 0.14;
+        ctx.drawImage(plowImg, -plowW * 0.62, -plowH * 0.5, plowW, plowH);
+        ctx.restore();
+      } else {
+        // Subtle wind-arc fallback while the plow sprite decodes
+        ctx.save();
+        ctx.translate(
+          sp.x + Math.cos(angle) * forwardOffsetPx,
+          sp.y - ppu * 0.2 + Math.sin(angle) * forwardOffsetPx,
+        );
+        ctx.rotate(angle);
+        ctx.globalAlpha = 0.65;
+        ctx.strokeStyle = "#f8fafc";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, fx.radius * ppu * 0.85, -Math.PI * 0.42, Math.PI * 0.42);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 4. Crisp high-speed motion streaks peeling off at top charge speed
+      if (speedRatio > 0.32) {
+        const streakCount = speedRatio > 0.72 ? 5 : 3;
+        ctx.save();
+        ctx.translate(sp.x, sp.y - ppu * 0.32);
+        ctx.rotate(angle);
+        ctx.lineCap = "round";
+        for (let i = 0; i < streakCount; i += 1) {
+          const phase = (fx.elapsedSeconds * 14 + i * 0.37) % 1;
+          const lateral = (i % 2 === 0 ? 1 : -1) * (0.28 + i * 0.14) * ppu;
+          const headX = -phase * ppu * (0.9 + speedRatio * 0.8);
+          const len = ppu * (0.55 + speedRatio * 0.65);
+          ctx.globalAlpha = (1 - phase) * (0.35 + speedRatio * 0.4);
+          ctx.strokeStyle = i % 2 === 0 ? "#f8fafc" : "#d6b98c";
+          ctx.lineWidth = i % 2 === 0 ? 2.4 : 3.2;
+          ctx.beginPath();
+          ctx.moveTo(headX, lateral);
+          ctx.lineTo(headX - len, lateral);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
     } else if (fx.kind === "flicker-strike") {
       if (fx.pathPoints.length > 1) {
         ctx.globalAlpha = 0.85;
@@ -1438,21 +2225,136 @@ export function drawPowerLabVisualCues(
         ctx.stroke();
       }
     } else if (fx.kind === "ramming-roll") {
-      const progress = Math.min(1, fx.elapsedSeconds / fx.durationSeconds);
-      const rPx =
-        (fx.baseRadius + (fx.maxRadius - fx.baseRadius) * progress) * ppu;
       const sp = worldToScreen(fx.position, camera, width, height);
-      ctx.globalAlpha = 0.32;
-      ctx.fillStyle = "#f59e0b";
-      ctx.beginPath();
-      ctx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 0.95;
-      ctx.strokeStyle = "#b45309";
-      ctx.lineWidth = 3.5;
-      ctx.beginPath();
-      ctx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2);
-      ctx.stroke();
+      const isCrag = fx.visualTheme === "crag";
+      if (fx.heldMode && fx.phase === "charging") {
+        const chargeRatio = Math.min(1, Math.max(0, fx.chargeRatio ?? 0));
+        const aimDir = fx.aimDir ?? fx.dir;
+        const ringRx =
+          (fx.baseRadius + (fx.maxRadius - fx.baseRadius) * chargeRatio) *
+          ppu *
+          1.15;
+        const ringRy = ringRx * 0.62;
+        // Grounded molten charging ring growing beneath Geo Behemoth as it swells
+        ctx.save();
+        ctx.globalAlpha = 0.22 + chargeRatio * 0.24;
+        ctx.fillStyle = "#f59e0b";
+        ctx.beginPath();
+        ctx.ellipse(sp.x, sp.y, ringRx, ringRy, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 0.85;
+        ctx.strokeStyle = chargeRatio > 0.7 ? "#fef08a" : "#d97706";
+        ctx.lineWidth = 3 + chargeRatio * 3.5;
+        ctx.beginPath();
+        ctx.ellipse(sp.x, sp.y, ringRx, ringRy, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Bold aiming chevron pointing in the direction the roll will launch
+        const arrowAngle = Math.atan2(-aimDir.y, aimDir.x);
+        const arrowDist = ringRx + 16 + chargeRatio * 18;
+        ctx.translate(sp.x, sp.y);
+        ctx.rotate(arrowAngle);
+        ctx.fillStyle = "#fef3c7";
+        ctx.strokeStyle = "#78350f";
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(arrowDist + 22, 0);
+        ctx.lineTo(arrowDist, -14);
+        ctx.lineTo(arrowDist + 6, 0);
+        ctx.lineTo(arrowDist, 14);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // Radiating ground dust puffs & amber pebbles drawn inward
+        ctx.save();
+        for (let i = 0; i < 8; i += 1) {
+          const ang =
+            (i / 8) * Math.PI * 2 + timeSeconds * (1.8 + chargeRatio * 2.2);
+          const dist = ringRx * (0.75 + 0.35 * (i % 2 === 0 ? 1 : 0.6));
+          ctx.fillStyle = i % 2 === 0 ? "#fbbf24" : "#57534e";
+          ctx.globalAlpha = 0.45 + chargeRatio * 0.4;
+          ctx.beginPath();
+          ctx.arc(
+            sp.x + Math.cos(ang) * dist,
+            sp.y + Math.sin(ang) * dist * 0.62,
+            Math.max(2.5, 4 + chargeRatio * 4),
+            0,
+            Math.PI * 2,
+          );
+          ctx.fill();
+        }
+        ctx.restore();
+      } else {
+        const rollElapsed = fx.heldMode
+          ? (fx.rollElapsedSeconds ?? 0)
+          : fx.elapsedSeconds;
+        const progress = Math.min(1, rollElapsed / fx.durationSeconds);
+        const radiusWorld = fx.heldMode
+          ? fx.maxRadius
+          : fx.baseRadius + (fx.maxRadius - fx.baseRadius) * progress;
+        const rPx = Math.max(28, radiusWorld * ppu);
+        const rollShell = isCrag
+          ? getEvolutionVfxImage("evo-crag-roll-shell")
+          : null;
+        if (rollShell) {
+          // Ground shadow beneath the giant spinning boulder
+          ctx.save();
+          ctx.globalAlpha = 0.38;
+          ctx.fillStyle = "#1c1917";
+          ctx.beginPath();
+          ctx.ellipse(sp.x, sp.y + 4, rPx * 0.9, rPx * 0.42, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Billowing dust & amber sparks kicked up behind the rolling boulder
+          const backX = -fx.dir.x;
+          const backY = fx.dir.y;
+          for (let i = 1; i <= 5; i += 1) {
+            const dist = rPx * (0.3 + i * 0.36);
+            const jitter = Math.sin(timeSeconds * 18 + i * 2.7) * rPx * 0.14;
+            ctx.fillStyle = i % 2 === 0 ? "#fbbf24" : "#d6c5a3";
+            ctx.globalAlpha = Math.max(0.15, 0.72 - i * 0.12);
+            ctx.beginPath();
+            ctx.arc(
+              sp.x + backX * dist + backY * jitter,
+              sp.y + backY * dist * 0.7 - backX * jitter,
+              Math.max(4, rPx * (0.32 - i * 0.045)),
+              0,
+              Math.PI * 2,
+            );
+            ctx.fill();
+          }
+
+          // Spinning boulder shell centered cleanly over the player
+          const dirSign = fx.dir.x >= 0 ? 1 : -1;
+          const spinAngle = rollElapsed * 12.5 * dirSign;
+          const drawSize = rPx * 2.15;
+          ctx.globalAlpha = 1;
+          ctx.translate(sp.x, sp.y - rPx * 0.38);
+          ctx.rotate(spinAngle);
+          ctx.drawImage(
+            rollShell,
+            -drawSize / 2,
+            -drawSize / 2,
+            drawSize,
+            drawSize,
+          );
+          ctx.restore();
+        } else {
+          ctx.globalAlpha = 0.32;
+          ctx.fillStyle = "#f59e0b";
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 0.95;
+          ctx.strokeStyle = "#b45309";
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, rPx, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
     } else if (fx.kind === "delayed-warp") {
       const ratio = Math.min(1, fx.elapsedSeconds / fx.durationSeconds);
       const oSp = worldToScreen(fx.originPos, camera, width, height);
@@ -1587,77 +2489,154 @@ export function drawPowerLabVisualCues(
         -Math.PI / 2 + Math.PI * 2 * ratio,
       );
       ctx.stroke();
-      if (!hideHud) {
-        drawWorldLabel(
-          ctx,
-          sp.x,
-          sp.y - ppu * 0.92,
-          "CLONE",
-          "#0c4a6e",
-          "#bae6fd",
-        );
-      }
     }
   }
 
-  // 1c. Active Phase / Transformation aura around player in study/live view
-  const playerAnchor = gameplay.studyPosition ?? lab.previousPosition;
-  if (
-    playerAnchor &&
-    (lab.movementForm.phaseRemainingSeconds > 0 ||
-      (lab.movementForm.transformKind &&
-        lab.movementForm.transformRemainingSeconds > 0))
-  ) {
+  // 1c. Active Phase / Transformation aura & overhead status icons above player
+  const playerAnchor =
+    gameplay.studyPosition ?? playerPosition ?? lab.previousPosition;
+  if (playerAnchor) {
     const pSp = worldToScreen(playerAnchor, camera, width, height);
     const isPhase = lab.movementForm.phaseRemainingSeconds > 0;
-    const formColor = isPhase
-      ? "#818cf8"
-      : lab.movementForm.transformKind === "burrow"
-        ? "#a16207"
-        : lab.movementForm.transformKind === "spirit"
+    const hasTransform = Boolean(
+      lab.movementForm.transformKind &&
+        lab.movementForm.transformRemainingSeconds > 0,
+    );
+    if (isPhase || hasTransform) {
+      const isBeastShiftForm =
+        !isPhase && lab.movementForm.transformVisualTheme === "beast-shift";
+      if (!isBeastShiftForm) {
+        const formColor = isPhase
           ? "#818cf8"
-          : "#4338ca";
-    const isBurrowForm =
-      !isPhase && lab.movementForm.transformKind === "burrow";
-    const drewBurrowForm =
-      isBurrowForm &&
-      drawPaintedRingDecal(
-        ctx,
-        pSp.x,
-        pSp.y,
-        ppu * 0.82,
-        "safe-ring",
-        0.72,
-        0,
-        0.86,
-      );
-    if (!drewBurrowForm) {
-      ctx.globalAlpha = 0.25;
-      ctx.fillStyle = formColor;
-      ctx.beginPath();
-      ctx.arc(pSp.x, pSp.y - ppu * 0.25, ppu * 0.72, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 0.9;
-      ctx.strokeStyle = formColor;
-      ctx.lineWidth = 2.5;
-      ctx.setLineDash([6, 4]);
-      ctx.beginPath();
-      ctx.arc(pSp.x, pSp.y - ppu * 0.25, ppu * 0.78, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
+          : lab.movementForm.transformKind === "burrow"
+            ? "#a16207"
+            : lab.movementForm.transformKind === "spirit"
+              ? "#818cf8"
+              : "#4338ca";
+        const isBurrowForm =
+          !isPhase && lab.movementForm.transformKind === "burrow";
+        const drewBurrowForm =
+          isBurrowForm &&
+          drawPaintedRingDecal(
+            ctx,
+            pSp.x,
+            pSp.y,
+            ppu * 0.82,
+            "safe-ring",
+            0.72,
+            0,
+            0.86,
+          );
+        if (!drewBurrowForm) {
+          ctx.globalAlpha = 0.25;
+          ctx.fillStyle = formColor;
+          ctx.beginPath();
+          ctx.arc(pSp.x, pSp.y - ppu * 0.25, ppu * 0.72, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 0.9;
+          ctx.strokeStyle = formColor;
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash([6, 4]);
+          ctx.beginPath();
+          ctx.arc(pSp.x, pSp.y - ppu * 0.25, ppu * 0.78, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
     }
+
     if (!hideHud) {
-      const formLabel = isPhase
-        ? "PHASE"
-        : (lab.movementForm.transformKind ?? "FORM").toUpperCase();
-      drawWorldLabel(
-        ctx,
-        pSp.x,
-        pSp.y - ppu * 1.15,
-        formLabel,
-        "#fffaf0",
-        formColor,
-      );
+      const stateBadges: PlayerStateBadge[] = [];
+      if (isPhase) {
+        stateBadges.push({
+          accentColor: "#a5b4fc",
+          bgColor: "#1e1b4b",
+          glyph: "phase",
+          maxDurationSeconds: 1.0,
+          remainingSeconds: lab.movementForm.phaseRemainingSeconds,
+        });
+      }
+      if (hasTransform && lab.movementForm.transformKind) {
+        const kind = lab.movementForm.transformKind;
+        const isBeastShiftBadge =
+          lab.movementForm.transformVisualTheme === "beast-shift";
+        let badgeAccent = "#93c5fd";
+        let badgeBg = "#1e3a8a";
+        if (isBeastShiftBadge) {
+          badgeAccent = "#bef264";
+          badgeBg = "#1a2e05";
+        } else if (kind === "burrow") {
+          badgeAccent = "#fbbf24";
+          badgeBg = "#451a03";
+        } else if (kind === "spirit") {
+          badgeAccent = "#c4b5fd";
+          badgeBg = "#2e1065";
+        }
+        stateBadges.push({
+          accentColor: badgeAccent,
+          bgColor: badgeBg,
+          glyph: kind,
+          maxDurationSeconds: isBeastShiftBadge ? 1.5 : 2.0,
+          remainingSeconds: lab.movementForm.transformRemainingSeconds,
+        });
+      }
+      const def = gameplay.playerDefenseState;
+      if (def.fortifyRemainingSeconds > 0) {
+        stateBadges.push({
+          accentColor: "#fbbf24",
+          bgColor: "#451a03",
+          glyph: "fortify",
+          maxDurationSeconds: 5.0,
+          remainingSeconds: def.fortifyRemainingSeconds,
+        });
+      }
+      if (def.reflectRemainingSeconds > 0) {
+        stateBadges.push({
+          accentColor: "#67e8f9",
+          bgColor: "#164e63",
+          glyph: "reflect",
+          maxDurationSeconds: 4.0,
+          remainingSeconds: def.reflectRemainingSeconds,
+        });
+      }
+      if ((def.evasionRemainingSeconds ?? 0) > 0) {
+        stateBadges.push({
+          accentColor: "#a7f3d0",
+          bgColor: "#064e3b",
+          glyph: "evasion",
+          maxDurationSeconds: 4.0,
+          remainingSeconds: def.evasionRemainingSeconds ?? 0,
+        });
+      }
+      if ((def.invulnRemainingSeconds ?? 0) > 0) {
+        stateBadges.push({
+          accentColor: "#fde047",
+          bgColor: "#422006",
+          glyph: "invuln",
+          maxDurationSeconds: 2.5,
+          remainingSeconds: def.invulnRemainingSeconds ?? 0,
+        });
+      }
+      if ((def.deathWardRemainingSeconds ?? 0) > 0) {
+        stateBadges.push({
+          accentColor: "#f0abfc",
+          bgColor: "#4a044e",
+          glyph: "death-ward",
+          maxDurationSeconds: 6.0,
+          remainingSeconds: def.deathWardRemainingSeconds ?? 0,
+        });
+      }
+      if (
+        stateBadges.length > 0 &&
+        (!lab.activeBurrow?.active || lab.activeBurrow.visualTheme === "quake")
+      ) {
+        drawOverheadPlayerStateBadges(
+          ctx,
+          stateBadges,
+          pSp.x,
+          pSp.y - ppu * 1.25,
+        );
+      }
     }
   }
 
@@ -1732,6 +2711,10 @@ export function drawPowerLabVisualCues(
       ctx.stroke();
     } else if (cue.kind === "trail-segment" && cue.target) {
       const end = worldToScreen(cue.target, camera, width, height);
+      if (cue.label === "Briar Ambush") {
+        drawBriarAmbushTrail(ctx, originSp, end, ppu, alpha);
+        continue;
+      }
       const paintedSlot =
         resolvePaintedTrailSlot(cue.label) ??
         resolvePaintedTrailSlot(cue.color);
@@ -1858,7 +2841,18 @@ export function drawPowerLabVisualCues(
           lowerColor === "#a16207";
         let burstImg: CanvasImageSource | null =
           getAbilityVfxImage("ink-nova-ring");
-        if (isExplosion) {
+        if (
+          lowerLabel.includes("quake erupt") ||
+          lowerLabel.includes("royal bloom")
+        ) {
+          // Dedicated hand-painted court/bloom effects already render these eruptions.
+          continue;
+        }
+        if (lowerLabel.includes("rootbloom")) {
+          burstImg =
+            getAbilityVfxImage("rootway-bloom") ??
+            getSharedEnemyVfxImage("burrow-erupt-burst");
+        } else if (isExplosion) {
           burstImg = getSharedEnemyVfxImage("explosion-burst");
         } else if (isEarthOrBounce) {
           burstImg = getSharedEnemyVfxImage("burrow-erupt-burst");
@@ -1883,6 +2877,16 @@ export function drawPowerLabVisualCues(
       }
 
       if (cue.kind === "field-ring") {
+        const lowerLabel = (cue.label ?? "").toLowerCase();
+        if (
+          lowerLabel === "spore offshoot" ||
+          lowerLabel === "spore surge" ||
+          (lowerLabel === "burrow dive" &&
+            lab.activeBurrow?.visualTheme === "mycelium")
+        ) {
+          // Dedicated hand-painted mycelium branch/court art replaces generic ring cues.
+          continue;
+        }
         const isWarm =
           cue.color.toLowerCase() === "#f97316" ||
           cue.color.toLowerCase() === "#ef4444" ||
@@ -1929,18 +2933,129 @@ export function drawPowerLabVisualCues(
         ctx.beginPath();
         ctx.arc(originSp.x, originSp.y, rPx * 0.92, 0, Math.PI * 2);
         ctx.stroke();
-        if (!hideHud && cue.label) {
-          drawWorldLabel(
-            ctx,
-            originSp.x,
-            originSp.y - rPx * 0.55,
-            cue.label,
-            "#263349",
-            "#facc15",
-          );
-        }
       }
     }
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Draws the Briar Executioner's `Briar Ambush` shadow-step trail: interwoven
+ * gnarled dark-bark and emerald briar vines threaded with glowing golden root
+ * veins, crimson thorns, and a departing `evo-briar-snare` root ring.
+ * @param ctx - Canvas 2D rendering context
+ * @param originSp - Departure point in screen coordinates
+ * @param endSp - Ambush landing point in screen coordinates
+ * @param ppu - Pixels per world unit
+ * @param alpha - Remaining lifetime opacity (`0..1`)
+ */
+function drawBriarAmbushTrail(
+  ctx: CanvasRenderingContext2D,
+  originSp: { x: number; y: number },
+  endSp: { x: number; y: number },
+  ppu: number,
+  alpha: number,
+): void {
+  if (
+    !Number.isFinite(originSp.x) ||
+    !Number.isFinite(originSp.y) ||
+    !Number.isFinite(endSp.x) ||
+    !Number.isFinite(endSp.y) ||
+    !Number.isFinite(ppu) ||
+    ppu <= 0
+  ) {
+    return;
+  }
+  const safeAlpha = Math.max(0, Math.min(1, alpha));
+  const dx = endSp.x - originSp.x;
+  const dy = endSp.y - originSp.y;
+  const len = Math.hypot(dx, dy);
+  if (!Number.isFinite(len) || len < 2 || len > 3200) return;
+  const ux = dx / len;
+  const uy = dy / len;
+  const nx = -uy;
+  const ny = ux;
+  const samples = Math.max(8, Math.min(22, Math.round(len / 14)));
+  const amp = Math.min(11, Math.max(4, ppu * 0.14));
+
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  // Departing briar snare ring where the Executioner slipped into the roots
+  const snareSprite = getEvolutionVfxImage("evo-briar-snare");
+  if (snareSprite) {
+    const departSize = Math.min(240, ppu * (1.25 + (1 - safeAlpha) * 0.45));
+    ctx.save();
+    ctx.globalAlpha = safeAlpha * 0.85;
+    ctx.drawImage(
+      snareSprite,
+      originSp.x - departSize * 0.5,
+      originSp.y - departSize * 0.41,
+      departSize,
+      departSize * 0.82,
+    );
+    ctx.restore();
+  }
+
+  // Twin weaving gnarled bark & emerald briar vines
+  for (const strand of [
+    { color: "#452718", phase: 0, width: 6.5 },
+    { color: "#15803d", phase: Math.PI, width: 4.5 },
+  ]) {
+    ctx.globalAlpha = safeAlpha * 0.92;
+    ctx.strokeStyle = strand.color;
+    ctx.lineWidth = strand.width;
+    ctx.beginPath();
+    for (let i = 0; i <= samples; i += 1) {
+      const t = i / samples;
+      const taper = Math.sin(t * Math.PI);
+      const wave = Math.sin(t * Math.PI * 3.5 + strand.phase) * amp * taper;
+      const px = originSp.x + dx * t + nx * wave;
+      const py = originSp.y + dy * t + ny * wave;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+
+  // Glowing crimson & ember-rose filament matching the Briar Executioner
+  ctx.globalAlpha = safeAlpha * 0.92;
+  ctx.strokeStyle = "#ef4444";
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  for (let i = 0; i <= samples; i += 1) {
+    const t = i / samples;
+    const taper = Math.sin(t * Math.PI);
+    const wave = Math.sin(t * Math.PI * 4.5 + 0.8) * (amp * 0.55) * taper;
+    const px = originSp.x + dx * t + nx * wave;
+    const py = originSp.y + dy * t + ny * wave;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+
+  // Crimson rose thorns jutting along the briar ambush path
+  const thornCount = Math.max(4, Math.min(10, Math.floor(len / 28)));
+  for (let i = 1; i < thornCount; i += 1) {
+    const t = i / thornCount;
+    const side = i % 2 === 0 ? 1 : -1;
+    const bx = originSp.x + dx * t;
+    const by = originSp.y + dy * t;
+    const tipX = bx + (nx * side * 0.85 + ux * 0.5) * 9;
+    const tipY = by + (ny * side * 0.85 + uy * 0.5) * 9;
+    ctx.globalAlpha = safeAlpha * 0.95;
+    ctx.fillStyle = "#dc2626";
+    ctx.strokeStyle = "#263349";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(tipX, tipY);
+    ctx.lineTo(bx - ux * 3, by - uy * 3);
+    ctx.lineTo(bx + ux * 3, by + uy * 3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   }
 
   ctx.restore();

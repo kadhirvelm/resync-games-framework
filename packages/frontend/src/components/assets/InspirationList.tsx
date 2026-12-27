@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Dialog, Flex } from "@/lib/radix";
 import styles from "./Assets.module.scss";
 import {
+  ASSET_GAME_TAGS_BY_ID,
   type AssetGameId,
   type AssetGameTag,
   isInspirationStaticImage,
@@ -20,6 +21,8 @@ import { type PendingJob, PendingJobCard } from "./PendingJobCard";
 interface InspirationListProps {
   error: string | null;
   isLoading: boolean;
+  /** When set, restricts the list strictly to this game and hides the cross-game filter bar. */
+  lockedGameId?: AssetGameId;
   onDismissJob: (id: string) => void;
   onStopJob: (id: string) => void;
   pendingJobs: PendingJob[];
@@ -35,6 +38,7 @@ interface InspirationListProps {
 export function InspirationList({
   error,
   isLoading,
+  lockedGameId,
   onDismissJob,
   onStopJob,
   pendingJobs,
@@ -46,6 +50,11 @@ export function InspirationList({
   );
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [gameFilter, setGameFilter] = useState<AssetGameId | "all">("all");
+  const activeFilter: AssetGameId | "all" = lockedGameId ?? gameFilter;
+  const lockedGameLabel =
+    lockedGameId === undefined
+      ? null
+      : ASSET_GAME_TAGS_BY_ID[lockedGameId].label;
 
   const taggedImages = useMemo(
     () =>
@@ -68,12 +77,12 @@ export function InspirationList({
 
   const filteredImages = useMemo(
     () =>
-      gameFilter === "all"
+      activeFilter === "all"
         ? taggedImages
         : taggedImages.filter((entry) =>
-            entry.tags.some((tag) => tag.id === gameFilter),
+            entry.tags.some((tag) => tag.id === activeFilter),
           ),
-    [gameFilter, taggedImages],
+    [activeFilter, taggedImages],
   );
 
   const selectedIndex =
@@ -111,25 +120,31 @@ export function InspirationList({
 
   const hasContent = pendingJobs.length > 0 || filteredImages.length > 0;
   const canFlip = filteredImages.length > 1;
+  const totalCount =
+    lockedGameId !== undefined ? filteredImages.length : images.length;
+  let countLabel = String(images.length);
+  if (lockedGameId !== undefined) {
+    countLabel = String(filteredImages.length);
+  } else if (gameFilter !== "all") {
+    countLabel = `${filteredImages.length}/${images.length}`;
+  }
 
   return (
     <Flex direction="column" gap="3" width="100%">
       <Flex className={styles.sectionHeader}>
         <span className={styles.sectionTitle}>Sketches & References</span>
-        {images.length > 0 && (
-          <span className={styles.assetCount}>
-            {gameFilter === "all"
-              ? images.length
-              : `${filteredImages.length}/${images.length}`}
-          </span>
+        {totalCount > 0 && (
+          <span className={styles.assetCount}>{countLabel}</span>
         )}
       </Flex>
 
-      <GameFilterBar
-        activeGameId={gameFilter}
-        availableTags={availableTags}
-        onChange={setGameFilter}
-      />
+      {lockedGameId === undefined && (
+        <GameFilterBar
+          activeGameId={gameFilter}
+          availableTags={availableTags}
+          onChange={setGameFilter}
+        />
+      )}
 
       {isLoading && (
         <Flex align="center" gap="2">
@@ -140,7 +155,11 @@ export function InspirationList({
       {error != null && <CopyableError message={error} />}
       {!isLoading && !hasContent && result != null && (
         <Flex className={styles.emptyState}>
-          <span>No inspiration images yet</span>
+          <span>
+            {lockedGameLabel === null
+              ? "No inspiration images yet"
+              : `No inspiration images for ${lockedGameLabel} yet`}
+          </span>
           <span className={styles.emptyStateHint}>
             Add rough concept sketches or references to compare side-by-side
             before drawing final assets.
@@ -177,7 +196,9 @@ export function InspirationList({
                   {image.aspectRatio}
                 </span>
               </span>
-              <GameTagList fallbackLabel="General" tags={tags} />
+              {lockedGameId === undefined && (
+                <GameTagList fallbackLabel="General" tags={tags} />
+              )}
               <span className={styles.staticImageDescription}>
                 {image.description}
               </span>

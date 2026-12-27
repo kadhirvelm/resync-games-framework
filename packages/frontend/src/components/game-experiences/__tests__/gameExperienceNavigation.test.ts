@@ -23,10 +23,10 @@ describe("experience navigation", () => {
     expect(state).toBeNull();
 
     state = experienceNavigationReducer(state, {
-      id: "three-d-sandbox",
+      id: "descent",
       type: "open",
     });
-    expect(state).toBe("three-d-sandbox");
+    expect(state).toBe("descent");
   });
 
   test("offers resume only when the game has mirrored a saved climb", () => {

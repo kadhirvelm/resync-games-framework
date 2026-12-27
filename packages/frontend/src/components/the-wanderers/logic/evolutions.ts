@@ -3,7 +3,12 @@ import {
   type PowerRecipe,
 } from "@resync-game-framework/api";
 import type { AffinityPath } from "../data/regionContent";
-import type { AbilityEffect, ActiveAbilityDefinition } from "./abilities";
+import type { ActiveAbilityDefinition } from "./abilities";
+import {
+  type EvolutionSkillPair,
+  getEvolutionSkillPair,
+  resolveEvolutionAbilityDescription,
+} from "./evolutionSkills";
 import {
   EXTRA_EVOLUTION_TIER3_FORMS,
   type ExtraEvolutionTier3FormId,
@@ -51,7 +56,10 @@ export interface EvolutionPerkBadge {
 
 /** Optional class movement ability granted on Space when evolving. */
 export interface EvolutionMovementSpec {
+  charges: number;
   color: string;
+  /** How this movement places or uses the element's Echoes. */
+  combo: string;
   cooldownSeconds: number;
   description: string;
   manaCost: number;
@@ -61,17 +69,17 @@ export interface EvolutionMovementSpec {
   range: number;
 }
 
-/** Class main ability spec bound to RMB (`slot 1`) that levels up per evolution tier. */
+/** Class ability spec offered by one evolution (RMB by default). */
 export interface EvolutionClassAbilitySpec {
   color: string;
+  /** How this ability uses the element's Echoes. */
+  combo: string;
   cooldownSeconds: number;
   description: string;
-  effect: AbilityEffect;
-  iconUrl?: string;
+  iconUrl: string;
   id: string;
   manaCost: number;
   name: string;
-  rankLabel: "I" | "II" | "III";
 }
 
 /** Stat bonuses, elemental identity, and class abilities for one evolution tier. */
@@ -102,6 +110,9 @@ export interface EvolutionTierSpec {
   unlockLevel: 10 | 20 | 30;
 }
 
+/** Authored evolution data before its skills are attached from `evolutionSkills.ts`. */
+type WithoutSkills<T> = Omit<T, "classAbility" | "movementAbility">;
+
 /** Incremental stat delta added by a Tier-2 or Tier-3 branching form (compounds onto lower tiers). */
 export interface EvolutionBranchDelta {
   attackMultBonus: number;
@@ -125,13 +136,16 @@ export interface EvolutionBranchFormSpec extends EvolutionTierSpec {
   parentFormId?: EvolutionTier2FormId;
 }
 
+/** Authored branching form data before its skills are attached. */
+export type EvolutionBranchFormData = WithoutSkills<EvolutionBranchFormSpec>;
+
 /**
  * Full 3-tier Egg Critter evolution catalog across Ember, Frost, and Earth
  * paths, unlocking at Levels 5, 10, and 15.
  */
-export const EVOLUTION_CLASS_CATALOG: Record<
+const CLASS_CATALOG_DATA: Record<
   AffinityPath,
-  Record<ActiveEvolutionTier, EvolutionTierSpec>
+  Record<ActiveEvolutionTier, WithoutSkills<EvolutionTierSpec>>
 > = {
   ember: {
     1: {
@@ -140,29 +154,6 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       baseAttackMult: 1.22,
       burnRatio: 0.35,
       characterScale: 1.18,
-      classAbility: {
-        color: "#f97316",
-        cooldownSeconds: 4.0,
-        description:
-          "Erupt in flames around you, knocking foes back and setting them on fire.",
-        effect: {
-          color: "#f97316",
-          damageScale: 1.7,
-          kind: "aoe-burst",
-          knockbackDist: 1.0,
-          radius: 3.2,
-          statusEffect: {
-            durationSeconds: 3.0,
-            kind: "burn",
-            magnitude: 6,
-          },
-        },
-        iconUrl: "/the-wanderers/abilities/evo-ember.png",
-        id: "evo-class-ember-1",
-        manaCost: 18,
-        name: "Cinder Eruption I",
-        rankLabel: "I",
-      },
       color: "#f97316",
       defenseBonus: 2,
       frostRatio: 0,
@@ -171,25 +162,6 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       maxHealthBonus: 15,
       mechanicalNote:
         "A living hearth of roaring cinders—slow to step, devastating when it lands.",
-      movementAbility: {
-        color: "#f97316",
-        cooldownSeconds: 2.2,
-        description:
-          "Dash forward leaving a scorching trail of embers that burn foes.",
-        manaCost: 10,
-        mechanic: "dash-trail",
-        name: "Blaze Trail I",
-        params: {
-          color: "#f97316",
-          damagePerTick: 8,
-          distance: 3.6,
-          durationSeconds: 2.4,
-          element: "fire",
-          radius: 0.75,
-          statusId: "burn",
-        },
-        range: 3.6,
-      },
       moveSpeedBonus: -0.2,
       name: "Ember Giant",
       scaleLabel: "Heavy (118%)",
@@ -203,28 +175,6 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       baseAttackMult: 1.36,
       burnRatio: 0.5,
       characterScale: 1.23,
-      classAbility: {
-        color: "#ea580c",
-        cooldownSeconds: 3.5,
-        description:
-          "Wider molten blast with heavier damage and a longer Burn.",
-        effect: {
-          color: "#ea580c",
-          damageScale: 2.25,
-          kind: "aoe-burst",
-          knockbackDist: 1.35,
-          radius: 3.9,
-          statusEffect: {
-            durationSeconds: 4.0,
-            kind: "burn",
-            magnitude: 10,
-          },
-        },
-        id: "evo-class-ember-2",
-        manaCost: 18,
-        name: "Cinder Eruption II",
-        rankLabel: "II",
-      },
       color: "#ea580c",
       defenseBonus: 2,
       frostRatio: 0,
@@ -233,25 +183,6 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       maxHealthBonus: 20,
       mechanicalNote:
         "Forged in molten armor, trading haste for crushing weight and scorching wrath.",
-      movementAbility: {
-        color: "#ea580c",
-        cooldownSeconds: 1.8,
-        description:
-          "Longer, faster fiery dash leaving a hotter trail of embers.",
-        manaCost: 10,
-        mechanic: "dash-trail",
-        name: "Blaze Trail II",
-        params: {
-          color: "#ea580c",
-          damagePerTick: 12,
-          distance: 4.2,
-          durationSeconds: 3.0,
-          element: "fire",
-          radius: 0.9,
-          statusId: "burn",
-        },
-        range: 4.2,
-      },
       moveSpeedBonus: -0.1,
       name: "Cinder Titan",
       scaleLabel: "Colossal (123%)",
@@ -265,28 +196,6 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       baseAttackMult: 1.52,
       burnRatio: 0.68,
       characterScale: 1.28,
-      classAbility: {
-        color: "#dc2626",
-        cooldownSeconds: 3.0,
-        description:
-          "Massive solar blast with heavy knockback and fierce Burn.",
-        effect: {
-          color: "#dc2626",
-          damageScale: 2.9,
-          kind: "aoe-burst",
-          knockbackDist: 1.7,
-          radius: 4.6,
-          statusEffect: {
-            durationSeconds: 5.0,
-            kind: "burn",
-            magnitude: 15,
-          },
-        },
-        id: "evo-class-ember-3",
-        manaCost: 18,
-        name: "Cinder Eruption III",
-        rankLabel: "III",
-      },
       color: "#dc2626",
       defenseBonus: 5,
       frostRatio: 0,
@@ -295,24 +204,6 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       maxHealthBonus: 45,
       mechanicalNote:
         "A walking sun wearing a crown of white-hot flame, turning every skirmish to ash.",
-      movementAbility: {
-        color: "#dc2626",
-        cooldownSeconds: 1.45,
-        description: "Apex solar charge carving a long, roaring flame wake.",
-        manaCost: 10,
-        mechanic: "dash-trail",
-        name: "Blaze Trail III",
-        params: {
-          color: "#dc2626",
-          damagePerTick: 16,
-          distance: 4.5,
-          durationSeconds: 3.6,
-          element: "fire",
-          radius: 1.05,
-          statusId: "burn",
-        },
-        range: 4.5,
-      },
       moveSpeedBonus: 0,
       name: "Solar Sovereign",
       scaleLabel: "Apex (128%)",
@@ -328,46 +219,6 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       baseAttackMult: 1.1,
       burnRatio: 0,
       characterScale: 0.88,
-      classAbility: {
-        color: "#38bdf8",
-        cooldownSeconds: 3.6,
-        description:
-          "Fire a fan of piercing ice shards that split on hit and slow foes.",
-        effect: {
-          kind: "ranged-cast",
-          modifiers: [
-            { kind: "weapon", weaponKind: "arcane-bolt" },
-            {
-              count: 3,
-              kind: "multi-shot",
-              pattern: "cone",
-              spreadRad: 0.42,
-            },
-            { bonusTargets: 1, kind: "pierce" },
-            {
-              damageMultiplier: 0.45,
-              kind: "split",
-              splitCount: 2,
-              splitSpreadRad: 0.9,
-            },
-            { kind: "speed", multiplier: 1.35 },
-            { kind: "range", multiplier: 1.1 },
-            {
-              effect: {
-                durationSeconds: 3.5,
-                kind: "chill",
-                magnitude: 0.45,
-              },
-              kind: "status",
-            },
-          ],
-        },
-        iconUrl: "/the-wanderers/abilities/evo-frost.png",
-        id: "evo-class-frost-1",
-        manaCost: 16,
-        name: "Glacial Shatter I",
-        rankLabel: "I",
-      },
       color: "#38bdf8",
       defenseBonus: 1,
       frostRatio: 0.25,
@@ -376,16 +227,6 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       maxHealthBonus: 10,
       mechanicalNote:
         "Light as drifting snow and sharp as icicles, dancing just beyond every swing.",
-      movementAbility: {
-        color: "#38bdf8",
-        cooldownSeconds: 2.0,
-        description: "Instantly blink through space in a burst of frost mist.",
-        manaCost: 10,
-        mechanic: "blink",
-        name: "Crystal Blink I",
-        params: { color: "#38bdf8", distance: 3.8 },
-        range: 3.8,
-      },
       moveSpeedBonus: 0.45,
       name: "Frost Wisp",
       scaleLabel: "Nimble (88%)",
@@ -399,45 +240,6 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       baseAttackMult: 1.12,
       burnRatio: 0,
       characterScale: 0.9,
-      classAbility: {
-        color: "#0284c7",
-        cooldownSeconds: 3.1,
-        description:
-          "Wider volley of piercing ice shards that shatter for heavier chill.",
-        effect: {
-          kind: "ranged-cast",
-          modifiers: [
-            { kind: "weapon", weaponKind: "arcane-bolt" },
-            {
-              count: 5,
-              kind: "multi-shot",
-              pattern: "cone",
-              spreadRad: 0.56,
-            },
-            { bonusTargets: 2, kind: "pierce" },
-            {
-              damageMultiplier: 0.55,
-              kind: "split",
-              splitCount: 2,
-              splitSpreadRad: 1.0,
-            },
-            { kind: "speed", multiplier: 1.45 },
-            { kind: "range", multiplier: 1.2 },
-            {
-              effect: {
-                durationSeconds: 4.5,
-                kind: "chill",
-                magnitude: 0.5,
-              },
-              kind: "status",
-            },
-          ],
-        },
-        id: "evo-class-frost-2",
-        manaCost: 16,
-        name: "Glacial Shatter II",
-        rankLabel: "II",
-      },
       color: "#0284c7",
       defenseBonus: 2,
       frostRatio: 0.4,
@@ -446,16 +248,6 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       maxHealthBonus: 15,
       mechanicalNote:
         "A phantom swept along the winter gale—blinking in, shattering foes, gone before they turn.",
-      movementAbility: {
-        color: "#0284c7",
-        cooldownSeconds: 1.6,
-        description: "Long-range crystalline warp with faster recovery.",
-        manaCost: 10,
-        mechanic: "blink",
-        name: "Crystal Blink II",
-        params: { color: "#0284c7", distance: 4.5 },
-        range: 4.5,
-      },
       moveSpeedBonus: 0.75,
       name: "Glacier Shade",
       scaleLabel: "Agile (90%)",
@@ -469,45 +261,6 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       baseAttackMult: 1.26,
       burnRatio: 0,
       characterScale: 0.92,
-      classAbility: {
-        color: "#0369a1",
-        cooldownSeconds: 2.6,
-        description:
-          "Sweeping barrage of frost lances that shatter into crystalline splinters.",
-        effect: {
-          kind: "ranged-cast",
-          modifiers: [
-            { kind: "weapon", weaponKind: "arcane-bolt" },
-            {
-              count: 7,
-              kind: "multi-shot",
-              pattern: "cone",
-              spreadRad: 0.72,
-            },
-            { bonusTargets: 3, kind: "pierce" },
-            {
-              damageMultiplier: 0.65,
-              kind: "split",
-              splitCount: 3,
-              splitSpreadRad: 1.1,
-            },
-            { kind: "speed", multiplier: 1.55 },
-            { kind: "range", multiplier: 1.3 },
-            {
-              effect: {
-                durationSeconds: 5.5,
-                kind: "chill",
-                magnitude: 0.55,
-              },
-              kind: "status",
-            },
-          ],
-        },
-        id: "evo-class-frost-3",
-        manaCost: 16,
-        name: "Glacial Shatter III",
-        rankLabel: "III",
-      },
       color: "#0369a1",
       defenseBonus: 4,
       frostRatio: 0.58,
@@ -516,16 +269,6 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       maxHealthBonus: 35,
       mechanicalNote:
         "Ruler of the silent tundra, commanding storms that turn the battlefield to glass.",
-      movementAbility: {
-        color: "#0369a1",
-        cooldownSeconds: 1.45,
-        description: "Glacial phase-warp across the arena.",
-        manaCost: 11,
-        mechanic: "blink",
-        name: "Crystal Blink III",
-        params: { color: "#0369a1", distance: 4.6 },
-        range: 4.6,
-      },
       moveSpeedBonus: 1.05,
       name: "Rime Monarch",
       scaleLabel: "Sleek (92%)",
@@ -541,31 +284,6 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       baseAttackMult: 1.08,
       burnRatio: 0,
       characterScale: 1.06,
-      classAbility: {
-        color: "#22c55e",
-        cooldownSeconds: 4.0,
-        description:
-          "Sprout a lasting patch of thorny brambles that damages and poisons foes inside.",
-        effect: {
-          color: "#22c55e",
-          damagePerTick: 8,
-          durationSeconds: 4.0,
-          kind: "ground-zone",
-          radius: 3.2,
-          statusEffect: {
-            durationSeconds: 3.5,
-            kind: "poison",
-            magnitude: 5,
-          },
-          tickIntervalSeconds: 0.5,
-          zoneKind: "poison",
-        },
-        iconUrl: "/the-wanderers/abilities/evo-verdant.png",
-        id: "evo-class-verdant-1",
-        manaCost: 16,
-        name: "Bramble Surge I",
-        rankLabel: "I",
-      },
       color: "#22c55e",
       defenseBonus: 3,
       frostRatio: 0,
@@ -574,26 +292,6 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       maxHealthBonus: 25,
       mechanicalNote:
         "Antlered spirit of the deep meadow whose roots drink life straight from every foe.",
-      movementAbility: {
-        color: "#22c55e",
-        cooldownSeconds: 2.4,
-        description:
-          "Tunnel beneath the meadow and erupt at your target with knockback.",
-        manaCost: 10,
-        mechanic: "burrow",
-        name: "Root Burrow I",
-        params: {
-          color: "#22c55e",
-          distance: 3.6,
-          durationSeconds: 0.5,
-          eruptDamageRatio: 1.0,
-          eruptKnockbackDist: 2.0,
-          eruptRadius: 2.4,
-          passDamageRatio: 0.5,
-          passRadius: 1.05,
-        },
-        range: 3.6,
-      },
       moveSpeedBonus: 0,
       name: "Earth Warden",
       scaleLabel: "Sturdy (106%)",
@@ -607,30 +305,6 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       baseAttackMult: 1.1,
       burnRatio: 0,
       characterScale: 1.1,
-      classAbility: {
-        color: "#16a34a",
-        cooldownSeconds: 3.5,
-        description:
-          "Wider, longer-lasting thorny sanctuary with stronger venom.",
-        effect: {
-          color: "#16a34a",
-          damagePerTick: 13,
-          durationSeconds: 5.0,
-          kind: "ground-zone",
-          radius: 3.9,
-          statusEffect: {
-            durationSeconds: 4.5,
-            kind: "poison",
-            magnitude: 8,
-          },
-          tickIntervalSeconds: 0.45,
-          zoneKind: "poison",
-        },
-        id: "evo-class-verdant-2",
-        manaCost: 16,
-        name: "Bramble Surge II",
-        rankLabel: "II",
-      },
       color: "#16a34a",
       defenseBonus: 3,
       frostRatio: 0,
@@ -639,25 +313,6 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       maxHealthBonus: 55,
       mechanicalNote:
         "Wreathed in stubborn thorns and living bark, refusing to fall as the grove fights beside it.",
-      movementAbility: {
-        color: "#16a34a",
-        cooldownSeconds: 2.0,
-        description: "Deeper root tunnel with longer travel and faster emerge.",
-        manaCost: 10,
-        mechanic: "burrow",
-        name: "Root Burrow II",
-        params: {
-          color: "#16a34a",
-          distance: 4.3,
-          durationSeconds: 0.44,
-          eruptDamageRatio: 1.3,
-          eruptKnockbackDist: 2.35,
-          eruptRadius: 2.8,
-          passDamageRatio: 0.65,
-          passRadius: 1.2,
-        },
-        range: 4.3,
-      },
       moveSpeedBonus: 0.1,
       name: "Bramble Elder",
       scaleLabel: "Bulwark (110%)",
@@ -671,30 +326,6 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       baseAttackMult: 1.22,
       burnRatio: 0,
       characterScale: 1.15,
-      classAbility: {
-        color: "#15803d",
-        cooldownSeconds: 3.0,
-        description:
-          "Massive canopy of stinging brambles that poisons and melts nearby foes.",
-        effect: {
-          color: "#15803d",
-          damagePerTick: 19,
-          durationSeconds: 6.0,
-          kind: "ground-zone",
-          radius: 4.6,
-          statusEffect: {
-            durationSeconds: 5.5,
-            kind: "poison",
-            magnitude: 12,
-          },
-          tickIntervalSeconds: 0.4,
-          zoneKind: "poison",
-        },
-        id: "evo-class-verdant-3",
-        manaCost: 16,
-        name: "Bramble Surge III",
-        rankLabel: "III",
-      },
       color: "#15803d",
       defenseBonus: 7,
       frostRatio: 0,
@@ -703,25 +334,6 @@ export const EVOLUTION_CLASS_CATALOG: Record<
       maxHealthBonus: 95,
       mechanicalNote:
         "The ancient pulse of the wilds awakened—towering, relentless, and endlessly renewing.",
-      movementAbility: {
-        color: "#15803d",
-        cooldownSeconds: 1.6,
-        description: "Swift subterranean root surge erupting in a wide tremor.",
-        manaCost: 10,
-        mechanic: "burrow",
-        name: "Root Burrow III",
-        params: {
-          color: "#15803d",
-          distance: 5.0,
-          durationSeconds: 0.38,
-          eruptDamageRatio: 1.65,
-          eruptKnockbackDist: 2.75,
-          eruptRadius: 3.2,
-          passDamageRatio: 0.85,
-          passRadius: 1.35,
-        },
-        range: 5.0,
-      },
       moveSpeedBonus: 0.25,
       name: "Worldtree Avatar",
       scaleLabel: "Titanic (115%)",
@@ -765,1375 +377,788 @@ export const EVOLUTION_BRANCH_ORDER: Record<
  * 9 Tier-3 Lv. 15 Apex Ascensions). Each choice compounds on your base path and
  * previous tier's bonuses like a traditional roguelike RPG.
  */
-export const EVOLUTION_BRANCH_FORMS: Record<
-  EvolutionBranchFormId,
-  EvolutionBranchFormSpec
-> = {
-  "ember-comet": {
-    accentBg: "#fee2e2",
-    affinity: "ember",
-    archetypeLabel: "Striker",
-    baseAttackMult: 1.38,
-    burnRatio: 0.45,
-    characterScale: 1.12,
-    classAbility: {
+const BRANCH_FORM_DATA: Record<EvolutionBranchFormId, EvolutionBranchFormData> =
+  {
+    "ember-comet": {
+      accentBg: "#fee2e2",
+      affinity: "ember",
+      archetypeLabel: "Striker",
+      baseAttackMult: 1.38,
+      burnRatio: 0.45,
+      characterScale: 1.12,
       color: "#dc2626",
-      cooldownSeconds: 2.8,
-      description:
-        "Fast explosive flare knocking back foes around you with crisp Burn.",
-      effect: {
-        color: "#dc2626",
-        damageScale: 2.05,
-        kind: "aoe-burst",
-        knockbackDist: 1.15,
-        radius: 3.4,
-        statusEffect: { durationSeconds: 3.5, kind: "burn", magnitude: 9 },
-      },
-      id: "evo-class-ember-comet",
-      manaCost: 15,
-      name: "Comet Flare II",
-      rankLabel: "II",
-    },
-    color: "#dc2626",
-    defenseBonus: 1,
-    delta: {
-      attackMultBonus: 0.16,
-      burnRatioBonus: 0.1,
       defenseBonus: 1,
-      frostRatioBonus: 0,
-      leechMinBonus: 0,
-      leechRatioBonus: 0,
+      delta: {
+        attackMultBonus: 0.16,
+        burnRatioBonus: 0.1,
+        defenseBonus: 1,
+        frostRatioBonus: 0,
+        leechMinBonus: 0,
+        leechRatioBonus: 0,
+        maxHealthBonus: 10,
+        moveSpeedBonus: 0.65,
+      },
+      formId: "ember-comet",
+      frostRatio: 0,
+      leechMin: 0,
+      leechRatio: 0,
       maxHealthBonus: 10,
-      moveSpeedBonus: 0.65,
+      mechanicalNote:
+        "All of Ember's fury compressed into a shooting star that never stops moving.",
+      moveSpeedBonus: 0.45,
+      name: "Ash Runner",
+      perks: [
+        { kind: "buff", label: "+0.65 SPD" },
+        { kind: "buff", label: "Fast Dash" },
+        { kind: "buff", label: "+16% ATK" },
+      ],
+      scaleLabel: "Swift (112%)",
+      tagline: "Blazing comet skinner",
+      tier: 2,
+      unlockLevel: 20,
     },
-    formId: "ember-comet",
-    frostRatio: 0,
-    leechMin: 0,
-    leechRatio: 0,
-    maxHealthBonus: 10,
-    mechanicalNote:
-      "All of Ember's fury compressed into a shooting star that never stops moving.",
-    movementAbility: {
+    "ember-inferno": {
+      accentBg: "#fee2e2",
+      affinity: "ember",
+      archetypeLabel: "Behemoth",
+      baseAttackMult: 1.5,
+      burnRatio: 0.62,
+      characterScale: 1.32,
       color: "#dc2626",
-      cooldownSeconds: 1.35,
-      description: "Blazing high-speed comet sprint leaving a burning trail.",
-      manaCost: 8,
-      mechanic: "dash-trail",
-      name: "Comet Dash II",
-      params: {
-        color: "#dc2626",
-        damagePerTick: 11,
-        distance: 4.8,
-        durationSeconds: 2.8,
-        element: "fire",
-        radius: 0.85,
-        statusId: "burn",
+      defenseBonus: 8,
+      delta: {
+        attackMultBonus: 0.16,
+        burnRatioBonus: 0.15,
+        defenseBonus: 6,
+        frostRatioBonus: 0,
+        leechMinBonus: 0,
+        leechRatioBonus: 0,
+        maxHealthBonus: 70,
+        moveSpeedBonus: 0,
       },
-      range: 4.8,
+      formId: "ember-inferno",
+      frostRatio: 0,
+      leechMin: 0,
+      leechRatio: 0,
+      maxHealthBonus: 75,
+      mechanicalNote:
+        "An unstoppable volcano given legs, shrugging off blows while the earth melts beneath it.",
+      moveSpeedBonus: -0.1,
+      name: "Inferno Behemoth",
+      perks: [
+        { kind: "buff", label: "+70 HP" },
+        { kind: "buff", label: "+6 DEF" },
+        { kind: "buff", label: "Titan Slam" },
+      ],
+      scaleLabel: "Titanic (132%)",
+      tagline: "Furnace-hearted titan",
+      tier: 3,
+      unlockLevel: 30,
     },
-    moveSpeedBonus: 0.45,
-    name: "Ash Runner",
-    perks: [
-      { kind: "buff", label: "+0.65 SPD" },
-      { kind: "buff", label: "Fast Dash" },
-      { kind: "buff", label: "+16% ATK" },
-    ],
-    scaleLabel: "Swift (112%)",
-    tagline: "Blazing comet skinner",
-    tier: 2,
-    unlockLevel: 20,
-  },
-  "ember-inferno": {
-    accentBg: "#fee2e2",
-    affinity: "ember",
-    archetypeLabel: "Behemoth",
-    baseAttackMult: 1.5,
-    burnRatio: 0.62,
-    characterScale: 1.32,
-    classAbility: {
-      color: "#dc2626",
-      cooldownSeconds: 3.1,
-      description:
-        "Detonate molten obsidian plates around you for colossal knockback.",
-      effect: {
-        color: "#dc2626",
-        damageScale: 3.1,
-        kind: "aoe-burst",
-        knockbackDist: 2.1,
-        radius: 4.8,
-        statusEffect: { durationSeconds: 5.5, kind: "burn", magnitude: 15 },
-      },
-      id: "evo-class-ember-inferno",
-      manaCost: 18,
-      name: "Cataclysm Slam III",
-      rankLabel: "III",
-    },
-    color: "#dc2626",
-    defenseBonus: 8,
-    delta: {
-      attackMultBonus: 0.16,
-      burnRatioBonus: 0.15,
-      defenseBonus: 6,
-      frostRatioBonus: 0,
-      leechMinBonus: 0,
-      leechRatioBonus: 0,
-      maxHealthBonus: 70,
-      moveSpeedBonus: 0,
-    },
-    formId: "ember-inferno",
-    frostRatio: 0,
-    leechMin: 0,
-    leechRatio: 0,
-    maxHealthBonus: 75,
-    mechanicalNote:
-      "An unstoppable volcano given legs, shrugging off blows while the earth melts beneath it.",
-    movementAbility: {
-      color: "#dc2626",
-      cooldownSeconds: 1.5,
-      description: "Furnace stampede blasting scorching magma waves behind.",
-      manaCost: 10,
-      mechanic: "dash-trail",
-      name: "Inferno Charge III",
-      params: {
-        color: "#dc2626",
-        damagePerTick: 16,
-        distance: 4.5,
-        durationSeconds: 3.8,
-        element: "fire",
-        radius: 1.2,
-        statusId: "burn",
-      },
-      range: 4.5,
-    },
-    moveSpeedBonus: -0.1,
-    name: "Inferno Behemoth",
-    perks: [
-      { kind: "buff", label: "+70 HP" },
-      { kind: "buff", label: "+6 DEF" },
-      { kind: "buff", label: "Titan Slam" },
-    ],
-    scaleLabel: "Titanic (132%)",
-    tagline: "Furnace-hearted titan",
-    tier: 3,
-    unlockLevel: 30,
-  },
-  "ember-phoenix": {
-    accentBg: "#ffedd5",
-    affinity: "ember",
-    archetypeLabel: "Winged Apex",
-    baseAttackMult: 1.6,
-    burnRatio: 0.72,
-    characterScale: 1.24,
-    classAbility: {
+    "ember-phoenix": {
+      accentBg: "#ffedd5",
+      affinity: "ember",
+      archetypeLabel: "Winged Apex",
+      baseAttackMult: 1.6,
+      burnRatio: 0.72,
+      characterScale: 1.24,
       color: "#ea580c",
-      cooldownSeconds: 2.5,
-      description:
-        "Unleash a sweeping fan of piercing phoenix flames that split on hit.",
-      effect: {
-        kind: "ranged-cast",
-        modifiers: [
-          { kind: "weapon", weaponKind: "arcane-bolt" },
-          { count: 5, kind: "multi-shot", pattern: "cone", spreadRad: 0.65 },
-          { bonusTargets: 2, kind: "pierce" },
-          {
-            damageMultiplier: 0.55,
-            kind: "split",
-            splitCount: 2,
-            splitSpreadRad: 0.95,
-          },
-          { kind: "speed", multiplier: 1.5 },
-          {
-            effect: { durationSeconds: 5.0, kind: "burn", magnitude: 16 },
-            kind: "status",
-          },
-        ],
+      defenseBonus: 3,
+      delta: {
+        attackMultBonus: 0.26,
+        burnRatioBonus: 0.24,
+        defenseBonus: 1,
+        frostRatioBonus: 0,
+        leechMinBonus: 0,
+        leechRatioBonus: 0,
+        maxHealthBonus: 25,
+        moveSpeedBonus: 0.5,
       },
-      id: "evo-class-ember-phoenix",
-      manaCost: 16,
-      name: "Phoenix Barrage III",
-      rankLabel: "III",
+      formId: "ember-phoenix",
+      frostRatio: 0,
+      leechMin: 0,
+      leechRatio: 0,
+      maxHealthBonus: 30,
+      mechanicalNote:
+        "Reborn on burning wings, tearing across the sky in a dazzling torrent of sparks.",
+      moveSpeedBonus: 0.4,
+      name: "Phoenix Ascendant",
+      perks: [
+        { kind: "buff", label: "+26% ATK" },
+        { kind: "buff", label: "+0.5 SPD" },
+        { kind: "buff", label: "Flame Wings" },
+      ],
+      scaleLabel: "Majestic (124%)",
+      tagline: "Reborn wing of flame",
+      tier: 3,
+      unlockLevel: 30,
     },
-    color: "#ea580c",
-    defenseBonus: 3,
-    delta: {
-      attackMultBonus: 0.26,
-      burnRatioBonus: 0.24,
+    "ember-pyro": {
+      accentBg: "#fef3c7",
+      affinity: "ember",
+      archetypeLabel: "Pyromancer",
+      baseAttackMult: 1.44,
+      burnRatio: 0.58,
+      characterScale: 1.18,
+      color: "#f59e0b",
       defenseBonus: 1,
-      frostRatioBonus: 0,
-      leechMinBonus: 0,
-      leechRatioBonus: 0,
-      maxHealthBonus: 25,
-      moveSpeedBonus: 0.5,
-    },
-    formId: "ember-phoenix",
-    frostRatio: 0,
-    leechMin: 0,
-    leechRatio: 0,
-    maxHealthBonus: 30,
-    mechanicalNote:
-      "Reborn on burning wings, tearing across the sky in a dazzling torrent of sparks.",
-    movementAbility: {
-      color: "#ea580c",
-      cooldownSeconds: 1.2,
-      description: "Blazing phoenix dive painting the ground in golden fire.",
-      manaCost: 9,
-      mechanic: "dash-trail",
-      name: "Phoenix Dive III",
-      params: {
-        color: "#ea580c",
-        damagePerTick: 18,
-        distance: 5.2,
-        durationSeconds: 3.4,
-        element: "fire",
-        radius: 1.0,
-        statusId: "burn",
+      delta: {
+        attackMultBonus: 0.22,
+        burnRatioBonus: 0.23,
+        defenseBonus: 1,
+        frostRatioBonus: 0,
+        leechMinBonus: 0,
+        leechRatioBonus: 0,
+        maxHealthBonus: 15,
+        moveSpeedBonus: 0.15,
       },
-      range: 5.2,
-    },
-    moveSpeedBonus: 0.4,
-    name: "Phoenix Ascendant",
-    perks: [
-      { kind: "buff", label: "+26% ATK" },
-      { kind: "buff", label: "+0.5 SPD" },
-      { kind: "buff", label: "Flame Wings" },
-    ],
-    scaleLabel: "Majestic (124%)",
-    tagline: "Reborn wing of flame",
-    tier: 3,
-    unlockLevel: 30,
-  },
-  "ember-pyro": {
-    accentBg: "#fef3c7",
-    affinity: "ember",
-    archetypeLabel: "Pyromancer",
-    baseAttackMult: 1.44,
-    burnRatio: 0.58,
-    characterScale: 1.18,
-    classAbility: {
-      color: "#f97316",
-      cooldownSeconds: 3.1,
-      description:
-        "Launch a fanning volley of fierce ember orbs that ignite targets.",
-      effect: {
-        kind: "ranged-cast",
-        modifiers: [
-          { kind: "weapon", weaponKind: "arcane-bolt" },
-          { count: 3, kind: "multi-shot", pattern: "cone", spreadRad: 0.45 },
-          { bonusTargets: 1, kind: "pierce" },
-          { kind: "speed", multiplier: 1.3 },
-          {
-            effect: { durationSeconds: 4.2, kind: "burn", magnitude: 11 },
-            kind: "status",
-          },
-        ],
-      },
-      id: "evo-class-ember-pyro",
-      manaCost: 16,
-      name: "Pyre Volley II",
-      rankLabel: "II",
-    },
-    color: "#f59e0b",
-    defenseBonus: 1,
-    delta: {
-      attackMultBonus: 0.22,
-      burnRatioBonus: 0.23,
-      defenseBonus: 1,
-      frostRatioBonus: 0,
-      leechMinBonus: 0,
-      leechRatioBonus: 0,
+      formId: "ember-pyro",
+      frostRatio: 0,
+      leechMin: 0,
+      leechRatio: 0,
       maxHealthBonus: 15,
-      moveSpeedBonus: 0.15,
-    },
-    formId: "ember-pyro",
-    frostRatio: 0,
-    leechMin: 0,
-    leechRatio: 0,
-    maxHealthBonus: 15,
-    mechanicalNote:
-      "A fire-tongued mystic who turns open ground into a roaring sea of embers.",
-    movementAbility: {
-      color: "#f59e0b",
-      cooldownSeconds: 1.75,
-      description: "Scorching blink-dash scattering blazing ember trails.",
-      manaCost: 10,
-      mechanic: "dash-trail",
-      name: "Flame Drift II",
-      params: {
-        color: "#f59e0b",
-        damagePerTick: 14,
-        distance: 4.3,
-        durationSeconds: 3.2,
-        element: "fire",
-        radius: 0.85,
-        statusId: "burn",
-      },
-      range: 4.3,
-    },
-    moveSpeedBonus: -0.05,
-    name: "Pyre Caller",
-    perks: [
-      { kind: "buff", label: "+22% ATK" },
-      { kind: "buff", label: "Fire Volley" },
-      { kind: "buff", label: "Fierce Burn" },
-    ],
-    scaleLabel: "Towering (118%)",
-    tagline: "Horned flame conjurer",
-    tier: 2,
-    unlockLevel: 20,
-  },
-
-  // ── FIRE · Lv. 15 (Tier 3 Apex) ────────────────────────────────────────────
-  "ember-sovereign": {
-    accentBg: "#fef3c7",
-    affinity: "ember",
-    archetypeLabel: "Solar Apex",
-    baseAttackMult: 1.54,
-    burnRatio: 0.7,
-    characterScale: 1.28,
-    classAbility: {
-      color: "#f59e0b",
-      cooldownSeconds: 2.9,
-      description:
-        "Unleash a blinding solar nova that knocks back and scorches the arena.",
-      effect: {
-        color: "#f59e0b",
-        damageScale: 2.95,
-        kind: "aoe-burst",
-        knockbackDist: 1.75,
-        radius: 4.7,
-        statusEffect: { durationSeconds: 5.0, kind: "burn", magnitude: 16 },
-      },
-      id: "evo-class-ember-sovereign",
-      manaCost: 18,
-      name: "Solar Nova III",
-      rankLabel: "III",
-    },
-    color: "#f59e0b",
-    defenseBonus: 5,
-    delta: {
-      attackMultBonus: 0.2,
-      burnRatioBonus: 0.22,
-      defenseBonus: 3,
-      frostRatioBonus: 0,
-      leechMinBonus: 0,
-      leechRatioBonus: 0,
-      maxHealthBonus: 35,
-      moveSpeedBonus: 0.2,
-    },
-    formId: "ember-sovereign",
-    frostRatio: 0,
-    leechMin: 0,
-    leechRatio: 0,
-    maxHealthBonus: 45,
-    mechanicalNote:
-      "The pinnacle of flame—crowned in solar fire where every strike echoes like a sunrise.",
-    movementAbility: {
-      color: "#f59e0b",
-      cooldownSeconds: 1.4,
-      description: "Radiant solar dash carving a massive golden flame wake.",
-      manaCost: 10,
-      mechanic: "dash-trail",
-      name: "Solar Wake III",
-      params: {
-        color: "#f59e0b",
-        damagePerTick: 17,
-        distance: 4.7,
-        durationSeconds: 3.6,
-        element: "fire",
-        radius: 1.1,
-        statusId: "burn",
-      },
-      range: 4.7,
-    },
-    moveSpeedBonus: 0,
-    name: "Solar Sovereign",
-    perks: [
-      { kind: "buff", label: "Solar Nova" },
-      { kind: "buff", label: "+20% ATK" },
-      { kind: "buff", label: "Apex Burn" },
-    ],
-    scaleLabel: "Apex (128%)",
-    tagline: "Crowned sun monarch",
-    tier: 3,
-    unlockLevel: 30,
-  },
-  // ── FIRE · Lv. 10 (Tier 2) ─────────────────────────────────────────────────
-  "ember-titan": {
-    accentBg: "#ffedd5",
-    affinity: "ember",
-    archetypeLabel: "Juggernaut",
-    baseAttackMult: 1.36,
-    burnRatio: 0.5,
-    characterScale: 1.24,
-    classAbility: {
-      color: "#ea580c",
-      cooldownSeconds: 3.5,
-      description:
-        "Wider molten shockwave with crushing knockback and heavy Burn.",
-      effect: {
-        color: "#ea580c",
-        damageScale: 2.25,
-        kind: "aoe-burst",
-        knockbackDist: 1.45,
-        radius: 3.9,
-        statusEffect: { durationSeconds: 4.0, kind: "burn", magnitude: 10 },
-      },
-      id: "evo-class-ember-titan",
-      manaCost: 18,
-      name: "Molten Slam II",
-      rankLabel: "II",
-    },
-    color: "#ea580c",
-    defenseBonus: 4,
-    delta: {
-      attackMultBonus: 0.14,
-      burnRatioBonus: 0.15,
-      defenseBonus: 4,
-      frostRatioBonus: 0,
-      leechMinBonus: 0,
-      leechRatioBonus: 0,
-      maxHealthBonus: 35,
-      moveSpeedBonus: 0,
-    },
-    formId: "ember-titan",
-    frostRatio: 0,
-    leechMin: 0,
-    leechRatio: 0,
-    maxHealthBonus: 35,
-    mechanicalNote:
-      "Hardened in magma stone, marching through hits that would flatten lesser forms.",
-    movementAbility: {
-      color: "#ea580c",
-      cooldownSeconds: 1.85,
-      description: "Volcanic tackle plowing through foes in a wide magma wake.",
-      manaCost: 10,
-      mechanic: "dash-trail",
-      name: "Magma Charge II",
-      params: {
-        color: "#ea580c",
-        damagePerTick: 12,
-        distance: 4.1,
-        durationSeconds: 3.0,
-        element: "fire",
-        radius: 0.95,
-        statusId: "burn",
-      },
-      range: 4.1,
-    },
-    moveSpeedBonus: -0.2,
-    name: "Cinder Titan",
-    perks: [
-      { kind: "buff", label: "+35 HP" },
-      { kind: "buff", label: "+4 DEF" },
-      { kind: "buff", label: "Heavy Burn" },
-    ],
-    scaleLabel: "Colossal (124%)",
-    tagline: "Molten-plated vanguard",
-    tier: 2,
-    unlockLevel: 20,
-  },
-  "frost-bastion": {
-    accentBg: "#cffafe",
-    affinity: "frost",
-    archetypeLabel: "Ice Knight",
-    baseAttackMult: 1.12,
-    burnRatio: 0,
-    characterScale: 1.04,
-    classAbility: {
-      color: "#0891b2",
-      cooldownSeconds: 3.4,
-      description:
-        "Shatter a ring of frosted crystal armor around you, chilling foes.",
-      effect: {
-        color: "#0891b2",
-        damageScale: 2.0,
-        kind: "aoe-burst",
-        knockbackDist: 1.35,
-        radius: 3.7,
-        statusEffect: { durationSeconds: 4.5, kind: "chill", magnitude: 0.55 },
-      },
-      id: "evo-class-frost-bastion",
-      manaCost: 16,
-      name: "Glacier Nova II",
-      rankLabel: "II",
-    },
-    color: "#0891b2",
-    defenseBonus: 5,
-    delta: {
-      attackMultBonus: 0.12,
-      burnRatioBonus: 0,
-      defenseBonus: 5,
-      frostRatioBonus: 0.15,
-      leechMinBonus: 0,
-      leechRatioBonus: 0,
-      maxHealthBonus: 40,
-      moveSpeedBonus: 0.1,
-    },
-    formId: "frost-bastion",
-    frostRatio: 0.4,
-    leechMin: 0,
-    leechRatio: 0,
-    maxHealthBonus: 40,
-    mechanicalNote:
-      "Wrapped in glacial plate that turns your swift spirit into an unbreakable crystal wall.",
-    movementAbility: {
-      color: "#0891b2",
-      cooldownSeconds: 1.8,
-      description: "Steady crystalline blink leaving a biting frost shock.",
-      manaCost: 10,
-      mechanic: "blink",
-      name: "Bastion Step II",
-      params: { color: "#0891b2", distance: 4.2 },
-      range: 4.2,
-    },
-    moveSpeedBonus: 0.55,
-    name: "Rime Bastion",
-    perks: [
-      { kind: "buff", label: "+40 HP" },
-      { kind: "buff", label: "+5 DEF" },
-      { kind: "buff", label: "Chill Nova" },
-    ],
-    scaleLabel: "Armored (104%)",
-    tagline: "Crystal-plated sentinel",
-    tier: 2,
-    unlockLevel: 20,
-  },
-
-  // ── FROST · Lv. 15 (Tier 3 Apex) ───────────────────────────────────────────
-  "frost-monarch": {
-    accentBg: "#e0f2fe",
-    affinity: "frost",
-    archetypeLabel: "Frost Apex",
-    baseAttackMult: 1.26,
-    burnRatio: 0,
-    characterScale: 1.08,
-    classAbility: {
-      color: "#0369a1",
-      cooldownSeconds: 2.6,
-      description:
-        "Sweeping royal barrage of frost lances that shatter into splinters.",
-      effect: {
-        kind: "ranged-cast",
-        modifiers: [
-          { kind: "weapon", weaponKind: "arcane-bolt" },
-          { count: 7, kind: "multi-shot", pattern: "cone", spreadRad: 0.72 },
-          { bonusTargets: 3, kind: "pierce" },
-          {
-            damageMultiplier: 0.65,
-            kind: "split",
-            splitCount: 3,
-            splitSpreadRad: 1.1,
-          },
-          { kind: "speed", multiplier: 1.55 },
-          {
-            effect: { durationSeconds: 5.5, kind: "chill", magnitude: 0.55 },
-            kind: "status",
-          },
-        ],
-      },
-      id: "evo-class-frost-monarch",
-      manaCost: 16,
-      name: "Glacial Decree III",
-      rankLabel: "III",
-    },
-    color: "#0369a1",
-    defenseBonus: 4,
-    delta: {
-      attackMultBonus: 0.16,
-      burnRatioBonus: 0,
-      defenseBonus: 4,
-      frostRatioBonus: 0.22,
-      leechMinBonus: 0,
-      leechRatioBonus: 0,
-      maxHealthBonus: 40,
-      moveSpeedBonus: 0.25,
-    },
-    formId: "frost-monarch",
-    frostRatio: 0.58,
-    leechMin: 0,
-    leechRatio: 0,
-    maxHealthBonus: 40,
-    mechanicalNote:
-      "Crowned in eternal frost, commanding a regal fan of shattering crystal lances.",
-    movementAbility: {
-      color: "#0369a1",
-      cooldownSeconds: 1.45,
-      description: "Regal glacier phase-warp.",
-      manaCost: 11,
-      mechanic: "blink",
-      name: "Sovereign Warp III",
-      params: { color: "#0369a1", distance: 4.6 },
-      range: 4.6,
-    },
-    moveSpeedBonus: 0.95,
-    name: "Rime Monarch",
-    perks: [
-      { kind: "buff", label: "7-Lance Volley" },
-      { kind: "buff", label: "+40 HP" },
-      { kind: "buff", label: "+4 DEF" },
-    ],
-    scaleLabel: "Regal (108%)",
-    tagline: "Sovereign of stillness",
-    tier: 3,
-    unlockLevel: 30,
-  },
-  "frost-oracle": {
-    accentBg: "#e0e7ff",
-    affinity: "frost",
-    archetypeLabel: "Stormcaller",
-    baseAttackMult: 1.18,
-    burnRatio: 0,
-    characterScale: 0.94,
-    classAbility: {
-      color: "#4f46e5",
-      cooldownSeconds: 3.2,
-      description:
-        "Conjure a freezing blizzard vortex that chills and shreds foes inside.",
-      effect: {
-        color: "#38bdf8",
-        damagePerTick: 12,
-        durationSeconds: 4.2,
-        kind: "ground-zone",
-        radius: 3.6,
-        statusEffect: { durationSeconds: 4.5, kind: "chill", magnitude: 0.55 },
-        tickIntervalSeconds: 0.45,
-        zoneKind: "web",
-      },
-      id: "evo-class-frost-oracle",
-      manaCost: 17,
-      name: "Blizzard Ring II",
-      rankLabel: "II",
-    },
-    color: "#3b82f6",
-    defenseBonus: 2,
-    delta: {
-      attackMultBonus: 0.18,
-      burnRatioBonus: 0,
-      defenseBonus: 2,
-      frostRatioBonus: 0.25,
-      leechMinBonus: 0,
-      leechRatioBonus: 0,
-      maxHealthBonus: 20,
-      moveSpeedBonus: 0.25,
-    },
-    formId: "frost-oracle",
-    frostRatio: 0.5,
-    leechMin: 0,
-    leechRatio: 0,
-    maxHealthBonus: 20,
-    mechanicalNote:
-      "Hears the song of coming blizzards and calls down biting snowstorms across the arena.",
-    movementAbility: {
-      color: "#3b82f6",
-      cooldownSeconds: 1.65,
-      description: "Slip through drifting snow shards to reposition cleanly.",
-      manaCost: 10,
-      mechanic: "blink",
-      name: "Snowdrift Warp II",
-      params: { color: "#3b82f6", distance: 4.5 },
-      range: 4.5,
-    },
-    moveSpeedBonus: 0.7,
-    name: "Blizzard Caller",
-    perks: [
-      { kind: "buff", label: "Blizzard Zone" },
-      { kind: "buff", label: "+18% ATK" },
-      { kind: "buff", label: "Deep Chill" },
-    ],
-    scaleLabel: "Poised (94%)",
-    tagline: "Haloed storm mystic",
-    tier: 2,
-    unlockLevel: 20,
-  },
-
-  // ── FROST · Lv. 10 (Tier 2) ────────────────────────────────────────────────
-  "frost-shade": {
-    accentBg: "#e0f2fe",
-    affinity: "frost",
-    archetypeLabel: "Assassin",
-    baseAttackMult: 1.16,
-    burnRatio: 0,
-    characterScale: 0.9,
-    classAbility: {
-      color: "#0284c7",
-      cooldownSeconds: 2.9,
-      description:
-        "Fast piercing cone of frost daggers that shatter for heavy chill.",
-      effect: {
-        kind: "ranged-cast",
-        modifiers: [
-          { kind: "weapon", weaponKind: "arcane-bolt" },
-          { count: 5, kind: "multi-shot", pattern: "cone", spreadRad: 0.56 },
-          { bonusTargets: 2, kind: "pierce" },
-          {
-            damageMultiplier: 0.55,
-            kind: "split",
-            splitCount: 2,
-            splitSpreadRad: 1.0,
-          },
-          { kind: "speed", multiplier: 1.5 },
-          {
-            effect: { durationSeconds: 4.5, kind: "chill", magnitude: 0.5 },
-            kind: "status",
-          },
-        ],
-      },
-      id: "evo-class-frost-shade",
-      manaCost: 15,
-      name: "Shard Flurry II",
-      rankLabel: "II",
-    },
-    color: "#0284c7",
-    defenseBonus: 1,
-    delta: {
-      attackMultBonus: 0.16,
-      burnRatioBonus: 0,
-      defenseBonus: 1,
-      frostRatioBonus: 0.18,
-      leechMinBonus: 0,
-      leechRatioBonus: 0,
-      maxHealthBonus: 10,
-      moveSpeedBonus: 0.45,
-    },
-    formId: "frost-shade",
-    frostRatio: 0.43,
-    leechMin: 0,
-    leechRatio: 0,
-    maxHealthBonus: 10,
-    mechanicalNote:
-      "A razor-keen flicker in the blizzard, striking from blind spots before vanishing in mist.",
-    movementAbility: {
-      color: "#0284c7",
-      cooldownSeconds: 1.4,
-      description: "Razor-fast phase blink slicing through winter mist.",
-      manaCost: 9,
-      mechanic: "blink",
-      name: "Shade Blink II",
-      params: { color: "#0284c7", distance: 4.8 },
-      range: 4.8,
-    },
-    moveSpeedBonus: 0.9,
-    name: "Glacier Shade",
-    perks: [
-      { kind: "buff", label: "+0.45 SPD" },
-      { kind: "buff", label: "Quick Blink" },
-      { kind: "buff", label: "+Shatter" },
-    ],
-    scaleLabel: "Agile (90%)",
-    tagline: "Phantom of winter wind",
-    tier: 2,
-    unlockLevel: 20,
-  },
-  "frost-valkyrie": {
-    accentBg: "#f3e8ff",
-    affinity: "frost",
-    archetypeLabel: "Winged Apex",
-    baseAttackMult: 1.24,
-    burnRatio: 0,
-    characterScale: 1.14,
-    classAbility: {
-      color: "#0ea5e9",
-      cooldownSeconds: 2.7,
-      description:
-        "Shatter a radiant aurora blast across the battlefield chilling all foes.",
-      effect: {
-        color: "#38bdf8",
-        damageScale: 2.8,
-        kind: "aoe-burst",
-        knockbackDist: 1.65,
-        radius: 4.5,
-        statusEffect: { durationSeconds: 5.5, kind: "chill", magnitude: 0.6 },
-      },
-      id: "evo-class-frost-valkyrie",
-      manaCost: 16,
-      name: "Aurora Crash III",
-      rankLabel: "III",
-    },
-    color: "#38bdf8",
-    defenseBonus: 5,
-    delta: {
-      attackMultBonus: 0.14,
-      burnRatioBonus: 0,
-      defenseBonus: 5,
-      frostRatioBonus: 0.18,
-      leechMinBonus: 0,
-      leechRatioBonus: 0,
-      maxHealthBonus: 50,
-      moveSpeedBonus: 0.4,
-    },
-    formId: "frost-valkyrie",
-    frostRatio: 0.55,
-    leechMin: 0,
-    leechRatio: 0,
-    maxHealthBonus: 50,
-    mechanicalNote:
-      "Soaring on shimmering aurora wings, descending with the bright fury of northern light.",
-    movementAbility: {
-      color: "#38bdf8",
-      cooldownSeconds: 1.45,
-      description: "Aurora-winged phase leap across the arena.",
-      manaCost: 11,
-      mechanic: "blink",
-      name: "Aurora Glide III",
-      params: { color: "#38bdf8", distance: 4.7 },
-      range: 4.7,
-    },
-    moveSpeedBonus: 1.1,
-    name: "Aurora Valkyrie",
-    perks: [
-      { kind: "buff", label: "Crystal Wings" },
-      { kind: "buff", label: "+50 HP" },
-      { kind: "buff", label: "+5 DEF" },
-    ],
-    scaleLabel: "Radiant (114%)",
-    tagline: "Sky-borne frost champion",
-    tier: 3,
-    unlockLevel: 30,
-  },
-  "frost-wraith": {
-    accentBg: "#dbeafe",
-    affinity: "frost",
-    archetypeLabel: "Zero Apex",
-    baseAttackMult: 1.32,
-    burnRatio: 0,
-    characterScale: 1.0,
-    classAbility: {
-      color: "#1d4ed8",
-      cooldownSeconds: 2.8,
-      description:
-        "Conjure an absolute-zero storm freezing and shredding every foe inside.",
-      effect: {
-        color: "#0ea5e9",
-        damagePerTick: 19,
-        durationSeconds: 5.2,
-        kind: "ground-zone",
-        radius: 4.5,
-        statusEffect: { durationSeconds: 6.0, kind: "chill", magnitude: 0.65 },
-        tickIntervalSeconds: 0.4,
-        zoneKind: "web",
-      },
-      id: "evo-class-frost-wraith",
-      manaCost: 17,
-      name: "Absolute Zero III",
-      rankLabel: "III",
-    },
-    color: "#1d4ed8",
-    defenseBonus: 2,
-    delta: {
-      attackMultBonus: 0.24,
-      burnRatioBonus: 0,
-      defenseBonus: 2,
-      frostRatioBonus: 0.3,
-      leechMinBonus: 0,
-      leechRatioBonus: 0,
-      maxHealthBonus: 20,
-      moveSpeedBonus: 0.45,
-    },
-    formId: "frost-wraith",
-    frostRatio: 0.65,
-    leechMin: 0,
-    leechRatio: 0,
-    maxHealthBonus: 20,
-    mechanicalNote:
-      "The stillness at the end of winter—freezing breath, air, and motion into silence.",
-    movementAbility: {
-      color: "#1d4ed8",
-      cooldownSeconds: 1.38,
-      description: "Blink cleanly through biting sub-zero vapor.",
-      manaCost: 11,
-      mechanic: "blink",
-      name: "Zero Flash III",
-      params: { color: "#1d4ed8", distance: 4.7 },
-      range: 4.7,
-    },
-    moveSpeedBonus: 1.15,
-    name: "Absolute Zero",
-    perks: [
-      { kind: "buff", label: "Zero Vortex" },
-      { kind: "buff", label: "+24% ATK" },
-      { kind: "buff", label: "+0.45 SPD" },
-    ],
-    scaleLabel: "Spectral (100%)",
-    tagline: "Avatar of endless winter",
-    tier: 3,
-    unlockLevel: 30,
-  },
-  "verdant-bloom": {
-    accentBg: "#ecfccb",
-    affinity: "verdant",
-    archetypeLabel: "Spore Mystic",
-    baseAttackMult: 1.18,
-    burnRatio: 0,
-    characterScale: 1.06,
-    classAbility: {
-      color: "#65a30d",
-      cooldownSeconds: 3.0,
-      description:
-        "Hurl a bursting fan of venom spores that pierce and coat foes.",
-      effect: {
-        kind: "ranged-cast",
-        modifiers: [
-          { kind: "weapon", weaponKind: "arcane-bolt" },
-          { count: 3, kind: "multi-shot", pattern: "cone", spreadRad: 0.46 },
-          { bonusTargets: 1, kind: "pierce" },
-          { kind: "speed", multiplier: 1.25 },
-          {
-            effect: { durationSeconds: 5.0, kind: "poison", magnitude: 11 },
-            kind: "status",
-          },
-        ],
-      },
-      id: "evo-class-verdant-bloom",
-      manaCost: 15,
-      name: "Spore Volley II",
-      rankLabel: "II",
-    },
-    color: "#65a30d",
-    defenseBonus: 2,
-    delta: {
-      attackMultBonus: 0.18,
-      burnRatioBonus: 0,
-      defenseBonus: 2,
-      frostRatioBonus: 0,
-      leechMinBonus: 2,
-      leechRatioBonus: 0.1,
-      maxHealthBonus: 25,
-      moveSpeedBonus: 0.3,
-    },
-    formId: "verdant-bloom",
-    frostRatio: 0,
-    leechMin: 5,
-    leechRatio: 0.35,
-    maxHealthBonus: 50,
-    mechanicalNote:
-      "Playful toadstool mystic drifting through the thicket on clouds of glowing venom spores.",
-    movementAbility: {
-      color: "#65a30d",
-      cooldownSeconds: 1.75,
-      description:
-        "Swiftly tunnel beneath foes leaving blooming poison spores.",
-      manaCost: 10,
-      mechanic: "burrow",
-      name: "Spore Tunnel II",
-      params: {
-        color: "#65a30d",
-        distance: 4.5,
-        durationSeconds: 0.4,
-        eruptDamageRatio: 1.25,
-        eruptKnockbackDist: 2.2,
-        eruptRadius: 2.7,
-        passDamageRatio: 0.7,
-        passRadius: 1.25,
-      },
-      range: 4.5,
-    },
-    moveSpeedBonus: 0.3,
-    name: "Spore Warden",
-    perks: [
-      { kind: "buff", label: "Spore Volley" },
-      { kind: "buff", label: "+18% ATK" },
-      { kind: "buff", label: "+0.3 SPD" },
-    ],
-    scaleLabel: "Wild (106%)",
-    tagline: "Toadstool-crowned druid",
-    tier: 2,
-    unlockLevel: 20,
-  },
-  "verdant-cairn": {
-    accentBg: "#fef3c7",
-    affinity: "verdant",
-    archetypeLabel: "Juggernaut",
-    baseAttackMult: 1.1,
-    burnRatio: 0,
-    characterScale: 1.2,
-    classAbility: {
-      color: "#a16207",
-      cooldownSeconds: 3.6,
-      description:
-        "Shatter mossy bedrock around you, launching enemies backward.",
-      effect: {
-        color: "#ca8a04",
-        damageScale: 2.15,
-        kind: "aoe-burst",
-        knockbackDist: 1.8,
-        radius: 3.8,
-        statusEffect: { durationSeconds: 3.5, kind: "poison", magnitude: 7 },
-      },
-      id: "evo-class-verdant-cairn",
-      manaCost: 16,
-      name: "Bedrock Quake II",
-      rankLabel: "II",
-    },
-    color: "#a16207",
-    defenseBonus: 6,
-    delta: {
-      attackMultBonus: 0.1,
-      burnRatioBonus: 0,
-      defenseBonus: 6,
-      frostRatioBonus: 0,
-      leechMinBonus: 2,
-      leechRatioBonus: 0.06,
-      maxHealthBonus: 55,
+      mechanicalNote:
+        "A fire-tongued mystic who turns open ground into a roaring sea of embers.",
       moveSpeedBonus: -0.05,
+      name: "Pyre Caller",
+      perks: [
+        { kind: "buff", label: "+22% ATK" },
+        { kind: "buff", label: "Fire Volley" },
+        { kind: "buff", label: "Fierce Burn" },
+      ],
+      scaleLabel: "Towering (118%)",
+      tagline: "Horned flame conjurer",
+      tier: 2,
+      unlockLevel: 20,
     },
-    formId: "verdant-cairn",
-    frostRatio: 0,
-    leechMin: 5,
-    leechRatio: 0.31,
-    maxHealthBonus: 80,
-    mechanicalNote:
-      "A walking monument of moss and carved stone whose footsteps tremble like bedrock.",
-    movementAbility: {
-      color: "#a16207",
-      cooldownSeconds: 2.1,
-      description: "Crash underground and burst up as a slab of stone.",
-      manaCost: 10,
-      mechanic: "burrow",
-      name: "Quake Burrow II",
-      params: {
-        color: "#a16207",
-        distance: 4.1,
-        durationSeconds: 0.45,
-        eruptDamageRatio: 1.45,
-        eruptKnockbackDist: 2.6,
-        eruptRadius: 3.0,
-        passDamageRatio: 0.7,
-        passRadius: 1.3,
-      },
-      range: 4.1,
-    },
-    moveSpeedBonus: -0.05,
-    name: "Stone Colossus",
-    perks: [
-      { kind: "buff", label: "+55 HP" },
-      { kind: "buff", label: "+6 DEF" },
-      { kind: "buff", label: "Quake Slam" },
-    ],
-    scaleLabel: "Massive (120%)",
-    tagline: "Rune-carved living cairn",
-    tier: 2,
-    unlockLevel: 20,
-  },
 
-  // ── EARTH · Lv. 10 (Tier 2) ────────────────────────────────────────────────
-  "verdant-elder": {
-    accentBg: "#dcfce7",
-    affinity: "verdant",
-    archetypeLabel: "Guardian",
-    baseAttackMult: 1.12,
-    burnRatio: 0,
-    characterScale: 1.12,
-    classAbility: {
-      color: "#16a34a",
-      cooldownSeconds: 3.5,
-      description: "Wider thorny sanctuary with stronger poison and sustain.",
-      effect: {
-        color: "#16a34a",
-        damagePerTick: 13,
-        durationSeconds: 5.0,
-        kind: "ground-zone",
-        radius: 3.9,
-        statusEffect: { durationSeconds: 4.5, kind: "poison", magnitude: 8 },
-        tickIntervalSeconds: 0.45,
-        zoneKind: "poison",
+    // ── FIRE · Lv. 15 (Tier 3 Apex) ────────────────────────────────────────────
+    "ember-sovereign": {
+      accentBg: "#fef3c7",
+      affinity: "ember",
+      archetypeLabel: "Solar Apex",
+      baseAttackMult: 1.54,
+      burnRatio: 0.7,
+      characterScale: 1.28,
+      color: "#f59e0b",
+      defenseBonus: 5,
+      delta: {
+        attackMultBonus: 0.2,
+        burnRatioBonus: 0.22,
+        defenseBonus: 3,
+        frostRatioBonus: 0,
+        leechMinBonus: 0,
+        leechRatioBonus: 0,
+        maxHealthBonus: 35,
+        moveSpeedBonus: 0.2,
       },
-      id: "evo-class-verdant-elder",
-      manaCost: 16,
-      name: "Bramble Surge II",
-      rankLabel: "II",
-    },
-    color: "#16a34a",
-    defenseBonus: 3,
-    delta: {
-      attackMultBonus: 0.12,
-      burnRatioBonus: 0,
-      defenseBonus: 3,
-      frostRatioBonus: 0,
-      leechMinBonus: 3,
-      leechRatioBonus: 0.12,
-      maxHealthBonus: 35,
-      moveSpeedBonus: 0.1,
-    },
-    formId: "verdant-elder",
-    frostRatio: 0,
-    leechMin: 6,
-    leechRatio: 0.37,
-    maxHealthBonus: 60,
-    mechanicalNote:
-      "Sworn protector of the wildwood, turning every wound into fresh roots and vigor.",
-    movementAbility: {
-      color: "#16a34a",
-      cooldownSeconds: 2.0,
-      description: "Deeper root tunnel erupting with thorny knockback.",
-      manaCost: 10,
-      mechanic: "burrow",
-      name: "Root Burrow II",
-      params: {
-        color: "#16a34a",
-        distance: 4.3,
-        durationSeconds: 0.44,
-        eruptDamageRatio: 1.3,
-        eruptKnockbackDist: 2.35,
-        eruptRadius: 2.8,
-        passDamageRatio: 0.65,
-        passRadius: 1.2,
-      },
-      range: 4.3,
-    },
-    moveSpeedBonus: 0.1,
-    name: "Bramble Elder",
-    perks: [
-      { kind: "buff", label: "+Heal on Hit" },
-      { kind: "buff", label: "+35 HP" },
-      { kind: "buff", label: "Wide Thorns" },
-    ],
-    scaleLabel: "Bulwark (112%)",
-    tagline: "Antlered grove protector",
-    tier: 2,
-    unlockLevel: 20,
-  },
-  "verdant-myth": {
-    accentBg: "#ecfccb",
-    affinity: "verdant",
-    archetypeLabel: "Archdruid Apex",
-    baseAttackMult: 1.32,
-    burnRatio: 0,
-    characterScale: 1.16,
-    classAbility: {
-      color: "#4d7c0f",
-      cooldownSeconds: 2.5,
-      description:
-        "Unleash a wide fan of splitting toxic spore orbs that melt packs.",
-      effect: {
-        kind: "ranged-cast",
-        modifiers: [
-          { kind: "weapon", weaponKind: "arcane-bolt" },
-          { count: 5, kind: "multi-shot", pattern: "cone", spreadRad: 0.65 },
-          { bonusTargets: 2, kind: "pierce" },
-          {
-            damageMultiplier: 0.55,
-            kind: "split",
-            splitCount: 2,
-            splitSpreadRad: 0.95,
-          },
-          { kind: "speed", multiplier: 1.4 },
-          {
-            effect: { durationSeconds: 6.0, kind: "poison", magnitude: 15 },
-            kind: "status",
-          },
-        ],
-      },
-      id: "evo-class-verdant-myth",
-      manaCost: 15,
-      name: "Mycelium Storm III",
-      rankLabel: "III",
-    },
-    color: "#4d7c0f",
-    defenseBonus: 4,
-    delta: {
-      attackMultBonus: 0.22,
-      burnRatioBonus: 0,
-      defenseBonus: 2,
-      frostRatioBonus: 0,
-      leechMinBonus: 4,
-      leechRatioBonus: 0.14,
-      maxHealthBonus: 40,
-      moveSpeedBonus: 0.4,
-    },
-    formId: "verdant-myth",
-    frostRatio: 0,
-    leechMin: 7,
-    leechRatio: 0.42,
-    maxHealthBonus: 70,
-    mechanicalNote:
-      "Keeper of forbidden woodland blooms, filling the air with swirling emerald spores.",
-    movementAbility: {
-      color: "#4d7c0f",
-      cooldownSeconds: 1.4,
-      description: "Swift luminous spore tunnel erupting into poison blossoms.",
-      manaCost: 9,
-      mechanic: "burrow",
-      name: "Grove Shift III",
-      params: {
-        color: "#4d7c0f",
-        distance: 5.3,
-        durationSeconds: 0.34,
-        eruptDamageRatio: 1.5,
-        eruptKnockbackDist: 2.5,
-        eruptRadius: 3.0,
-        passDamageRatio: 0.8,
-        passRadius: 1.3,
-      },
-      range: 5.3,
-    },
-    moveSpeedBonus: 0.4,
-    name: "Grove Archdruid",
-    perks: [
-      { kind: "buff", label: "Spore Storm" },
-      { kind: "buff", label: "+22% ATK" },
-      { kind: "buff", label: "+0.4 SPD" },
-    ],
-    scaleLabel: "Mythic (116%)",
-    tagline: "Ancient spore sovereign",
-    tier: 3,
-    unlockLevel: 30,
-  },
-  "verdant-titan": {
-    accentBg: "#fef3c7",
-    affinity: "verdant",
-    archetypeLabel: "Bedrock Apex",
-    baseAttackMult: 1.26,
-    burnRatio: 0,
-    characterScale: 1.28,
-    classAbility: {
-      color: "#b45309",
-      cooldownSeconds: 3.0,
-      description:
-        "Trigger a tectonic shockwave shattering earth plates across a wide radius.",
-      effect: {
-        color: "#b45309",
-        damageScale: 2.85,
-        kind: "aoe-burst",
-        knockbackDist: 2.2,
-        radius: 4.8,
-        statusEffect: { durationSeconds: 5.0, kind: "poison", magnitude: 10 },
-      },
-      id: "evo-class-verdant-titan",
-      manaCost: 16,
-      name: "Tectonic Rupture III",
-      rankLabel: "III",
-    },
-    color: "#b45309",
-    defenseBonus: 9,
-    delta: {
-      attackMultBonus: 0.16,
-      burnRatioBonus: 0,
-      defenseBonus: 7,
-      frostRatioBonus: 0,
-      leechMinBonus: 2,
-      leechRatioBonus: 0.08,
-      maxHealthBonus: 85,
+      formId: "ember-sovereign",
+      frostRatio: 0,
+      leechMin: 0,
+      leechRatio: 0,
+      maxHealthBonus: 45,
+      mechanicalNote:
+        "The pinnacle of flame—crowned in solar fire where every strike echoes like a sunrise.",
       moveSpeedBonus: 0,
+      name: "Solar Sovereign",
+      perks: [
+        { kind: "buff", label: "Solar Nova" },
+        { kind: "buff", label: "+20% ATK" },
+        { kind: "buff", label: "Apex Burn" },
+      ],
+      scaleLabel: "Apex (128%)",
+      tagline: "Crowned sun monarch",
+      tier: 3,
+      unlockLevel: 30,
     },
-    formId: "verdant-titan",
-    frostRatio: 0,
-    leechMin: 5,
-    leechRatio: 0.35,
-    maxHealthBonus: 120,
-    mechanicalNote:
-      "A sovereign shaped from living ridges, answering every challenge with shaking earth.",
-    movementAbility: {
-      color: "#b45309",
-      cooldownSeconds: 1.65,
-      description:
-        "Plunge underground and detonate a mountain-cracking tremor.",
-      manaCost: 10,
-      mechanic: "burrow",
-      name: "Monolith Crash III",
-      params: {
-        color: "#b45309",
-        distance: 4.8,
-        durationSeconds: 0.4,
-        eruptDamageRatio: 1.8,
-        eruptKnockbackDist: 3.0,
-        eruptRadius: 3.5,
-        passDamageRatio: 0.9,
-        passRadius: 1.4,
-      },
-      range: 4.8,
-    },
-    moveSpeedBonus: 0.05,
-    name: "Tectonic Monarch",
-    perks: [
-      { kind: "buff", label: "+85 HP" },
-      { kind: "buff", label: "+7 DEF" },
-      { kind: "buff", label: "Titan Quake" },
-    ],
-    scaleLabel: "Colossal (128%)",
-    tagline: "Mountain-crowned king",
-    tier: 3,
-    unlockLevel: 30,
-  },
-
-  // ── EARTH · Lv. 15 (Tier 3 Apex) ───────────────────────────────────────────
-  "verdant-worldtree": {
-    accentBg: "#dcfce7",
-    affinity: "verdant",
-    archetypeLabel: "Life Apex",
-    baseAttackMult: 1.24,
-    burnRatio: 0,
-    characterScale: 1.2,
-    classAbility: {
-      color: "#15803d",
-      cooldownSeconds: 2.9,
-      description:
-        "Bloom an immense canopy of thorns that melts nearby enemies.",
-      effect: {
-        color: "#15803d",
-        damagePerTick: 20,
-        durationSeconds: 6.0,
-        kind: "ground-zone",
-        radius: 4.8,
-        statusEffect: { durationSeconds: 5.5, kind: "poison", magnitude: 13 },
-        tickIntervalSeconds: 0.4,
-        zoneKind: "poison",
-      },
-      id: "evo-class-verdant-worldtree",
-      manaCost: 16,
-      name: "Worldtree Bloom III",
-      rankLabel: "III",
-    },
-    color: "#15803d",
-    defenseBonus: 6,
-    delta: {
-      attackMultBonus: 0.14,
-      burnRatioBonus: 0,
+    // ── FIRE · Lv. 10 (Tier 2) ─────────────────────────────────────────────────
+    "ember-titan": {
+      accentBg: "#ffedd5",
+      affinity: "ember",
+      archetypeLabel: "Juggernaut",
+      baseAttackMult: 1.36,
+      burnRatio: 0.5,
+      characterScale: 1.24,
+      color: "#ea580c",
       defenseBonus: 4,
-      frostRatioBonus: 0,
-      leechMinBonus: 5,
-      leechRatioBonus: 0.18,
-      maxHealthBonus: 55,
-      moveSpeedBonus: 0.15,
-    },
-    formId: "verdant-worldtree",
-    frostRatio: 0,
-    leechMin: 8,
-    leechRatio: 0.48,
-    maxHealthBonus: 95,
-    mechanicalNote:
-      "Ancient heart of the forest reborn, anchoring the field with boundless renewal.",
-    movementAbility: {
-      color: "#15803d",
-      cooldownSeconds: 1.55,
-      description: "Erupt from titanic ancient roots sending foes flying.",
-      manaCost: 10,
-      mechanic: "burrow",
-      name: "Worldtree Surge III",
-      params: {
-        color: "#15803d",
-        distance: 5.0,
-        durationSeconds: 0.38,
-        eruptDamageRatio: 1.65,
-        eruptKnockbackDist: 2.8,
-        eruptRadius: 3.3,
-        passDamageRatio: 0.85,
-        passRadius: 1.35,
+      delta: {
+        attackMultBonus: 0.14,
+        burnRatioBonus: 0.15,
+        defenseBonus: 4,
+        frostRatioBonus: 0,
+        leechMinBonus: 0,
+        leechRatioBonus: 0,
+        maxHealthBonus: 35,
+        moveSpeedBonus: 0,
       },
-      range: 5.0,
+      formId: "ember-titan",
+      frostRatio: 0,
+      leechMin: 0,
+      leechRatio: 0,
+      maxHealthBonus: 35,
+      mechanicalNote:
+        "Hardened in magma stone, marching through hits that would flatten lesser forms.",
+      moveSpeedBonus: -0.2,
+      name: "Cinder Titan",
+      perks: [
+        { kind: "buff", label: "+35 HP" },
+        { kind: "buff", label: "+4 DEF" },
+        { kind: "buff", label: "Heavy Burn" },
+      ],
+      scaleLabel: "Colossal (124%)",
+      tagline: "Molten-plated vanguard",
+      tier: 2,
+      unlockLevel: 20,
     },
-    moveSpeedBonus: 0.25,
-    name: "Worldtree Avatar",
-    perks: [
-      { kind: "buff", label: "Huge Lifesteal" },
-      { kind: "buff", label: "+55 HP" },
-      { kind: "buff", label: "Grand Canopy" },
-    ],
-    scaleLabel: "Titanic (120%)",
-    tagline: "Living heart of the wilds",
-    tier: 3,
-    unlockLevel: 30,
-  },
-  ...EXTRA_EVOLUTION_TIER3_FORMS,
+    "frost-bastion": {
+      accentBg: "#cffafe",
+      affinity: "frost",
+      archetypeLabel: "Ice Knight",
+      baseAttackMult: 1.12,
+      burnRatio: 0,
+      characterScale: 1.04,
+      color: "#0891b2",
+      defenseBonus: 5,
+      delta: {
+        attackMultBonus: 0.12,
+        burnRatioBonus: 0,
+        defenseBonus: 5,
+        frostRatioBonus: 0.15,
+        leechMinBonus: 0,
+        leechRatioBonus: 0,
+        maxHealthBonus: 40,
+        moveSpeedBonus: 0.1,
+      },
+      formId: "frost-bastion",
+      frostRatio: 0.4,
+      leechMin: 0,
+      leechRatio: 0,
+      maxHealthBonus: 40,
+      mechanicalNote:
+        "Wrapped in glacial plate that turns your swift spirit into an unbreakable crystal wall.",
+      moveSpeedBonus: 0.55,
+      name: "Rime Bastion",
+      perks: [
+        { kind: "buff", label: "+40 HP" },
+        { kind: "buff", label: "+5 DEF" },
+        { kind: "buff", label: "Chill Nova" },
+      ],
+      scaleLabel: "Armored (104%)",
+      tagline: "Crystal-plated sentinel",
+      tier: 2,
+      unlockLevel: 20,
+    },
+
+    // ── FROST · Lv. 15 (Tier 3 Apex) ───────────────────────────────────────────
+    "frost-monarch": {
+      accentBg: "#e0f2fe",
+      affinity: "frost",
+      archetypeLabel: "Frost Apex",
+      baseAttackMult: 1.26,
+      burnRatio: 0,
+      characterScale: 1.08,
+      color: "#0369a1",
+      defenseBonus: 4,
+      delta: {
+        attackMultBonus: 0.16,
+        burnRatioBonus: 0,
+        defenseBonus: 4,
+        frostRatioBonus: 0.22,
+        leechMinBonus: 0,
+        leechRatioBonus: 0,
+        maxHealthBonus: 40,
+        moveSpeedBonus: 0.25,
+      },
+      formId: "frost-monarch",
+      frostRatio: 0.58,
+      leechMin: 0,
+      leechRatio: 0,
+      maxHealthBonus: 40,
+      mechanicalNote:
+        "Crowned in eternal frost, commanding a regal fan of shattering crystal lances.",
+      moveSpeedBonus: 0.95,
+      name: "Rime Monarch",
+      perks: [
+        { kind: "buff", label: "7-Lance Volley" },
+        { kind: "buff", label: "+40 HP" },
+        { kind: "buff", label: "+4 DEF" },
+      ],
+      scaleLabel: "Regal (108%)",
+      tagline: "Sovereign of stillness",
+      tier: 3,
+      unlockLevel: 30,
+    },
+    "frost-oracle": {
+      accentBg: "#e0e7ff",
+      affinity: "frost",
+      archetypeLabel: "Stormcaller",
+      baseAttackMult: 1.18,
+      burnRatio: 0,
+      characterScale: 0.94,
+      color: "#3b82f6",
+      defenseBonus: 2,
+      delta: {
+        attackMultBonus: 0.18,
+        burnRatioBonus: 0,
+        defenseBonus: 2,
+        frostRatioBonus: 0.25,
+        leechMinBonus: 0,
+        leechRatioBonus: 0,
+        maxHealthBonus: 20,
+        moveSpeedBonus: 0.25,
+      },
+      formId: "frost-oracle",
+      frostRatio: 0.5,
+      leechMin: 0,
+      leechRatio: 0,
+      maxHealthBonus: 20,
+      mechanicalNote:
+        "Hears the song of coming blizzards and calls down biting snowstorms across the arena.",
+      moveSpeedBonus: 0.7,
+      name: "Blizzard Caller",
+      perks: [
+        { kind: "buff", label: "Blizzard Zone" },
+        { kind: "buff", label: "+18% ATK" },
+        { kind: "buff", label: "Deep Chill" },
+      ],
+      scaleLabel: "Poised (94%)",
+      tagline: "Haloed storm mystic",
+      tier: 2,
+      unlockLevel: 20,
+    },
+
+    // ── FROST · Lv. 10 (Tier 2) ────────────────────────────────────────────────
+    "frost-shade": {
+      accentBg: "#e0f2fe",
+      affinity: "frost",
+      archetypeLabel: "Assassin",
+      baseAttackMult: 1.16,
+      burnRatio: 0,
+      characterScale: 0.9,
+      color: "#0284c7",
+      defenseBonus: 1,
+      delta: {
+        attackMultBonus: 0.16,
+        burnRatioBonus: 0,
+        defenseBonus: 1,
+        frostRatioBonus: 0.18,
+        leechMinBonus: 0,
+        leechRatioBonus: 0,
+        maxHealthBonus: 10,
+        moveSpeedBonus: 0.45,
+      },
+      formId: "frost-shade",
+      frostRatio: 0.43,
+      leechMin: 0,
+      leechRatio: 0,
+      maxHealthBonus: 10,
+      mechanicalNote:
+        "A razor-keen flicker in the blizzard, striking from blind spots before vanishing in mist.",
+      moveSpeedBonus: 0.9,
+      name: "Glacier Shade",
+      perks: [
+        { kind: "buff", label: "+0.45 SPD" },
+        { kind: "buff", label: "Quick Blink" },
+        { kind: "buff", label: "+Shatter" },
+      ],
+      scaleLabel: "Agile (90%)",
+      tagline: "Phantom of winter wind",
+      tier: 2,
+      unlockLevel: 20,
+    },
+    "frost-valkyrie": {
+      accentBg: "#f3e8ff",
+      affinity: "frost",
+      archetypeLabel: "Winged Apex",
+      baseAttackMult: 1.24,
+      burnRatio: 0,
+      characterScale: 1.14,
+      color: "#38bdf8",
+      defenseBonus: 5,
+      delta: {
+        attackMultBonus: 0.14,
+        burnRatioBonus: 0,
+        defenseBonus: 5,
+        frostRatioBonus: 0.18,
+        leechMinBonus: 0,
+        leechRatioBonus: 0,
+        maxHealthBonus: 50,
+        moveSpeedBonus: 0.4,
+      },
+      formId: "frost-valkyrie",
+      frostRatio: 0.55,
+      leechMin: 0,
+      leechRatio: 0,
+      maxHealthBonus: 50,
+      mechanicalNote:
+        "Soaring on shimmering aurora wings, descending with the bright fury of northern light.",
+      moveSpeedBonus: 1.1,
+      name: "Aurora Valkyrie",
+      perks: [
+        { kind: "buff", label: "Crystal Wings" },
+        { kind: "buff", label: "+50 HP" },
+        { kind: "buff", label: "+5 DEF" },
+      ],
+      scaleLabel: "Radiant (114%)",
+      tagline: "Sky-borne frost champion",
+      tier: 3,
+      unlockLevel: 30,
+    },
+    "frost-wraith": {
+      accentBg: "#dbeafe",
+      affinity: "frost",
+      archetypeLabel: "Zero Apex",
+      baseAttackMult: 1.32,
+      burnRatio: 0,
+      characterScale: 1.0,
+      color: "#1d4ed8",
+      defenseBonus: 2,
+      delta: {
+        attackMultBonus: 0.24,
+        burnRatioBonus: 0,
+        defenseBonus: 2,
+        frostRatioBonus: 0.3,
+        leechMinBonus: 0,
+        leechRatioBonus: 0,
+        maxHealthBonus: 20,
+        moveSpeedBonus: 0.45,
+      },
+      formId: "frost-wraith",
+      frostRatio: 0.65,
+      leechMin: 0,
+      leechRatio: 0,
+      maxHealthBonus: 20,
+      mechanicalNote:
+        "The stillness at the end of winter—freezing breath, air, and motion into silence.",
+      moveSpeedBonus: 1.15,
+      name: "Absolute Zero",
+      perks: [
+        { kind: "buff", label: "Zero Vortex" },
+        { kind: "buff", label: "+24% ATK" },
+        { kind: "buff", label: "+0.45 SPD" },
+      ],
+      scaleLabel: "Spectral (100%)",
+      tagline: "Avatar of endless winter",
+      tier: 3,
+      unlockLevel: 30,
+    },
+    "verdant-bloom": {
+      accentBg: "#ecfccb",
+      affinity: "verdant",
+      archetypeLabel: "Spore Mystic",
+      baseAttackMult: 1.18,
+      burnRatio: 0,
+      characterScale: 1.06,
+      color: "#65a30d",
+      defenseBonus: 2,
+      delta: {
+        attackMultBonus: 0.18,
+        burnRatioBonus: 0,
+        defenseBonus: 2,
+        frostRatioBonus: 0,
+        leechMinBonus: 2,
+        leechRatioBonus: 0.1,
+        maxHealthBonus: 25,
+        moveSpeedBonus: 0.3,
+      },
+      formId: "verdant-bloom",
+      frostRatio: 0,
+      leechMin: 5,
+      leechRatio: 0.35,
+      maxHealthBonus: 50,
+      mechanicalNote:
+        "Playful toadstool mystic drifting through the thicket on clouds of glowing venom spores.",
+      moveSpeedBonus: 0.3,
+      name: "Spore Warden",
+      perks: [
+        { kind: "buff", label: "Spore Volley" },
+        { kind: "buff", label: "+18% ATK" },
+        { kind: "buff", label: "+0.3 SPD" },
+      ],
+      scaleLabel: "Wild (106%)",
+      tagline: "Toadstool-crowned druid",
+      tier: 2,
+      unlockLevel: 20,
+    },
+    "verdant-cairn": {
+      accentBg: "#fef3c7",
+      affinity: "verdant",
+      archetypeLabel: "Juggernaut",
+      baseAttackMult: 1.1,
+      burnRatio: 0,
+      characterScale: 1.2,
+      color: "#a16207",
+      defenseBonus: 6,
+      delta: {
+        attackMultBonus: 0.1,
+        burnRatioBonus: 0,
+        defenseBonus: 6,
+        frostRatioBonus: 0,
+        leechMinBonus: 2,
+        leechRatioBonus: 0.06,
+        maxHealthBonus: 55,
+        moveSpeedBonus: -0.05,
+      },
+      formId: "verdant-cairn",
+      frostRatio: 0,
+      leechMin: 5,
+      leechRatio: 0.31,
+      maxHealthBonus: 80,
+      mechanicalNote:
+        "A walking monument of moss and carved stone whose footsteps tremble like bedrock.",
+      moveSpeedBonus: -0.05,
+      name: "Stone Colossus",
+      perks: [
+        { kind: "buff", label: "+55 HP" },
+        { kind: "buff", label: "+6 DEF" },
+        { kind: "buff", label: "Quake Slam" },
+      ],
+      scaleLabel: "Massive (120%)",
+      tagline: "Rune-carved living cairn",
+      tier: 2,
+      unlockLevel: 20,
+    },
+
+    // ── EARTH · Lv. 10 (Tier 2) ────────────────────────────────────────────────
+    "verdant-elder": {
+      accentBg: "#dcfce7",
+      affinity: "verdant",
+      archetypeLabel: "Guardian",
+      baseAttackMult: 1.12,
+      burnRatio: 0,
+      characterScale: 1.12,
+      color: "#16a34a",
+      defenseBonus: 3,
+      delta: {
+        attackMultBonus: 0.12,
+        burnRatioBonus: 0,
+        defenseBonus: 3,
+        frostRatioBonus: 0,
+        leechMinBonus: 3,
+        leechRatioBonus: 0.12,
+        maxHealthBonus: 35,
+        moveSpeedBonus: 0.1,
+      },
+      formId: "verdant-elder",
+      frostRatio: 0,
+      leechMin: 6,
+      leechRatio: 0.37,
+      maxHealthBonus: 60,
+      mechanicalNote:
+        "Sworn protector of the wildwood, turning every wound into fresh roots and vigor.",
+      moveSpeedBonus: 0.1,
+      name: "Bramble Elder",
+      perks: [
+        { kind: "buff", label: "+Heal on Hit" },
+        { kind: "buff", label: "+35 HP" },
+        { kind: "buff", label: "Wide Thorns" },
+      ],
+      scaleLabel: "Bulwark (112%)",
+      tagline: "Antlered grove protector",
+      tier: 2,
+      unlockLevel: 20,
+    },
+    "verdant-myth": {
+      accentBg: "#ecfccb",
+      affinity: "verdant",
+      archetypeLabel: "Archdruid Apex",
+      baseAttackMult: 1.32,
+      burnRatio: 0,
+      characterScale: 1.16,
+      color: "#4d7c0f",
+      defenseBonus: 4,
+      delta: {
+        attackMultBonus: 0.22,
+        burnRatioBonus: 0,
+        defenseBonus: 2,
+        frostRatioBonus: 0,
+        leechMinBonus: 4,
+        leechRatioBonus: 0.14,
+        maxHealthBonus: 40,
+        moveSpeedBonus: 0.4,
+      },
+      formId: "verdant-myth",
+      frostRatio: 0,
+      leechMin: 7,
+      leechRatio: 0.42,
+      maxHealthBonus: 70,
+      mechanicalNote:
+        "Keeper of forbidden woodland blooms, filling the air with swirling emerald spores.",
+      moveSpeedBonus: 0.4,
+      name: "Grove Archdruid",
+      perks: [
+        { kind: "buff", label: "Spore Storm" },
+        { kind: "buff", label: "+22% ATK" },
+        { kind: "buff", label: "+0.4 SPD" },
+      ],
+      scaleLabel: "Mythic (116%)",
+      tagline: "Ancient spore sovereign",
+      tier: 3,
+      unlockLevel: 30,
+    },
+    "verdant-titan": {
+      accentBg: "#fef3c7",
+      affinity: "verdant",
+      archetypeLabel: "Bedrock Apex",
+      baseAttackMult: 1.26,
+      burnRatio: 0,
+      characterScale: 1.28,
+      color: "#b45309",
+      defenseBonus: 9,
+      delta: {
+        attackMultBonus: 0.16,
+        burnRatioBonus: 0,
+        defenseBonus: 7,
+        frostRatioBonus: 0,
+        leechMinBonus: 2,
+        leechRatioBonus: 0.08,
+        maxHealthBonus: 85,
+        moveSpeedBonus: 0,
+      },
+      formId: "verdant-titan",
+      frostRatio: 0,
+      leechMin: 5,
+      leechRatio: 0.35,
+      maxHealthBonus: 120,
+      mechanicalNote:
+        "A sovereign shaped from living ridges, answering every challenge with shaking earth.",
+      moveSpeedBonus: 0.05,
+      name: "Tectonic Monarch",
+      perks: [
+        { kind: "buff", label: "+85 HP" },
+        { kind: "buff", label: "+7 DEF" },
+        { kind: "buff", label: "Titan Quake" },
+      ],
+      scaleLabel: "Colossal (128%)",
+      tagline: "Mountain-crowned king",
+      tier: 3,
+      unlockLevel: 30,
+    },
+
+    // ── EARTH · Lv. 15 (Tier 3 Apex) ───────────────────────────────────────────
+    "verdant-worldtree": {
+      accentBg: "#dcfce7",
+      affinity: "verdant",
+      archetypeLabel: "Life Apex",
+      baseAttackMult: 1.24,
+      burnRatio: 0,
+      characterScale: 1.55,
+      color: "#15803d",
+      defenseBonus: 6,
+      delta: {
+        attackMultBonus: 0.14,
+        burnRatioBonus: 0,
+        defenseBonus: 4,
+        frostRatioBonus: 0,
+        leechMinBonus: 5,
+        leechRatioBonus: 0.18,
+        maxHealthBonus: 55,
+        moveSpeedBonus: 0.15,
+      },
+      formId: "verdant-worldtree",
+      frostRatio: 0,
+      leechMin: 8,
+      leechRatio: 0.48,
+      maxHealthBonus: 95,
+      mechanicalNote:
+        "Ancient heart of the forest reborn, anchoring the field with boundless renewal.",
+      moveSpeedBonus: 0.25,
+      name: "Worldtree Avatar",
+      perks: [
+        { kind: "buff", label: "Huge Lifesteal" },
+        { kind: "buff", label: "+55 HP" },
+        { kind: "buff", label: "Grand Canopy" },
+      ],
+      scaleLabel: "Colossal (155%)",
+      tagline: "Living heart of the wilds",
+      tier: 3,
+      unlockLevel: 30,
+    },
+    ...EXTRA_EVOLUTION_TIER3_FORMS,
+  };
+
+/** Mana cost shared by every class movement. */
+const CLASS_MOVEMENT_MANA_COST = 10;
+
+/**
+ * Attaches the class ability and movement from the evolution skill book.
+ * @param key - Skill key, `<affinity>-1` or a branching form ID
+ * @param data - Authored evolution data
+ * @returns Complete evolution spec
+ */
+function withSkills<T extends WithoutSkills<EvolutionTierSpec>>(
+  key: string,
+  data: T,
+): T & Required<Pick<EvolutionTierSpec, "classAbility" | "movementAbility">> {
+  const pair: EvolutionSkillPair | undefined = getEvolutionSkillPair(key);
+  if (!pair) throw new Error(`Missing evolution skills for ${key}`);
+  const { ability, movement } = pair;
+  return {
+    ...data,
+    classAbility: {
+      color: data.color,
+      combo: ability.combo,
+      cooldownSeconds: ability.cooldownSeconds,
+      description: ability.description,
+      iconUrl: `/the-wanderers/abilities/evolution/${key}.png`,
+      id: `evo-class-${key}`,
+      manaCost: ability.manaCost,
+      name: ability.name,
+    },
+    movementAbility: {
+      charges: movement.charges ?? 1,
+      color: data.color,
+      combo: movement.combo,
+      cooldownSeconds: movement.cooldownSeconds,
+      description: movement.description,
+      manaCost: CLASS_MOVEMENT_MANA_COST,
+      mechanic: movement.mechanic,
+      name: movement.name,
+      params: {
+        color: data.color,
+        ...movement.params,
+        // The live value is set from Attack when the dash is cast.
+        ...(movement.trail === undefined ? {} : { damagePerTick: 1 }),
+      },
+      range: movement.range,
+    },
+  };
+}
+
+/** Every branching form with its skills attached. */
+export const EVOLUTION_BRANCH_FORMS = Object.fromEntries(
+  Object.entries(BRANCH_FORM_DATA).map(([id, form]) => [
+    id,
+    withSkills(id, form),
+  ]),
+) as Record<EvolutionBranchFormId, EvolutionBranchFormSpec>;
+
+/**
+ * Attaches skills to one element's three tiers. Tiers 2 and 3 are only used when
+ * no form was picked, so they borrow the element's first branch option.
+ * @param affinity - Element to build
+ * @returns Tier specs for that element
+ */
+function buildClassTiers(
+  affinity: AffinityPath,
+): Record<ActiveEvolutionTier, EvolutionTierSpec> {
+  const tiers = CLASS_CATALOG_DATA[affinity];
+  const order = EVOLUTION_BRANCH_ORDER[affinity];
+  return {
+    1: withSkills(`${affinity}-1`, tiers[1]),
+    2: withSkills(order[2][0], tiers[2]),
+    3: withSkills(order[3][0], tiers[3]),
+  };
+}
+
+/** Base evolution catalog for every element and tier, with skills attached. */
+export const EVOLUTION_CLASS_CATALOG: Record<
+  AffinityPath,
+  Record<ActiveEvolutionTier, EvolutionTierSpec>
+> = {
+  ember: buildClassTiers("ember"),
+  frost: buildClassTiers("frost"),
+  verdant: buildClassTiers("verdant"),
 };
 
 /**
@@ -2214,6 +1239,85 @@ export function getUnlockedEvolutionTierForLevel(level: number): EvolutionTier {
   if (level >= EVOLUTION_MILESTONE_LEVELS[1]) return 2;
   if (level >= EVOLUTION_MILESTONE_LEVELS[0]) return 1;
   return 0;
+}
+
+/**
+ * Reconstructs a saved evolution class ability from its stable ID (e.g.
+ * `"evo-class-verdant-1"`, `"evo-class-verdant-elder"`, `"evo-class-verdant-worldtree"`).
+ * @param abilityId - Saved evolution class ability ID
+ * @returns Playable `ActiveAbilityDefinition`, or `undefined` if unknown
+ */
+export function buildEvolutionAbilityById(
+  abilityId: string | undefined,
+): ActiveAbilityDefinition | undefined {
+  if (!abilityId?.startsWith("evo-class-")) return undefined;
+  const key = abilityId.slice("evo-class-".length);
+  if (key.endsWith("-1")) {
+    const affinity = key.slice(0, -2);
+    if (
+      affinity === "ember" ||
+      affinity === "frost" ||
+      affinity === "verdant"
+    ) {
+      return buildClassAbilityForEvolution(affinity, 1, null);
+    }
+    return undefined;
+  }
+  if (isEvolutionBranchFormId(key)) {
+    const form = EVOLUTION_BRANCH_FORMS[key];
+    return buildClassAbilityForEvolution(form.affinity, form.tier, form.formId);
+  }
+  return undefined;
+}
+
+/**
+ * Reconstructs a saved evolution movement ability from its stable ID (e.g.
+ * `"evo-move-verdant-1"`, `"evo-move-verdant-worldtree"`).
+ * @param abilityId - Saved evolution movement ability ID
+ * @returns Movement `ActiveAbilityDefinition`, or `undefined` if unknown
+ */
+export function buildEvolutionMovementAbilityById(
+  abilityId: string | null | undefined,
+): ActiveAbilityDefinition | undefined {
+  if (!abilityId?.startsWith("evo-move-")) return undefined;
+  const key = abilityId.slice("evo-move-".length);
+  if (key.endsWith("-1")) {
+    const affinity = key.slice(0, -2);
+    if (
+      affinity === "ember" ||
+      affinity === "frost" ||
+      affinity === "verdant"
+    ) {
+      return buildClassMovementAbilityForEvolution(affinity, 1, null);
+    }
+    return undefined;
+  }
+  if (isEvolutionBranchFormId(key)) {
+    const form = EVOLUTION_BRANCH_FORMS[key];
+    return buildClassMovementAbilityForEvolution(
+      form.affinity,
+      form.tier,
+      form.formId,
+    );
+  }
+  return undefined;
+}
+
+/**
+ * Returns `true` when the player has reached a new evolution level milestone
+ * (Lv. 10 / 20 / 30) that has not been picked yet.
+ * @param state - Object containing current `level` and `evolutionTier`
+ * @returns Whether an evolution pick is currently owed before advancing further
+ */
+export function hasUnpickedEvolutionMilestone(state: {
+  evolutionTier?: EvolutionTier;
+  level: number;
+}): boolean {
+  const currentTier = state.evolutionTier ?? 0;
+  return (
+    currentTier < 3 &&
+    getUnlockedEvolutionTierForLevel(state.level) > currentTier
+  );
 }
 
 /**
@@ -2353,8 +1457,8 @@ export function buildClassAbilityForEvolution(
   return {
     color: spec.color,
     cooldownSeconds: spec.cooldownSeconds,
-    description: spec.description,
-    effect: spec.effect,
+    description: resolveEvolutionAbilityDescription(spec.id, spec.description),
+    effect: { kind: "evolution-skill" },
     iconUrl: spec.iconUrl,
     id: spec.id,
     manaCost: spec.manaCost,
@@ -2379,18 +1483,20 @@ export function buildClassMovementAbilityForEvolution(
   const moveSpec = spec.movementAbility;
   if (!moveSpec) return undefined;
 
-  const id = spec.formId
-    ? `evo-move-${spec.formId}`
-    : `evo-move-${affinity}-${tier}`;
+  const id = spec.classAbility.id.replace("evo-class-", "evo-move-");
+  const fullDescription = resolveEvolutionAbilityDescription(
+    id,
+    moveSpec.description,
+  );
   const recipe: PowerRecipe = {
     activation: { mode: "active-press" },
     costs: {
       cooldownSeconds: moveSpec.cooldownSeconds,
       manaCost: moveSpec.manaCost,
-      maxCharges: 1,
+      maxCharges: moveSpec.charges,
     },
     delivery: "movement",
-    description: moveSpec.description,
+    description: fullDescription,
     geometry: {
       count: 1,
       pattern: "point",
@@ -2426,7 +1532,7 @@ export function buildClassMovementAbilityForEvolution(
   return {
     color: moveSpec.color,
     cooldownSeconds: moveSpec.cooldownSeconds,
-    description: moveSpec.description,
+    description: fullDescription,
     effect: {
       color: moveSpec.color,
       damageScale: 0,
@@ -2435,6 +1541,7 @@ export function buildClassMovementAbilityForEvolution(
     },
     id,
     manaCost: moveSpec.manaCost,
+    ...(moveSpec.charges > 1 ? { maxCharges: moveSpec.charges } : {}),
     name: moveSpec.name,
     powerRecipe: recipe,
   };

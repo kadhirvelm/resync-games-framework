@@ -8,6 +8,7 @@ import { useMemo, useState } from "react";
 import { Dialog, Flex } from "@/lib/radix";
 import styles from "./Assets.module.scss";
 import {
+  ASSET_GAME_TAGS_BY_ID,
   type AssetGameId,
   type AssetGameTag,
   isInspirationStaticImage,
@@ -21,6 +22,8 @@ import { type PendingJob, PendingJobCard } from "./PendingJobCard";
 interface StaticImageListProps {
   error: string | null;
   isLoading: boolean;
+  /** When set, restricts the list strictly to this game and hides the cross-game filter bar. */
+  lockedGameId?: AssetGameId;
   onDismissJob: (id: string) => void;
   onStopJob: (id: string) => void;
   pendingJobs: PendingJob[];
@@ -130,6 +133,7 @@ const BUNDLED_DESCENT_RESOURCE_IMAGES: readonly StaticImageAsset[] = [
 export function StaticImageList({
   error,
   isLoading,
+  lockedGameId,
   onDismissJob,
   onStopJob,
   pendingJobs,
@@ -143,6 +147,11 @@ export function StaticImageList({
   }, [result?.staticImages]);
   const [selected, setSelected] = useState<StaticImageAsset | null>(null);
   const [gameFilter, setGameFilter] = useState<AssetGameId | "all">("all");
+  const activeFilter: AssetGameId | "all" = lockedGameId ?? gameFilter;
+  const lockedGameLabel =
+    lockedGameId === undefined
+      ? null
+      : ASSET_GAME_TAGS_BY_ID[lockedGameId].label;
 
   const taggedImages = useMemo(
     () =>
@@ -165,34 +174,40 @@ export function StaticImageList({
 
   const filteredImages = useMemo(
     () =>
-      gameFilter === "all"
+      activeFilter === "all"
         ? taggedImages
         : taggedImages.filter((entry) =>
-            entry.tags.some((tag) => tag.id === gameFilter),
+            entry.tags.some((tag) => tag.id === activeFilter),
           ),
-    [gameFilter, taggedImages],
+    [activeFilter, taggedImages],
   );
 
   const hasContent = pendingJobs.length > 0 || filteredImages.length > 0;
+  const totalCount =
+    lockedGameId !== undefined ? filteredImages.length : images.length;
+  let countLabel = String(images.length);
+  if (lockedGameId !== undefined) {
+    countLabel = String(filteredImages.length);
+  } else if (gameFilter !== "all") {
+    countLabel = `${filteredImages.length}/${images.length}`;
+  }
 
   return (
     <Flex direction="column" gap="3" width="100%">
       <Flex className={styles.sectionHeader}>
         <span className={styles.sectionTitle}>Library</span>
-        {images.length > 0 && (
-          <span className={styles.assetCount}>
-            {gameFilter === "all"
-              ? images.length
-              : `${filteredImages.length}/${images.length}`}
-          </span>
+        {totalCount > 0 && (
+          <span className={styles.assetCount}>{countLabel}</span>
         )}
       </Flex>
 
-      <GameFilterBar
-        activeGameId={gameFilter}
-        availableTags={availableTags}
-        onChange={setGameFilter}
-      />
+      {lockedGameId === undefined && (
+        <GameFilterBar
+          activeGameId={gameFilter}
+          availableTags={availableTags}
+          onChange={setGameFilter}
+        />
+      )}
 
       {isLoading && (
         <Flex align="center" gap="2">
@@ -203,7 +218,11 @@ export function StaticImageList({
       {error != null && <CopyableError message={error} />}
       {!isLoading && !hasContent && result != null && (
         <Flex className={styles.emptyState}>
-          <span>No static images yet</span>
+          <span>
+            {lockedGameLabel === null
+              ? "No static images yet"
+              : `No static images for ${lockedGameLabel} yet`}
+          </span>
           <span className={styles.emptyStateHint}>
             Describe an icon, cutout, illustration, texture, or backdrop.
           </span>
@@ -239,7 +258,9 @@ export function StaticImageList({
                   {image.aspectRatio}
                 </span>
               </span>
-              <GameTagList fallbackLabel="General" tags={tags} />
+              {lockedGameId === undefined && (
+                <GameTagList fallbackLabel="General" tags={tags} />
+              )}
               <span className={styles.staticImageDescription}>
                 {image.description}
               </span>

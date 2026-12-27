@@ -21,6 +21,31 @@ function movementIconPath(key: MovementIconKey): string {
   return `/the-wanderers/movement/${key}.png?v=2`;
 }
 
+/** Per-evolution custom movement icon overrides under `public/the-wanderers/movement/evolution/`. */
+export const EVOLUTION_MOVEMENT_ICON_OVERRIDES: Readonly<
+  Record<string, string>
+> = {
+  "evo-move-verdant-1": "/the-wanderers/movement/evolution/verdant-1.png?v=1",
+  "evo-move-verdant-bastion":
+    "/the-wanderers/movement/evolution/verdant-bastion.png?v=1",
+  "evo-move-verdant-bloom":
+    "/the-wanderers/movement/evolution/verdant-bloom.png?v=1",
+  "evo-move-verdant-blossom":
+    "/the-wanderers/movement/evolution/verdant-blossom.png?v=1",
+  "evo-move-verdant-cairn":
+    "/the-wanderers/movement/evolution/verdant-cairn.png?v=1",
+  "evo-move-verdant-elder":
+    "/the-wanderers/movement/evolution/verdant-elder.png?v=1",
+  "evo-move-verdant-mycelium":
+    "/the-wanderers/movement/evolution/verdant-mycelium.png?v=2",
+  "evo-move-verdant-myth":
+    "/the-wanderers/movement/evolution/verdant-myth.png?v=1",
+  "evo-move-verdant-titan":
+    "/the-wanderers/movement/evolution/verdant-titan.png?v=1",
+  "evo-move-verdant-worldtree":
+    "/the-wanderers/movement/evolution/verdant-worldtree.png?v=1",
+};
+
 /** Public asset paths for the default Dodge icon and all 24 movement mechanics. */
 export const THE_WANDERERS_MOVEMENT_ICONS: Readonly<
   Record<MovementIconKey, string>
@@ -110,6 +135,12 @@ export function resolveMovementAbilityIconUrl(
   ) {
     return ability.iconUrl;
   }
+  const evoOverride = ability?.id
+    ? EVOLUTION_MOVEMENT_ICON_OVERRIDES[ability.id]
+    : undefined;
+  if (evoOverride) {
+    return evoOverride;
+  }
   const mechanic = resolveMovementMechanicFromAbility(ability);
   if (mechanic) {
     return getMovementIconSrc(mechanic);
@@ -161,6 +192,10 @@ export function ensureMovementVisualSetsRegistered(
 ): number {
   let count = 0;
   for (const assetPath of Object.values(THE_WANDERERS_MOVEMENT_ICONS)) {
+    cache.getImage(resolveFrontendAssetUrl(assetPath));
+    count += 1;
+  }
+  for (const assetPath of Object.values(EVOLUTION_MOVEMENT_ICON_OVERRIDES)) {
     cache.getImage(resolveFrontendAssetUrl(assetPath));
     count += 1;
   }

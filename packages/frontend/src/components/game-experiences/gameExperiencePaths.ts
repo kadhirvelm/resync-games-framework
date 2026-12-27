@@ -3,7 +3,6 @@ import type { GameExperienceId } from "./gameExperienceTypes";
 /** Game ids that own a top-level path. */
 export const GAME_EXPERIENCE_IDS = [
   "descent",
-  "three-d-sandbox",
   "towers-of-coreborn",
   "crossword-crypt",
   "the-wanderers",
@@ -26,22 +25,6 @@ export function isGameExperienceId(value: string): value is GameExperienceId {
  */
 export function gameExperiencePath(id: GameExperienceId): string {
   return `/${id}`;
-}
-
-/**
- * @param query - Optional playground deep-link fields
- * @returns The 3D sandbox path, with a query string when one was provided
- */
-export function threeDSandboxHref(
-  query: { asset?: string; kind?: string; prototype?: string } = {},
-): string {
-  const params = new URLSearchParams();
-  if (query.prototype) params.set("prototype", query.prototype);
-  if (query.asset) params.set("asset", query.asset);
-  if (query.kind) params.set("kind", query.kind);
-  const search = params.toString();
-  const path = gameExperiencePath("three-d-sandbox");
-  return search === "" ? path : `${path}?${search}`;
 }
 
 /**

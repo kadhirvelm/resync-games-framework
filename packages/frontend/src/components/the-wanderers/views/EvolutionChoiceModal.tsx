@@ -5,6 +5,7 @@ import {
   Flame,
   GripVertical,
   Leaf,
+  Lock,
   RotateCcw,
   Snowflake,
   X,
@@ -18,12 +19,19 @@ import {
 } from "react";
 import { resolveAbilityIconUrl } from "../data/abilityVisualSet";
 import {
-  getHeroIdlePreviewForEvolution,
   type HeroIdlePreviewSpec,
   THE_WANDERERS_HERO_PORTRAIT_SRC,
 } from "../data/heroVisualSet";
-import { THE_WANDERERS_MOVEMENT_ICONS } from "../data/movementVisualSet";
+import {
+  EVOLUTION_MOVEMENT_ICON_OVERRIDES,
+  THE_WANDERERS_MOVEMENT_ICONS,
+} from "../data/movementVisualSet";
+import { getEvolutionOrbVisualPath } from "../data/pickupVisualSet";
 import { type AffinityPath, EVOLUTION_CHOICES } from "../data/regionContent";
+import {
+  ECHO_NAMES,
+  formatEvolutionEchoExpiryNote,
+} from "../logic/evolutionSkills";
 import {
   type ActiveEvolutionTier,
   type EvolutionBranchFormId,
@@ -34,9 +42,12 @@ import {
 } from "../logic/evolutions";
 import type { EvolutionLoadoutChoice } from "../logic/gameplayLoop";
 import {
+  getHotbarSlotForEvolutionTier,
+  getHotbarSlotUnlockLevel,
   HOTBAR_SLOT_INDICES,
   HOTBAR_SLOT_LABELS,
   type HotbarSlotIndex,
+  isHotbarSlotUnlocked,
 } from "../logic/gameplayTypes";
 import sheetStyles from "../TheWanderersExperience.module.scss";
 import evoStyles from "./EvolutionChoiceModal.module.scss";
@@ -345,9 +356,10 @@ export function EvolutionChoiceModal({
     candidateCards[0]?.key ??
     null;
 
+  const newlyUnlockedSlot = getHotbarSlotForEvolutionTier(nextTier);
   const [selectedKey, setSelectedKey] = useState<string | null>(initialKey);
   const [assignedClassSlot, setAssignedClassSlot] =
-    useState<HotbarSlotIndex | null>(null);
+    useState<HotbarSlotIndex | null>(newlyUnlockedSlot);
   const [equipMovement, setEquipMovement] = useState(false);
   const [draggingKind, setDraggingKind] = useState<DragPayloadKind | null>(
     null,
@@ -362,10 +374,10 @@ export function EvolutionChoiceModal({
 
   useEffect(() => {
     setSelectedKey(initialKey);
-    setAssignedClassSlot(null);
+    setAssignedClassSlot(newlyUnlockedSlot);
     setEquipMovement(false);
     setArmedAbilityClick(false);
-  }, [initialKey]);
+  }, [initialKey, newlyUnlockedSlot]);
 
   useEffect(() => {
     return () => {
@@ -382,11 +394,10 @@ export function EvolutionChoiceModal({
   const selectedSpec = selectedCard?.spec ?? null;
   const previewAffinity = selectedSpec?.affinity ?? currentAffinity ?? "ember";
   const previewFormId = selectedCard?.formId ?? currentFormId;
-  const previewScale = selectedSpec ? selectedSpec.characterScale : 1;
 
   const handleSelectPathTab = (key: string) => {
     setSelectedKey(key);
-    setAssignedClassSlot(null);
+    setAssignedClassSlot(newlyUnlockedSlot);
     setEquipMovement(false);
     setArmedAbilityClick(false);
   };
@@ -419,7 +430,7 @@ export function EvolutionChoiceModal({
       draggingKind;
     setDraggingKind(null);
     setHoveredHotbarSlot(null);
-    if (payload !== "ability") return;
+    if (payload !== "ability" || !isHotbarSlotUnlocked(nextTier, slot)) return;
     setAssignedClassSlot(slot);
     setArmedAbilityClick(false);
   };
@@ -464,10 +475,20 @@ export function EvolutionChoiceModal({
     selectedSpec.classAbility,
     selectedSpec.affinity,
   );
+  const offeredMovementId = selectedSpec.classAbility.id.replace(
+    "evo-class-",
+    "evo-move-",
+  );
   const offeredMovementIconUrl = selectedSpec.movementAbility
-    ? (THE_WANDERERS_MOVEMENT_ICONS[selectedSpec.movementAbility.mechanic] ??
+    ? (EVOLUTION_MOVEMENT_ICON_OVERRIDES[offeredMovementId] ??
+      THE_WANDERERS_MOVEMENT_ICONS[selectedSpec.movementAbility.mechanic] ??
       THE_WANDERERS_MOVEMENT_ICONS.dodge)
     : null;
+  const previewOrbSrc = getEvolutionOrbVisualPath(
+    previewAffinity,
+    previewFormId,
+    currentTier2FormId,
+  );
 
   return (
     <div className={evoStyles.backdrop}>
@@ -477,9 +498,11 @@ export function EvolutionChoiceModal({
         className={`${sheetStyles.inspectModal} ${evoStyles.evoModal}`}
         role="dialog"
       >
-        {/* LEFT PANE — Evolved Character + Stat & Upgrade Details Below */}
+        {/* LEFT PANE — Mystery Evolution Gem Centerpiece + Stat & Upgrade Details Below */}
         <aside className={sheetStyles.inspectLeft}>
-          <div className={sheetStyles.inspectIdentity}>
+          <div
+            className={`${sheetStyles.inspectIdentity} ${evoStyles.identityRow}`}
+          >
             <span
               className={sheetStyles.inspectPathBadge}
               style={{
@@ -499,22 +522,21 @@ export function EvolutionChoiceModal({
           <div
             className={`${sheetStyles.stageFigureWrap} ${evoStyles.heroStage}`}
             data-affinity={previewAffinity}
+            style={
+              {
+                "--gem-accent": selectedSpec.color,
+              } as CSSProperties
+            }
           >
             <div className={evoStyles.orbHeroStack}>
-              <div
-                className={sheetStyles.stageFigure}
-                style={{
-                  transform: `scale(${Math.min(1.12, previewScale)})`,
-                }}
-              >
-                <HeroIdleStageSprite
-                  alt={selectedSpec.name}
-                  idleSpec={getHeroIdlePreviewForEvolution(
-                    previewAffinity,
-                    previewFormId,
-                  )}
-                />
-              </div>
+              <div aria-hidden="true" className={evoStyles.stageGemAura} />
+              {/* biome-ignore lint/performance/noImgElement: hand-drawn evolution gem centerpiece */}
+              <img
+                alt={`${selectedSpec.name} evolution gem`}
+                className={evoStyles.stageGem}
+                draggable={false}
+                src={previewOrbSrc}
+              />
             </div>
           </div>
 
@@ -646,12 +668,14 @@ export function EvolutionChoiceModal({
                   <strong className={evoStyles.powerName}>
                     {selectedSpec.classAbility.name}
                   </strong>
-                  <span className={evoStyles.rankPill}>
-                    Rank {selectedSpec.classAbility.rankLabel}
-                  </span>
+                  <span className={evoStyles.rankPill}>Ability</span>
                 </div>
                 <p className={evoStyles.powerDesc}>
                   {selectedSpec.classAbility.description}
+                </p>
+                <p className={evoStyles.comboLine}>
+                  <strong>{ECHO_NAMES[selectedSpec.affinity].plural}</strong>
+                  {selectedSpec.classAbility.combo}
                 </p>
                 <div className={evoStyles.metaRow}>
                   <span>{selectedSpec.classAbility.manaCost} MP</span>
@@ -704,11 +728,27 @@ export function EvolutionChoiceModal({
                   <p className={evoStyles.powerDesc}>
                     {selectedSpec.movementAbility.description}
                   </p>
+                  <p className={evoStyles.comboLine}>
+                    <strong>{ECHO_NAMES[selectedSpec.affinity].plural}</strong>
+                    {selectedSpec.movementAbility.combo}{" "}
+                    {formatEvolutionEchoExpiryNote(selectedSpec.affinity)}
+                  </p>
                   <div className={evoStyles.metaRow}>
                     <span>{selectedSpec.movementAbility.manaCost} MP</span>
                     <span>
                       {selectedSpec.movementAbility.cooldownSeconds}s CD
                     </span>
+                    {typeof selectedSpec.movementAbility.params
+                      .maxHoldDurationSeconds === "number" ? (
+                      <span>
+                        Max{" "}
+                        {
+                          selectedSpec.movementAbility.params
+                            .maxHoldDurationSeconds
+                        }
+                        s hold
+                      </span>
+                    ) : null}
                     {equipMovement ? (
                       <span className={evoStyles.assignBadge}>
                         Equipped → SPACE
@@ -740,15 +780,139 @@ export function EvolutionChoiceModal({
               ) : null}
             </div>
 
+            <p className={evoStyles.keepHint}>
+              Unlocks <strong>{HOTBAR_SLOT_LABELS[newlyUnlockedSlot]}</strong>!
+              Place the offered ability in any unlocked slot, or click × to
+              leave it open for a weapon. Skills you keep scale with your level.
+            </p>
+
             <div className={evoStyles.loadoutRow}>
               {/* 4 Hotbar Ability Drop Slots */}
               <div className={evoStyles.hotbarDropGrid}>
                 {HOTBAR_SLOT_INDICES.map((slot) => {
+                  const isUnlocked = isHotbarSlotUnlocked(nextTier, slot);
+                  const isNewlyUnlocked = slot === newlyUnlockedSlot;
+                  const unlockLevel = getHotbarSlotUnlockLevel(slot);
                   const existing = currentHotbarSlots[slot] ?? null;
-                  const isAssignedHere = assignedClassSlot === slot;
+                  const isAssignedHere =
+                    isUnlocked && assignedClassSlot === slot;
                   const isValidDrop =
-                    draggingKind === "ability" || armedAbilityClick;
-                  const isOver = hoveredHotbarSlot === slot;
+                    isUnlocked &&
+                    (draggingKind === "ability" || armedAbilityClick);
+                  const isOver = isUnlocked && hoveredHotbarSlot === slot;
+
+                  let slotTitle = `Drop offered ability onto ${HOTBAR_SLOT_LABELS[slot]}`;
+                  if (!isUnlocked) {
+                    slotTitle = `${HOTBAR_SLOT_LABELS[slot]} unlocks at Lv. ${unlockLevel} evolution`;
+                  } else if (isAssignedHere) {
+                    slotTitle = "Click to revert and leave slot open";
+                  }
+
+                  let slotTopBadge = null;
+                  if (!isUnlocked) {
+                    slotTopBadge = (
+                      <span
+                        aria-hidden="true"
+                        className={evoStyles.slotLockBadge}
+                      >
+                        <Lock size={11} />
+                      </span>
+                    );
+                  } else if (isAssignedHere) {
+                    slotTopBadge = (
+                      <span
+                        aria-hidden="true"
+                        className={evoStyles.slotUndoBtn}
+                      >
+                        <X size={11} />
+                      </span>
+                    );
+                  } else if (isNewlyUnlocked) {
+                    slotTopBadge = (
+                      <span className={evoStyles.slotNewPill}>New</span>
+                    );
+                  }
+
+                  let slotBodyContent = (
+                    <>
+                      <span className={evoStyles.slotEmptyDash}>—</span>
+                      <span className={evoStyles.slotSub}>Empty</span>
+                    </>
+                  );
+                  if (!isUnlocked) {
+                    slotBodyContent = (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className={evoStyles.slotEmptyDash}
+                        >
+                          <Lock size={14} />
+                        </span>
+                        <span className={evoStyles.slotSub}>
+                          Lv. {unlockLevel}
+                        </span>
+                      </>
+                    );
+                  } else if (isAssignedHere) {
+                    slotBodyContent = (
+                      <>
+                        {offeredClassIconUrl ? (
+                          /* biome-ignore lint/performance/noImgElement: direct static evolution ability icon */
+                          <img
+                            alt=""
+                            className={evoStyles.slotIcon}
+                            draggable={false}
+                            src={offeredClassIconUrl}
+                          />
+                        ) : (
+                          <span
+                            className={evoStyles.slotSwatch}
+                            style={{
+                              background: selectedSpec.classAbility.color,
+                            }}
+                          >
+                            <EvolutionIcon
+                              id={selectedSpec.affinity}
+                              size={14}
+                            />
+                          </span>
+                        )}
+                        <span className={evoStyles.slotName}>
+                          {selectedSpec.classAbility.name}
+                        </span>
+                        <span className={evoStyles.slotSub}>
+                          {existing
+                            ? `Replaces ${existing.name}`
+                            : "Fills empty slot"}
+                        </span>
+                      </>
+                    );
+                  } else if (existing) {
+                    slotBodyContent = (
+                      <>
+                        {existing.iconUrl ? (
+                          /* biome-ignore lint/performance/noImgElement: direct static weapon/ability icon */
+                          <img
+                            alt=""
+                            className={evoStyles.slotIcon}
+                            draggable={false}
+                            src={existing.iconUrl}
+                          />
+                        ) : (
+                          <span
+                            className={evoStyles.slotSwatch}
+                            style={{ background: existing.color }}
+                          >
+                            {existing.name.slice(0, 2).toUpperCase()}
+                          </span>
+                        )}
+                        <span className={evoStyles.slotName}>
+                          {existing.name}
+                        </span>
+                        <span className={evoStyles.slotSub}>Equipped</span>
+                      </>
+                    );
+                  }
 
                   return (
                     <button
@@ -756,8 +920,12 @@ export function EvolutionChoiceModal({
                       data-assigned={isAssignedHere}
                       data-drop-over={isOver}
                       data-drop-ready={isValidDrop}
+                      data-locked={!isUnlocked}
+                      data-new-slot={isNewlyUnlocked}
+                      disabled={!isUnlocked}
                       key={slot}
                       onClick={() => {
+                        if (!isUnlocked) return;
                         if (isAssignedHere) {
                           setAssignedClassSlot(null);
                           return;
@@ -773,7 +941,7 @@ export function EvolutionChoiceModal({
                         }
                       }}
                       onDragOver={(event) => {
-                        if (draggingKind !== "ability") return;
+                        if (!isUnlocked || draggingKind !== "ability") return;
                         event.preventDefault();
                         event.dataTransfer.dropEffect = "move";
                         if (hoveredHotbarSlot !== slot) {
@@ -781,89 +949,18 @@ export function EvolutionChoiceModal({
                         }
                       }}
                       onDrop={(event) => handleDropOnHotbarSlot(event, slot)}
-                      title={
-                        isAssignedHere
-                          ? "Click to revert and keep previous ability"
-                          : `Drop offered ability onto ${HOTBAR_SLOT_LABELS[slot]}`
-                      }
+                      title={slotTitle}
                       type="button"
                     >
                       <div className={evoStyles.dropSlotTop}>
                         <span className={evoStyles.keycap}>
                           {HOTBAR_SLOT_LABELS[slot]}
                         </span>
-                        {isAssignedHere ? (
-                          <span
-                            aria-hidden="true"
-                            className={evoStyles.slotUndoBtn}
-                          >
-                            <X size={11} />
-                          </span>
-                        ) : null}
+                        {slotTopBadge}
                       </div>
 
                       <div className={evoStyles.dropSlotBody}>
-                        {isAssignedHere ? (
-                          <>
-                            {offeredClassIconUrl ? (
-                              /* biome-ignore lint/performance/noImgElement: direct static evolution ability icon */
-                              <img
-                                alt=""
-                                className={evoStyles.slotIcon}
-                                draggable={false}
-                                src={offeredClassIconUrl}
-                              />
-                            ) : (
-                              <span
-                                className={evoStyles.slotSwatch}
-                                style={{
-                                  background: selectedSpec.classAbility.color,
-                                }}
-                              >
-                                <EvolutionIcon
-                                  id={selectedSpec.affinity}
-                                  size={14}
-                                />
-                              </span>
-                            )}
-                            <span className={evoStyles.slotName}>
-                              {selectedSpec.classAbility.name}
-                            </span>
-                            <span className={evoStyles.slotSub}>
-                              {existing
-                                ? `Replaces ${existing.name}`
-                                : "Fills empty slot"}
-                            </span>
-                          </>
-                        ) : existing ? (
-                          <>
-                            {existing.iconUrl ? (
-                              /* biome-ignore lint/performance/noImgElement: direct static weapon/ability icon */
-                              <img
-                                alt=""
-                                className={evoStyles.slotIcon}
-                                draggable={false}
-                                src={existing.iconUrl}
-                              />
-                            ) : (
-                              <span
-                                className={evoStyles.slotSwatch}
-                                style={{ background: existing.color }}
-                              >
-                                {existing.name.slice(0, 2).toUpperCase()}
-                              </span>
-                            )}
-                            <span className={evoStyles.slotName}>
-                              {existing.name}
-                            </span>
-                            <span className={evoStyles.slotSub}>Equipped</span>
-                          </>
-                        ) : (
-                          <>
-                            <span className={evoStyles.slotEmptyDash}>—</span>
-                            <span className={evoStyles.slotSub}>Empty</span>
-                          </>
-                        )}
+                        {slotBodyContent}
                       </div>
                     </button>
                   );

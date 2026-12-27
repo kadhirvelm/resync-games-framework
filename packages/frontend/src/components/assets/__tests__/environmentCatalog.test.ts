@@ -20,6 +20,12 @@ describe("environmentCatalog", () => {
     expect(ids.has("mossroot-bossArenaFloor")).toBe(true);
     expect(ids.has("tower-ascendingStairs")).toBe(true);
     expect(ids.has("portal-haven")).toBe(true);
+    expect(ids.has("pickup-evolutionOrbVerdantElder")).toBe(true);
+    expect(ids.has("pickup-evolutionOrbEmberTitan")).toBe(true);
+    expect(ids.has("pickup-evolutionOrbFrostOracle")).toBe(true);
+    expect(ids.has("pickup-evolutionOrbVerdantWorldtree")).toBe(true);
+    expect(ids.has("pickup-evolutionOrbEmberPhoenix")).toBe(true);
+    expect(ids.has("pickup-evolutionOrbFrostValkyrie")).toBe(true);
     // NPC Mayor Rowan belongs in the NPC tab rather than Environment.
     expect(ids.has("sanctum-npcMayorRowan")).toBe(false);
   });

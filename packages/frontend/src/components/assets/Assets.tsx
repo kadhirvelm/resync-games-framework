@@ -20,8 +20,9 @@ import {
 const ASSET_CLASS_IDS = ASSET_CLASSES.map((assetClass) => assetClass.id);
 
 /**
- * Blueprint Workshop. A sidebar lists every generator under 2D art, 3D
- * models, and sound for any game. The chosen generator shows a prompt box
+ * Blueprint Workshop. A sidebar groups every generator game by game, with
+ * repeated asset types (such as Audio or Static images) scoped to each game so
+ * only that game's assets appear. The chosen generator shows a prompt box
  * (unless it brings its own controls) above its library of saved results.
  * The choice is kept in the address, so a refresh or a shared link opens
  * the same generator.

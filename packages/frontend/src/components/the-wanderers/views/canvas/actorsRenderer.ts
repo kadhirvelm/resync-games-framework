@@ -9,6 +9,7 @@ import {
   getBossParticleImage,
   getSharedEnemyVfxImage,
 } from "../../data/bossParticleSet";
+import { preloadEvolutionCompanionArt } from "../../data/companionVisualSet";
 import {
   type AlphaVisualKey,
   type BossVisualKey,
@@ -258,6 +259,8 @@ function resolveEnemyFill(enemy: EnemyInstance, bodyColor: string): string {
   if (enemy.chillRemainingSeconds > 0) return "#7dd3fc";
   if (enemy.poisonRemainingSeconds > 0 && enemy.poisonStacks > 0)
     return "#86efac";
+  if (enemy.myceliumInfection && enemy.myceliumInfection.remainingSeconds > 0)
+    return "#d8b4fe";
   if (enemy.confusionRemainingSeconds > 0) return "#d8b4fe";
   if (enemy.burnRemainingSeconds > 0) return "#fdba74";
   return bodyColor;
@@ -550,6 +553,51 @@ function drawEnemyStatusVfx(
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Mycelium Infection: soft bioluminescent violet-gold fungal halo & drifting spore motes
+  if (enemy.myceliumInfection && enemy.myceliumInfection.remainingSeconds > 0) {
+    const pulse = 0.78 + Math.sin(timeSeconds * 5.2 + sp.x * 0.05) * 0.22;
+    const auraRx = r * 1.18 * pulse;
+    const auraRy = r * 0.62 * pulse;
+    ctx.save();
+    const aura = ctx.createRadialGradient(
+      sp.x,
+      sp.y + r * 0.2,
+      r * 0.12,
+      sp.x,
+      sp.y + r * 0.2,
+      auraRx,
+    );
+    aura.addColorStop(0, "rgba(254, 240, 138, 0.34)");
+    aura.addColorStop(0.5, "rgba(168, 85, 247, 0.28)");
+    aura.addColorStop(1, "rgba(88, 28, 135, 0)");
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.ellipse(sp.x, sp.y + r * 0.2, auraRx, auraRy, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (let i = 0; i < 4; i += 1) {
+      const phase = (timeSeconds * 1.25 + i * 0.25) % 1;
+      const mx = sp.x + Math.sin(timeSeconds * 3.1 + i * 1.7) * r * 0.72;
+      const my = sp.y - phase * r * 1.3;
+      const mAlpha = Math.sin(phase * Math.PI) * 0.78;
+      const mR = 5.5 + (i % 2) * 2;
+      const mote = ctx.createRadialGradient(mx, my, 0, mx, my, mR);
+      mote.addColorStop(
+        0,
+        i % 2 === 0
+          ? `rgba(254, 249, 195, ${mAlpha})`
+          : `rgba(233, 213, 255, ${mAlpha})`,
+      );
+      mote.addColorStop(0.45, `rgba(192, 132, 252, ${mAlpha * 0.4})`);
+      mote.addColorStop(1, "rgba(88, 28, 135, 0)");
+      ctx.fillStyle = mote;
+      ctx.beginPath();
+      ctx.arc(mx, my, mR, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.restore();
   }
@@ -1592,7 +1640,10 @@ export function drawEnemy(
     enemySlotName = "walk";
     enemyMotionState = "walk";
   }
-  const enemyWorldScale = (r / Math.max(1, ppu)) * 2.1;
+  const isTrainingDummySprite =
+    enemy.visualSet?.id === "the-wanderers-enemy-training-dummy";
+  const enemyWorldScale =
+    (r / Math.max(1, ppu)) * (isTrainingDummySprite ? 4.2 : 2.1);
 
   // Expanding roar shockwave synced to the boss intro cutscene's roar beat.
   // The bold title card is rendered as a full-screen HUD overlay instead of a tiny world tag.
@@ -1940,6 +1991,22 @@ export function drawEnemy(
       ctx.roundRect(bx + 1, hpBarY + 1, fillW, barH - 2, 2);
       ctx.fill();
     }
+  }
+
+  // Live cumulative damage pill while practicing on an immortal Training Dummy
+  const dummyTotal = Math.round(enemy.behaviorState?.dummyTotalDamage ?? 0);
+  if (
+    dummyTotal > 0 &&
+    enemy.construct?.interactionTraits.includes("target-dummy")
+  ) {
+    drawWorldLabel(
+      ctx,
+      sp.x,
+      sp.y + 18,
+      `Total: ${dummyTotal.toLocaleString()}`,
+      "#ffe494",
+      "#263349",
+    );
   }
 
   if (statusBadges.length > 0) {
@@ -2453,7 +2520,18 @@ export function drawCompanion(
   const ppu = camera.pixelsPerUnit * camera.zoom;
   const fusedScale = companion.isFused ? 1.28 : 1;
   const tempScale = companion.isTemporary ? 0.72 : 1;
-  const r = companion.radius * ppu * fusedScale * tempScale;
+  const isGroveLeshy = companion.archetypeId === "grove-leshy";
+  const lifeFadeWindow = isGroveLeshy ? 0.65 : 0;
+  let lifeFade = 1;
+  if (
+    lifeFadeWindow > 0 &&
+    companion.remainingLifetimeSeconds !== undefined &&
+    companion.remainingLifetimeSeconds < lifeFadeWindow
+  ) {
+    lifeFade = Math.max(0, companion.remainingLifetimeSeconds / lifeFadeWindow);
+  }
+  const lifeFadeScale = isGroveLeshy ? 1 - (1 - lifeFade) * 0.2 : 1;
+  const r = companion.radius * ppu * fusedScale * tempScale * lifeFadeScale;
   const isRanged = companion.combatRole === "ranged";
   const bob = isRanged
     ? Math.sin(timeSeconds * 4.6 + companion.slotIndex * 1.9) * 5 + 8
@@ -2480,6 +2558,9 @@ export function drawCompanion(
   ctx.save();
   if (companion.isTemporary) {
     ctx.globalAlpha = 0.82;
+  }
+  if (lifeFade < 1) {
+    ctx.globalAlpha *= lifeFade;
   }
 
   // Carried Aura ring (`carrier` relation)
@@ -2541,12 +2622,19 @@ export function drawCompanion(
   ctx.ellipse(sp.x, sp.y + 3, r * 0.8, r * 0.3, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Friendly cyan/emerald indicator ring (golden double ring for fused giant)
-  ctx.strokeStyle = companion.isFused
-    ? "rgba(250, 204, 21, 0.9)"
-    : isRanged
-      ? "rgba(56, 189, 248, 0.72)"
-      : "rgba(34, 197, 94, 0.72)";
+  // Friendly cyan/emerald indicator ring (golden double ring for fused giant, poison lime for Grove Leshy)
+  if (isGroveLeshy) {
+    preloadEvolutionCompanionArt("grove-leshy");
+  }
+  let ringColor = "rgba(34, 197, 94, 0.72)";
+  if (companion.isFused) {
+    ringColor = "rgba(250, 204, 21, 0.9)";
+  } else if (isGroveLeshy) {
+    ringColor = "rgba(132, 204, 22, 0.85)";
+  } else if (isRanged) {
+    ringColor = "rgba(56, 189, 248, 0.72)";
+  }
+  ctx.strokeStyle = ringColor;
   ctx.lineWidth = companion.isFused ? 2.8 : 2;
   ctx.beginPath();
   ctx.ellipse(sp.x, sp.y + 3, r * 1.05, r * 0.45, 0, 0, Math.PI * 2);

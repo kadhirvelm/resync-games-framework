@@ -44,6 +44,8 @@ export const FEATURE_SEARCH_SYNONYMS: Readonly<Record<string, string>> = {
   "proj-behavior:intercepting": "defend block parry destroy bullets",
   "proj-behavior:lingering": "persist stay hover remain zone",
   "proj-behavior:mine": "trap landmine proximity snare bomb",
+  "proj-behavior:orbit-seeker":
+    "orbit homing guard wait chase missile seeker solstice petal",
   "proj-behavior:oscillating": "wave sine wiggle wobble snake",
   "proj-behavior:payload": "nested child subprojectile carrier",
   "proj-behavior:satellite": "moon orbit revolve guard mini",
@@ -185,6 +187,21 @@ export const COMBINATION_SEARCH_ENTRIES: readonly SandboxSearchEntry[] = [
     label: "Combo · Sticky + Delayed Blast",
     root: "ability",
     synonyms: "grenade cling adhere timer mine",
+  },
+  {
+    description:
+      "Orbiting homing projectiles circle you until an enemy enters range, then break orbit, stick to the target, and explode.",
+    family: "ranged",
+    featureId: "proj-behavior:orbit-seeker",
+    keywords:
+      "combo combination synergy orbit seeker homing sticky delayed explosion missile glass solstice",
+    label: "Combo · Orbit Seeker + Sticky Blast",
+    patch: {
+      abilityFamily: "ranged",
+      rangedKeys: ["homing", "coneTriple"],
+    },
+    root: "ability",
+    synonyms: "guard orbit homing missile sticky bomb",
   },
 ];
 

@@ -8,6 +8,7 @@ import {
 } from "../views/canvas/visualSetResolver";
 import { resolveAbilityIconUrl } from "./abilityVisualSet";
 import {
+  EVOLUTION_MOVEMENT_ICON_OVERRIDES,
   getMovementIconSrc,
   THE_WANDERERS_MOVEMENT_ICONS,
 } from "./movementVisualSet";
@@ -69,7 +70,7 @@ export const THE_WANDERERS_WEAPON_VISUALS: Partial<
   pistol: createWeaponVisualPaths("pistol"),
   polearm: createWeaponVisualPaths("polearm"),
   "prism-staff": createWeaponVisualPaths("prism-staff"),
-  punch: createWeaponVisualPaths("punch", 2),
+  punch: createWeaponVisualPaths("punch", 3),
   "repeater-crossbow": createWeaponVisualPaths("repeater-crossbow"),
   scythe: createWeaponVisualPaths("scythe"),
   shield: createWeaponVisualPaths("shield"),
@@ -83,7 +84,7 @@ export const THE_WANDERERS_WEAPON_VISUALS: Partial<
   "twin-daggers": createWeaponVisualPaths("twin-daggers"),
   "void-siphon": createWeaponVisualPaths("void-siphon"),
   warhammer: createWeaponVisualPaths("warhammer"),
-  whip: createWeaponVisualPaths("whip"),
+  whip: createWeaponVisualPaths("whip", 2),
 };
 
 /**
@@ -138,7 +139,10 @@ export function resolveAbilityWeaponIconUrl(
         "movement:".length,
       ) as MovementMechanicKind;
       if (mKey in THE_WANDERERS_MOVEMENT_ICONS) {
-        return getMovementIconSrc(mKey);
+        return (
+          (ability.id && EVOLUTION_MOVEMENT_ICON_OVERRIDES[ability.id]) ||
+          getMovementIconSrc(mKey)
+        );
       }
     }
   }

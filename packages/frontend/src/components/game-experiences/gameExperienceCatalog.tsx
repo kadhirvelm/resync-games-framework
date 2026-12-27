@@ -2,7 +2,6 @@ import dynamic from "next/dynamic";
 import styles from "./gameExperiences.module.scss";
 import type {
   GameExperienceDefinition,
-  GameExperienceEntryProps,
   GameExperienceId,
 } from "./gameExperienceTypes";
 
@@ -23,23 +22,6 @@ const TowerGameExperience = dynamic(
       (module) => module.TowerGameExperience,
     ),
   { loading: ExperienceLoading },
-);
-
-const ThreeDSandboxRuntime = dynamic(
-  () =>
-    import("../babylonGame/ThreeDSandboxGame").then(
-      (module) => module.ThreeDSandboxGame,
-    ),
-  { loading: ExperienceLoading, ssr: false },
-);
-
-/**
- * Adapts the standalone 3D sandbox to the common library entry contract.
- * @param _props - Library navigation handled by the host overlay for now
- * @returns The mounted 3D sandbox
- */
-const ThreeDSandboxGame = (_props: GameExperienceEntryProps) => (
-  <ThreeDSandboxRuntime />
 );
 
 const DescentGameExperience = dynamic(
@@ -87,25 +69,6 @@ export const gameExperienceCatalog = [
     name: "Towers of Coreborn",
     players: "Solo",
     status: "Playable",
-  },
-  {
-    artwork: {
-      accent: "#73b7ff",
-      glow: "#c687ff",
-      label: "A luminous low-poly shrine in a dark vault",
-      monogram: "3D",
-    },
-    capabilities: { generatedAssets: true, localSaves: true },
-    description:
-      "Build a 3D world in the Blueprint Workshop, explore its arena, and awaken its aether beacons.",
-    entry: ThreeDSandboxGame,
-    genre: "3D sandbox",
-    hiddenFromLibrary: true,
-    id: "three-d-sandbox",
-    launchLabel: "Launch sandbox",
-    name: "3D Sandbox",
-    players: "Solo",
-    status: "Prototype",
   },
   {
     artwork: {

@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { REGION_ITEMS } from "../data/regionContent";
 import { createFogOfWar, revealFogAt } from "../logic/fogOfWar";
-import { getEquippedAbilityInSlot } from "../logic/gameplayLoop";
+import {
+  getEquippedAbilityInSlot,
+  selectEvolutionChoice,
+} from "../logic/gameplayLoop";
 import {
   ACTION_ENTER_WILDS,
   ACTION_OPEN_STASH,
@@ -76,8 +79,8 @@ describe("Home Town & Moonlighter Loop", () => {
 
     const wildsState = createWildsGameplayState();
     const towerSign = interactWithNearestNpc(wildsState, {
-      x: -232.5,
-      y: -4.5,
+      x: -233,
+      y: -3.5,
     });
     expect(towerSign.opened).toBe(true);
     expect(towerSign.npc?.id).toBe("sign-lore-sanctuary-compass");
@@ -124,7 +127,7 @@ describe("Home Town & Moonlighter Loop", () => {
 
     const wildsState = createWildsGameplayState();
     const waystoneInteract = interactWithNearestNpc(wildsState, {
-      x: -243.0,
+      x: -237.5,
       y: 0,
     });
     expect(waystoneInteract.opened).toBe(true);
@@ -306,7 +309,11 @@ describe("Home Town & Moonlighter Loop", () => {
 
   test("persists admin-granted weapons, gems, and evolution tier across snapshot refresh", () => {
     const wildsWorld = generateSketchWorld();
-    let state = createWildsGameplayState();
+    let state: ReturnType<typeof createWildsGameplayState> = {
+      ...createWildsGameplayState(),
+      affinityPath: "ember",
+      evolutionTier: 2,
+    };
     const bowRes = grantWeaponToArsenal(state, "ranged:bow", { equipSlot: 2 });
     state = bowRes.gameplay;
     const gemRes = grantGemToPouch(state, "gem:status:burn");
@@ -318,7 +325,6 @@ describe("Home Town & Moonlighter Loop", () => {
         gemRes.gem.instanceId,
       ).gameplay;
     }
-    state = { ...state, affinityPath: "ember", evolutionTier: 2 };
 
     const wanderer = createInitialWandererState(
       wildsWorld.bounds,
@@ -351,7 +357,7 @@ describe("Home Town & Moonlighter Loop", () => {
     );
   });
 
-  test("restores weapons equipped in RMB (slot 1) cleanly on refresh before and after evolution", () => {
+  test("restores weapons equipped in unlocked slots cleanly on refresh before and after evolution", () => {
     const wildsWorld = generateSketchWorld();
     const baseWanderer = createInitialWandererState(
       wildsWorld.bounds,
@@ -359,11 +365,11 @@ describe("Home Town & Moonlighter Loop", () => {
     );
     const fog = createFogOfWar(wildsWorld.bounds, { x: 0, y: 0 });
 
-    // Pre-evolution: Claws equipped in RMB (slot 1)
+    // Pre-evolution: Claws equipped in LMB (slot 0, the only unlocked hotbar slot before Lv. 10)
     const preEvo = grantWeaponToArsenal(
       createWildsGameplayState(),
       "melee:claws",
-      { equipSlot: 1 },
+      { equipSlot: 0 },
     ).gameplay;
     const preSnapshot = serializeActiveRunSnapshot(preEvo, baseWanderer, fog);
     const preRestored = hydrateActiveRunSnapshot(
@@ -372,16 +378,20 @@ describe("Home Town & Moonlighter Loop", () => {
       createInitialWandererState(wildsWorld.bounds, DEFAULT_WANDERER_CONFIG),
       wildsWorld.bounds,
     );
-    expect(getEquippedAbilityInSlot(preRestored.gameplay, 1)?.name).toContain(
+    expect(getEquippedAbilityInSlot(preRestored.gameplay, 0)?.name).toContain(
       "Claws",
     );
 
-    // Post-evolution: Claws stay on RMB (slot 1) and class ability lands on an open slot
-    const postEvo = {
-      ...preEvo,
-      affinityPath: "ember" as const,
-      evolutionTier: 1 as const,
-    };
+    // Post-evolution (Tier 2, Lv. 20): Claws stay on RMB (slot 1) and class ability lands on open Q (slot 2)
+    const postEvo = grantWeaponToArsenal(
+      {
+        ...createWildsGameplayState(),
+        affinityPath: "ember" as const,
+        evolutionTier: 2 as const,
+      },
+      "melee:claws",
+      { equipSlot: 1 },
+    ).gameplay;
     const postSnapshot = serializeActiveRunSnapshot(postEvo, baseWanderer, fog);
     const postRestored = hydrateActiveRunSnapshot(
       postSnapshot,
@@ -398,5 +408,58 @@ describe("Home Town & Moonlighter Loop", () => {
       )
       .find((a) => a?.id.startsWith("evo-class-"));
     expect(classSlotAbility).toBeDefined();
+  });
+
+  test("preserves all previously equipped evolution abilities and movement across page refresh", () => {
+    const wildsWorld = generateHomeTownWorld();
+    const fog = createFogOfWar(wildsWorld.bounds);
+    const baseWanderer = createInitialWandererState(
+      wildsWorld.bounds,
+      DEFAULT_WANDERER_CONFIG,
+    );
+
+    let g = createWildsGameplayState();
+    // Lv. 10 -> Verdant Tier 1 (Bramble Surge on RMB / slot 1)
+    g = { ...g, level: 10, pendingEvolutionChoice: true };
+    g = selectEvolutionChoice(g, "verdant", { x: 0, y: 0 }).gameplay;
+    const t1Id = getEquippedAbilityInSlot(g, 1)?.id;
+    expect(t1Id).toBe("evo-class-verdant-1");
+
+    // Lv. 20 -> Verdant Tier 2 (Bramble Heart on Q / slot 2)
+    g = { ...g, level: 20, pendingEvolutionChoice: true };
+    g = selectEvolutionChoice(
+      g,
+      "verdant",
+      { x: 0, y: 0 },
+      "verdant-elder",
+    ).gameplay;
+    const t2Id = getEquippedAbilityInSlot(g, 2)?.id;
+    expect(t2Id).toBe("evo-class-verdant-elder");
+
+    // Lv. 30 -> Verdant Tier 3 (Worldtree on E / slot 3)
+    g = { ...g, level: 30, pendingEvolutionChoice: true };
+    g = selectEvolutionChoice(
+      g,
+      "verdant",
+      { x: 0, y: 0 },
+      "verdant-worldtree",
+    ).gameplay;
+    const t3Id = getEquippedAbilityInSlot(g, 3)?.id;
+    expect(t3Id).toBe("evo-class-verdant-worldtree");
+
+    const snapshot = serializeActiveRunSnapshot(g, baseWanderer, fog);
+    const restored = hydrateActiveRunSnapshot(
+      snapshot,
+      createWildsGameplayState(),
+      createInitialWandererState(wildsWorld.bounds, DEFAULT_WANDERER_CONFIG),
+      wildsWorld.bounds,
+    );
+
+    expect(getEquippedAbilityInSlot(restored.gameplay, 1)?.id).toBe(t1Id);
+    expect(getEquippedAbilityInSlot(restored.gameplay, 2)?.id).toBe(t2Id);
+    expect(getEquippedAbilityInSlot(restored.gameplay, 3)?.id).toBe(t3Id);
+    expect(restored.gameplay.equippedMovementAbility?.id).toBe(
+      "evo-move-verdant-worldtree",
+    );
   });
 });

@@ -24,6 +24,7 @@ import {
   damageAfterArmor,
   enemyKillXp,
   relicDamageMultiplier,
+  rollWildsCombatGearDrops,
 } from "../logic/wildsRun";
 import { generateSketchWorld, getRoomAtPoint } from "../logic/worldMap";
 
@@ -49,7 +50,7 @@ function spearHit(enemy: EnemyInstance) {
   return castLivePower(game, actor, 0, { x: 1, y: 0 }, world).gameplay;
 }
 
-test("seeded acts each offer three families, pre-forged weapons, reaction + modifier gems, and passive + guarded relics", () => {
+test("seeded acts keep Stage 1 gear rare (1 weapon + 1 compatible gem), escalate across Acts 2–3, and scale cleanly in co-op", () => {
   const openings = new Set<string>();
   const layouts = new Set<string>();
   const seenTrickKinds = new Set<string>();
@@ -57,41 +58,60 @@ test("seeded acts each offer three families, pre-forged weapons, reaction + modi
   for (let seed = 1; seed <= 64; seed++) {
     const game = run(seed);
     const weapons = game.weaponPickups ?? [];
+    const gems = game.gemPickups ?? [];
     const ids = weapons.map((w) => w.baseId);
-    expect(new Set(ids).size).toBe(9);
+    // 5 distinct solo map weapons & 5 gems total: Act 1 (1+1), Act 2 (2+2), Act 3 (2+2)
+    expect(new Set(ids).size).toBe(5);
+    expect(gems).toHaveLength(5);
     expect(ids).not.toContain("melee:punch");
     openings.add(ids[0] ?? "");
     layouts.add(game.enemies.map((e) => e.construct?.id).join());
-    for (let i = 0; i < 9; i += 3) {
-      expect(
-        ids
-          .slice(i, i + 3)
-          .map((id) => id.split(":")[0])
-          .sort(),
-      ).toEqual(["beam", "melee", "ranged"]);
-      const starterFamily = ids[i]?.split(":")[0] as
-        | "beam"
-        | "melee"
-        | "ranged";
-      const trick = getWeaponGemById(game.gemPickups?.[i + 2]?.gemId ?? "");
-      expect(trick).toBeDefined();
-      expect(trick?.kind).not.toBe("status");
-      expect(trick?.compatibleFamilies).toContain(starterFamily);
-      if (trick) seenTrickKinds.add(trick.kind);
-      const keys = game.gemPickups
-        ?.slice(i, i + 2)
+
+    // Act 1: 1 weapon in Root Armory + 1 compatible modifier gem in Spring of Roots
+    const act1Weapons = weapons.filter((w) =>
+      w.id.startsWith("zone-wpn-earth-"),
+    );
+    const act1Gems = gems.filter((g) => g.id.startsWith("zone-gem-earth-"));
+    expect(act1Weapons).toHaveLength(1);
+    expect(act1Gems).toHaveLength(1);
+    const starterFamily = act1Weapons[0]?.baseId.split(":")[0] as
+      | "beam"
+      | "melee"
+      | "ranged";
+    const trick = getWeaponGemById(act1Gems[0]?.gemId ?? "");
+    expect(trick).toBeDefined();
+    expect(trick?.kind).not.toBe("status");
+    expect(trick?.compatibleFamilies).toContain(starterFamily);
+    if (trick) seenTrickKinds.add(trick.kind);
+
+    // Acts 1 + 2 together cover all 3 weapon families
+    expect(
+      ids
+        .slice(0, 3)
+        .map((id) => id.split(":")[0])
+        .sort(),
+    ).toEqual(["beam", "melee", "ranged"]);
+
+    // Acts 2 & 3 each deal an elemental reaction pair
+    for (const [start, end] of [
+      [1, 3],
+      [3, 5],
+    ] as const) {
+      const keys = gems
+        .slice(start, end)
         .map((g) => getWeaponGemById(g.gemId)?.key);
       expect(
         ELEMENTAL_REACTIONS.some(
-          (r) => r.primary === keys?.[0] && r.secondary === keys?.[1],
+          (r) => r.primary === keys[0] && r.secondary === keys[1],
         ),
       ).toBe(true);
     }
+
     // Pre-forged weapons scale across acts and every pre-installed gem is standalone-compatible
+    expect(weapons[0]?.preInstalledGemIds).toBeUndefined();
     expect(weapons[2]?.preInstalledGemIds?.length).toBe(1);
-    expect(weapons[4]?.preInstalledGemIds?.length).toBe(1);
-    expect(weapons[7]?.preInstalledGemIds?.length).toBe(2);
-    expect(weapons[8]?.preInstalledGemIds?.length).toBe(2);
+    expect(weapons[3]?.preInstalledGemIds?.length).toBe(1);
+    expect(weapons[4]?.preInstalledGemIds?.length).toBe(2);
     for (const wpn of weapons) {
       if (!wpn.preInstalledGemIds?.length) continue;
       const granted = grantWeaponToArsenal(game, wpn.baseId).weapon;
@@ -133,11 +153,11 @@ test("seeded acts each offer three families, pre-forged weapons, reaction + modi
 
     const coop = createInitialGameplayState(undefined, 4, null, seed);
     const coopPeer = createInitialGameplayState(undefined, 4, null, seed);
-    // 4-player co-op preserves all 9 baseline slots + scales +6 single-copy weapons/gems per extra player (27 total)
-    expect(coop.weaponPickups?.slice(0, 9)).toEqual(weapons);
-    expect(coop.gemPickups?.slice(0, 9)).toEqual(game.gemPickups ?? []);
-    expect(coop.weaponPickups).toHaveLength(27);
-    expect(coop.gemPickups).toHaveLength(27);
+    // 4-player co-op preserves all 5 baseline slots + scales +3 single-copy weapons/gems per extra player (14 total)
+    expect(coop.weaponPickups?.slice(0, 5)).toEqual(weapons);
+    expect(coop.gemPickups?.slice(0, 5)).toEqual(gems);
+    expect(coop.weaponPickups).toHaveLength(14);
+    expect(coop.gemPickups).toHaveLength(14);
     expect(coop.weaponPickups).toEqual(coopPeer.weaponPickups);
     expect(coop.gemPickups).toEqual(coopPeer.gemPickups);
     expect(coop.itemPickups).toEqual(game.itemPickups);
@@ -147,6 +167,30 @@ test("seeded acts each offer three families, pre-forged weapons, reaction + modi
   expect(seenTrickKinds.has("melee-behavior")).toBe(true);
   expect(seenTrickKinds.has("proj-behavior")).toBe(true);
   expect(seenPassiveIds.size).toBeGreaterThanOrEqual(10);
+
+  // Regular Act 1 kills drop gems rarely (~2%), while Alpha elites always drop a modifier gem
+  let act1Drops = 0;
+  let act3Drops = 0;
+  for (let i = 0; i < 400; i += 1) {
+    act1Drops += rollWildsCombatGearDrops(
+      77,
+      `mob-a1-${i}`,
+      { x: -160, y: 0 },
+      false,
+      false,
+      (p) => p,
+    ).gems.length;
+    act3Drops += rollWildsCombatGearDrops(
+      77,
+      `mob-a3-${i}`,
+      { x: 140, y: 0 },
+      false,
+      false,
+      (p) => p,
+    ).gems.length;
+  }
+  expect(act1Drops).toBeLessThanOrEqual(18);
+  expect(act3Drops).toBeGreaterThan(act1Drops);
 });
 
 test("static kills alone earn each evolution before its boss without skipping a level beyond it", () => {

@@ -9,14 +9,14 @@ import {
 } from "@resync-game-framework/api";
 
 /**
- * Default decoded RGBA byte budget for the shared Wanderers texture cache (224 MiB).
- * Startup art (~45 MiB across heroes, slimes, VFX decals, and weapons) plus an
- * active biome's Alpha Guardian (~36 MiB), multi-phase Boss + particles (~67 MiB),
- * and up to 3 evolved co-op teammates (~16 MiB) totals ~164 MiB; a budget below
- * the combat working set evicts `hit`/`attack`/`death` strips while walking and
- * stalls frames when combat starts.
+ * Default decoded RGBA byte budget for the shared Wanderers texture cache (256 MiB).
+ * Startup art (~48 MiB across heroes, slimes, training dummy, VFX decals, and weapons)
+ * plus an active biome's Alpha Guardian (~36 MiB), multi-phase Boss + particles (~67 MiB),
+ * and up to 3 evolved co-op teammates (~16 MiB) totals ~227 MiB; keeping 256 MiB of
+ * headroom ensures `hit`/`attack`/`death` strips stay resident while walking so combat
+ * never stalls on re-decode.
  */
-export const DEFAULT_MEDIA_CACHE_MAX_BYTES = 224 * 1024 * 1024;
+export const DEFAULT_MEDIA_CACHE_MAX_BYTES = 256 * 1024 * 1024;
 
 /** Supported animation playback modes for visual slot frames. */
 export type VisualLoopMode = "loop" | "once" | "ping-pong";

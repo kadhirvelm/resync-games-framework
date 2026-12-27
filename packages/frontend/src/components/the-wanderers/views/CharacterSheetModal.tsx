@@ -133,7 +133,7 @@ function CharacterVisualStage({
   characterSrc: string;
   evolutionFormId?: string | null;
 }) {
-  const displayScale = Math.min(1.22, Math.max(0.86, characterScale));
+  const displayScale = Math.min(1.42, Math.max(0.86, characterScale));
 
   return (
     <div

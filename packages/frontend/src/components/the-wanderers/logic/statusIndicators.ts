@@ -44,6 +44,7 @@ export type StatusGlyphKind =
   | "silence"
   | "stun"
   | "suspension"
+  | "swift"
   | "taunt"
   | "vulnerability"
   | "wet";
@@ -664,17 +665,22 @@ export function collectPlayerStatusBadges(
     (playerDefenseState.tempMoveSpeedRatio ?? 0) > 0
   ) {
     const pct = Math.round((playerDefenseState.tempMoveSpeedRatio ?? 0) * 100);
+    const remaining = playerDefenseState.tempMoveSpeedRemainingSeconds ?? 0;
+    const maxSeconds = Math.max(
+      playerDefenseState.tempMoveSpeedMaxSeconds ?? 0,
+      remaining,
+    );
     badges.push({
-      accentColor: "#0284c7",
-      bgColor: "#f0f9ff",
+      accentColor: "#0ea5e9",
+      bgColor: "#e0f2fe",
       category: "buff",
       description: `Increases maximum movement speed by +${pct}%.`,
-      glyph: "aura",
+      glyph: "swift",
       id: "temp-move-speed",
-      label: "Speed Up",
-      maxSeconds: 6,
+      label: "Swift",
+      maxSeconds,
       priority: 73,
-      remainingSeconds: playerDefenseState.tempMoveSpeedRemainingSeconds ?? 0,
+      remainingSeconds: remaining,
       valueText: `+${pct}%`,
     });
   }
@@ -772,7 +778,7 @@ export function collectPlayerStatusBadges(
       glyph: "barrier",
       id: "barrier",
       label: "Barrier",
-      maxSeconds: 6,
+      maxSeconds: 2.5,
       priority: 100,
       remainingSeconds: playerBarrier.remainingSeconds,
       valueText: `${shieldHp}`,

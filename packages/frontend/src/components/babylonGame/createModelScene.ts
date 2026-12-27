@@ -18,7 +18,6 @@ import type {
 } from "@resync-game-framework/api";
 import { attachBabylonRuntimeLifecycle } from "@/lib/babylon/babylonRuntimeLifecycle";
 import { getCharacterModelScale } from "@/lib/babylon/modelSizing";
-import type { PrototypeRun } from "./logic/prototypeRun";
 import {
   fitModelCameraRadius,
   MODEL_CAMERA_MAX_RADIUS,
@@ -27,10 +26,9 @@ import {
   zoomModelCameraRadius,
 } from "./modelCamera";
 
-/** Imperative renderer handle; all gameplay state belongs to pure rules. */
+/** Imperative renderer handle for 3D model preview scenes. */
 export interface ModelSceneHandle {
   dispose: () => void;
-  update: (state: PrototypeRun) => void;
   animate: (name: string) => void;
   /** Restores the padded view calculated from the loaded model's bounds. */
   frameModel: () => void;
@@ -325,20 +323,6 @@ export function createModelScene(
         detach();
       },
       frameModel,
-      update: (state) => {
-        if (player) {
-          const dx = state.x - player.position.x;
-          const dz = state.z - player.position.z;
-          if (Math.hypot(dx, dz) > 0.001)
-            player.rotation.y = Math.atan2(dx, dz);
-          player.position.x = state.x;
-          player.position.z = state.z;
-          if (input.player.cameraMode === "follow")
-            camera.setTarget(new Vector3(state.x, 1, state.z));
-        }
-        for (const id of state.activated) placements.get(id)?.setEnabled(false);
-        if (state.finished) emit({ type: "finished" });
-      },
       zoom,
     };
   } catch (error) {

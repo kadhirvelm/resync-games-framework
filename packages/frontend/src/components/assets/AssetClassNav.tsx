@@ -1,18 +1,18 @@
 "use client";
 
 import clsx from "clsx";
-import { Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, Search } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { Flex } from "@/lib/radix";
 import styles from "./Assets.module.scss";
-import {
-  ASSET_MEDIUM_SECTION_TITLES,
-  type AssetClassDefinition,
+import type {
+  AssetClassDefinition,
+  AssetWorkshopGameId,
 } from "./assetClasses/assetClassDefinition";
 import { ASSET_CLASSES } from "./assetClasses/assetClassRegistry";
 import {
   assetClassMatchesQuery,
-  groupAssetClassesByMedium,
+  groupAssetClassesByGame,
 } from "./assetClasses/groupAssetClasses";
 
 /** Running and failed job counts for one asset class, shown as a sidebar badge. */
@@ -29,9 +29,45 @@ interface AssetClassNavProps {
 }
 
 /**
- * Sidebar (and mobile-dialog) navigation across every registered asset class.
- * Lists generators under 2D art, 3D models, and any game, in category order
- * without a heading per category. A search hides sections with no matches.
+ * Resolves the game section id for a given asset class id, falling back to the
+ * first registered class.
+ * @param classId - Registered asset class id
+ * @returns The owning {@link AssetWorkshopGameId}
+ */
+function gameIdForClass(classId: string): AssetWorkshopGameId {
+  const match =
+    ASSET_CLASSES.find((assetClass) => assetClass.id === classId) ??
+    ASSET_CLASSES[0];
+  return match?.gameId ?? "shared";
+}
+
+/**
+ * Sums running and failed jobs across every tab in one game section.
+ * @param classes - Tabs belonging to one game
+ * @param jobCounts - Per-tab job counts
+ * @returns Aggregated running and failed totals
+ */
+function sumSectionJobs(
+  classes: readonly AssetClassDefinition[],
+  jobCounts: Record<string, AssetClassJobCounts>,
+): AssetClassJobCounts {
+  let failed = 0;
+  let running = 0;
+  for (const assetClass of classes) {
+    const counts = jobCounts[assetClass.id];
+    if (counts === undefined) {
+      continue;
+    }
+    failed += counts.failed;
+    running += counts.running;
+  }
+  return { failed, running };
+}
+
+/**
+ * Sidebar (and mobile-dialog) navigation organized game by game.
+ * Each game section collapses and expands independently; the active game starts
+ * expanded and searching automatically expands every section with matches.
  * @param activeClassId - Highlighted class
  * @param jobCounts - Running/failed job counts keyed by class id, shown as status badges
  * @param onSelect - Called with the clicked class id
@@ -42,63 +78,143 @@ export function AssetClassNav({
   onSelect,
 }: AssetClassNavProps) {
   const [query, setQuery] = useState("");
+  const activeGameId = gameIdForClass(activeClassId);
+  const [expandedGames, setExpandedGames] = useState<
+    ReadonlySet<AssetWorkshopGameId>
+  >(() => new Set([activeGameId]));
+
+  useEffect(() => {
+    setExpandedGames((previous) => {
+      if (previous.has(activeGameId)) {
+        return previous;
+      }
+      const next = new Set(previous);
+      next.add(activeGameId);
+      return next;
+    });
+  }, [activeGameId]);
+
   const trimmedQuery = query.trim().toLowerCase();
+  const isSearching = trimmedQuery !== "";
 
   const filtered = useMemo(
     () =>
-      trimmedQuery === ""
-        ? ASSET_CLASSES
-        : ASSET_CLASSES.filter((assetClass) =>
+      isSearching
+        ? ASSET_CLASSES.filter((assetClass) =>
             assetClassMatchesQuery(trimmedQuery, assetClass),
-          ),
-    [trimmedQuery],
+          )
+        : ASSET_CLASSES,
+    [isSearching, trimmedQuery],
   );
-  const sections = useMemo(
-    () => groupAssetClassesByMedium(filtered),
-    [filtered],
-  );
+  const sections = useMemo(() => groupAssetClassesByGame(filtered), [filtered]);
+
+  /**
+   * Toggles one game's collapsible tab list.
+   * @param gameId - Game section to expand or collapse
+   */
+  const toggleGame = (gameId: AssetWorkshopGameId) => {
+    setExpandedGames((previous) => {
+      const next = new Set(previous);
+      if (next.has(gameId)) {
+        next.delete(gameId);
+      } else {
+        next.add(gameId);
+      }
+      return next;
+    });
+  };
 
   return (
     <Flex className={styles.navPanel} direction="column">
       <div className={styles.navSearchField}>
         <Search aria-hidden="true" size={14} />
         <input
-          aria-label="Find a generator"
+          aria-label="Find a game or generator"
           className={styles.navSearchInput}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Find a generator…"
+          placeholder="Find a game or tab…"
           type="text"
           value={query}
         />
       </div>
-      <nav aria-label="Generators" className={styles.navGroups}>
+      <nav aria-label="Games and generators" className={styles.navGroups}>
         {sections.length === 0 ? (
           <span className={styles.navEmpty}>
             No generators match “{query.trim()}”.
           </span>
         ) : (
-          sections.map((section) => (
-            <div
-              className={styles.navSection}
-              data-medium={section.medium}
-              key={section.medium}
-            >
-              <span className={styles.navSectionLabel}>
-                {ASSET_MEDIUM_SECTION_TITLES[section.medium]}
-              </span>
-              {section.categories
-                .flatMap((group) => group.classes)
-                .map((assetClass) => (
-                  <AssetClassNavItem
-                    assetClass={assetClass}
-                    isActive={assetClass.id === activeClassId}
-                    jobCounts={jobCounts[assetClass.id]}
-                    key={assetClass.id}
-                    onSelect={onSelect}
+          sections.map((section) => {
+            const isExpanded = isSearching || expandedGames.has(section.gameId);
+            const hasActiveTab = section.gameId === activeGameId;
+            const sectionJobs = sumSectionJobs(section.classes, jobCounts);
+
+            return (
+              <div
+                className={styles.navGameSection}
+                data-expanded={isExpanded ? "true" : undefined}
+                data-game={section.gameId}
+                key={section.gameId}
+              >
+                <button
+                  aria-expanded={isExpanded}
+                  className={clsx(
+                    styles.navGameHeader,
+                    hasActiveTab && styles.navGameHeaderActive,
+                  )}
+                  onClick={() => toggleGame(section.gameId)}
+                  type="button"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={styles.navGameDot}
+                    style={{ backgroundColor: section.accent }}
                   />
-                ))}
-            </div>
-          ))
+                  <span className={styles.navGameLabel}>{section.label}</span>
+                  {!isExpanded && sectionJobs.running > 0 && (
+                    <span
+                      className={styles.navBadgeRunning}
+                      title={`${sectionJobs.running} generating`}
+                    >
+                      {sectionJobs.running}
+                    </span>
+                  )}
+                  {!isExpanded &&
+                    sectionJobs.running === 0 &&
+                    sectionJobs.failed > 0 && (
+                      <span
+                        className={styles.navBadgeFailed}
+                        title={`${sectionJobs.failed} failed`}
+                      >
+                        {sectionJobs.failed}
+                      </span>
+                    )}
+                  <span className={styles.navGameCount}>
+                    {section.classes.length}
+                  </span>
+                  <span aria-hidden="true" className={styles.navGameChevron}>
+                    {isExpanded ? (
+                      <ChevronDown size={14} />
+                    ) : (
+                      <ChevronRight size={14} />
+                    )}
+                  </span>
+                </button>
+                {isExpanded && (
+                  <div className={styles.navGameItems}>
+                    {section.classes.map((assetClass) => (
+                      <AssetClassNavItem
+                        assetClass={assetClass}
+                        isActive={assetClass.id === activeClassId}
+                        jobCounts={jobCounts[assetClass.id]}
+                        key={assetClass.id}
+                        onSelect={onSelect}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })
         )}
       </nav>
     </Flex>

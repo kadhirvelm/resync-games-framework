@@ -441,6 +441,7 @@ export const ALL_ENEMY_INTERACTION_TRAITS: readonly EnemyInteractionTraitId[] =
     "sticky-webber",
     "ally-shield-pulse",
     "ally-healer",
+    "target-dummy",
   ];
 
 /** Ordered list of enemy-only signature attacks (bullet-hell, mortars, summons, sticky webs). */
@@ -712,6 +713,15 @@ export const ENEMY_TRAIT_CATALOG: Record<
     label: "Stone Shell Cycle",
     summary:
       "Cycles between vulnerable (3.4s) and an invulnerable stone shell (1.6s) that blocks all hits.",
+  },
+  "target-dummy": {
+    counterplay:
+      "Non-hostile practice target: test combos, statuses, executes, and AoE freely.",
+    hint: "Never dies (1 HP), reports total damage & resets after 3s idle",
+    id: "target-dummy",
+    label: "Training Dummy",
+    summary:
+      "Cannot die (clamps at 1 HP), never attacks back, holds damage during combat, and reports cumulative damage before resetting to full HP after 3s idle.",
   },
   "tether-aura": {
     counterplay:
@@ -1166,6 +1176,31 @@ export const ENEMY_STARTER_PRESETS: readonly [
     },
     tagline:
       "Retreats behind allies, heals the pack, summons swarmers, and grows stronger whenever an ally falls.",
+  },
+  {
+    accentColor: "#d97706",
+    baseKind: "slime",
+    bodyShape: "golem",
+    id: "preset-target-dummy",
+    interactionTraits: ["target-dummy"],
+    movementBehavior: "turret",
+    name: "Training Dummy",
+    powerSlots: [],
+    role: "vanguard",
+    scale: 1.0,
+    stats: {
+      aggroRadius: 0,
+      attackCooldownSeconds: 99,
+      attackDamage: 0,
+      attackRange: 0,
+      leashRadius: 0,
+      maxHealth: 2000,
+      moveSpeed: 0,
+      telegraphSeconds: 0.5,
+      xpReward: 0,
+    },
+    tagline:
+      "Immortal practice target that never fights back, tracks cumulative damage, and resets to full HP after 3s idle.",
   },
 ];
 

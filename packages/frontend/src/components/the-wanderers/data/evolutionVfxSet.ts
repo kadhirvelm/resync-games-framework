@@ -6,10 +6,10 @@ export type EvolutionVfxKey =
 
 /** Public paths to the hand-drawn transparent Evolution VFX sprites. */
 export const THE_WANDERERS_EVOLUTION_VFX: Record<EvolutionVfxKey, string> = {
-  burstEmber: "/the-wanderers/vfx/evolution/burst-ember.png?v=1",
-  burstFrost: "/the-wanderers/vfx/evolution/burst-frost.png?v=1",
-  burstVerdant: "/the-wanderers/vfx/evolution/burst-verdant.png?v=1",
-  runeCircle: "/the-wanderers/vfx/evolution/rune-circle.png?v=1",
+  burstEmber: "/the-wanderers/vfx/evolution/burst-ember.png?v=2",
+  burstFrost: "/the-wanderers/vfx/evolution/burst-frost.png?v=2",
+  burstVerdant: "/the-wanderers/vfx/evolution/burst-verdant.png?v=2",
+  runeCircle: "/the-wanderers/vfx/evolution/rune-circle.png?v=2",
 };
 
 /**

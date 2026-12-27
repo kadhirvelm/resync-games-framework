@@ -90,6 +90,7 @@ const BIOME_BY_VISUAL_KEY: Record<EnemyVisualKey, EnemyBiomeKey> = {
   "mushroom-archer": "earth",
   rootcaller: "earth",
   "stoneback-mimic": "earth",
+  "training-dummy": "earth",
 };
 
 /**

@@ -8,6 +8,8 @@ import {
   CardCharacterServiceDefinition,
   CharacterAnimationServiceApi,
   CharacterAnimationServiceDefinition,
+  CutoutCleanupServiceApi,
+  CutoutCleanupServiceDefinition,
   EnemyServiceApi,
   EnemyServiceDefinition,
   FrameInbetweenServiceApi,
@@ -68,6 +70,7 @@ export type AvailableServices = {
   battleBackground: BattleBackgroundServiceApi;
   cardCharacter: CardCharacterServiceApi;
   characterAnimation: CharacterAnimationServiceApi;
+  cutoutCleanup: CutoutCleanupServiceApi;
   dungeon: DungeonServiceApi;
   enemy: EnemyServiceApi;
   frameInbetween: FrameInbetweenServiceApi;
@@ -94,6 +97,7 @@ export const AVAILABLE_SERVICES: AvailableServicesDefinition = {
   battleBackground: BattleBackgroundServiceDefinition,
   cardCharacter: CardCharacterServiceDefinition,
   characterAnimation: CharacterAnimationServiceDefinition,
+  cutoutCleanup: CutoutCleanupServiceDefinition,
   dungeon: DungeonServiceDefinition,
   enemy: EnemyServiceDefinition,
   frameInbetween: FrameInbetweenServiceDefinition,

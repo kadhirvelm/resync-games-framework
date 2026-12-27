@@ -617,11 +617,16 @@ export class ArenaScenarioDriver {
           if (extra > 0) {
             nextGameplay = {
               ...nextGameplay,
-              enemies: nextGameplay.enemies.map((e) =>
-                e.id === ev.targetId
-                  ? { ...e, health: Math.max(0, e.health - extra) }
-                  : e,
-              ),
+              enemies: nextGameplay.enemies.map((e) => {
+                if (e.id !== ev.targetId) return e;
+                const isDummy = Boolean(
+                  e.construct?.interactionTraits.includes("target-dummy"),
+                );
+                return {
+                  ...e,
+                  health: Math.max(isDummy ? 1 : 0, e.health - extra),
+                };
+              }),
             };
           }
           return {

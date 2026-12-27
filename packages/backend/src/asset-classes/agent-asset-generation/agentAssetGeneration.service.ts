@@ -17,6 +17,7 @@ import {
   AUDIO_ROLES,
   type AudioGenerationPayload,
   type CharacterAnimationGeneratePayload,
+  type CutoutCleanupGeneratePayload,
   type FrameInbetweenGeneratePayload,
   type ImageVariationGeneratePayload,
   type NpcCharacterGeneratePayload,
@@ -31,6 +32,7 @@ import { AudioService } from "../audio/audio.service";
 import { BattleBackgroundService } from "../battle-background/battle-background.service";
 import { CardCharacterService } from "../card-character/card-character.service";
 import { CharacterAnimationService } from "../character-animation/character-animation.service";
+import { CutoutCleanupService } from "../cutout-cleanup/cutout-cleanup.service";
 import { EnemyService } from "../enemy/enemy.service";
 import { FrameInbetweenService } from "../frame-inbetween/frame-inbetween.service";
 import { ImageVariationService } from "../image-variation/image-variation.service";
@@ -53,6 +55,7 @@ export class AgentAssetGenerationService {
     private readonly battleBackground: BattleBackgroundService,
     private readonly cardCharacter: CardCharacterService,
     private readonly characterAnimation: CharacterAnimationService,
+    private readonly cutoutCleanup: CutoutCleanupService,
     private readonly enemy: EnemyService,
     private readonly frameInbetween: FrameInbetweenService,
     private readonly imageVariation: ImageVariationService,
@@ -139,6 +142,12 @@ export class AgentAssetGenerationService {
       );
       return;
     }
+    if (assetClass === "cutout-cleanup") {
+      await this.cutoutCleanup.enqueue(
+        payload as unknown as CutoutCleanupGeneratePayload,
+      );
+      return;
+    }
     if (assetClass === "frame-inbetween") {
       await this.frameInbetween.enqueue(
         payload as unknown as FrameInbetweenGeneratePayload,
@@ -213,6 +222,7 @@ function validateRequestFields(
   if (
     assetClass === "image-variation" ||
     assetClass === "character-animation" ||
+    assetClass === "cutout-cleanup" ||
     assetClass === "npc-character" ||
     assetClass === "weapon-attack"
   ) {

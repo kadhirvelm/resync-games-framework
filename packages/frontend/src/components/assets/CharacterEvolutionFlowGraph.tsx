@@ -31,6 +31,7 @@ import {
   type AnimationBranchGroup,
   computeCharacterGraphLayout,
   getAnimationLevelBadge,
+  getEvolutionGemUrl,
   getLineageNodeIds,
   getShortAnimationName,
 } from "./characterAnimationTree";
@@ -84,6 +85,7 @@ function EvolutionNodeCard({ data, id }: NodeProps<EvolutionFlowNode>) {
   const dimmed = hasHover && !highlighted;
   const shortName = getShortAnimationName(data.asset.title);
   const levelBadge = getAnimationLevelBadge(data.asset.title);
+  const gemUrl = getEvolutionGemUrl(data.asset.id);
 
   return (
     <button
@@ -91,6 +93,7 @@ function EvolutionNodeCard({ data, id }: NodeProps<EvolutionFlowNode>) {
       data-accent={data.accent}
       data-column={data.column}
       data-dimmed={dimmed}
+      data-has-gem={gemUrl !== null}
       data-highlighted={highlighted}
       onBlur={() => data.onHover(null)}
       onClick={(event) => {
@@ -120,6 +123,22 @@ function EvolutionNodeCard({ data, id }: NodeProps<EvolutionFlowNode>) {
           src={data.asset.portraitUrl}
         />
       </div>
+
+      {gemUrl ? (
+        <div
+          className={styles.graphNodeGem}
+          title={`Evolution gem for ${shortName}`}
+        >
+          {/* biome-ignore lint/performance/noImgElement: static evolution gem orb */}
+          <img
+            alt={`${shortName} evolution gem`}
+            className={styles.graphNodeGemImg}
+            draggable={false}
+            loading="lazy"
+            src={gemUrl}
+          />
+        </div>
+      ) : null}
 
       <div className={styles.graphNodeCopy}>
         <span className={styles.graphNodeTitle}>{shortName}</span>

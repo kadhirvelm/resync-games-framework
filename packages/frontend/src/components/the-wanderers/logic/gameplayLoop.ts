@@ -11,6 +11,7 @@ import {
   type AffinityPath,
   ENEMY_ARCHETYPES,
   type EnemyArchetype,
+  type EnemyPackRole,
   type ForageSpot,
   getCharacterVisualStage,
   type ItemDefinition,
@@ -122,9 +123,20 @@ import {
   stepEnemyConstructBehavior,
 } from "./enemyLab";
 import {
+  applyBriarGuillotineNearbyKillRefresh,
+  applyEvolutionMovementEvents,
+  castEvolutionAbility,
+  MAX_MYCELIUM_CASCADES_PER_TICK,
+  queueMyceliumCorpseCascade,
+  stepEvolutionRuntime,
+} from "./evolutionRuntime";
+import type { EvolutionVersus } from "./evolutionSkills";
+import {
   type ActiveEvolutionTier,
   buildClassAbilityForEvolution,
   buildClassMovementAbilityForEvolution,
+  buildEvolutionAbilityById,
+  buildEvolutionMovementAbilityById,
   EVOLUTION_CLASS_CATALOG,
   type EvolutionClassAbilitySpec,
   type EvolutionMovementSpec,
@@ -133,6 +145,7 @@ import {
   getEvolutionTierSpec,
   getNextEvolutionMilestoneLevel,
   getUnlockedEvolutionTierForLevel,
+  hasUnpickedEvolutionMilestone,
 } from "./evolutions";
 import {
   type ActiveAttackEffect,
@@ -182,19 +195,26 @@ import {
   EVOLUTION_MODAL_KEY_CODE,
   EVOLUTION_MODAL_KEY_LABEL,
   type EvolutionTier,
+  enemyImpactMaterial,
   type FloatingText,
   findClassAbilitySlot,
   type GameplayEvent,
   type GameplayState,
   type GameplayStepResult,
+  getHotbarSlotForEvolutionTier,
+  getHotbarSlotUnlockLevel,
+  getUnlockedHotbarSlots,
   HOTBAR_SLOT_INDICES,
   HOTBAR_SLOT_LABELS,
+  HOTBAR_SLOT_UNLOCK_LEVEL,
+  HOTBAR_SLOT_UNLOCK_TIER,
   type HotbarSlotIndex,
   INK_NOVA_COOLDOWN_SECONDS,
   INK_NOVA_MANA_COST,
   INK_NOVA_RADIUS,
   type ItemPickupEffects,
   isClassAbility,
+  isHotbarSlotUnlocked,
   isRunControllable,
   isWeaponHotbarSlot,
   MAX_CHARACTER_LEVEL,
@@ -277,12 +297,19 @@ import {
   composeRangedSpec,
   type PlayerProjectile,
   type ProjectileModifier,
+  pushBouldersWithCragRoll,
   RANGED_WEAPON_CATALOG,
   type RangedAttackSpec,
   recallPlayerProjectiles,
+  resolveBoulderBarrierCollision,
   spawnRangedProjectiles,
   stepPlayerProjectiles,
 } from "./rangedProjectiles";
+import {
+  doesSegmentCrossCitadelInward,
+  stepObeliskForm,
+  stepRuneCitadels,
+} from "./runeCitadel";
 import type { WandererState } from "./wandererSimulation";
 import {
   DEFAULT_WANDERER_CONFIG,
@@ -328,6 +355,8 @@ export {
   BOSS_DEATH_HITSTOP_SECONDS,
   buildClassAbilityForEvolution,
   buildClassMovementAbilityForEvolution,
+  buildEvolutionAbilityById,
+  buildEvolutionMovementAbilityById,
   CLASS_ABILITY_SLOT_INDEX,
   COMBAT_SHARD_COLLECT_RADIUS,
   COMBAT_SHARD_HIT_MANA,
@@ -374,16 +403,23 @@ export {
   type GameplayState,
   type GameplayStepResult,
   getEvolutionTierSpec,
+  getHotbarSlotForEvolutionTier,
+  getHotbarSlotUnlockLevel,
   getNextEvolutionMilestoneLevel,
   getUnlockedEvolutionTierForLevel,
+  getUnlockedHotbarSlots,
   HOTBAR_SLOT_INDICES,
   HOTBAR_SLOT_LABELS,
+  HOTBAR_SLOT_UNLOCK_LEVEL,
+  HOTBAR_SLOT_UNLOCK_TIER,
   type HotbarSlotIndex,
+  hasUnpickedEvolutionMilestone,
   INK_NOVA_COOLDOWN_SECONDS,
   INK_NOVA_MANA_COST,
   INK_NOVA_RADIUS,
   type ItemPickupEffects,
   isClassAbility,
+  isHotbarSlotUnlocked,
   isRunControllable,
   isWeaponHotbarSlot,
   MAX_CHARACTER_LEVEL,
@@ -901,33 +937,129 @@ function isAbilityUnlockPickup(
 }
 
 /**
- * Picks the destination hotbar slot when unlocking an authored ability.
- * Prefers `preferredSlot` if empty, otherwise the first empty slot in `[1, 2, 3, 0]`,
- * and falls back to slot `3` when all slots are occupied.
+ * Picks the destination unlocked hotbar slot when unlocking an authored ability.
+ * Prefers `preferredSlot` if unlocked and empty, otherwise the first empty
+ * unlocked slot, and falls back to the last unlocked slot when all unlocked
+ * slots are occupied.
  */
 function pickUnlockHotbarSlot(
   gameplay: GameplayState,
   abilityId: string,
   preferredSlot?: HotbarSlotIndex,
 ): HotbarSlotIndex {
-  for (const idx of HOTBAR_SLOT_INDICES) {
+  const unlockedSlots = getUnlockedHotbarSlots(gameplay);
+  for (const idx of unlockedSlots) {
     if (getEquippedAbilityInSlot(gameplay, idx)?.id === abilityId) {
       return idx;
     }
   }
   if (
     preferredSlot !== undefined &&
+    unlockedSlots.includes(preferredSlot) &&
     !getEquippedAbilityInSlot(gameplay, preferredSlot)
   ) {
     return preferredSlot;
   }
-  const order: readonly HotbarSlotIndex[] = [1, 2, 3, 0];
+  const order: HotbarSlotIndex[] = [1, 2, 3, 0].filter(
+    (idx): idx is HotbarSlotIndex =>
+      unlockedSlots.includes(idx as HotbarSlotIndex),
+  );
   for (const idx of order) {
     if (!getEquippedAbilityInSlot(gameplay, idx)) {
       return idx;
     }
   }
-  return 3;
+  return unlockedSlots[unlockedSlots.length - 1] ?? 0;
+}
+
+/** Maximum distance (in world units) a pack callout propagates to alert living packmates. */
+const PACK_ALERT_CALLOUT_RADIUS = 14.5;
+
+/**
+ * Returns a role-staggered opening attack cooldown so members of a coordinated
+ * pack do not fire overlapping frame-1 telegraphs simultaneously.
+ * @param role - Optional tactical role inside an enemy pack
+ * @returns Opening attack cooldown in seconds
+ */
+function resolveInitialPackCooldown(role?: EnemyPackRole): number {
+  switch (role) {
+    case "frontline":
+      return 0.45;
+    case "leader":
+      return 0.55;
+    case "flanker":
+      return 0.75;
+    case "backline":
+      return 1.0;
+    case "support":
+      return 1.15;
+    default:
+      return 0.55;
+  }
+}
+
+/**
+ * Identifies living enemies whose coordinated pack (`packId`) has been alerted
+ * by an aggroed or damaged packmate within `PACK_ALERT_CALLOUT_RADIUS`.
+ * @param enemies - Current living enemies in the simulation tick
+ * @param livingPartyPositions - Active player positions (solo or co-op)
+ * @param world - Optional world layout for Sanctum Safe Zone checks
+ * @returns Set of enemy IDs alerted by their pack
+ */
+function computePackAlertedEnemyIds(
+  enemies: readonly EnemyInstance[],
+  livingPartyPositions: readonly GridPoint[],
+): Set<string> {
+  const alertedPackOrigins = new Map<string, GridPoint[]>();
+  for (const enemy of enemies) {
+    if (enemy.health <= 0 || enemy.isBoss || !enemy.packId) continue;
+    const enemyOutsideSafe = !isPointInWildsSafeZone(enemy.homePoint);
+    const validTargets = enemyOutsideSafe
+      ? livingPartyPositions.filter((pt) => !isPointInWildsSafeZone(pt))
+      : livingPartyPositions;
+    if (validTargets.length === 0) continue;
+
+    let nearestDist = Number.POSITIVE_INFINITY;
+    for (const target of validTargets) {
+      const d = Math.hypot(
+        target.x - enemy.position.x,
+        target.y - enemy.position.y,
+      );
+      if (d < nearestDist) nearestDist = d;
+    }
+
+    const aggroRadius = enemy.construct
+      ? enemy.construct.stats.aggroRadius
+      : ENEMY_ARCHETYPES[enemy.kind].aggroRadius;
+    const isCaller =
+      Boolean(enemy.behaviorState?.isAggroed) ||
+      enemy.telegraphRemainingSeconds > 0 ||
+      enemy.hitFlashSeconds > 0 ||
+      nearestDist <= aggroRadius;
+    if (!isCaller) continue;
+
+    const origins = alertedPackOrigins.get(enemy.packId) ?? [];
+    origins.push(enemy.position);
+    alertedPackOrigins.set(enemy.packId, origins);
+  }
+
+  const alertedIds = new Set<string>();
+  if (alertedPackOrigins.size === 0) return alertedIds;
+
+  for (const enemy of enemies) {
+    if (enemy.health <= 0 || enemy.isBoss || !enemy.packId) continue;
+    const origins = alertedPackOrigins.get(enemy.packId);
+    if (!origins) continue;
+    const withinCallout = origins.some(
+      (origin) =>
+        Math.hypot(origin.x - enemy.position.x, origin.y - enemy.position.y) <=
+        PACK_ALERT_CALLOUT_RADIUS,
+    );
+    if (withinCallout) {
+      alertedIds.add(enemy.id);
+    }
+  }
+  return alertedIds;
 }
 
 /**
@@ -965,15 +1097,16 @@ export function createInitialGameplayState(
       : coopScale.mobHealthMultiplier;
     const maxHealth = Math.round(baseHp * hpMult);
     const bossZoneRadius = arch.isBoss ? (spawn.arenaRadius ?? 5.5) : undefined;
-    const totalSpawnXp = arch.xpReward * (isAlpha ? 2 : 1);
-    const shouldDouble = !arch.isBoss;
-    const primaryXp = shouldDouble ? Math.ceil(totalSpawnXp / 2) : totalSpawnXp;
-    const pairXp = shouldDouble ? Math.floor(totalSpawnXp / 2) : 0;
+    const baseXp =
+      spawn.xpRewardOverride !== undefined
+        ? Math.max(1, Math.round(spawn.xpRewardOverride))
+        : arch.xpReward;
+    const totalSpawnXp = baseXp * (isAlpha ? 2 : 1);
     const visualSet = getEnemyVisualSet(
       spawn.visualSetKey ?? (spawn.kind === "slime" ? "moss-slime" : undefined),
     );
     enemies.push({
-      attackCooldownSeconds: 0.4,
+      attackCooldownSeconds: resolveInitialPackCooldown(spawn.packRole),
       bleedDamagePerSecond: 0,
       bleedRemainingSeconds: 0,
       bleedTickAccumulator: 0,
@@ -995,8 +1128,10 @@ export function createInitialGameplayState(
       ...(spawn.encounterRewardId
         ? { encounterRewardId: spawn.encounterRewardId }
         : {}),
-      ...(shouldDouble ? { encounterRewardXp: primaryXp } : {}),
-      facing: 1,
+      ...(spawn.xpRewardOverride !== undefined
+        ? { encounterRewardXp: totalSpawnXp }
+        : {}),
+      facing: idx % 2 === 0 ? 1 : -1,
       health: maxHealth,
       hitFlashSeconds: 0,
       hitRecoilDir: { x: 0, y: 0 },
@@ -1008,6 +1143,8 @@ export function createInitialGameplayState(
       marks: [],
       maxHealth,
       name: isAlpha ? `Alpha ${arch.name}` : arch.name,
+      ...(spawn.packId ? { packId: spawn.packId } : {}),
+      ...(spawn.packRole ? { packRole: spawn.packRole } : {}),
       patrolPhase: idx * 1.37,
       poisonDamagePerSecond: 0,
       poisonRemainingSeconds: 0,
@@ -1022,55 +1159,9 @@ export function createInitialGameplayState(
       ...(spawn.victoryPolicy ? { victoryPolicy: spawn.victoryPolicy } : {}),
       visualSet,
     });
-    if (shouldDouble) {
-      const pairMaxHp = Math.round(arch.maxHealth * hpMult);
-      const pairPoint: GridPoint = {
-        x: spawn.point.x + 1.65,
-        y: spawn.point.y + (idx % 2 === 0 ? 1.15 : -1.15),
-      };
-      enemies.push({
-        attackCooldownSeconds: 0.4,
-        bleedDamagePerSecond: 0,
-        bleedRemainingSeconds: 0,
-        bleedTickAccumulator: 0,
-        burnDamagePerSecond: 0,
-        burnRemainingSeconds: 0,
-        burnTickAccumulator: 0,
-        chillRemainingSeconds: 0,
-        confusionBuildup: 0,
-        confusionRemainingSeconds: 0,
-        encounterRewardXp: pairXp,
-        facing: -1,
-        health: pairMaxHp,
-        hitFlashSeconds: 0,
-        hitRecoilDir: { x: 0, y: 0 },
-        homePoint: { ...pairPoint },
-        id: `${spawn.id}-pair`,
-        isAlpha: false,
-        isBoss: false,
-        kind: spawn.kind,
-        marks: [],
-        maxHealth: pairMaxHp,
-        name: arch.name,
-        patrolPhase: idx * 1.37 + 1.8,
-        poisonDamagePerSecond: 0,
-        poisonRemainingSeconds: 0,
-        poisonStacks: 0,
-        poisonTickAccumulator: 0,
-        position: { ...pairPoint },
-        ring: arch.ring,
-        stunRemainingSeconds: 0,
-        telegraphRemainingSeconds: 0,
-        telegraphTarget: null,
-        velocity: { x: 0, y: 0 },
-        visualSet: getEnemyVisualSet(
-          spawn.kind === "slime" ? "moss-slime" : spawn.visualSetKey,
-        ),
-      });
-    }
   }
 
-  // Populate radial biome sectors with themed Enemy Lab monsters (doubled in XP-split pairs to preserve level pacing)
+  // Populate Tower floors with curated, role-synergistic Enemy Lab packs
   for (const [idx, spawn] of spawns.entries()) {
     const preset = ENEMY_STARTER_PRESETS.find((p) => p.id === spawn.presetId);
     if (!preset) continue;
@@ -1090,15 +1181,10 @@ export function createInitialGameplayState(
       spawn.xpRewardOverride !== undefined
         ? Math.max(1, Math.round(spawn.xpRewardOverride))
         : cloned.stats.xpReward;
-    const scaledTotalXp = spawn.isAlpha
+    const scaledBaseXp = spawn.isAlpha
       ? baseXp
       : Math.max(1, Math.round(baseXp * coopScale.normalMobXpMultiplier));
-    const totalKillXp = spawn.isAlpha ? scaledTotalXp * 2 : scaledTotalXp;
-    const primaryKillXp = Math.ceil(totalKillXp / 2);
-    const pairKillXp = Math.floor(totalKillXp / 2);
-    const primaryStatXp = spawn.isAlpha
-      ? Math.max(1, Math.round(primaryKillXp / 2))
-      : primaryKillXp;
+    const totalKillXp = spawn.isAlpha ? scaledBaseXp * 2 : scaledBaseXp;
     cloned.stats = {
       ...cloned.stats,
       aggroRadius: Math.max(11, cloned.stats.aggroRadius),
@@ -1108,7 +1194,7 @@ export function createInitialGameplayState(
       ),
       leashRadius: Math.max(20, cloned.stats.leashRadius),
       maxHealth: baseMaxHealth,
-      xpReward: primaryStatXp,
+      xpReward: scaledBaseXp,
     };
     const maxHealth = Math.round(
       cloned.stats.maxHealth * coopScale.mobHealthMultiplier,
@@ -1117,7 +1203,7 @@ export function createInitialGameplayState(
       ? getEnemyVisualSet(spawn.visualSetKey)
       : undefined;
     enemies.push({
-      attackCooldownSeconds: 0.6,
+      attackCooldownSeconds: resolveInitialPackCooldown(spawn.packRole),
       behaviorState: createInitialBehaviorRuntime(cloned, idx + 100, 0),
       bleedDamagePerSecond: 0,
       bleedRemainingSeconds: 0,
@@ -1129,7 +1215,7 @@ export function createInitialGameplayState(
       confusionBuildup: 0,
       confusionRemainingSeconds: 0,
       construct: cloned,
-      encounterRewardXp: primaryKillXp,
+      encounterRewardXp: totalKillXp,
       facing: idx % 2 === 0 ? 1 : -1,
       health: maxHealth,
       hitFlashSeconds: 0,
@@ -1142,61 +1228,14 @@ export function createInitialGameplayState(
       marks: [],
       maxHealth,
       name: cloned.name,
+      ...(spawn.packId ? { packId: spawn.packId } : {}),
+      ...(spawn.packRole ? { packRole: spawn.packRole } : {}),
       patrolPhase: (idx + 3) * 0.85,
       poisonDamagePerSecond: 0,
       poisonRemainingSeconds: 0,
       poisonStacks: 0,
       poisonTickAccumulator: 0,
       position: { ...spawn.point },
-      ring: spawn.ring,
-      stunRemainingSeconds: 0,
-      telegraphRemainingSeconds: 0,
-      telegraphTarget: null,
-      velocity: { x: 0, y: 0 },
-      ...(visualSet ? { visualSet } : {}),
-    });
-
-    const pairConstruct = cloneEnemyConstruct(cloned);
-    pairConstruct.stats = {
-      ...pairConstruct.stats,
-      xpReward: pairKillXp,
-    };
-    const pairPoint: GridPoint = {
-      x: spawn.point.x + (idx % 2 === 0 ? 1.85 : -1.85),
-      y: spawn.point.y + (idx % 3 === 0 ? 1.25 : -1.25),
-    };
-    enemies.push({
-      attackCooldownSeconds: 0.6,
-      behaviorState: createInitialBehaviorRuntime(pairConstruct, idx + 500, 0),
-      bleedDamagePerSecond: 0,
-      bleedRemainingSeconds: 0,
-      bleedTickAccumulator: 0,
-      burnDamagePerSecond: 0,
-      burnRemainingSeconds: 0,
-      burnTickAccumulator: 0,
-      chillRemainingSeconds: 0,
-      confusionBuildup: 0,
-      confusionRemainingSeconds: 0,
-      construct: pairConstruct,
-      encounterRewardXp: pairKillXp,
-      facing: idx % 2 === 0 ? -1 : 1,
-      health: maxHealth,
-      hitFlashSeconds: 0,
-      hitRecoilDir: { x: 0, y: 0 },
-      homePoint: { ...pairPoint },
-      id: `${spawn.id}-pair`,
-      isAlpha: false,
-      isBoss: false,
-      kind: pairConstruct.baseKind,
-      marks: [],
-      maxHealth,
-      name: pairConstruct.name,
-      patrolPhase: (idx + 3) * 0.85 + 2.1,
-      poisonDamagePerSecond: 0,
-      poisonRemainingSeconds: 0,
-      poisonStacks: 0,
-      poisonTickAccumulator: 0,
-      position: { ...pairPoint },
       ring: spawn.ring,
       stunRemainingSeconds: 0,
       telegraphRemainingSeconds: 0,
@@ -1832,8 +1871,28 @@ export function selectEvolutionChoice(
   formId?: string | null,
   loadoutChoice?: EvolutionLoadoutChoice,
 ): { gameplay: GameplayState; healAmount: number } {
+  const clearStaleGems = (): {
+    gameplay: GameplayState;
+    healAmount: number;
+  } => {
+    if (
+      !gameplay.pendingEvolutionChoice &&
+      (gameplay.evolutionGemPickups?.length ?? 0) === 0
+    ) {
+      return { gameplay, healAmount: 0 };
+    }
+    return {
+      gameplay: {
+        ...gameplay,
+        evolutionGemPickups: [],
+        pendingEvolutionChoice: false,
+      },
+      healAmount: 0,
+    };
+  };
+
   if (gameplay.runStatus === "dead" || gameplay.chosenCustomEvolutionId) {
-    return { gameplay, healAmount: 0 };
+    return clearStaleGems();
   }
 
   const currentTier: EvolutionTier =
@@ -1846,7 +1905,7 @@ export function selectEvolutionChoice(
   } else if (currentTier < 3 && unlockedTier > currentTier) {
     nextTier = (currentTier + 1) as ActiveEvolutionTier;
   } else {
-    return { gameplay, healAmount: 0 };
+    return clearStaleGems();
   }
 
   // Once the base elemental path is picked at Tier 1, keep compounding on it.
@@ -1921,21 +1980,20 @@ export function selectEvolutionChoice(
     nextFormId,
   );
   const hasAnotherMilestone = unlockedTier > nextTier;
-  const existingClassSlot = findClassAbilitySlot(gameplay);
-  const preferredOrder: readonly HotbarSlotIndex[] = [
-    CLASS_ABILITY_SLOT_INDEX,
-    2,
-    3,
-    0,
-  ];
-  const targetClassSlot: HotbarSlotIndex | null =
-    loadoutChoice !== undefined
-      ? loadoutChoice.classAbilitySlot
-      : (existingClassSlot ??
-        preferredOrder.find(
-          (slot) => !gameplay.equippedAbilitySlotMap?.[slot],
-        ) ??
-        CLASS_ABILITY_SLOT_INDEX);
+  const newlyUnlockedSlot = getHotbarSlotForEvolutionTier(nextTier);
+  const requestedSlot =
+    loadoutChoice !== undefined ? loadoutChoice.classAbilitySlot : undefined;
+  let targetClassSlot: HotbarSlotIndex | null;
+  if (loadoutChoice !== undefined) {
+    targetClassSlot =
+      requestedSlot !== null &&
+      requestedSlot !== undefined &&
+      isHotbarSlotUnlocked(nextTier, requestedSlot)
+        ? requestedSlot
+        : null;
+  } else {
+    targetClassSlot = newlyUnlockedSlot;
+  }
   const shouldEquipMovement =
     Boolean(movementAbility) &&
     (loadoutChoice !== undefined ? loadoutChoice.equipMovement : true);
@@ -2038,19 +2096,6 @@ export function selectEvolutionChoice(
   };
 
   if (targetClassSlot !== null) {
-    // Clear an older tier's class ability if the player moved it to a different slot.
-    if (existingClassSlot !== null && existingClassSlot !== targetClassSlot) {
-      const nextSlotMap = { ...(nextGameplay.equippedAbilitySlotMap ?? {}) };
-      delete nextSlotMap[existingClassSlot];
-      const nextDense = HOTBAR_SLOT_INDICES.map(
-        (idx) => nextSlotMap[idx],
-      ).filter((ab): ab is ActiveAbilityDefinition => Boolean(ab));
-      nextGameplay = {
-        ...nextGameplay,
-        equippedAbilities: nextDense,
-        equippedAbilitySlotMap: nextSlotMap,
-      };
-    }
     nextGameplay = setEquippedAbilityAtSlot(
       nextGameplay,
       targetClassSlot,
@@ -2090,14 +2135,29 @@ export function ensureEvolutionGemOrbsSpawned(
   playerPos: GridPoint,
   resolveCollision: (point: GridPoint) => GridPoint = (p) => p,
 ): GameplayState {
-  if (!gameplay.pendingEvolutionChoice || gameplay.evolutionTier >= 3) {
+  const currentTier = gameplay.evolutionTier ?? 0;
+  const unlockedTier = getUnlockedEvolutionTierForLevel(gameplay.level);
+  const canEvolve =
+    gameplay.pendingEvolutionChoice &&
+    currentTier < 3 &&
+    !gameplay.chosenCustomEvolutionId &&
+    (currentTier === 0 || unlockedTier > currentTier);
+  if (!canEvolve) {
+    if (
+      (gameplay.evolutionGemPickups?.length ?? 0) > 0 ||
+      gameplay.pendingEvolutionChoice
+    ) {
+      return {
+        ...gameplay,
+        evolutionGemPickups: [],
+        pendingEvolutionChoice: false,
+      };
+    }
     return gameplay;
   }
-  const nextTier = Math.min(
-    3,
-    (gameplay.evolutionTier ?? 0) + 1,
-  ) as ActiveEvolutionTier;
-  if (gameplay.evolutionGemPickups?.some((gem) => gem.tier === nextTier)) {
+  const nextTier = Math.min(3, currentTier + 1) as ActiveEvolutionTier;
+  const existing = gameplay.evolutionGemPickups ?? [];
+  if (existing.length > 0 && existing.every((gem) => gem.tier === nextTier)) {
     return gameplay;
   }
 
@@ -2169,6 +2229,29 @@ export function advanceToNextEvolutionMilestone(
   playerPos: GridPoint,
   resolveCollision: (point: GridPoint) => GridPoint = (p) => p,
 ): { gameplay: GameplayState; healAmount: number; targetLevel: number } {
+  // Never let a player skip straight from Lv. 10 -> 20 or 20 -> 30 without
+  // picking their currently unlocked evolution first.
+  if (hasUnpickedEvolutionMilestone(gameplay)) {
+    const owedTier = getUnlockedEvolutionTierForLevel(gameplay.level);
+    const owedLevel =
+      EVOLUTION_MILESTONE_LEVELS[owedTier - 1] ?? gameplay.level;
+    const withOrbs = ensureEvolutionGemOrbsSpawned(
+      {
+        ...gameplay,
+        pendingEvolutionChoice: true,
+        toast: {
+          accentColor: "#e89c3d",
+          body: `Pick your Lv. ${owedLevel} evolution before advancing further.`,
+          remainingSeconds: 3.5,
+          title: "Evolution Pending",
+        },
+      },
+      playerPos,
+      resolveCollision,
+    );
+    return { gameplay: withOrbs, healAmount: 0, targetLevel: gameplay.level };
+  }
+
   const nextMilestone =
     EVOLUTION_MILESTONE_LEVELS.find(
       (milestone) => milestone > gameplay.level,
@@ -2185,8 +2268,12 @@ export function advanceToNextEvolutionMilestone(
   }
 
   if (xpNeeded <= 0) {
+    const canEvolve =
+      (gameplay.evolutionTier ?? 0) < 3 &&
+      getUnlockedEvolutionTierForLevel(gameplay.level) >
+        (gameplay.evolutionTier ?? 0);
     const withOrbs = ensureEvolutionGemOrbsSpawned(
-      { ...gameplay, pendingEvolutionChoice: true },
+      { ...gameplay, pendingEvolutionChoice: canEvolve },
       playerPos,
       resolveCollision,
     );
@@ -2251,6 +2338,242 @@ export function advanceToNextEvolutionMilestone(
   };
 }
 
+/** Target result returned by `getPreviousEvolutionTarget`. */
+export interface PreviousEvolutionTarget {
+  canRevert: boolean;
+  targetLevel: number;
+  targetTier: EvolutionTier;
+}
+
+function getMilestoneLevelForTier(tier: EvolutionTier): number {
+  if (tier === 3) return EVOLUTION_MILESTONE_LEVELS[2];
+  if (tier === 2) return EVOLUTION_MILESTONE_LEVELS[1];
+  if (tier === 1) return EVOLUTION_MILESTONE_LEVELS[0];
+  return 1;
+}
+
+/**
+ * Computes the target level and evolution tier when stepping backward from
+ * the current level/tier without spawning Evolution Gems.
+ * @param level - Current character level
+ * @param currentTier - Current active evolution tier (`0..3`)
+ * @returns Target level, target evolution tier, and whether a revert is possible
+ */
+export function getPreviousEvolutionTarget(
+  level: number,
+  currentTier: EvolutionTier,
+): PreviousEvolutionTarget {
+  if (currentTier === 0 && level <= 1) {
+    return { canRevert: false, targetLevel: 1, targetTier: 0 };
+  }
+  const unlockedTier = getUnlockedEvolutionTierForLevel(level);
+  // If level sits at/above a higher milestone than the chosen tier (e.g.
+  // pending Evolution Gems not yet picked), drop back to the current tier's
+  // milestone first without spawning gems.
+  if (unlockedTier > currentTier) {
+    return {
+      canRevert: true,
+      targetLevel: getMilestoneLevelForTier(currentTier),
+      targetTier: currentTier,
+    };
+  }
+  if (currentTier === 3) {
+    return {
+      canRevert: true,
+      targetLevel: EVOLUTION_MILESTONE_LEVELS[1],
+      targetTier: 2,
+    };
+  }
+  if (currentTier === 2) {
+    return {
+      canRevert: true,
+      targetLevel: EVOLUTION_MILESTONE_LEVELS[0],
+      targetTier: 1,
+    };
+  }
+  return { canRevert: true, targetLevel: 1, targetTier: 0 };
+}
+
+/**
+ * Admin testing helper: levels the player down to the previous evolution
+ * milestone (`20`, `10`, or base `1`), clears any pending/unpicked Evolution
+ * Gems without spawning new ones, trims newly unspent stat points, reverts
+ * evolution tier/form and class movement ability, removes class abilities from
+ * locked hotbar slots, and recalculates derived stats.
+ * @param gameplay - Current gameplay state
+ * @returns Updated gameplay state, target milestone level, and resulting tier
+ */
+export function revertToPreviousEvolutionMilestone(gameplay: GameplayState): {
+  gameplay: GameplayState;
+  targetLevel: number;
+  targetTier: EvolutionTier;
+} {
+  const currentTier: EvolutionTier =
+    gameplay.evolutionTier ?? (gameplay.affinityPath ? 1 : 0);
+  const target = getPreviousEvolutionTarget(gameplay.level, currentTier);
+
+  if (!target.canRevert) {
+    if (
+      !gameplay.pendingEvolutionChoice &&
+      (gameplay.evolutionGemPickups?.length ?? 0) === 0
+    ) {
+      return { gameplay, targetLevel: gameplay.level, targetTier: currentTier };
+    }
+    return {
+      gameplay: {
+        ...gameplay,
+        evolutionGemPickups: [],
+        pendingEvolutionChoice: false,
+      },
+      targetLevel: gameplay.level,
+      targetTier: currentTier,
+    };
+  }
+
+  const nextTier = target.targetTier;
+  const nextLevel = target.targetLevel;
+  const nextAffinity: AffinityPath | null =
+    nextTier === 0 ? null : gameplay.affinityPath;
+  const nextTier2FormId =
+    nextTier >= 2 ? (gameplay.evolutionTier2FormId ?? null) : null;
+  const nextTier3FormId =
+    nextTier >= 3 ? (gameplay.evolutionTier3FormId ?? null) : null;
+  let nextFormId: string | null = null;
+  if (nextTier === 2) {
+    nextFormId = nextTier2FormId;
+  } else if (nextTier === 3) {
+    nextFormId = nextTier3FormId;
+  }
+
+  const levelsLost = Math.max(0, gameplay.level - nextLevel);
+  const nextUnspentStatPoints = Math.max(
+    0,
+    gameplay.unspentStatPoints - levelsLost * STAT_POINTS_PER_LEVEL,
+  );
+  const nextStats = computeDerivedStats(
+    nextLevel,
+    gameplay.collectedItems,
+    nextAffinity,
+    DEFAULT_WANDERER_CONFIG,
+    gameplay.allocatedStats,
+    gameplay.activeCustomPassives ?? [],
+    null,
+    nextTier,
+    nextFormId,
+    nextTier2FormId,
+    nextTier3FormId,
+  );
+
+  // Strip evolution class abilities from slots locked at `nextTier` (and all
+  // slots when returning to base Tier 0, restoring Punch if LMB is emptied).
+  const baseMap: Partial<Record<HotbarSlotIndex, ActiveAbilityDefinition>> = {
+    ...(gameplay.equippedAbilitySlotMap ?? {}),
+  };
+  if (!gameplay.equippedAbilitySlotMap) {
+    for (const [idx, existing] of gameplay.equippedAbilities.entries()) {
+      if (idx <= 3) {
+        baseMap[idx as HotbarSlotIndex] = existing;
+      }
+    }
+  }
+  for (const slot of HOTBAR_SLOT_INDICES) {
+    if (isClassAbility(baseMap[slot]) && (nextTier === 0 || slot > nextTier)) {
+      delete baseMap[slot];
+    }
+  }
+  if (nextTier === 0 && !baseMap[0]) {
+    baseMap[0] = DEFAULT_PUNCH_ABILITY;
+  }
+  const dense: ActiveAbilityDefinition[] = [];
+  for (const slot of HOTBAR_SLOT_INDICES) {
+    const slotAbility = baseMap[slot];
+    if (slotAbility) dense.push(slotAbility);
+  }
+
+  const spec =
+    nextTier !== 0 && nextAffinity
+      ? getEvolutionTierSpec(
+          nextAffinity,
+          nextTier,
+          nextFormId,
+          nextTier2FormId,
+          nextTier3FormId,
+        )
+      : null;
+
+  const cleanedPowerLab: PowerLabRuntimeState | undefined = gameplay.powerLab
+    ? {
+        ...gameplay.powerLab,
+        activeBurrow: null,
+        activeLeap: null,
+        activeMovementEffects: [],
+        movementForm: {
+          phaseRemainingSeconds: 0,
+          transformKind: null,
+          transformRemainingSeconds: 0,
+          transformSpeedMultiplier: 1,
+        },
+      }
+    : undefined;
+
+  let nextGameplay: GameplayState = {
+    ...gameplay,
+    affinityPath: nextAffinity,
+    companions: gameplay.companions.filter((comp) => !comp.isTemporary),
+    equippedAbilities: dense,
+    equippedAbilitySlotMap: baseMap,
+    evolutionFormId: spec ? (spec.formId ?? nextFormId) : null,
+    evolutionGemPickups: [],
+    evolutionRuntime: undefined,
+    evolutionTier: nextTier,
+    evolutionTier2FormId: nextTier2FormId,
+    evolutionTier3FormId: nextTier3FormId,
+    level: nextLevel,
+    levelUpCelebrationSeconds: 0,
+    nextEffectId: gameplay.nextEffectId + 1,
+    pendingEvolutionChoice: false,
+    playerProjectiles: gameplay.playerProjectiles.filter(
+      (proj) =>
+        !proj.isStationaryBoulder && !proj.visualSlot?.startsWith("evo-"),
+    ),
+    powerLab: cleanedPowerLab,
+    stats: nextStats,
+    toast: {
+      accentColor: spec?.color ?? "#64748b",
+      body: spec
+        ? `Reverted to ${spec.name} · Lv. ${nextLevel}`
+        : `Reverted to base form · Lv. ${nextLevel}`,
+      id: `evo-revert:${nextTier}:${gameplay.nextEffectId}`,
+      remainingSeconds: 3.5,
+      target: { page: "Character" },
+      title: spec
+        ? `Tier ${nextTier} Evolution · Lv. ${nextLevel}`
+        : `Base Form · Lv. ${nextLevel}`,
+    },
+    unspentStatPoints: nextUnspentStatPoints,
+    xp: 0,
+    xpToNextLevel: getXpForNextLevel(nextLevel),
+  };
+
+  if (gameplay.equippedMovementAbility?.id.startsWith("evo-move-")) {
+    const restoredMove =
+      nextTier !== 0 && nextAffinity
+        ? buildClassMovementAbilityForEvolution(
+            nextAffinity,
+            nextTier,
+            nextFormId,
+          )
+        : undefined;
+    nextGameplay = setEquippedMovementAbility(nextGameplay, restoredMove);
+  }
+
+  return {
+    gameplay: nextGameplay,
+    targetLevel: nextLevel,
+    targetTier: nextTier,
+  };
+}
+
 /**
  * Selects an authored custom evolution choice registered by a release overlay.
  * Enforces branch lock (cannot re-choose once an evolution is chosen) and
@@ -2292,6 +2615,10 @@ export function selectCustomEvolutionChoice(
     gameplay.allocatedStats,
     gameplay.activeCustomPassives ?? [],
     choice,
+    gameplay.evolutionTier,
+    gameplay.evolutionFormId,
+    gameplay.evolutionTier2FormId,
+    gameplay.evolutionTier3FormId,
   );
   const hpDelta = Math.max(0, nextStats.maxHealth - gameplay.stats.maxHealth);
   const nextIdRef = { value: gameplay.nextEffectId };
@@ -2321,6 +2648,7 @@ export function selectCustomEvolutionChoice(
       activeEffects: [...gameplay.activeEffects, burstEffect],
       affinityPath: nextAffinity,
       chosenCustomEvolutionId: choice.contentDefId,
+      evolutionGemPickups: [],
       floatingTexts,
       nextEffectId: nextIdRef.value,
       pendingEvolutionChoice: false,
@@ -2499,7 +2827,8 @@ export function summonCustomCompanion(
   resolveCollision?: (point: GridPoint) => GridPoint,
 ): GameplayState {
   const maxCap = Math.max(1, gameplay.maxCompanions);
-  if (gameplay.companions.length >= maxCap) {
+  const permanentCompanions = gameplay.companions.filter((c) => !c.isTemporary);
+  if (permanentCompanions.length >= maxCap) {
     return gameplay;
   }
   const anchorPos = resolveCollision ? resolveCollision(playerPos) : playerPos;
@@ -3165,9 +3494,13 @@ function damageEnemy(
         .slice(1)
         .some((p) => p.transition === "rebirth-bar"),
     ) && !enemy.bossRuntime?.rebirthTriggered;
-  const nextHealth = hasPendingRebirth
-    ? Math.max(1, enemy.health - totalDamage)
-    : Math.max(0, enemy.health - totalDamage);
+  const isImmortalDummy = Boolean(
+    enemy.construct?.interactionTraits.includes("target-dummy"),
+  );
+  const nextHealth =
+    hasPendingRebirth || isImmortalDummy
+      ? Math.max(1, enemy.health - totalDamage)
+      : Math.max(0, enemy.health - totalDamage);
   const isCrit = Boolean(options?.isCrit);
   const dmgColor = isCrit
     ? "#facc15"
@@ -3183,6 +3516,8 @@ function damageEnemy(
     "heavy",
   );
   events.push("enemy-hit");
+  const material = enemyImpactMaterial(enemy);
+  if (material) events.push(material);
   if (isCrit) events.push("crit");
 
   if (nextHealth <= 0) {
@@ -3451,6 +3786,7 @@ export function triggerBasicAttack(
       origin: { ...playerPos },
       radius: attackRange,
       remainingSeconds: 0.3,
+      weaponKind: finalSpec.weaponKind,
     });
     nextIdRef.value += 1;
   }
@@ -3822,6 +4158,7 @@ export function triggerBasicAttack(
       activeEffects: nextEffects,
       attackBufferSeconds: 0,
       attackCooldownSeconds: scaledCooldown,
+      bufferedAttackChargeRatio: 0,
       combatShards: nextCombatShards,
       comboResetSeconds: COMBO_WINDOW_SECONDS,
       comboStep: nextComboStep,
@@ -3861,9 +4198,15 @@ export function triggerBasicAttack(
     resolveCollision,
   );
 
+  const refreshedAttackGameplay = applyBriarGuillotineNearbyKillRefresh(
+    gameplay.enemies,
+    nextAttackGameplay,
+    playerPos,
+  );
+
   return {
     events,
-    gameplay: nextAttackGameplay,
+    gameplay: refreshedAttackGameplay,
     lungeDirection: dir,
     lungeDistance,
     playerHealAmount:
@@ -3901,7 +4244,11 @@ export function requestBasicAttack(
   playerHealAmount: number;
 } {
   const dir = normalizeDir(aimDir);
-  if (gameplay.runStatus === "dead") {
+  if (
+    gameplay.runStatus === "dead" ||
+    gameplay.runStatus === "downed" ||
+    gameplay.evolutionRuntime?.obeliskForm
+  ) {
     return {
       cancelledDodge: false,
       events: [],
@@ -3922,7 +4269,9 @@ export function requestBasicAttack(
       playerPos,
       dir,
       resolveCollision,
-      { isDashStrike: true, rng },
+      chargeRatio > 0
+        ? { chargeRatio, isDashStrike: true, rng }
+        : { isDashStrike: true, rng },
     );
     return { ...strike, cancelledDodge: true };
   }
@@ -3940,6 +4289,7 @@ export function requestBasicAttack(
         ...gameplay,
         attackBufferSeconds: ATTACK_BUFFER_SECONDS,
         bufferedAttackAim: dir,
+        bufferedAttackChargeRatio: Math.max(0, Math.min(1, chargeRatio)),
       },
       lungeDirection: dir,
       lungeDistance: 0,
@@ -4121,9 +4471,9 @@ export function triggerInkNova(
           xpToNextLevel: gameplay.xpToNextLevel,
         };
 
-  return {
-    events,
-    gameplay: {
+  const nextNovaGameplay = applyBriarGuillotineNearbyKillRefresh(
+    gameplay.enemies,
+    {
       ...gameplay,
       activeEffects: nextEffects,
       defeatedEncounterIds,
@@ -4155,6 +4505,12 @@ export function triggerInkNova(
       xp: xpResult.xp,
       xpToNextLevel: xpResult.xpToNextLevel,
     },
+    playerPos,
+  );
+
+  return {
+    events,
+    gameplay: nextNovaGameplay,
     manaSpent: INK_NOVA_MANA_COST,
     playerHealAmount: xpResult.healAmount,
   };
@@ -4182,6 +4538,7 @@ export function requestInkNova(
 } {
   if (
     gameplay.runStatus === "dead" ||
+    gameplay.runStatus === "downed" ||
     !gameplay.unlockedAbilities.includes("ink-nova")
   ) {
     return { events: [], gameplay, manaSpent: 0, playerHealAmount: 0 };
@@ -4310,6 +4667,7 @@ export function stepGameplayLoop(
   actor?: WandererState,
   world?: WorldCollisionAdapter,
   coopOptions?: CoopGameplayStepOptions,
+  playerMoveInput?: GridPoint,
 ): GameplayStepResult {
   const dt = Math.min(0.1, Math.max(0, dtSeconds));
   if (dt === 0 || gameplay.runStatus === "dead") {
@@ -4342,6 +4700,7 @@ export function stepGameplayLoop(
   }
 
   const nextIdRef = { value: gameplay.nextEffectId };
+  const enemyActions: NonNullable<GameplayStepResult["enemyActions"]> = [];
   const events: GameplayEvent[] = [];
   let playerDamageTaken = 0;
   let playerHealAmount = 0;
@@ -4625,6 +4984,10 @@ export function stepGameplayLoop(
       0,
       (gameplay.playerDefenseState.tempMaxHealthRemainingSeconds ?? 0) - dt,
     ),
+    tempMoveSpeedMaxSeconds:
+      (gameplay.playerDefenseState.tempMoveSpeedRemainingSeconds ?? 0) - dt > 0
+        ? (gameplay.playerDefenseState.tempMoveSpeedMaxSeconds ?? 0)
+        : 0,
     tempMoveSpeedRatio:
       (gameplay.playerDefenseState.tempMoveSpeedRemainingSeconds ?? 0) - dt > 0
         ? (gameplay.playerDefenseState.tempMoveSpeedRatio ?? 0)
@@ -4667,6 +5030,22 @@ export function stepGameplayLoop(
   const auraBonuses = computeAuraPlayerBonuses(gameplay.activeAuras);
   const thornsCounterEvents: Array<{ damage: number; sourcePos: GridPoint }> =
     [];
+  const myceliumSpreadQueue: Array<{
+    cascadePower: number;
+    damagePerSecond: number;
+    fromPos: GridPoint;
+    generations: number;
+    maxTargets: number;
+    seconds: number;
+    sourceId: string;
+    spreadRadius: number;
+  }> = [];
+  const myceliumCorpseCascades: Array<{
+    generations: number;
+    position: GridPoint;
+    powerMultiplier: number;
+    spreadRadius: number;
+  }> = [];
 
   const tryDamagePlayer = (amount: number, sourcePos?: GridPoint): void => {
     if (playerIsDodging) {
@@ -5245,6 +5624,10 @@ export function stepGameplayLoop(
         gameplay.allocatedStats,
         survivingCustomPassives,
         chosenCustomEvolution,
+        gameplay.evolutionTier,
+        gameplay.evolutionFormId,
+        gameplay.evolutionTier2FormId,
+        gameplay.evolutionTier3FormId,
       )
     : gameplay.stats;
 
@@ -5327,6 +5710,8 @@ export function stepGameplayLoop(
   // 4. Step enemy projectiles (reflecting them as player projectiles if Reflect Ward is active)
   const nextProjectiles: EnemyProjectile[] = [];
   const reflectedProjectiles: PlayerProjectile[] = [];
+  const activeCitadels = gameplay.evolutionRuntime?.citadels ?? [];
+  const blockedCitadelIds = new Set<string>();
   for (const proj of gameplay.projectiles) {
     const remaining = proj.remainingSeconds - dt;
     if (remaining <= 0) continue;
@@ -5369,6 +5754,46 @@ export function stepGameplayLoop(
       x: proj.position.x + vx * dt,
       y: proj.position.y + vy * dt,
     };
+
+    // Rune Citadel fortress walls shatter incoming enemy projectiles (outgoing player shots pass freely)
+    if (activeCitadels.length > 0) {
+      let wardHitPoint: GridPoint | null = null;
+      for (const citadel of activeCitadels) {
+        const hit = doesSegmentCrossCitadelInward(
+          proj.position,
+          nextPos,
+          proj.radius,
+          citadel,
+        );
+        if (!hit) continue;
+        wardHitPoint = hit;
+        blockedCitadelIds.add(citadel.id);
+        break;
+      }
+      if (wardHitPoint) {
+        activeEffects.push({
+          affinity: "verdant",
+          angle: 0,
+          color: "#f59e0b",
+          durationSeconds: 0.28,
+          id: `citadel-ward-${nextIdRef.value}`,
+          kind: "nova",
+          origin: { ...wardHitPoint },
+          radius: 0.68,
+          remainingSeconds: 0.28,
+        });
+        nextIdRef.value += 1;
+        pushFloatingText(
+          floatingTexts,
+          nextIdRef,
+          wardHitPoint,
+          "WARDED!",
+          "#fbbf24",
+        );
+        events.push("evo-citadel-ward");
+        continue;
+      }
+    }
 
     // Orbiting Shields — revolving plates intercept and shatter incoming projectiles
     const orbitPlates = getOrbitShieldPositions(playerPos, playerDefenseState);
@@ -5656,19 +6081,57 @@ export function stepGameplayLoop(
     playerPos,
     dt,
     nextIdRef,
-    gameplay.powerLab
-      ? {
-          bounds: world?.bounds ?? DEFAULT_WANDERER_CONFIG.bounds,
-          enemyProjectiles: nextProjectiles,
-          payloadBudget: { remaining: sharedBudgets.payloadRemaining },
-        }
-      : undefined,
+    {
+      bounds: world?.bounds ?? DEFAULT_WANDERER_CONFIG.bounds,
+      ...(gameplay.powerLab
+        ? {
+            enemyProjectiles: nextProjectiles,
+            payloadBudget: { remaining: sharedBudgets.payloadRemaining },
+          }
+        : {}),
+      ...(world ? { resolveWallCollision: world.resolveCollision } : {}),
+    },
   );
   const nextPendingProjectiles = [...rangedStep.nextPending];
   const nextPlayerProjectiles = [
     ...rangedStep.nextProjectiles,
     ...reflectedProjectiles,
   ];
+  if (rangedStep.billiardClacks && rangedStep.billiardClacks.length > 0) {
+    for (const pt of rangedStep.billiardClacks) {
+      activeEffects.push({
+        affinity: "verdant",
+        angle: 0,
+        color: "#fbbf24",
+        durationSeconds: 0.32,
+        id: `billiard-clack-${nextIdRef.value}`,
+        kind: "nova",
+        origin: { ...pt },
+        radius: 1.9,
+        remainingSeconds: 0.32,
+      });
+      nextIdRef.value += 1;
+    }
+    shake = mergeShake(shake.seconds, shake.intensity, 0.16, 6);
+    events.push("evo-boulder-clack");
+  }
+  if (rangedStep.boulderCrumbles && rangedStep.boulderCrumbles.length > 0) {
+    for (const crumble of rangedStep.boulderCrumbles) {
+      activeEffects.push({
+        affinity: "verdant",
+        angle: 0,
+        color: "#57534e",
+        durationSeconds: 0.65,
+        id: `boulder-crumble-${nextIdRef.value}`,
+        kind: "nova",
+        origin: { ...crumble.position },
+        radius: crumble.radius,
+        remainingSeconds: 0.65,
+      });
+      nextIdRef.value += 1;
+    }
+    events.push("evo-boulder-crumble");
+  }
 
   const workingEnemies = [...gameplay.enemies];
   const shotRuntime: PowerLabRuntimeState["projectileRuntime"] = {
@@ -6081,12 +6544,150 @@ export function stepGameplayLoop(
     }
   }
 
+  // Standard / evolution delayed-explosion & sticky-bomb detonations
+  // (Power Lab-owned casts are resolved inside `consumeRangedStepEvents` via `waveBRuntime`)
+  const standardExplosions = (rangedStep.explosions ?? []).filter(
+    (exp) => !gameplay.powerLab || !exp.castId || !owners.has(exp.castId),
+  );
+  if (standardExplosions.length > 0) {
+    let sawVerdantBloom = false;
+    for (const det of standardExplosions) {
+      const pushDist = det.knockbackDist ?? 0.85;
+      const explosionAffinity = det.affinity ?? affinityPath;
+      if (
+        explosionAffinity === "verdant" ||
+        det.visualSlot === "evo-solstice-burst"
+      ) {
+        sawVerdantBloom = true;
+      }
+      activeEffects.push({
+        affinity: explosionAffinity,
+        angle: 0,
+        color: det.color ?? "#f97316",
+        durationSeconds: 0.52,
+        id: `delayed-boom-${nextIdRef.value}`,
+        kind: "nova",
+        origin: { ...det.position },
+        radius: det.radius,
+        remainingSeconds: 0.52,
+        ...(det.visualSlot ? { visualParticleSlot: det.visualSlot } : {}),
+        visualSourceKey: "player-ability",
+      });
+      nextIdRef.value += 1;
+
+      for (let i = workingEnemies.length - 1; i >= 0; i -= 1) {
+        const enemy = workingEnemies[i];
+        if (!enemy || isBossDormant(enemy)) continue;
+        const arch = ENEMY_ARCHETYPES[enemy.kind];
+        const enemyRadius = arch.radius * (enemy.isAlpha ? 1.28 : 1);
+        const dx = enemy.position.x - det.position.x;
+        const dy = enemy.position.y - det.position.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > det.radius + enemyRadius) continue;
+
+        const knockDir =
+          dist > 0.01
+            ? { x: dx / dist, y: dy / dist }
+            : normalizeDir({
+                x: enemy.position.x - playerPos.x,
+                y: enemy.position.y - playerPos.y,
+              });
+        const dmgRes = damageEnemy(
+          enemy,
+          det.damage,
+          explosionAffinity,
+          currentStats,
+          knockDir,
+          pushDist,
+          resolveCollision,
+          floatingTexts,
+          nextIdRef,
+          events,
+          {
+            extraStatuses:
+              det.statusEffects && det.statusEffects.length > 0
+                ? det.statusEffects
+                : undefined,
+          },
+        );
+        if (dmgRes.enemy) {
+          workingEnemies[i] = dmgRes.enemy;
+        } else {
+          const deathFx = recordEnemyDeath(
+            enemy,
+            knockDir,
+            dyingEnemies,
+            activeEffects,
+            nextIdRef,
+            activeCombatShards,
+          );
+          hitStopSeconds = Math.max(hitStopSeconds, deathFx.hitStopSeconds);
+          shake = mergeShake(
+            shake.seconds,
+            shake.intensity,
+            deathFx.screenShakeSeconds,
+            deathFx.screenShakeIntensity,
+          );
+          const outcome = recordDefeatedBossOutcome(
+            enemy,
+            defeatedEncounterIds,
+            bossDefeated,
+          );
+          bossDefeated = outcome.bossDefeated;
+          if (outcome.toast) toast = outcome.toast;
+          if (!outcome.alreadyAwardedEncounter) {
+            totalXpFromDots += dmgRes.xpAwarded;
+            dotAlphaPts += dmgRes.alphaBonusPoints;
+          }
+          dotKills += 1;
+          workingEnemies.splice(i, 1);
+        }
+      }
+    }
+    shake = mergeShake(shake.seconds, shake.intensity, 0.14, 4.5);
+    if (sawVerdantBloom) {
+      events.push("evo-seed-bloom");
+    }
+  }
+
   // 4d. Step persistent ground hazards (flame pools, spiderwebs, toxic slime trails)
   const nextGroundHazards: GroundHazard[] = [];
+  if (rangedStep.trails && rangedStep.trails.length > 0) {
+    const maxTrails = Math.max(0, 48 - gameplay.groundHazards.length);
+    for (const trail of rangedStep.trails.slice(0, maxTrails)) {
+      const isFrost = trail.hazardKind === "frost";
+      const isPoison = trail.hazardKind === "poison";
+      const trailColor = isFrost ? "#38bdf8" : isPoison ? "#84cc16" : "#f97316";
+      const trailDmg = Math.max(
+        3,
+        Math.round(currentStats.attackDamage * 0.28),
+      );
+      nextGroundHazards.push({
+        color: trailColor,
+        damagePerTick: trailDmg,
+        durationSeconds: 2.2,
+        id: `proj-trail-${nextIdRef.value++}`,
+        kind: isFrost ? "web" : isPoison ? "poison" : "flame",
+        ownerTeam: "player",
+        position: { ...trail.position },
+        radius: Math.max(0.45, trail.radius),
+        remainingSeconds: 2.2,
+        slowRatio: isFrost ? 0.35 : undefined,
+        statusEffect: isFrost
+          ? { durationSeconds: 1.4, kind: "chill", magnitude: 0.35 }
+          : isPoison
+            ? { durationSeconds: 2.0, kind: "poison", magnitude: trailDmg }
+            : { durationSeconds: 1.8, kind: "burn", magnitude: trailDmg },
+        tickAccumulator: 0.35,
+        tickIntervalSeconds: 0.45,
+      });
+    }
+  }
   const damagedEnemyTrailGroups = new Set<string>();
-  for (const hazard of gameplay.groundHazards) {
-    const remaining = hazard.remainingSeconds - dt;
+  for (const restingHazard of gameplay.groundHazards) {
+    const remaining = restingHazard.remainingSeconds - dt;
     if (remaining <= 0) continue;
+    const hazard = moveGroundHazard(restingHazard, playerPos, dt, remaining);
     // Apply sticky/web slow continuously while standing in an enemy web/sticky hazard
     if (
       hazard.ownerTeam === "enemy" &&
@@ -6143,13 +6744,19 @@ export function stepGameplayLoop(
           enemy.position.y - hazard.position.y,
         );
         if (dist > hazard.radius + enemyR) continue;
+        const pull = Math.min(hazard.pullPerTick ?? 0, dist * 0.85);
         const dmgRes = damageEnemy(
           enemy,
           hazard.damagePerTick,
           null,
           currentStats,
-          { x: 0, y: 0 },
-          0,
+          pull > 0
+            ? {
+                x: (hazard.position.x - enemy.position.x) / dist,
+                y: (hazard.position.y - enemy.position.y) / dist,
+              }
+            : { x: 0, y: 0 },
+          pull,
           resolveCollision,
           floatingTexts,
           nextIdRef,
@@ -6165,7 +6772,9 @@ export function stepGameplayLoop(
               : undefined,
         );
         if (dmgRes.enemy) {
-          workingEnemies[i] = dmgRes.enemy;
+          workingEnemies[i] = hazard.myceliumInfect
+            ? applyMyceliumInfection(dmgRes.enemy, hazard.myceliumInfect)
+            : dmgRes.enemy;
         } else {
           const deathFx = recordEnemyDeath(
             enemy,
@@ -6193,6 +6802,21 @@ export function stepGameplayLoop(
             dotAlphaPts += dmgRes.alphaBonusPoints;
           }
           dotKills += 1;
+          const killInfect = enemy.myceliumInfection ?? hazard.myceliumInfect;
+          if (killInfect) {
+            const gen =
+              "generationsRemaining" in killInfect
+                ? killInfect.generationsRemaining
+                : killInfect.generations;
+            if (gen > 0) {
+              myceliumCorpseCascades.push({
+                generations: gen,
+                position: { ...enemy.position },
+                powerMultiplier: (killInfect.cascadePower ?? 1) * 0.5,
+                spreadRadius: killInfect.spreadRadius,
+              });
+            }
+          }
           workingEnemies.splice(i, 1);
         }
       }
@@ -6374,6 +6998,10 @@ export function stepGameplayLoop(
   if (livingPartyPositions.length === 0) {
     livingPartyPositions.push(playerPos);
   }
+  const alertedPackEnemyIds = computePackAlertedEnemyIds(
+    workingEnemies,
+    livingPartyPositions,
+  );
 
   for (const enemy of workingEnemies) {
     if (coopOptions?.role === "client") {
@@ -6466,6 +7094,7 @@ export function stepGameplayLoop(
 
     const arch = ENEMY_ARCHETYPES[enemy.kind];
     let health = enemy.health;
+    let nextBehaviorState = enemy.behaviorState;
     const burnRemaining = Math.max(0, enemy.burnRemainingSeconds - dt);
     const burnDps =
       burnRemaining > 0
@@ -6500,13 +7129,20 @@ export function stepGameplayLoop(
     );
     const dotAmp = poisonStacks > 0 ? 1.2 : 1;
 
+    // Track cumulative DoT damage & reset idle timer for immortal Training Dummies
+    let dotDamageDealt = 0;
+    const isImmortalDummyDot = Boolean(
+      enemy.construct?.interactionTraits.includes("target-dummy"),
+    );
+
     // Burn DoT tick every 0.5s
     if (!warded && enemy.burnRemainingSeconds > 0 && burnDps > 0) {
       burnAcc += dt;
       if (burnAcc >= 0.5) {
         burnAcc -= 0.5;
         const tickDmg = Math.max(2, Math.round(burnDps * 0.5 * dotAmp));
-        health = Math.max(0, health - tickDmg);
+        health = Math.max(isImmortalDummyDot ? 1 : 0, health - tickDmg);
+        dotDamageDealt += tickDmg;
         pushFloatingText(
           floatingTexts,
           nextIdRef,
@@ -6530,7 +7166,8 @@ export function stepGameplayLoop(
       if (bleedAcc >= 0.5) {
         bleedAcc -= 0.5;
         const tickDmg = Math.max(2, Math.round(bleedDps * 0.5 * dotAmp));
-        health = Math.max(0, health - tickDmg);
+        health = Math.max(isImmortalDummyDot ? 1 : 0, health - tickDmg);
+        dotDamageDealt += tickDmg;
         pushFloatingText(
           floatingTexts,
           nextIdRef,
@@ -6555,7 +7192,8 @@ export function stepGameplayLoop(
       if (poisonAcc >= 0.5) {
         poisonAcc -= 0.5;
         const tickDmg = Math.max(2, Math.round(poisonDps * poisonStacks * 0.5));
-        health = Math.max(0, health - tickDmg);
+        health = Math.max(isImmortalDummyDot ? 1 : 0, health - tickDmg);
+        dotDamageDealt += tickDmg;
         pushFloatingText(
           floatingTexts,
           nextIdRef,
@@ -6568,12 +7206,114 @@ export function stepGameplayLoop(
       poisonAcc = 0;
     }
 
+    // Contagious Mycelium Infection: continual damage every 0.5s and periodic neighbor spread
+    let nextMyceliumInfection = enemy.myceliumInfection;
+    if (nextMyceliumInfection && nextMyceliumInfection.remainingSeconds > 0) {
+      const nextRemaining = Math.max(
+        0,
+        nextMyceliumInfection.remainingSeconds - dt,
+      );
+      let nextTickAcc = nextMyceliumInfection.tickAccumulator;
+      let nextSpreadCd = nextMyceliumInfection.spreadCooldownSeconds - dt;
+      if (!warded && health > 0) {
+        nextTickAcc += dt;
+        if (nextTickAcc >= MYCELIUM_TICK_INTERVAL_SECONDS) {
+          nextTickAcc -= MYCELIUM_TICK_INTERVAL_SECONDS;
+          const tickDmg = Math.max(
+            2,
+            Math.round(
+              nextMyceliumInfection.damagePerSecond *
+                MYCELIUM_TICK_INTERVAL_SECONDS *
+                dotAmp,
+            ),
+          );
+          health = Math.max(isImmortalDummyDot ? 1 : 0, health - tickDmg);
+          dotDamageDealt += tickDmg;
+          pushFloatingText(
+            floatingTexts,
+            nextIdRef,
+            { x: enemy.position.x + 0.18, y: enemy.position.y + 0.16 },
+            `-${tickDmg}`,
+            "#c084fc",
+          );
+        }
+      }
+      if (
+        nextMyceliumInfection.generationsRemaining > 0 &&
+        nextSpreadCd <= 0 &&
+        nextRemaining > 0
+      ) {
+        nextSpreadCd = MYCELIUM_SPREAD_INTERVAL_SECONDS;
+        myceliumSpreadQueue.push({
+          cascadePower: nextMyceliumInfection.cascadePower ?? 1,
+          damagePerSecond: nextMyceliumInfection.damagePerSecond,
+          fromPos: { ...enemy.position },
+          generations: nextMyceliumInfection.generationsRemaining - 1,
+          maxTargets: 1,
+          seconds: 5.5,
+          sourceId: enemy.id,
+          spreadRadius: nextMyceliumInfection.spreadRadius,
+        });
+      }
+      nextMyceliumInfection =
+        nextRemaining > 0
+          ? {
+              ...nextMyceliumInfection,
+              remainingSeconds: nextRemaining,
+              spreadCooldownSeconds: nextSpreadCd,
+              tickAccumulator: nextTickAcc,
+            }
+          : undefined;
+      // On death, splash the infection outward onto up to 2 nearby uninfected neighbors
+      // and explode a cascading Royal Mycelium right on top of the corpse.
+      if (
+        health <= 0 &&
+        enemy.myceliumInfection &&
+        enemy.myceliumInfection.generationsRemaining > 0
+      ) {
+        myceliumSpreadQueue.push({
+          cascadePower: enemy.myceliumInfection.cascadePower ?? 1,
+          damagePerSecond: enemy.myceliumInfection.damagePerSecond,
+          fromPos: { ...enemy.position },
+          generations: enemy.myceliumInfection.generationsRemaining - 1,
+          maxTargets: 2,
+          seconds: 5.5,
+          sourceId: enemy.id,
+          spreadRadius: enemy.myceliumInfection.spreadRadius,
+        });
+        myceliumCorpseCascades.push({
+          generations: enemy.myceliumInfection.generationsRemaining,
+          position: { ...enemy.position },
+          powerMultiplier: (enemy.myceliumInfection.cascadePower ?? 1) * 0.5,
+          spreadRadius: enemy.myceliumInfection.spreadRadius,
+        });
+      }
+    } else {
+      nextMyceliumInfection = undefined;
+    }
+
+    if (isImmortalDummyDot && dotDamageDealt > 0 && nextBehaviorState) {
+      const prevTotal = nextBehaviorState.dummyTotalDamage ?? 0;
+      nextBehaviorState = {
+        ...nextBehaviorState,
+        dummyCombatSeconds:
+          (nextBehaviorState.dummyCombatSeconds ?? 0) +
+          (prevTotal > 0
+            ? Math.min(1.5, nextBehaviorState.timeSinceDamagedSeconds)
+            : 0),
+        dummyPendingReport: null,
+        dummyTotalDamage: prevTotal + dotDamageDealt,
+        timeSinceDamagedSeconds: 0,
+      };
+    }
+
     if (
       health <= 0 &&
-      enemy.bossConstruct?.phases
-        .slice(1)
-        .some((p) => p.transition === "rebirth-bar") &&
-      !enemy.bossRuntime?.rebirthTriggered
+      (enemy.construct?.interactionTraits.includes("target-dummy") ||
+        (enemy.bossConstruct?.phases
+          .slice(1)
+          .some((p) => p.transition === "rebirth-bar") &&
+          !enemy.bossRuntime?.rebirthTriggered))
     ) {
       health = 1;
     }
@@ -6646,7 +7386,6 @@ export function stepGameplayLoop(
     const prevPos = enemy.position;
     let pos = enemy.position;
     let facing = enemy.facing;
-    let nextBehaviorState = enemy.behaviorState;
     let nextBossRuntime = enemy.bossRuntime;
     let nextConstruct = enemy.construct;
 
@@ -6775,6 +7514,7 @@ export function stepGameplayLoop(
       if (bStep.events.length > 0) {
         events.push(...bStep.events);
         for (const ev of bStep.events) {
+          enemyActions.push({ action: ev, origin: pos });
           if (ev === "boss-roar") {
             shake = mergeShake(shake.seconds, shake.intensity, 0.48, 7.5);
           } else if (ev === "boss-slam") {
@@ -6899,6 +7639,7 @@ export function stepGameplayLoop(
         dt,
         enemyPos: pos,
         facing,
+        forceAggro: alertedPackEnemyIds.has(enemy.id),
         health,
         homePoint: enemy.homePoint,
         maxHealth: enemy.maxHealth,
@@ -6917,7 +7658,65 @@ export function stepGameplayLoop(
       attackCooldown = cStep.attackCooldownSeconds;
       telegraphRemaining = cStep.telegraphRemainingSeconds;
       telegraphTarget = cStep.telegraphTarget;
+      // A dash may overlap a target for several frames. Sound its release only once.
+      if (
+        cStep.runtime.patternStep !== nextBehaviorState.patternStep ||
+        (nextBehaviorState.phase === "emerging" &&
+          cStep.runtime.phase === "recovering") ||
+        cStep.allySupportPulses.length > 0 ||
+        cStep.projectiles.length > 0 ||
+        cStep.summonedAdds > 0
+      ) {
+        let action: (typeof enemyActions)[number]["action"] = "thorn";
+        const lowerName = enemy.name.toLowerCase();
+        const visualId = enemy.visualSet?.id ?? "";
+        if (enemy.name === "Briar Sniper") action = "briar";
+        else if (
+          visualId.endsWith("-rootcaller") ||
+          lowerName.includes("rootcaller")
+        ) {
+          action = "root";
+        } else if (
+          visualId.endsWith("-loam-burrower") ||
+          lowerName.includes("burrower")
+        ) {
+          action = "burrow";
+        } else if (
+          visualId.endsWith("-stoneback-mimic") ||
+          lowerName.includes("mimic")
+        ) {
+          action = "mimic";
+        } else if (lowerName.includes("slime")) {
+          action = "slime";
+        } else if (
+          (cStep.projectiles.length > 0 || cStep.beamStrikes.length > 0) &&
+          (lowerName.includes("ember") ||
+            lowerName.includes("cinder") ||
+            lowerName.includes("brimstone") ||
+            lowerName.includes("magma"))
+        ) {
+          action = "volley";
+        } else if (!cStep.projectiles.length && !cStep.beamStrikes.length) {
+          action = "lunge";
+        }
+        enemyActions.push({ action, origin: pos });
+      }
       nextBehaviorState = cStep.runtime;
+      if (nextBehaviorState.dummyPendingReport) {
+        const report = nextBehaviorState.dummyPendingReport;
+        pushFloatingText(
+          floatingTexts,
+          nextIdRef,
+          { x: pos.x, y: pos.y + 0.9 },
+          `TOTAL ${report.totalDamage.toLocaleString()} DMG (${report.dps.toLocaleString()} DPS)`,
+          "#ffe494",
+          "heavy",
+        );
+        nextBehaviorState = {
+          ...nextBehaviorState,
+          dummyPendingReport: null,
+        };
+      }
       const isMushroomArcher =
         enemy.visualSet?.id === "the-wanderers-enemy-mushroom-archer";
       if (isMushroomArcher) {
@@ -7014,6 +7813,7 @@ export function stepGameplayLoop(
         if (control && control.missChance > 0 && rng() < control.missChance) {
           events.push("player-dodged");
         } else if (isAlphaSprite && telegraphKind === "ember-volley") {
+          enemyActions.push({ action: "volley", origin: pos });
           const baseDir = normalizeDir({
             x: target.x - pos.x,
             y: target.y - pos.y,
@@ -7041,6 +7841,7 @@ export function stepGameplayLoop(
           }
           attackAnimRemaining = 0.22;
         } else if (isAlphaSprite && telegraphKind === "bramble-snare") {
+          enemyActions.push({ action: "snare", origin: pos });
           const snareRadius = telegraphRadius ?? 2.4;
           const dist = Math.hypot(
             playerPos.x - target.x,
@@ -7081,6 +7882,7 @@ export function stepGameplayLoop(
           damageCompanionsInRadius(target, snareRadius, attackDmg);
           attackAnimRemaining = 0.28;
         } else if (isAlphaSprite && telegraphKind === "thorn-lunge") {
+          enemyActions.push({ action: "lunge", origin: pos });
           const dir = normalizeDir({
             x: target.x - pos.x,
             y: target.y - pos.y,
@@ -7118,6 +7920,7 @@ export function stepGameplayLoop(
           damageCompanionsInRadius(pos, impactRadius, attackDmg);
           attackAnimRemaining = 0.24;
         } else if (arch.projectileSpeed > 0) {
+          enemyActions.push({ action: "thorn", origin: pos });
           const dir = normalizeDir({
             x: target.x - pos.x,
             y: target.y - pos.y,
@@ -7136,6 +7939,10 @@ export function stepGameplayLoop(
           });
           nextIdRef.value += 1;
         } else {
+          enemyActions.push({
+            action: enemy.isBoss ? "boss-slam" : "slime",
+            origin: pos,
+          });
           const slamCenter = enemy.isBoss ? pos : target;
           const slamDist = Math.hypot(
             playerPos.x - slamCenter.x,
@@ -7177,7 +7984,7 @@ export function stepGameplayLoop(
         attackCooldown = resolvedCooldown;
       }
     } else if (
-      distToPlayer <= arch.aggroRadius &&
+      (distToPlayer <= arch.aggroRadius || alertedPackEnemyIds.has(enemy.id)) &&
       distFromHome <= arch.leashRadius
     ) {
       if (Math.abs(toPlayerX) > 0.05) {
@@ -7307,6 +8114,7 @@ export function stepGameplayLoop(
       health,
       hitFlashSeconds,
       marks: nextMarks,
+      myceliumInfection: nextMyceliumInfection,
       patrolPhase: nextPatrolPhase,
       poisonDamagePerSecond: poisonDps,
       poisonRemainingSeconds: poisonRemaining,
@@ -7593,6 +8401,73 @@ export function stepGameplayLoop(
     }
   }
 
+  // Spread queued Mycelium Infections to nearest uninfected neighbors with painted root tendrils
+  for (const spread of myceliumSpreadQueue) {
+    const candidates: Array<{ dist: number; index: number }> = [];
+    for (let i = 0; i < nextEnemies.length; i += 1) {
+      const target = nextEnemies[i];
+      if (!target || target.id === spread.sourceId || target.health <= 0) {
+        continue;
+      }
+      if (
+        target.myceliumInfection &&
+        target.myceliumInfection.remainingSeconds > 1.5
+      ) {
+        continue;
+      }
+      const dist = Math.hypot(
+        target.position.x - spread.fromPos.x,
+        target.position.y - spread.fromPos.y,
+      );
+      if (dist <= spread.spreadRadius) {
+        candidates.push({ dist, index: i });
+      }
+    }
+    candidates.sort((a, b) => a.dist - b.dist);
+    for (const pick of candidates.slice(0, spread.maxTargets)) {
+      const target = nextEnemies[pick.index];
+      if (!target) continue;
+      nextEnemies[pick.index] = applyMyceliumInfection(target, {
+        cascadePower: spread.cascadePower,
+        damagePerSecond: spread.damagePerSecond,
+        generations: spread.generations,
+        seconds: spread.seconds,
+        spreadRadius: spread.spreadRadius,
+      });
+      const dx = target.position.x - spread.fromPos.x;
+      const dy = target.position.y - spread.fromPos.y;
+      const len = Math.max(0.4, Math.hypot(dx, dy));
+      activeEffects.push({
+        affinity: "verdant",
+        angle: Math.atan2(dy, dx),
+        color: "#c084fc",
+        durationSeconds: 0.95,
+        id: `mycelium-spread-${nextIdRef.value}`,
+        kind: "nova",
+        origin: { ...spread.fromPos },
+        radius: len,
+        remainingSeconds: 0.95,
+        visualParticleSlot: "evo-mycelium-bloom",
+        visualSourceKey: "player-ability",
+      });
+      nextIdRef.value += 1;
+      activeEffects.push({
+        affinity: "verdant",
+        angle: 0,
+        color: "#c084fc",
+        durationSeconds: 0.58,
+        id: `mycelium-infect-pop-${nextIdRef.value}`,
+        kind: "nova",
+        origin: { ...target.position },
+        radius: 1.05,
+        remainingSeconds: 0.58,
+        visualParticleSlot: "evo-mycelium-bloom",
+        visualSourceKey: "player-ability",
+      });
+      nextIdRef.value += 1;
+    }
+  }
+
   // Apply barrier thorns damage back to attackers that just hit the player
   for (const thorns of thornsCounterEvents) {
     let bestIdx = -1;
@@ -7720,6 +8595,23 @@ export function stepGameplayLoop(
   }
 
   const cdStep = dt * (1 + auraStep.cooldownHasteBonus);
+  const pausedChargeAbilityIds = new Set<string>();
+  for (const fx of gameplay.powerLab?.activeMovementEffects ?? []) {
+    if (
+      (fx.kind === "bull-rush" || fx.kind === "ramming-roll") &&
+      fx.deferredCooldownAbilityId
+    ) {
+      pausedChargeAbilityIds.add(fx.deferredCooldownAbilityId);
+    }
+  }
+  if (
+    gameplay.powerLab?.activeLeap?.active &&
+    gameplay.powerLab.activeLeap.deferredCooldownAbilityId
+  ) {
+    pausedChargeAbilityIds.add(
+      gameplay.powerLab.activeLeap.deferredCooldownAbilityId,
+    );
+  }
   const nextAbilityCooldowns: Record<string, number> = {};
   for (const [id, cd] of Object.entries(gameplay.abilityCooldowns)) {
     const nextCd = cd - cdStep;
@@ -7727,7 +8619,9 @@ export function stepGameplayLoop(
   }
   const nextAbilityCharges: Record<string, AbilityChargeState> = {};
   for (const [id, ch] of Object.entries(gameplay.abilityCharges)) {
-    nextAbilityCharges[id] = stepAbilityCharges(ch, cdStep);
+    nextAbilityCharges[id] = pausedChargeAbilityIds.has(id)
+      ? ch
+      : stepAbilityCharges(ch, cdStep);
   }
   const nextTriggerCooldowns: Record<string, number> = {};
   for (const [id, cd] of Object.entries(gameplay.triggerCooldowns)) {
@@ -7923,12 +8817,13 @@ export function stepGameplayLoop(
     nextAttackCooldown <= 0 &&
     nextAttackBuffer > 0
   ) {
+    const queuedChargeRatio = nextGameplay.bufferedAttackChargeRatio ?? 0;
     const queued = triggerBasicAttack(
       nextGameplay,
       playerPos,
       nextGameplay.bufferedAttackAim,
       resolveCollision,
-      { rng },
+      queuedChargeRatio > 0 ? { chargeRatio: queuedChargeRatio, rng } : { rng },
     );
     nextGameplay = queued.gameplay;
     playerHealAmount += queued.playerHealAmount;
@@ -7988,6 +8883,7 @@ export function stepGameplayLoop(
         playerDamageTaken,
         playerHealAmount,
         playerIsDodging,
+        playerMoveInput,
         playerPos,
         rangedStep,
         relations,
@@ -8067,8 +8963,23 @@ export function stepGameplayLoop(
       if (outcome.toast) labToast = outcome.toast;
     }
 
+    const labAbilityCooldowns =
+      labTick.completedCooldowns && labTick.completedCooldowns.length > 0
+        ? (() => {
+            const merged = { ...nextGameplay.abilityCooldowns };
+            for (const entry of labTick.completedCooldowns) {
+              merged[entry.abilityId] = Math.max(
+                merged[entry.abilityId] ?? 0,
+                entry.cooldownSeconds,
+              );
+            }
+            return merged;
+          })()
+        : nextGameplay.abilityCooldowns;
+
     nextGameplay = {
       ...nextGameplay,
+      abilityCooldowns: labAbilityCooldowns,
       activeEffects: labEffects,
       defeatedEncounterIds: labDefeatedEncounterIds,
       dyingEnemies: labTick.dyingEnemies,
@@ -8121,6 +9032,171 @@ export function stepGameplayLoop(
       xp: labXp,
       xpToNextLevel: labXpThreshold,
     };
+
+    const nextLeapAfterTick = labTick.runtime.activeLeap;
+    const hasUntouchableMoveAfterTick =
+      Boolean(nextLeapAfterTick?.active && !nextLeapAfterTick.charging) ||
+      Boolean(labTick.runtime.activeBurrow?.active) ||
+      Boolean(
+        labTick.runtime.activeMovementEffects?.some(
+          (fx) =>
+            fx.kind === "cyclone" ||
+            fx.kind === "flicker-strike" ||
+            (fx.kind === "ramming-roll" &&
+              (!fx.heldMode || fx.phase === "rolling")),
+        ),
+      );
+    if (hasUntouchableMoveAfterTick) {
+      nextGameplay = {
+        ...nextGameplay,
+        playerInvulnSeconds: Math.max(nextGameplay.playerInvulnSeconds, 0.15),
+      };
+    }
+
+    const moveEventResult = applyEvolutionMovementEvents(
+      nextGameplay,
+      labTick.domainEvents,
+    );
+    nextGameplay = moveEventResult.gameplay;
+    events.push(...moveEventResult.events);
+  }
+
+  // Land queued corpse-explosion Royal Mycelium cascades (capped per tick)
+  for (const cascade of myceliumCorpseCascades.slice(
+    0,
+    MAX_MYCELIUM_CASCADES_PER_TICK,
+  )) {
+    nextGameplay = queueMyceliumCorpseCascade(
+      nextGameplay,
+      cascade.position,
+      cascade.generations,
+      cascade.spreadRadius,
+      cascade.powerMultiplier,
+    );
+  }
+
+  // Land queued evolution skill steps before refunds, so their hits and kills count
+  if (nextGameplay.runStatus !== "dead") {
+    const evolutionStep = stepEvolutionRuntime(
+      nextGameplay,
+      dt,
+      playerPos,
+      (state, effect, origin, aim) =>
+        executeAbilityEffect(state, effect, origin, aim, resolveCollision, rng),
+      resolveCollision,
+    );
+    nextGameplay = evolutionStep.gameplay;
+    playerHealAmount += evolutionStep.heal;
+    events.push(...evolutionStep.events);
+  }
+
+  // Advance Rune Citadel fortresses and refresh barrier whenever the player crosses in or out
+  const liveCitadels = nextGameplay.evolutionRuntime?.citadels;
+  if (
+    liveCitadels &&
+    liveCitadels.length > 0 &&
+    nextGameplay.runStatus !== "dead"
+  ) {
+    const citadelStep = stepRuneCitadels(
+      liveCitadels,
+      dt,
+      playerPos,
+      nextGameplay.playerBarrier,
+      blockedCitadelIds,
+    );
+    const nextCitadelRuntime = nextGameplay.evolutionRuntime;
+    let nextFloating = nextGameplay.floatingTexts;
+    const refreshIdRef = { value: nextGameplay.nextEffectId };
+    if (citadelStep.refreshedBarrierToast) {
+      nextFloating = [...nextGameplay.floatingTexts];
+      pushFloatingText(
+        nextFloating,
+        refreshIdRef,
+        playerPos,
+        "BARRIER!",
+        "#fde68a",
+      );
+      events.push("evo-citadel-ward");
+    }
+    nextGameplay = {
+      ...nextGameplay,
+      evolutionRuntime: nextCitadelRuntime
+        ? { ...nextCitadelRuntime, citadels: citadelStep.citadels }
+        : undefined,
+      floatingTexts: nextFloating,
+      ...(citadelStep.refreshedBarrierToast
+        ? { nextEffectId: refreshIdRef.value }
+        : {}),
+      playerBarrier: citadelStep.playerBarrier,
+    };
+  }
+
+  // Advance invulnerable obelisk shell from Obelisk Drop; shatter into a heavy shield when complete
+  const activeObeliskForm = nextGameplay.evolutionRuntime?.obeliskForm;
+  if (activeObeliskForm && nextGameplay.runStatus !== "dead") {
+    const obeliskStep = stepObeliskForm(
+      activeObeliskForm,
+      dt,
+      nextGameplay.playerBarrier,
+    );
+    const nextObeliskRuntime = nextGameplay.evolutionRuntime;
+    let nextEffects = nextGameplay.activeEffects;
+    let nextFloating = nextGameplay.floatingTexts;
+    const fxIdRef = { value: nextGameplay.nextEffectId };
+    let nextShakeIntensity = nextGameplay.screenShakeIntensity;
+    let nextShakeSeconds = nextGameplay.screenShakeSeconds;
+    let nextInvuln = nextGameplay.playerInvulnSeconds;
+
+    if (obeliskStep.obeliskForm) {
+      nextInvuln = Math.max(nextInvuln, 0.08);
+      if (!playerPositionOverride) {
+        playerPositionOverride = { ...obeliskStep.obeliskForm.position };
+      }
+    } else if (obeliskStep.shatteredAt) {
+      nextEffects = [
+        ...nextEffects,
+        {
+          affinity: "verdant",
+          angle: 0,
+          color: "#f59e0b",
+          durationSeconds: 0.52,
+          id: `obelisk-shatter-${fxIdRef.value}`,
+          kind: "nova",
+          origin: { ...obeliskStep.shatteredAt },
+          radius: 4.2,
+          remainingSeconds: 0.52,
+          visualParticleSlot: "evo-obelisk-shatter",
+          visualSourceKey: "player-ability",
+        },
+      ];
+      fxIdRef.value += 1;
+      nextFloating = [...nextFloating];
+      pushFloatingText(
+        nextFloating,
+        fxIdRef,
+        obeliskStep.shatteredAt,
+        "SHIELDED!",
+        "#fde68a",
+        "heavy",
+      );
+      events.push("evo-obelisk-shatter");
+      nextShakeIntensity = Math.max(nextShakeIntensity, 0.42);
+      nextShakeSeconds = Math.max(nextShakeSeconds, 0.18);
+    }
+
+    nextGameplay = {
+      ...nextGameplay,
+      activeEffects: nextEffects,
+      evolutionRuntime: nextObeliskRuntime
+        ? { ...nextObeliskRuntime, obeliskForm: obeliskStep.obeliskForm }
+        : undefined,
+      floatingTexts: nextFloating,
+      nextEffectId: fxIdRef.value,
+      playerBarrier: obeliskStep.playerBarrier,
+      playerInvulnSeconds: nextInvuln,
+      screenShakeIntensity: nextShakeIntensity,
+      screenShakeSeconds: nextShakeSeconds,
+    };
   }
 
   // Apply event-driven cooldown & charge-refund loops
@@ -8137,6 +9213,15 @@ export function stepGameplayLoop(
     for (const ev of refundEvents) {
       nextGameplay = applyCooldownRefundsForEvent(nextGameplay, ev);
     }
+  }
+
+  // Briar Guillotine passive: nearby enemy deaths refresh Space movement cooldown
+  if (nextGameplay.runStatus !== "dead") {
+    nextGameplay = applyBriarGuillotineNearbyKillRefresh(
+      gameplay.enemies,
+      nextGameplay,
+      playerPos,
+    );
   }
 
   if (
@@ -8174,7 +9259,10 @@ export function stepGameplayLoop(
     playerDamageTaken = 0;
   }
 
-  if (nextGameplay.pendingEvolutionChoice) {
+  if (
+    nextGameplay.pendingEvolutionChoice ||
+    (nextGameplay.evolutionGemPickups?.length ?? 0) > 0
+  ) {
     nextGameplay = ensureEvolutionGemOrbsSpawned(
       nextGameplay,
       playerPos,
@@ -8182,8 +9270,72 @@ export function stepGameplayLoop(
     );
   }
 
+  // Let rolling Crag Roll ram and launch magma boulders like bowling balls!
+  for (const fx of nextGameplay.powerLab?.activeMovementEffects ?? []) {
+    if (
+      fx.kind !== "ramming-roll" ||
+      !fx.heldMode ||
+      fx.phase !== "rolling" ||
+      fx.visualTheme !== "crag"
+    ) {
+      continue;
+    }
+    const shoved = pushBouldersWithCragRoll(
+      nextGameplay.playerProjectiles,
+      fx.position,
+      fx.maxRadius,
+      Math.max(13, fx.speed * 1.15),
+      fx.dir,
+    );
+    if (shoved.clacks.length > 0) {
+      const clackEffects = shoved.clacks.map((pt, idx) => ({
+        affinity: "verdant" as const,
+        angle: 0,
+        color: "#fbbf24",
+        durationSeconds: 0.28,
+        id: `billiard-clack-${nextGameplay.nextEffectId + idx}`,
+        kind: "nova" as const,
+        origin: { ...pt },
+        radius: 1.7,
+        remainingSeconds: 0.28,
+      }));
+      nextGameplay = {
+        ...nextGameplay,
+        activeEffects: [...nextGameplay.activeEffects, ...clackEffects],
+        nextEffectId: nextGameplay.nextEffectId + clackEffects.length,
+        playerProjectiles: shoved.projectiles,
+        screenShakeIntensity: Math.max(nextGameplay.screenShakeIntensity, 6.5),
+        screenShakeSeconds: Math.max(nextGameplay.screenShakeSeconds, 0.16),
+      };
+      events.push("evo-boulder-clack");
+    }
+  }
+
+  if (nextGameplay.playerProjectiles.some((proj) => proj.isStationaryBoulder)) {
+    let movedAny = false;
+    const pushedEnemies = nextGameplay.enemies.map((enemy) => {
+      const enemyRadius =
+        ENEMY_ARCHETYPES[enemy.kind].radius * (enemy.isAlpha ? 1.28 : 1);
+      const pushedPos = resolveBoulderBarrierCollision(
+        enemy.position,
+        enemyRadius,
+        nextGameplay.playerProjectiles,
+      );
+      if (pushedPos === enemy.position) return enemy;
+      const nextPos = world
+        ? world.resolveCollision(pushedPos)
+        : resolveCollision(pushedPos);
+      movedAny = true;
+      return { ...enemy, position: nextPos };
+    });
+    if (movedAny) {
+      nextGameplay = { ...nextGameplay, enemies: pushedEnemies };
+    }
+  }
+
   return {
     domainEvents: stepDomainEvents,
+    enemyActions,
     events,
     gameplay: nextGameplay,
     lungeDirection,
@@ -8196,6 +9348,127 @@ export function stepGameplayLoop(
       : playerPositionOverride,
     playerPositionOverrideIgnoresInterior:
       !activeBossIntro && playerPositionOverrideIgnoresInterior,
+  };
+}
+
+/**
+ * Moves a ground zone that follows the player or drifts on its own, and
+ * optionally decelerates and shrinks it over its lifetime.
+ * @param hazard - Zone before this tick
+ * @param playerPos - Current player position
+ * @param dt - Elapsed seconds
+ * @param remainingSeconds - Remaining lifetime after this tick
+ * @returns The same zone when it is stationary and fixed-size, otherwise an updated copy
+ */
+function moveGroundHazard(
+  hazard: GroundHazard,
+  playerPos: GridPoint,
+  dt: number,
+  remainingSeconds: number,
+): GroundHazard {
+  const duration = Math.max(0.001, hazard.durationSeconds);
+  const progress = Math.max(0, Math.min(1, 1 - remainingSeconds / duration));
+  const nextRadius =
+    hazard.endRadiusRatio !== undefined && hazard.startRadius !== undefined
+      ? hazard.startRadius * (1 + (hazard.endRadiusRatio - 1) * progress)
+      : hazard.radius;
+  if (hazard.followPlayer) {
+    return { ...hazard, position: { ...playerPos }, radius: nextRadius };
+  }
+  if (!hazard.velocity) {
+    return nextRadius === hazard.radius
+      ? hazard
+      : { ...hazard, radius: nextRadius };
+  }
+  const speedScale = hazard.driftDecelerates ? (1 - progress) ** 2 : 1;
+  return {
+    ...hazard,
+    position: {
+      x: hazard.position.x + hazard.velocity.x * speedScale * dt,
+      y: hazard.position.y + hazard.velocity.y * speedScale * dt,
+    },
+    radius: nextRadius,
+  };
+}
+
+/** Health ratio under which an enemy counts as wounded. */
+const WOUNDED_HEALTH_RATIO = 1 / 3;
+
+/** Seconds between continual mycelium infection damage ticks. */
+const MYCELIUM_TICK_INTERVAL_SECONDS = 0.5;
+/** Seconds between attempts by an infected host to spread to a nearby neighbor. */
+const MYCELIUM_SPREAD_INTERVAL_SECONDS = 0.85;
+
+/**
+ * Applies or refreshes a contagious mycelium infection on an enemy without
+ * weakening an existing stronger infection.
+ * @param enemy - Target enemy
+ * @param config - Infection payload from a burst, court, or neighboring host
+ * @returns Enemy with updated `myceliumInfection`
+ */
+function applyMyceliumInfection(
+  enemy: EnemyInstance,
+  config: {
+    cascadePower?: number;
+    damagePerSecond: number;
+    generations: number;
+    seconds: number;
+    spreadRadius: number;
+  },
+): EnemyInstance {
+  const prev = enemy.myceliumInfection;
+  const incomingPower = config.cascadePower ?? 1;
+  return {
+    ...enemy,
+    myceliumInfection: {
+      cascadePower: Math.max(prev?.cascadePower ?? 0, incomingPower),
+      damagePerSecond: Math.max(
+        prev?.damagePerSecond ?? 0,
+        config.damagePerSecond,
+      ),
+      generationsRemaining: Math.max(
+        prev?.generationsRemaining ?? 0,
+        config.generations,
+      ),
+      remainingSeconds: Math.max(prev?.remainingSeconds ?? 0, config.seconds),
+      spreadCooldownSeconds: prev
+        ? Math.min(prev.spreadCooldownSeconds, MYCELIUM_SPREAD_INTERVAL_SECONDS)
+        : MYCELIUM_SPREAD_INTERVAL_SECONDS,
+      spreadRadius: Math.max(prev?.spreadRadius ?? 0, config.spreadRadius),
+      tickAccumulator: prev?.tickAccumulator ?? 0,
+    },
+  };
+}
+
+/**
+ * Checks a burst's bonus condition and spends the status it asks for.
+ * @param enemy - Enemy about to be hit
+ * @param versus - Required state and its multiplier
+ * @returns Enemy to damage and the multiplier to apply
+ */
+function applyBurstVersus(
+  enemy: EnemyInstance,
+  versus: EvolutionVersus,
+): { enemy: EnemyInstance; multiplier: number } {
+  const active = {
+    burn: enemy.burnRemainingSeconds > 0,
+    chill: enemy.chillRemainingSeconds > 0,
+    poison: enemy.poisonRemainingSeconds > 0,
+    wounded: enemy.health <= enemy.maxHealth * WOUNDED_HEALTH_RATIO,
+  }[versus.state];
+  if (!active) return { enemy, multiplier: 1 };
+  if (!versus.consume) return { enemy, multiplier: versus.multiplier };
+  return {
+    enemy: {
+      ...enemy,
+      burnRemainingSeconds:
+        versus.state === "burn" ? 0 : enemy.burnRemainingSeconds,
+      chillRemainingSeconds:
+        versus.state === "chill" ? 0 : enemy.chillRemainingSeconds,
+      poisonRemainingSeconds:
+        versus.state === "poison" ? 0 : enemy.poisonRemainingSeconds,
+    },
+    multiplier: versus.multiplier,
   };
 }
 
@@ -8250,18 +9523,29 @@ function executeAbilityEffect(
       } else if (effect.zoneKind === "web") {
         zoneParticleSlot = "frost-zone";
       }
+      if (effect.visualSlot) zoneParticleSlot = effect.visualSlot;
       const hazard: GroundHazard = {
         color: effect.color,
         damagePerTick: effect.damagePerTick,
+        driftDecelerates: effect.driftDecelerates,
         durationSeconds: effect.durationSeconds,
+        endRadiusRatio: effect.endRadiusRatio,
+        followPlayer: effect.followPlayer,
         id: `hazard-${nextIdRef.value}`,
         kind: effect.zoneKind,
+        ...(effect.myceliumInfect
+          ? { myceliumInfect: effect.myceliumInfect }
+          : {}),
         position: { ...playerPos },
+        pullPerTick: effect.pullPerTick,
         radius: effect.radius,
         remainingSeconds: effect.durationSeconds,
+        startRadius:
+          effect.endRadiusRatio !== undefined ? effect.radius : undefined,
         statusEffect: effect.statusEffect,
         tickAccumulator: effect.tickIntervalSeconds,
         tickIntervalSeconds: effect.tickIntervalSeconds,
+        velocity: effect.velocity,
         ...(zoneParticleSlot
           ? {
               visualParticleSlot: zoneParticleSlot,
@@ -8270,10 +9554,29 @@ function executeAbilityEffect(
           : {}),
       };
       nextIdRef.value += 1;
+      // Teammates see bursts but not ground zones, so evolution zones open with one.
+      const opening: ActiveAttackEffect[] = effect.visualSlot
+        ? [
+            {
+              affinity: gameplay.affinityPath,
+              angle: 0,
+              color: effect.color,
+              durationSeconds: 0.45,
+              id: `zone-open-${nextIdRef.value++}`,
+              kind: "nova",
+              origin: { ...playerPos },
+              radius: effect.radius,
+              remainingSeconds: 0.45,
+              visualParticleSlot: effect.visualSlot,
+              visualSourceKey: "player-ability",
+            },
+          ]
+        : [];
       return {
         events,
         gameplay: {
           ...gameplay,
+          activeEffects: [...gameplay.activeEffects, ...opening],
           groundHazards: [...gameplay.groundHazards, hazard],
           nextEffectId: nextIdRef.value,
         },
@@ -8825,6 +10128,15 @@ function executeAbilityEffect(
                     effect.durationSeconds,
                   )
                 : gameplay.playerDefenseState.tempMaxHealthRemainingSeconds,
+            tempMoveSpeedMaxSeconds: effect.moveSpeedRatio
+              ? Math.max(
+                  (gameplay.playerDefenseState.tempMoveSpeedRemainingSeconds ??
+                    0) > 0
+                    ? (gameplay.playerDefenseState.tempMoveSpeedMaxSeconds ?? 0)
+                    : 0,
+                  effect.durationSeconds,
+                )
+              : gameplay.playerDefenseState.tempMoveSpeedMaxSeconds,
             tempMoveSpeedRatio: effect.moveSpeedRatio
               ? Math.max(
                   gameplay.playerDefenseState.tempMoveSpeedRatio ?? 0,
@@ -9275,7 +10587,26 @@ function executeAbilityEffect(
         ).map((item) => item.enemy.id),
       );
 
+      let quakeSlamShake = false;
       if (effect.kind === "aoe-burst") {
+        let burstSeconds = 0.4;
+        if (effect.visualSlot === "evo-guillotine-blade") {
+          burstSeconds = 0.85;
+        } else if (effect.visualSlot === "evo-quake-crater") {
+          burstSeconds = 1.05;
+          quakeSlamShake = true;
+        } else if (effect.visualSlot === "evo-quake-wave") {
+          burstSeconds = 0.5;
+        } else if (effect.visualSlot === "evo-tectonic-burst") {
+          burstSeconds = 0.72;
+          quakeSlamShake = true;
+        } else if (effect.visualSlot === "evo-mycelium-bloom") {
+          burstSeconds = 0.72;
+        } else if (effect.visualSlot === "evo-mycelium-court") {
+          burstSeconds = 0.95;
+        } else if (effect.visualSlot) {
+          burstSeconds = 0.55;
+        }
         let burstSlot: string = "ink-nova-ring";
         const c = effect.color.toLowerCase();
         if (
@@ -9313,18 +10644,31 @@ function executeAbilityEffect(
         } else if (gameplay.affinityPath === "verdant") {
           burstSlot = "verdant-zone";
         }
+        if (effect.visualSlot) burstSlot = effect.visualSlot;
+        const contracts = (effect.knockbackDist ?? 0) < -0.3;
+        const attachBurstSprite =
+          Boolean(effect.visualSlot) ||
+          !(contracts && burstSlot === "verdant-zone");
         nextEffects.push({
           affinity: gameplay.affinityPath,
           angle: 0,
           color: effect.color,
-          durationSeconds: 0.4,
+          contracts,
+          durationSeconds: burstSeconds,
           id: `burst-${nextIdRef.value}`,
           kind: "nova",
           origin: { ...playerPos },
           radius: effect.radius,
-          remainingSeconds: 0.4,
-          visualParticleSlot: burstSlot,
-          visualSourceKey: "player-ability",
+          remainingSeconds: burstSeconds,
+          ...(effect.singleSpriteScale !== undefined
+            ? { singleSpriteScale: effect.singleSpriteScale }
+            : {}),
+          ...(attachBurstSprite
+            ? {
+                visualParticleSlot: burstSlot,
+                visualSourceKey: "player-ability" as const,
+              }
+            : {}),
         });
         nextIdRef.value += 1;
       }
@@ -9336,16 +10680,32 @@ function executeAbilityEffect(
       const defeatedEncounterIds = [...(gameplay.defeatedEncounterIds ?? [])];
       let burstBossToast: DiscoveryToast | null = null;
       const remainingEnemies: EnemyInstance[] = [];
+      const nextBurstShards = [...(gameplay.combatShards ?? [])];
+      const burstCorpseCascades: Array<{
+        generations: number;
+        position: GridPoint;
+        powerMultiplier: number;
+        spreadRadius: number;
+      }> = [];
 
       for (const enemy of gameplay.enemies) {
         if (!selectedIds.has(enemy.id)) {
           remainingEnemies.push(enemy);
           continue;
         }
-        const dir = normalizeDir({
-          x: enemy.position.x - playerPos.x,
-          y: enemy.position.y - playerPos.y,
-        });
+        const pushOrigin =
+          effect.kind === "aoe-burst" && effect.pushFromOrigin
+            ? effect.pushFromOrigin
+            : playerPos;
+        const rawDirX = enemy.position.x - pushOrigin.x;
+        const rawDirY = enemy.position.y - pushOrigin.y;
+        const rawCenterDist = Math.hypot(rawDirX, rawDirY);
+        const dir =
+          rawCenterDist < 0.05 &&
+          effect.kind === "aoe-burst" &&
+          effect.fallbackPushDir
+            ? normalizeDir(effect.fallbackPushDir)
+            : normalizeDir({ x: rawDirX, y: rawDirY });
         if (effect.kind === "lightning-zap") {
           nextEffects.push({
             affinity: null,
@@ -9360,13 +10720,27 @@ function executeAbilityEffect(
           });
           nextIdRef.value += 1;
         }
+        const versus =
+          effect.kind === "aoe-burst" && effect.versus
+            ? applyBurstVersus(enemy, effect.versus)
+            : { enemy, multiplier: 1 };
+        const basePush =
+          effect.kind === "aoe-burst" ? (effect.knockbackDist ?? 1.0) : 0.35;
+        const push =
+          effect.kind === "aoe-burst" &&
+          basePush > 0 &&
+          effect.minOuterPushRadius !== undefined
+            ? Math.max(0, effect.minOuterPushRadius - rawCenterDist)
+            : basePush;
+        const centerDistance = rawCenterDist;
         const hit = damageEnemy(
-          enemy,
-          baseDmg,
+          versus.enemy,
+          Math.round(baseDmg * versus.multiplier),
           gameplay.affinityPath,
           gameplay.stats,
           dir,
-          effect.kind === "aoe-burst" ? (effect.knockbackDist ?? 1.0) : 0.35,
+          // A pull stops short of the center instead of throwing enemies past it.
+          push < 0 ? -Math.min(-push, centerDistance * 0.85) : push,
           resolveCollision,
           floatingTexts,
           nextIdRef,
@@ -9376,9 +10750,20 @@ function executeAbilityEffect(
             : undefined,
         );
         if (hit.enemy) {
-          remainingEnemies.push(hit.enemy);
+          remainingEnemies.push(
+            effect.kind === "aoe-burst" && effect.myceliumInfect
+              ? applyMyceliumInfection(hit.enemy, effect.myceliumInfect)
+              : hit.enemy,
+          );
         } else {
-          recordEnemyDeath(enemy, dir, nextDying, nextEffects, nextIdRef);
+          recordEnemyDeath(
+            enemy,
+            dir,
+            nextDying,
+            nextEffects,
+            nextIdRef,
+            nextBurstShards,
+          );
           const outcome = recordDefeatedBossOutcome(
             enemy,
             defeatedEncounterIds,
@@ -9391,6 +10776,23 @@ function executeAbilityEffect(
             alphaPts += hit.alphaBonusPoints;
           }
           kills += 1;
+          const burstInfect =
+            enemy.myceliumInfection ??
+            (effect.kind === "aoe-burst" ? effect.myceliumInfect : undefined);
+          if (burstInfect) {
+            const gen =
+              "generationsRemaining" in burstInfect
+                ? burstInfect.generationsRemaining
+                : burstInfect.generations;
+            if (gen > 0) {
+              burstCorpseCascades.push({
+                generations: gen,
+                position: { ...enemy.position },
+                powerMultiplier: (burstInfect.cascadePower ?? 1) * 0.5,
+                spreadRadius: burstInfect.spreadRadius,
+              });
+            }
+          }
         }
       }
 
@@ -9425,40 +10827,63 @@ function executeAbilityEffect(
               stats: gameplay.stats,
               toast: null,
               triggeredEvolution: false,
-              unspentStatPoints: gameplay.unspentStatPoints,
+              unspentStatPoints: gameplay.unspentStatPoints + alphaPts,
               xp: gameplay.xp,
               xpToNextLevel: gameplay.xpToNextLevel,
             };
 
+      let nextBurstGameplay: GameplayState = {
+        ...gameplay,
+        activeEffects: nextEffects,
+        combatShards: nextBurstShards,
+        defeatedEncounterIds,
+        dyingEnemies: nextDying,
+        enemies: remainingEnemies,
+        floatingTexts,
+        level: xpRes.level,
+        levelUpCelebrationSeconds: Math.max(
+          gameplay.levelUpCelebrationSeconds,
+          xpRes.celebrationSeconds,
+        ),
+        nextEffectId: nextIdRef.value,
+        pendingEvolutionChoice:
+          gameplay.pendingEvolutionChoice || xpRes.triggeredEvolution,
+        runStats: {
+          ...gameplay.runStats,
+          bossDefeated,
+          enemiesDefeated: gameplay.runStats.enemiesDefeated + kills,
+        },
+        runStatus: bossDefeated ? "victory" : gameplay.runStatus,
+        ...(quakeSlamShake
+          ? {
+              screenShakeIntensity: Math.max(
+                gameplay.screenShakeIntensity,
+                5.5,
+              ),
+              screenShakeSeconds: Math.max(gameplay.screenShakeSeconds, 0.24),
+            }
+          : {}),
+        stats: xpRes.stats,
+        toast: burstBossToast ?? xpRes.toast ?? gameplay.toast,
+        unspentStatPoints: xpRes.unspentStatPoints,
+        xp: xpRes.xp,
+        xpToNextLevel: xpRes.xpToNextLevel,
+      };
+      for (const cascade of burstCorpseCascades.slice(
+        0,
+        MAX_MYCELIUM_CASCADES_PER_TICK,
+      )) {
+        nextBurstGameplay = queueMyceliumCorpseCascade(
+          nextBurstGameplay,
+          cascade.position,
+          cascade.generations,
+          cascade.spreadRadius,
+          cascade.powerMultiplier,
+        );
+      }
       return {
         events,
-        gameplay: {
-          ...gameplay,
-          activeEffects: nextEffects,
-          defeatedEncounterIds,
-          dyingEnemies: nextDying,
-          enemies: remainingEnemies,
-          floatingTexts,
-          level: xpRes.level,
-          levelUpCelebrationSeconds: Math.max(
-            gameplay.levelUpCelebrationSeconds,
-            xpRes.celebrationSeconds,
-          ),
-          nextEffectId: nextIdRef.value,
-          pendingEvolutionChoice:
-            gameplay.pendingEvolutionChoice || xpRes.triggeredEvolution,
-          runStats: {
-            ...gameplay.runStats,
-            bossDefeated,
-            enemiesDefeated: gameplay.runStats.enemiesDefeated + kills,
-          },
-          runStatus: bossDefeated ? "victory" : gameplay.runStatus,
-          stats: xpRes.stats,
-          toast: burstBossToast ?? xpRes.toast ?? gameplay.toast,
-          unspentStatPoints: xpRes.unspentStatPoints,
-          xp: xpRes.xp,
-          xpToNextLevel: xpRes.xpToNextLevel,
-        },
+        gameplay: nextBurstGameplay,
         playerHealAmount: xpRes.healAmount,
       };
     }
@@ -9907,6 +11332,10 @@ export function grantDebugItem(
     gameplay.allocatedStats,
     gameplay.activeCustomPassives ?? [],
     getChosenCustomEvolution(gameplay),
+    gameplay.evolutionTier,
+    gameplay.evolutionFormId,
+    gameplay.evolutionTier2FormId,
+    gameplay.evolutionTier3FormId,
   );
   let next: GameplayState = {
     ...gameplay,
@@ -10046,6 +11475,7 @@ function resolveConstructVisualSetKey(
   | "stoneback-mimic"
   | "mushroom-archer"
   | "moss-slime"
+  | "training-dummy"
   | undefined {
   if (blueprint.id === "preset-brood-caller-swarmer") {
     return "acorn-sproutling";
@@ -10058,6 +11488,8 @@ function resolveConstructVisualSetKey(
       return "loam-burrower";
     case "preset-chest-mimic":
       return "stoneback-mimic";
+    case "preset-target-dummy":
+      return "training-dummy";
     case "preset-thorn-skirmisher":
       return "mushroom-archer";
     default:
@@ -10257,7 +11689,8 @@ export function castEquippedAbility(
   if (
     !ability ||
     gameplay.runStatus === "dead" ||
-    gameplay.runStatus === "downed"
+    gameplay.runStatus === "downed" ||
+    gameplay.evolutionRuntime?.obeliskForm
   ) {
     return { events: [], gameplay, manaSpent: 0, playerHealAmount: 0 };
   }
@@ -10285,6 +11718,36 @@ export function castEquippedAbility(
 
   if (!canCast || playerMana < ability.manaCost) {
     return { events: [], gameplay, manaSpent: 0, playerHealAmount: 0 };
+  }
+
+  const evolutionCast = castEvolutionAbility(
+    gameplay,
+    ability.id,
+    playerPos,
+    aimDir,
+    ability.color,
+  );
+  if (evolutionCast) {
+    const cooldown = computeScaledCooldownSeconds(
+      ability.cooldownSeconds,
+      gameplay.stats,
+    );
+    return {
+      // The queued steps play their own sounds when they land.
+      events: [],
+      gameplay: {
+        ...evolutionCast.gameplay,
+        abilityCooldowns: {
+          ...evolutionCast.gameplay.abilityCooldowns,
+          [ability.id]: Math.max(
+            cooldown * 0.5,
+            cooldown - evolutionCast.cooldownRefundSeconds,
+          ),
+        },
+      },
+      manaSpent: ability.manaCost,
+      playerHealAmount: 0,
+    };
   }
 
   if (ability.powerRecipe) {
@@ -10326,15 +11789,20 @@ export function castEquippedAbility(
             recipeExec.gameplay.stats,
           ),
         };
-    return {
-      domainEvents: recipeExec.domainEvents,
-      events: ["ability-cast", ...recipeExec.legacyEvents],
-      gameplay: {
+    const refreshedRecipeGameplay = applyBriarGuillotineNearbyKillRefresh(
+      gameplay.enemies,
+      {
         ...recipeExec.gameplay,
         abilityCharges: nextCharges,
         abilityCooldowns: nextCooldowns,
         powerLab: recipeExec.runtime,
       },
+      playerPos,
+    );
+    return {
+      domainEvents: recipeExec.domainEvents,
+      events: ["ability-cast", ...recipeExec.legacyEvents],
+      gameplay: refreshedRecipeGameplay,
       manaSpent: ability.manaCost,
       playerHealAmount: recipeExec.playerHealAmount,
     };
@@ -10364,13 +11832,19 @@ export function castEquippedAbility(
         ),
       };
 
-  return {
-    events: ["ability-cast", ...exec.events],
-    gameplay: {
+  const nextCastGameplay = applyBriarGuillotineNearbyKillRefresh(
+    gameplay.enemies,
+    {
       ...exec.gameplay,
       abilityCharges: nextCharges,
       abilityCooldowns: nextCooldowns,
     },
+    playerPos,
+  );
+
+  return {
+    events: ["ability-cast", ...exec.events],
+    gameplay: nextCastGameplay,
     manaSpent: ability.manaCost,
     playerHealAmount: exec.playerHealAmount,
   };
@@ -10704,7 +12178,8 @@ export function summonCompanion(
   options?: SummonCompanionOptions,
 ): GameplayState {
   const maxCap = Math.max(1, gameplay.maxCompanions);
-  if (gameplay.companions.length >= maxCap) {
+  const permanentCompanions = gameplay.companions.filter((c) => !c.isTemporary);
+  if (permanentCompanions.length >= maxCap) {
     return gameplay;
   }
   const archetype = COMPANION_ARCHETYPES[archetypeId];
@@ -11553,10 +13028,28 @@ export function triggerRangedAttack(
   const projectiles = visualSet
     ? spawned.projectiles.map((proj) => ({ ...proj, visualSet }))
     : spawned.projectiles;
+  const rangedKey = finalSpec.weaponKind ?? "arcane-bolt";
+  const rangedCastEffect: ActiveAttackEffect = {
+    affinity: gameplay.affinityPath,
+    angle: Math.atan2(aimDir.y, aimDir.x),
+    color: RANGED_WEAPON_CATALOG[rangedKey].color,
+    durationSeconds: 0.28,
+    id: `rcast-${nextIdRef.value}`,
+    kind: "ranged-cast",
+    origin: { ...playerPos },
+    radius: 1,
+    rangedWeaponKind: rangedKey,
+    remainingSeconds: 0.28,
+  };
+  nextIdRef.value += 1;
   return {
     events: ["ranged-attack"],
     gameplay: {
       ...gameplay,
+      activeEffects: [
+        ...gameplay.activeEffects.filter((e) => e.kind !== "ranged-cast"),
+        rangedCastEffect,
+      ],
       nextEffectId: nextIdRef.value,
       pendingProjectiles: [...gameplay.pendingProjectiles, ...spawned.pending],
       playerProjectiles: [...gameplay.playerProjectiles, ...projectiles],

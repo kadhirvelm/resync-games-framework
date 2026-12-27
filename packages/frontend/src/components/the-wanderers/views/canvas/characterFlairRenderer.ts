@@ -1,4 +1,6 @@
+import { getBarrierShieldVfxImage } from "../../data/barrierVisualSet";
 import { getCharacterVisualStage } from "../../data/regionContent";
+import { getSwiftWindVfxImage } from "../../data/swiftVisualSet";
 import { getOrbitShieldPositions } from "../../logic/abilities";
 import type { GameplayState } from "../../logic/gameplayLoop";
 import {
@@ -67,25 +69,73 @@ export function drawCharacterEvolutionFlair(
   // aura ring here to avoid covering the drawn art.
   void headY;
 
-  // Translucent barrier shield bubble when Turtle Barrier / Spiny Shell is active
+  // Hand-drawn translucent hexagonal rune barrier bubble when any barrier shield is active
   if (gameplay.playerBarrier.amount > 0) {
     const bubbleCenterY = sp.y - ppu * 0.42 * scale;
-    const bubbleR = ppu * 0.68 * scale * pulse;
+    const isExpiring = gameplay.playerBarrier.remainingSeconds <= 1.5;
+    const expiryPulse = isExpiring
+      ? 0.55 + Math.sin(timeSeconds * 16) * 0.25
+      : 1;
+    const breathe = 1 + Math.sin(timeSeconds * 3.4) * 0.025;
+    const bubbleR = ppu * 0.78 * scale * breathe;
+    const hasThorns = gameplay.playerBarrier.thornsDamage > 0;
+    const shieldImg = getBarrierShieldVfxImage();
     ctx.save();
-    ctx.fillStyle = "rgba(34, 197, 94, 0.16)";
-    ctx.strokeStyle = "#16a34a";
-    ctx.lineWidth = 2.8;
+    ctx.globalAlpha = 0.88 * expiryPulse;
+    // Soft under-glow tint (emerald-gold for thorny carapace, luminous cyan for ward barriers)
+    const glow = ctx.createRadialGradient(
+      sp.x,
+      bubbleCenterY,
+      bubbleR * 0.45,
+      sp.x,
+      bubbleCenterY,
+      bubbleR * 1.08,
+    );
+    glow.addColorStop(0, "rgba(255, 255, 255, 0)");
+    glow.addColorStop(
+      0.78,
+      hasThorns ? "rgba(74, 222, 128, 0.22)" : "rgba(56, 189, 248, 0.24)",
+    );
+    glow.addColorStop(
+      1,
+      hasThorns ? "rgba(22, 163, 74, 0)" : "rgba(14, 165, 233, 0)",
+    );
+    ctx.fillStyle = glow;
     ctx.beginPath();
-    ctx.arc(sp.x, bubbleCenterY, bubbleR, 0, Math.PI * 2);
+    ctx.arc(sp.x, bubbleCenterY, bubbleR * 1.08, 0, Math.PI * 2);
     ctx.fill();
-    ctx.stroke();
-    ctx.setLineDash([8, 6]);
-    ctx.lineDashOffset = -timeSeconds * 24;
-    ctx.strokeStyle = "#86efac";
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.arc(sp.x, bubbleCenterY, bubbleR - 3, 0, Math.PI * 2);
-    ctx.stroke();
+
+    if (shieldImg) {
+      ctx.translate(sp.x, bubbleCenterY);
+      ctx.rotate(Math.sin(timeSeconds * 0.45) * 0.06);
+      const size = bubbleR * 2;
+      ctx.drawImage(shieldImg, -size * 0.5, -size * 0.5, size, size);
+      if (hasThorns) {
+        ctx.strokeStyle = "rgba(74, 222, 128, 0.65)";
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(0, 0, bubbleR * 0.96, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else {
+      // Crystalline fallback while the PNG is loading
+      ctx.fillStyle = hasThorns
+        ? "rgba(74, 222, 128, 0.14)"
+        : "rgba(56, 189, 248, 0.14)";
+      ctx.strokeStyle = hasThorns ? "#22c55e" : "#38bdf8";
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i += 1) {
+        const angle = (i * Math.PI) / 3 + timeSeconds * 0.35;
+        const px = sp.x + Math.cos(angle) * bubbleR;
+        const py = bubbleCenterY + Math.sin(angle) * bubbleR;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -276,17 +326,76 @@ export function drawCharacterEvolutionFlair(
   }
 
   if ((playerDefenseState.tempMoveSpeedRemainingSeconds ?? 0) > 0) {
+    const remaining = playerDefenseState.tempMoveSpeedRemainingSeconds ?? 0;
+    const isExpiring = remaining <= 0.8;
+    const expiryAlpha = isExpiring
+      ? 0.45 + Math.sin(timeSeconds * 18) * 0.25
+      : 1;
+    const swiftImg = getSwiftWindVfxImage();
     ctx.save();
-    ctx.strokeStyle = "#0ea5e9";
-    ctx.lineWidth = 2.4;
-    ctx.globalAlpha = 0.72;
-    for (let i = 0; i < 3; i += 1) {
-      const wy = sp.y - 6 - i * 11;
-      const wobble = Math.sin(timeSeconds * 8 + i) * 4;
-      ctx.beginPath();
-      ctx.moveTo(sp.x - ppu * 0.72 * scale + wobble, wy);
-      ctx.lineTo(sp.x - ppu * 0.34 * scale + wobble, wy);
-      ctx.stroke();
+    if (swiftImg) {
+      // Lower primary swirling wind ring around the character's feet
+      const baseSize =
+        ppu * 1.62 * scale * (1 + Math.sin(timeSeconds * 6.2) * 0.045);
+      const baseY = sp.y - ppu * 0.05 * scale;
+      ctx.save();
+      ctx.translate(sp.x, baseY);
+      ctx.rotate(Math.sin(timeSeconds * 5.2) * 0.06);
+      ctx.scale(
+        1 + Math.cos(timeSeconds * 7.5) * 0.04,
+        0.92 + Math.sin(timeSeconds * 6.4) * 0.05,
+      );
+      ctx.globalAlpha = 0.88 * expiryAlpha;
+      ctx.drawImage(
+        swiftImg,
+        -baseSize * 0.5,
+        -baseSize * 0.5,
+        baseSize,
+        baseSize,
+      );
+      ctx.restore();
+
+      // Secondary mirrored upper gust ribbon drifting softly up around the waist
+      const upperCycle = (timeSeconds * 1.6) % 1;
+      const upperSize = ppu * (1.18 + upperCycle * 0.26) * scale;
+      const upperY = sp.y - ppu * (0.22 + upperCycle * 0.24) * scale;
+      const upperAlpha = Math.sin(upperCycle * Math.PI) * 0.52 * expiryAlpha;
+      if (upperAlpha > 0.03) {
+        ctx.save();
+        ctx.translate(sp.x, upperY);
+        ctx.scale(-1, 0.82);
+        ctx.rotate(Math.sin(timeSeconds * 6.8 + 1.4) * 0.08);
+        ctx.globalAlpha = upperAlpha;
+        ctx.drawImage(
+          swiftImg,
+          -upperSize * 0.5,
+          -upperSize * 0.5,
+          upperSize,
+          upperSize,
+        );
+        ctx.restore();
+      }
+    } else {
+      // Curved wind-arc fallback while the sprite finishes loading
+      const fallbackR = ppu * 0.62 * scale;
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineCap = "round";
+      ctx.lineWidth = 2.6;
+      ctx.globalAlpha = 0.7 * expiryAlpha;
+      for (let i = 0; i < 2; i += 1) {
+        const start = timeSeconds * 4.5 + i * Math.PI;
+        ctx.beginPath();
+        ctx.ellipse(
+          sp.x,
+          sp.y - ppu * 0.06 * scale,
+          fallbackR,
+          fallbackR * 0.45,
+          0,
+          start,
+          start + Math.PI * 0.72,
+        );
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }

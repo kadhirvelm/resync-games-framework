@@ -45,7 +45,9 @@ describe("abilityVisualSet", () => {
     }
 
     for (const [slot, relUrl] of Object.entries(THE_WANDERERS_ABILITY_VFX)) {
-      expect(relUrl).toBe(`/the-wanderers/vfx/abilities/${slot}.png`);
+      expect(relUrl.split("?")[0]).toBe(
+        `/the-wanderers/vfx/abilities/${slot}.png`,
+      );
       const dims = readPngDimensions(
         join(PUBLIC_ROOT, "vfx", "abilities", `${slot}.png`),
       );
@@ -98,7 +100,11 @@ describe("abilityVisualSet", () => {
     expect(hexToRgbUnit("invalid")).toEqual([1, 1, 1]);
   });
 
-  it("preloads all 22 ability icons, gem cuts, and VFX decals into a VisualSetMediaCache", () => {
+  it("preloads all registered ability icons, gem cuts, and VFX decals into a VisualSetMediaCache", () => {
+    const expectedCount =
+      Object.keys(THE_WANDERERS_ABILITY_ICONS).length +
+      Object.keys(THE_WANDERERS_GEM_CUT_ICONS).length +
+      Object.keys(THE_WANDERERS_ABILITY_VFX).length;
     const seen: string[] = [];
     const count = ensureAbilityVisualSetsRegistered({
       getImage(url: string) {
@@ -106,7 +112,7 @@ describe("abilityVisualSet", () => {
         return null;
       },
     } as never);
-    expect(count).toBe(22);
-    expect(seen.length).toBe(22);
+    expect(count).toBe(expectedCount);
+    expect(seen.length).toBe(expectedCount);
   });
 });

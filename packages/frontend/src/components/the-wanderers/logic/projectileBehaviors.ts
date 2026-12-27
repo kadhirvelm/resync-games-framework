@@ -1,3 +1,5 @@
+import type { AffinityPath } from "../data/regionContent";
+import type { MeleeStatusApplication } from "./meleeSkills";
 import {
   findFirstWallHit,
   findSweptProjectileInterceptions,
@@ -42,7 +44,16 @@ export type ExtendedProjectileBehavior =
       damageMultiplier: number;
       delaySeconds: number;
       kind: "delayed-explosion";
+      /** Optional radial knockback distance applied to enemies caught in the blast. */
+      knockbackDist?: number;
       radius: number;
+    }
+  | {
+      /** Orbits the player when no enemy is within homing range, breaking orbit to chase the next target. */
+      angularSpeedRadPerSec: number;
+      kind: "orbit-seeker";
+      maxLifetimeSeconds: number;
+      orbitRadius: number;
     }
   | {
       /** Expands size and damage smoothly over travel distance. */
@@ -162,6 +173,7 @@ export const PROJECTILE_BEHAVIOR_CATALOG = {
       damageMultiplier: 1.4,
       delaySeconds: 1.2,
       kind: "delayed-explosion",
+      knockbackDist: 0.45,
       radius: 2.2,
     },
     hint: "Explodes shortly after impact",
@@ -208,6 +220,17 @@ export const PROJECTILE_BEHAVIOR_CATALOG = {
     },
     hint: "Waits until a foe steps near",
     label: "Mine Trap",
+  },
+  "orbit-seeker": {
+    category: "flight",
+    defaultBehavior: {
+      angularSpeedRadPerSec: 3.4,
+      kind: "orbit-seeker",
+      maxLifetimeSeconds: 10,
+      orbitRadius: 2.35,
+    },
+    hint: "Orbits you until an enemy enters homing range, then chases",
+    label: "Orbit Seeker",
   },
   oscillating: {
     category: "flight",
@@ -341,14 +364,19 @@ export interface TrailEmission {
 
 /** Descriptor emitted when a delayed explosion or mine detonates. */
 export interface DelayedExplosionEvent {
+  affinity?: AffinityPath | null;
   castId?: string;
   cause?: "delayed-explosion" | "mine" | "sticky-death" | "sticky-expire";
+  color?: string;
   damage: number;
   depth?: number;
+  knockbackDist?: number;
   originEntityKind?: "companion" | "player";
   ownerActorId?: string;
   position: GridPoint;
   radius: number;
+  statusEffects?: readonly MeleeStatusApplication[];
+  visualSlot?: string;
 }
 
 /** Real hit emitted when an orbiting satellite orb collides with an enemy. */
@@ -654,12 +682,14 @@ function buildExplosionEvent(
   damage: number,
   radius: number,
   cause: NonNullable<DelayedExplosionEvent["cause"]>,
+  knockbackDist?: number,
 ): DelayedExplosionEvent {
   return {
     castId: state.castId,
     cause,
     damage: Math.max(1, Math.round(damage)),
     depth: state.depth,
+    ...(knockbackDist !== undefined ? { knockbackDist } : {}),
     originEntityKind: state.originEntityKind,
     ownerActorId: state.ownerActorId,
     position: { ...position },
@@ -919,6 +949,7 @@ export function stepExtendedProjectileState(
               state.baseDamage * (delayCfg?.damageMultiplier ?? 1.2),
               delayCfg?.radius ?? 2.0,
               "sticky-death",
+              delayCfg?.knockbackDist,
             ),
           );
         }
@@ -967,6 +998,7 @@ export function stepExtendedProjectileState(
               state.baseDamage * (delayCfg?.damageMultiplier ?? 1.2),
               delayCfg?.radius ?? 2.0,
               cause,
+              delayCfg?.knockbackDist,
             ),
           );
         }

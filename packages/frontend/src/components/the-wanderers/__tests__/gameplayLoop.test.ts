@@ -10,6 +10,7 @@ import {
   ENEMY_DEATH_DURATION_SECONDS,
   ENEMY_DEATH_HITSTOP_SECONDS,
   ENEMY_HIT_FLASH_SECONDS,
+  grantDebugItem,
   INK_NOVA_MANA_COST,
   isRunControllable,
   PERFECT_DODGE_MANA_REFUND,
@@ -244,13 +245,13 @@ describe("gameplayLoop", () => {
     expect(state.unlockedAbilities).not.toContain("ink-nova");
     expect(state.boostPickups.some((b) => b.id === novaShrine.id)).toBe(true);
 
-    // Inspect via [G] (`nearbyGear`) and explicitly drag/equip onto Q (slot 2)
+    // Inspect via [G] (`nearbyGear`) and explicitly drag/equip onto LMB (slot 0)
     const finds = nearbyGear(state, novaShrine.point);
     const novaFind = finds.find((f) => f.id === novaShrine.id);
     expect(novaFind?.kind).toBe("ability");
     const equip = takeGear(state, novaShrine.point, novaShrine.id, {
       kind: "equip",
-      slot: 2,
+      slot: 0,
     });
     expect(equip.ok).toBe(true);
     state = equip.gameplay;
@@ -867,5 +868,55 @@ describe("gameplayLoop", () => {
       COMBAT_SHARD_KILL_MANA * 2,
     );
     expect((state.combatShards ?? []).length).toBe(0);
+  });
+
+  test("preserves Worldtree characterScale when picking up Ironbark Rod or granting relics", () => {
+    const rod = REGION_ITEMS["ironbark-rod"];
+    if (!rod) throw new Error("Missing ironbark-rod fixture");
+    const base = createInitialGameplayState();
+    const tier1 = selectEvolutionChoice(
+      { ...base, level: 10, pendingEvolutionChoice: true },
+      "verdant",
+    ).gameplay;
+    const tier2 = selectEvolutionChoice(
+      { ...tier1, level: 20, pendingEvolutionChoice: true },
+      "verdant",
+      { x: 0, y: 0 },
+      "verdant-elder",
+    ).gameplay;
+    const worldtree = selectEvolutionChoice(
+      { ...tier2, level: 30, pendingEvolutionChoice: true },
+      "verdant",
+      { x: 0, y: 0 },
+      "verdant-worldtree",
+    ).gameplay;
+
+    const expectedScale = worldtree.stats.characterScale;
+    expect(expectedScale).toBeGreaterThan(1.5);
+
+    const pickupState = {
+      ...worldtree,
+      itemPickups: [
+        {
+          hidden: false,
+          id: "test-ironbark-rod",
+          item: rod,
+          point: { x: 0, y: 0 },
+        },
+      ],
+    };
+    const pickedUp = stepGameplayLoop(
+      pickupState,
+      { x: 0, y: 0 },
+      false,
+      1 / 60,
+    ).gameplay;
+    expect(pickedUp.collectedItems.some((item) => item.id === rod.id)).toBe(
+      true,
+    );
+    expect(pickedUp.stats.characterScale).toBe(expectedScale);
+
+    const granted = grantDebugItem(worldtree, rod).gameplay;
+    expect(granted.stats.characterScale).toBe(expectedScale);
   });
 });

@@ -160,8 +160,8 @@ describe("resolveMediaUrl", () => {
 });
 
 describe("VisualSetMediaCache", () => {
-  it("exposes a 224 MiB default singleton that holds an active biome without evicting combat strips", () => {
-    expect(DEFAULT_MEDIA_CACHE_MAX_BYTES).toBe(224 * 1024 * 1024);
+  it("exposes a 256 MiB default singleton that holds an active biome without evicting combat strips", () => {
+    expect(DEFAULT_MEDIA_CACHE_MAX_BYTES).toBe(256 * 1024 * 1024);
     expect(wanderersMediaCache.getStats().maxBytes).toBe(
       DEFAULT_MEDIA_CACHE_MAX_BYTES,
     );
@@ -238,10 +238,10 @@ describe("VisualSetMediaCache", () => {
       ),
     ).not.toBeNull();
     expect(
-      cache.getImage(assetUrl("/the-wanderers/weapons/punch/attack.png?v=2")),
+      cache.getImage(assetUrl("/the-wanderers/weapons/punch/attack.png?v=3")),
     ).not.toBeNull();
     expect(
-      cache.getImage(assetUrl("/the-wanderers/weapons/punch/effect.png?v=2")),
+      cache.getImage(assetUrl("/the-wanderers/weapons/punch/effect.png?v=3")),
     ).not.toBeNull();
   });
 

@@ -7,26 +7,21 @@ import { Maximize2, ZoomIn, ZoomOut } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import styles from "./babylonGame.module.scss";
 import { createModelScene, type ModelSceneHandle } from "./createModelScene";
-import type { PrototypeRun } from "./logic/prototypeRun";
 
 /**
- * Isolated preview/game canvas; mounting, loading and GPU failures stay recoverable.
+ * Isolated 3D model preview canvas; mounting, loading and GPU failures stay recoverable.
  * @returns A focusable canvas, loading status and optional animation selector
  */
 export function ModelViewport({
   input,
-  state,
   onEvent,
 }: {
   input: ThreeDSceneInput;
-  state?: PrototypeRun;
   onEvent?: (event: ThreeDSceneEvent) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const handle = useRef<ModelSceneHandle | null>(null);
   const callback = useRef(onEvent);
-  const currentState = useRef(state);
-  currentState.current = state;
   callback.current = onEvent;
   const [message, setMessage] = useState("Loading models…");
   useEffect(() => {
@@ -42,7 +37,6 @@ export function ModelViewport({
         },
         setMessage,
       );
-      if (currentState.current) handle.current.update(currentState.current);
     } catch (error) {
       setMessage(
         `3D unavailable: ${error instanceof Error ? error.message : "WebGL could not start"}`,
@@ -53,9 +47,6 @@ export function ModelViewport({
       handle.current = null;
     };
   }, [input]);
-  useEffect(() => {
-    if (state) handle.current?.update(state);
-  }, [state]);
 
   const characterClips = Array.from(
     new Set(
@@ -117,8 +108,7 @@ export function ModelViewport({
           </button>
         </fieldset>
       ) : null}
-      {input.entities.some((entity) => entity.kind === "character") &&
-      !state ? (
+      {input.entities.some((entity) => entity.kind === "character") ? (
         <label className={styles.clipControl}>
           Animation{" "}
           <select

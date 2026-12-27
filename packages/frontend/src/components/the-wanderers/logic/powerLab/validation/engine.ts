@@ -36,6 +36,7 @@ export const ORBIT_EXCLUDED_FLIGHT_BEHAVIORS: readonly string[] = [
   "proj-behavior:growing",
   "proj-behavior:lingering",
   "proj-behavior:mine",
+  "proj-behavior:orbit-seeker",
   "proj-behavior:oscillating",
   "proj-behavior:spiral",
   "proj-behavior:sticky",
