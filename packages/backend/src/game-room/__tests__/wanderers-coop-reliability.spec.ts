@@ -377,7 +377,7 @@ describe("Wanderers co-op reliability", () => {
             vote: "enter",
           },
         ],
-        player: player(ALLY.id, 1),
+        player: { ...player(ALLY.id, 1), position: { x: 0, y: 4.5 } },
         roomId,
         runId: homeRunId,
       },
@@ -386,10 +386,251 @@ describe("Wanderers co-op reliability", () => {
     expect(allyVote.ok).toBe(true);
     expect(frames[frames.length - 1]?.zone).toBe("wilds");
     expect(frames[frames.length - 1]?.towerVotePlayerIds).toEqual([]);
+    // Broadcast frame & authoritative member positions reset to Sanctum (< -224), never Frostspire (0, 4.5).
+    expect(frames[frames.length - 1]?.player.position.x ?? 0).toBeLessThan(
+      -224,
+    );
+    expect(snapshotBroadcasts).toBeGreaterThanOrEqual(2);
     if (allyVote.ok) {
       expect(allyVote.snapshot?.roomState.zone).toBe("wilds");
-      // Stale Haven Town coordinates are cleared on transition.
       expect(Object.keys(allyVote.snapshot?.coopPlayers ?? {})).toEqual([]);
+      for (const member of Object.values(
+        allyVote.snapshot?.roomState.members ?? {},
+      )) {
+        expect(member.position.x).toBeLessThan(-224);
+      }
     }
+  });
+
+  test("drops Haven Town frames that arrive after the party entered the Tower", async () => {
+    const started = await service.startRun(
+      { mode: "coop-wilds", roomId, seed: 12 },
+      "sock-host",
+    );
+    if (!started.ok) throw new Error("The run should start.");
+    const runId = started.snapshot?.roomState.runId ?? "";
+    for (const [id, socket] of [
+      [HOST.id, "sock-host"],
+      [ALLY.id, "sock-ally"],
+    ] as const) {
+      await service.syncCoopFrame(
+        {
+          events: [
+            {
+              actorId: id,
+              eventId: `open-${id}`,
+              kind: "tower-vote",
+              vote: "enter",
+            },
+          ],
+          player: player(id, 1),
+          roomId,
+          runId,
+          zone: "home",
+        },
+        socket,
+      );
+    }
+    const relayed = frames.length;
+    expect(frames[relayed - 1]?.partySize).toBe(2);
+    expect(frames[relayed - 1]?.zone).toBe("wilds");
+
+    const late = await service.syncCoopFrame(
+      {
+        player: { ...player(HOST.id, 2), position: { x: 0, y: -2 } },
+        roomId,
+        runId,
+        zone: "home",
+      },
+      "sock-host",
+    );
+    expect(frames.length).toBe(relayed);
+    if (!late.ok) throw new Error("A late frame should not be an error.");
+    expect(late.snapshot?.roomState.zone).toBe("wilds");
+    expect(late.snapshot?.coopPlayers).toEqual({});
+
+    await service.syncCoopFrame(
+      {
+        player: { ...player(HOST.id, 3), position: { x: -233, y: 0 } },
+        roomId,
+        runId,
+        zone: "wilds",
+      },
+      "sock-host",
+    );
+    expect(frames.length).toBe(relayed + 1);
+  });
+
+  test("does not trigger host-stall takeover while players prepare in Haven Town", async () => {
+    const started = await service.startRun(
+      { mode: "coop-wilds", roomId, seed: 77 },
+      "sock-host",
+    );
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    const homeRunId = started.snapshot?.roomState.runId ?? "";
+
+    // Simulate players spending > 10s equipping at the Weapon Rack / Gem Altar in Haven Town.
+    const baseTime = Date.now();
+    setSystemTime(new Date(baseTime + 12_000));
+    try {
+      const allyHomeFrame = await service.syncCoopFrame(
+        {
+          player: { ...player(ALLY.id, 1), position: { x: 6.8, y: 5.0 } },
+          roomId,
+          runId: homeRunId,
+        },
+        "sock-ally",
+      );
+      expect(allyHomeFrame.ok).toBe(true);
+      if (allyHomeFrame.ok) {
+        expect(allyHomeFrame.room?.hostPlayerId).not.toBe(ALLY.id);
+      }
+      const memberAfterHome = await store.findMember(
+        roomId,
+        WANDERERS_GAME_ID,
+        "sock-ally",
+      );
+      expect(memberAfterHome?.hostPlayerId).toBe(HOST.id);
+
+      // Both players agree to enter the Tower; lastWorldAt resets on transition
+      // so the first guest frame inside the Tower also keeps the original host.
+      await service.syncCoopFrame(
+        {
+          events: [
+            {
+              actorId: HOST.id,
+              eventId: "stall-vote-host",
+              kind: "tower-vote",
+              vote: "enter",
+            },
+          ],
+          player: { ...player(HOST.id, 1), position: { x: 0, y: 5.0 } },
+          roomId,
+          runId: homeRunId,
+        },
+        "sock-host",
+      );
+      await service.syncCoopFrame(
+        {
+          events: [
+            {
+              actorId: ALLY.id,
+              eventId: "stall-vote-ally",
+              kind: "tower-vote",
+              vote: "enter",
+            },
+          ],
+          player: { ...player(ALLY.id, 2), position: { x: 0, y: 5.0 } },
+          roomId,
+          runId: homeRunId,
+        },
+        "sock-ally",
+      );
+
+      setSystemTime(new Date(baseTime + 12_200));
+      const firstWildsGuestFrame = await service.syncCoopFrame(
+        {
+          player: { ...player(ALLY.id, 3), position: { x: -231.5, y: 1.0 } },
+          roomId,
+          runId: homeRunId,
+        },
+        "sock-ally",
+      );
+      expect(firstWildsGuestFrame.ok).toBe(true);
+      const memberAfterWilds = await store.findMember(
+        roomId,
+        WANDERERS_GAME_ID,
+        "sock-ally",
+      );
+      expect(memberAfterWilds?.hostPlayerId).toBe(HOST.id);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("preserves >250 Wilds enemies, tail bosses, and openedDoorIds without truncating at 96", async () => {
+    const enemies = Array.from({ length: 268 }, (_, idx) => ({
+      facing: 1 as const,
+      health: idx >= 264 ? 900 : 48,
+      id: idx >= 264 ? `boss-${idx}` : `mob-${idx}`,
+      maxHealth: idx >= 264 ? 900 : 48,
+      position: { x: -200 + idx * 1.5, y: 0 },
+    }));
+    const fullAck = await service.syncCoopFrame(
+      {
+        player: player(HOST.id, 1),
+        roomId,
+        runId,
+        world: {
+          ackedDamageSeqByActor: {},
+          bossDefeated: false,
+          collectedPickupIds: [],
+          defeatedEnemyIds: [],
+          droppedPickups: [],
+          enemies,
+          enemyProjectiles: [],
+          hostId: HOST.id,
+          openedDoorIds: ["f1-door-entry", "f1-door-relic"],
+          phase: "playing",
+          tick: 1,
+        },
+        zone: "wilds",
+      },
+      "sock-host",
+    );
+    expect(fullAck.ok).toBe(true);
+    expect(frames[frames.length - 1]?.world?.enemies).toHaveLength(268);
+    expect(frames[frames.length - 1]?.world?.openedDoorIds).toEqual([
+      "f1-door-entry",
+      "f1-door-relic",
+    ]);
+
+    // Follow with a partial update opening another door and damaging a tail boss.
+    await service.syncCoopFrame(
+      {
+        player: player(HOST.id, 2),
+        roomId,
+        runId,
+        world: {
+          ackedDamageSeqByActor: {},
+          bossDefeated: false,
+          collectedPickupIds: [],
+          defeatedEnemyIds: [],
+          droppedPickups: [],
+          enemies: [
+            {
+              facing: -1,
+              health: 750,
+              id: "boss-267",
+              maxHealth: 900,
+              position: { x: 200.5, y: 0 },
+            },
+          ],
+          enemyProjectiles: [],
+          hostId: HOST.id,
+          openedDoorIds: ["f2-door-boss"],
+          partial: true,
+          phase: "playing",
+          tick: 2,
+        },
+        zone: "wilds",
+      },
+      "sock-host",
+    );
+
+    const sync = await service.requestSync({ roomId }, "sock-ally");
+    expect(sync.ok).toBe(true);
+    if (!sync.ok) return;
+    expect(sync.snapshot?.coopWorld?.enemies).toHaveLength(268);
+    const tailBoss = sync.snapshot?.coopWorld?.enemies.find(
+      (e) => e.id === "boss-267",
+    );
+    expect(tailBoss?.health).toBe(750);
+    expect(sync.snapshot?.coopWorld?.openedDoorIds).toEqual([
+      "f1-door-entry",
+      "f1-door-relic",
+      "f2-door-boss",
+    ]);
   });
 });

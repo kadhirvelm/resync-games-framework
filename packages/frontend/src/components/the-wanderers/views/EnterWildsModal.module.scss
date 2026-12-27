@@ -113,8 +113,7 @@
     #fffaf0;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  min-height: 440px;
+  justify-content: safe center;
   padding: 52px 34px 44px;
   position: relative;
   text-align: center;
@@ -524,5 +523,28 @@
   .rightPane {
     min-height: 300px;
     padding: 46px 22px 32px;
+  }
+}
+
+/* Panes scroll on their own; on phones the whole modal scrolls as one page. */
+.modal {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.rightPane {
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+@media (width <= 680px) {
+  .modal {
+    grid-template-rows: auto;
+    max-height: calc(100dvh - 24px);
+    overflow: hidden auto;
+  }
+
+  .rightPane {
+    overflow: visible;
   }
 }

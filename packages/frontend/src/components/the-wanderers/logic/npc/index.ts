@@ -56,6 +56,15 @@ export {
   stepNpcs,
 } from "./runtime";
 export {
+  buildBlacksmithDialogueNodes,
+  buildGemologistDialogueNodes,
+  buildMerchantDialogueNodes,
+  DIALOGUE_ACTION_OPEN_STATION,
+  META_FLAG_MET_BLACKSMITH,
+  META_FLAG_MET_GEMOLOGIST,
+  META_FLAG_MET_MERCHANT,
+} from "./townDialogues";
+export {
   type ActiveNpcInteraction,
   DEFAULT_CURRENCY_ID,
   DEFAULT_NPC_COLLISION_RADIUS,

@@ -3,6 +3,7 @@ import type { AffinityPath } from "../data/regionContent";
 import { findNearestEntity, normalizeDir } from "./combatUtils";
 import type { MeleeStatusApplication } from "./meleeSkills";
 import {
+  findFirstWallHit,
   findSweptHitsOrdered,
   type WallSegment,
 } from "./powerLab/projectiles/sweptCollision";
@@ -2344,6 +2345,64 @@ export function stepPlayerProjectiles(
       }
 
       if (extState) {
+        const wallBounceCfg = extState.behaviors.find(
+          (b) => b.kind === "wall-bounce",
+        );
+        const friction = proj.boulderFriction ?? 0;
+        let bouncedViaResolver = false;
+        if (
+          wallBounceCfg &&
+          extState.bouncesUsed < wallBounceCfg.maxBounces &&
+          options?.resolveWallCollision &&
+          friction <= 0
+        ) {
+          const resolveWall = options.resolveWallCollision;
+          const prevC = prevCenter;
+          const moveStepDist = Math.hypot(
+            centerPos.x - prevC.x,
+            centerPos.y - prevC.y,
+          );
+          const subSteps =
+            moveStepDist > 0.3 ? Math.ceil(moveStepDist / 0.3) : 1;
+          let cur = prevC;
+          const sx = (centerPos.x - prevC.x) / subSteps;
+          const sy = (centerPos.y - prevC.y) / subSteps;
+          for (let s = 0; s < subSteps; s += 1) {
+            const candidate = { x: cur.x + sx, y: cur.y + sy };
+            const resolved = resolveWall(candidate);
+            const px = resolved.x - candidate.x;
+            const py = resolved.y - candidate.y;
+            const pLen = Math.hypot(px, py);
+            if (pLen > 0.015) {
+              const nx = px / pLen;
+              const ny = py / pLen;
+              const vn = velocity.x * nx + velocity.y * ny;
+              if (vn < 0) {
+                bouncedViaResolver = true;
+                bounceOccurred = true;
+                velocity = {
+                  x: velocity.x - 2 * vn * nx,
+                  y: velocity.y - 2 * vn * ny,
+                };
+                speed = Math.hypot(velocity.x, velocity.y);
+                angle = Math.atan2(velocity.y, velocity.x);
+                centerPos = {
+                  x: resolved.x + nx * 0.05,
+                  y: resolved.y + ny * 0.05,
+                };
+                extState = {
+                  ...extState,
+                  bouncesUsed: extState.bouncesUsed + 1,
+                };
+                hitEnemyIds = [];
+                firePayloadHook(extState, "on-bounce", centerPos);
+                break;
+              }
+            }
+            cur = candidate;
+          }
+        }
+        const extDirVec = bouncedViaResolver ? normalizeDir(velocity) : dirVec;
         const remainingEnemyProj = options?.enemyProjectiles?.filter(
           (ep) => !interceptedSet.has(ep.id),
         );
@@ -2353,17 +2412,17 @@ export function stepPlayerProjectiles(
             distanceTraveled: prevDistanceTraveled,
           },
           centerPos,
-          dirVec,
+          extDirVec,
           dt,
           {
-            bounds: options?.bounds,
+            bounds: bouncedViaResolver ? undefined : options?.bounds,
             enemyPositions,
             enemyProjectiles: remainingEnemyProj,
             prevPosition: prevCenter,
             reachedMaxRange: reachedMaxRange && !proj.boomerang && !proj.recall,
             satelliteHitCooldownSeconds: options?.satelliteHitCooldownSeconds,
             targets,
-            walls: options?.walls,
+            walls: bouncedViaResolver ? undefined : options?.walls,
           },
         );
         extState = extStep.state;
@@ -2383,6 +2442,7 @@ export function stepPlayerProjectiles(
           if (extStep.bouncePoint) {
             centerPos = { ...extStep.bouncePoint };
           }
+          hitEnemyIds = [];
           firePayloadHook(extState, "on-bounce", centerPos);
         }
 
@@ -2476,10 +2536,29 @@ export function stepPlayerProjectiles(
       }
     }
 
+    // Block flying projectiles against solid stone walls & closed room doors
+    // unless `wall-bounce` already reflected them off the wall this tick.
+    const solidWallHit =
+      !bounceOccurred &&
+      !enteredNonFlyingExtPhase &&
+      !proj.isStationaryBoulder &&
+      phase !== "orbit" &&
+      phase !== "returning" &&
+      options?.walls &&
+      options.walls.length > 0
+        ? findFirstWallHit(prevPos, pos, undefined, options.walls)
+        : null;
+    const collisionEndPos = solidWallHit ? solidWallHit.hitPoint : pos;
+
     // Swept segment enemy collision ordered strictly by distance along segment
     let consumed = false;
     if (!skipCollisionThisTick) {
-      const sweptHits = findSweptHitsOrdered(prevPos, pos, radius, targets);
+      const sweptHits = findSweptHitsOrdered(
+        prevPos,
+        collisionEndPos,
+        radius,
+        targets,
+      );
 
       for (const swept of sweptHits) {
         const target = targets.find((t) => t.id === swept.enemyId);
@@ -2696,6 +2775,10 @@ export function stepPlayerProjectiles(
     }
 
     if (consumed) continue;
+    if (solidWallHit) {
+      firePayloadHook(extState, "on-impact", solidWallHit.hitPoint);
+      continue;
+    }
 
     const dirSign = velocity.x >= 0 ? 1 : -1;
     const nextSpin =

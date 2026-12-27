@@ -278,6 +278,7 @@ const GEM_CUT_BY_KIND: Record<WeaponGemDefinition["kind"], WeaponGemCut> = {
   "beam-preset": "prism",
   "melee-behavior": "octagon",
   "melee-preset": "diamond",
+  passive: "teardrop",
   "proj-behavior": "marquise",
   "ranged-preset": "hex",
   status: "teardrop",
@@ -445,6 +446,21 @@ function buildWeaponGemCatalog(): Record<string, WeaponGemDefinition> {
       tagline: meta.hint,
     };
   }
+
+  // 7. Rare Universal Siphon Gem (very low 1% lifesteal on weapon hits only)
+  catalog["gem:passive:blood-clemency"] = {
+    color: "#dc2626",
+    compatibleFamilies: ALL_FAMILIES,
+    cut: GEM_CUT_BY_KIND.passive,
+    description: "Restores 1% of damage dealt by this weapon as Health.",
+    featureId: "passive:blood-clemency",
+    id: "gem:passive:blood-clemency",
+    key: "blood-clemency",
+    kind: "passive",
+    name: "Siphon Gem",
+    rarity: "rare",
+    tagline: "1% lifesteal on weapon hits",
+  };
 
   return catalog;
 }

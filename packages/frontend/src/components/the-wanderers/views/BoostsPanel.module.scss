@@ -49,6 +49,13 @@
   margin: 7px 0 1px;
 }
 
+.subtitle {
+  color: #64748b;
+  font-size: 11.5px;
+  font-weight: 700;
+  margin: 3px 0 0;
+}
+
 .stageWrap {
   align-items: center;
   background:
@@ -411,5 +418,26 @@
 
   .grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Panes scroll on their own; on phones the whole modal scrolls as one page. */
+.modal {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.boostsLeft {
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+@media (width <= 680px) {
+  .modal {
+    grid-template-rows: auto;
+  }
+
+  .boostsLeft {
+    overflow: visible;
   }
 }

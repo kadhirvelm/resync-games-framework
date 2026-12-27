@@ -684,6 +684,9 @@ export function reconcileSnapshot(
     current !== null &&
     incoming.runId !== current.runId &&
     incoming.runNonce > current.runNonce;
+  // Entering the Tower advances neither `seq` nor `tick`, so without this the
+  // transition snapshot would be discarded as a duplicate.
+  const entersTower = current?.zone === "home" && incoming.zone === "wilds";
 
   if (current !== null && !isNewRun) {
     if (incoming.runNonce < current.runNonce) {
@@ -700,6 +703,15 @@ export function reconcileSnapshot(
         result: rejectedResult(
           "rejected-stale-run",
           "Snapshot runId does not match the active run.",
+        ),
+        state,
+      };
+    }
+    if (current.zone === "wilds" && incoming.zone === "home") {
+      return {
+        result: rejectedResult(
+          "rejected-out-of-order",
+          "Snapshot predates the party entering the Tower.",
         ),
         state,
       };
@@ -738,6 +750,7 @@ export function reconcileSnapshot(
     if (
       snapshot.seq === state.lastSnapshotSeq &&
       incoming.tick === current.tick &&
+      !entersTower &&
       !options?.forceRecovery
     ) {
       return {

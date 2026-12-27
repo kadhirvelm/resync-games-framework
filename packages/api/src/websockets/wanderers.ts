@@ -38,11 +38,18 @@ export interface WanderersCoopSyncPayload {
   roomId: string;
   runId: string;
   world?: WanderersCoopWorldCheckpoint;
+  /**
+   * Zone `player.position` belongs to. Haven Town coordinates overlap Frostspire
+   * Reach, so the server drops frames built in a zone the room already left.
+   */
+  zone?: WanderersCoopZone;
 }
 
 /** Broadcast frame delivered to co-op room peers after validation. */
 export interface WanderersCoopFrameBroadcast {
   events: WanderersCoopEvent[];
+  /** Party size every peer must use to seed the same Tower enemies. */
+  partySize?: number;
   phase: "lobby" | "playing" | "victory" | "wiped";
   player: WanderersCoopPlayerState;
   roomId: string;

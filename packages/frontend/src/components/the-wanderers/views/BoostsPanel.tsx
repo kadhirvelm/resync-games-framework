@@ -332,7 +332,12 @@ export function BoostsPanel({
               <h2 className={styles.title}>{selectedBoost.name}</h2>
             </>
           ) : (
-            <h2 className={styles.title}>Boosts</h2>
+            <>
+              <h2 className={styles.title}>Boosts</h2>
+              <p className={styles.subtitle}>
+                Relics &amp; run power-ups · Clear in Haven
+              </p>
+            </>
           )}
         </div>
 

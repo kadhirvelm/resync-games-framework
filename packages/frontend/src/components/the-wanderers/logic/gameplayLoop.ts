@@ -126,6 +126,7 @@ import {
   applyBriarGuillotineNearbyKillRefresh,
   applyEvolutionMovementEvents,
   castEvolutionAbility,
+  detonateFrostPylonsAlongDash,
   MAX_MYCELIUM_CASCADES_PER_TICK,
   queueMyceliumCorpseCascade,
   stepEvolutionRuntime,
@@ -281,6 +282,11 @@ import {
   createTickActivationBudgets,
 } from "./powerLab/dispatcher";
 import { prepareFieldShots } from "./powerLab/integration/fieldShots";
+import {
+  findFirstWallHit,
+  hasLineOfSight,
+  type WallSegment,
+} from "./powerLab/projectiles/sweptCollision";
 import {
   executeRecipeCast,
   stepPowerLabTick,
@@ -489,11 +495,13 @@ export function computeBaseStats(
 ): BaseStats {
   const levelsAboveOne = Math.max(0, Math.floor(level) - 1);
   return {
-    baseAttack: 12 + levelsAboveOne * 3 + allocatedStats.attack * 4,
-    baseDefense: levelsAboveOne * 1 + allocatedStats.defense * 3,
+    baseAttack: Math.round(
+      12 + levelsAboveOne * 2 + allocatedStats.attack * 2.5,
+    ),
+    baseDefense: Math.floor(levelsAboveOne * 0.5) + allocatedStats.defense * 2,
     baseManaRegen: baseConfig.manaRegenPerSecond + allocatedStats.mana * 4,
     baseMaxHealth:
-      baseConfig.maxHealth + levelsAboveOne * 15 + allocatedStats.health * 25,
+      baseConfig.maxHealth + levelsAboveOne * 10 + allocatedStats.health * 12,
     baseMaxMana:
       baseConfig.maxMana + levelsAboveOne * 5 + allocatedStats.mana * 25,
     baseMoveSpeed:
@@ -612,8 +620,8 @@ export function computeDerivedStats(
   const moveSpeed = Math.min(8.8, softCappedMoveSpeed);
   // Investing in Speed makes both movement and punch tempo noticeably snappier
   const attackCooldownMultiplier = Math.max(
-    0.62,
-    1 - allocatedStats.speed * 0.08,
+    0.7,
+    1 - allocatedStats.speed * 0.05,
   );
 
   return {
@@ -1009,14 +1017,21 @@ function resolveInitialPackCooldown(role?: EnemyPackRole): number {
 function computePackAlertedEnemyIds(
   enemies: readonly EnemyInstance[],
   livingPartyPositions: readonly GridPoint[],
+  walls?: readonly WallSegment[],
 ): Set<string> {
   const alertedPackOrigins = new Map<string, GridPoint[]>();
   for (const enemy of enemies) {
     if (enemy.health <= 0 || enemy.isBoss || !enemy.packId) continue;
     const enemyOutsideSafe = !isPointInWildsSafeZone(enemy.homePoint);
     const validTargets = enemyOutsideSafe
-      ? livingPartyPositions.filter((pt) => !isPointInWildsSafeZone(pt))
-      : livingPartyPositions;
+      ? livingPartyPositions.filter(
+          (pt) =>
+            !isPointInWildsSafeZone(pt) &&
+            hasLineOfSight(enemy.position, pt, walls),
+        )
+      : livingPartyPositions.filter((pt) =>
+          hasLineOfSight(enemy.position, pt, walls),
+        );
     if (validTargets.length === 0) continue;
 
     let nearestDist = Number.POSITIVE_INFINITY;
@@ -1053,7 +1068,8 @@ function computePackAlertedEnemyIds(
     const withinCallout = origins.some(
       (origin) =>
         Math.hypot(origin.x - enemy.position.x, origin.y - enemy.position.y) <=
-        PACK_ALERT_CALLOUT_RADIUS,
+          PACK_ALERT_CALLOUT_RADIUS &&
+        hasLineOfSight(origin, enemy.position, walls),
     );
     if (withinCallout) {
       alertedIds.add(enemy.id);
@@ -1171,9 +1187,21 @@ export function createInitialGameplayState(
       cloned.accentColor = spawn.accentColorOverride;
     }
     if (spawn.scaleOverride) cloned.scale = spawn.scaleOverride;
+    const progressionDamageMult =
+      spawn.ring >= 2 || spawn.point.x >= -76 ? 1.25 : 1;
     const baseAttackDamage = spawn.damageScale
-      ? Math.max(1, Math.round(cloned.stats.attackDamage * spawn.damageScale))
-      : cloned.stats.attackDamage;
+      ? Math.max(
+          1,
+          Math.round(
+            cloned.stats.attackDamage *
+              spawn.damageScale *
+              progressionDamageMult,
+          ),
+        )
+      : Math.max(
+          1,
+          Math.round(cloned.stats.attackDamage * progressionDamageMult),
+        );
     const baseMaxHealth = spawn.healthScale
       ? Math.max(1, Math.round(cloned.stats.maxHealth * spawn.healthScale))
       : cloned.stats.maxHealth;
@@ -1715,6 +1743,111 @@ export function createInitialGameplayState(
 }
 
 /**
+ * Creates a lightweight, zero-Tower `GameplayState` with empty combat/loot
+ * lists for safe towns (Haven Town, Bramblewick) and standalone overworld road
+ * screens — avoiding the heavy 24-room Tower construct & boss initialization.
+ * @param baseConfig - Base wanderer config
+ * @returns Instant empty gameplay state ready for town/overworld population
+ */
+export function createEmptyGameplayState(
+  baseConfig: WandererConfig = DEFAULT_WANDERER_CONFIG,
+): GameplayState {
+  return {
+    abilityCharges: {},
+    abilityCooldowns: {},
+    activeAuras: [],
+    activeBossName: undefined,
+    activeCustomPassives: [],
+    activeEffects: [],
+    activeNpcInteraction: null,
+    affinityPath: null,
+    allocatedStats: { ...EMPTY_ALLOCATED_STATS },
+    attackBufferSeconds: 0,
+    attackCooldownSeconds: 0,
+    auraModifiers: [],
+    backpack: createEmptyBackpack(),
+    boostPickups: [],
+    bufferedAttackAim: { x: 1, y: 0 },
+    chosenCustomEvolutionId: null,
+    collectedItems: [],
+    combatShards: [],
+    comboResetSeconds: 0,
+    comboStep: 1,
+    companionModifiers: [],
+    companions: [],
+    cooldownRefundCooldowns: {},
+    cooldownRefundRules: [],
+    customBossEncounters: [],
+    customCompanionSpawns: [],
+    customEnemySpawns: [],
+    customEvolutions: [],
+    customPassives: [],
+    customProps: [],
+    customTerrainLayers: [],
+    defeatedEncounterIds: [],
+    discoveredCustomPropIds: [],
+    discoveredLoreIds: [],
+    dyingEnemies: [],
+    enemies: [],
+    equippedAbilities: [],
+    evolutionGemPickups: [],
+    evolutionTier: 0,
+    floatingTexts: [],
+    foragePickups: [],
+    gemPickups: [],
+    groundHazards: [],
+    hitStopSeconds: 0,
+    itemPickups: [],
+    level: 1,
+    levelUpCelebrationSeconds: 0,
+    lootPickups: [],
+    maxCompanions: BASE_MAX_COMPANIONS,
+    meleeModifiers: [],
+    nextEffectId: 1,
+    novaBufferSeconds: 0,
+    novaCooldownSeconds: 0,
+    npcs: [],
+    packFormation: "flank",
+    passives: [],
+    passiveTriggers: [],
+    pendingEvolutionChoice: false,
+    pendingMeleeStrikes: [],
+    pendingProjectiles: [],
+    perfectDodgeCooldownSeconds: 0,
+    perfectDodgeEmpowerSeconds: 0,
+    playerBarrier: { ...EMPTY_BARRIER_STATE },
+    playerDefenseState: { ...EMPTY_DEFENSIVE_STATE },
+    playerHurtDir: { x: 0, y: 0 },
+    playerHurtFlashSeconds: 0,
+    playerInvulnSeconds: 0,
+    playerProjectiles: [],
+    projectiles: [],
+    rangedCooldownSeconds: 0,
+    rangedModifiers: [],
+    runStats: {
+      bossDefeated: false,
+      enemiesDefeated: 0,
+      itemsFound: 0,
+      loreFound: 0,
+    },
+    runStatus: "playing",
+    screenShakeIntensity: 0,
+    screenShakeSeconds: 0,
+    stats: computeDerivedStats(1, [], null, baseConfig, EMPTY_ALLOCATED_STATS),
+    toast: null,
+    triggerCooldowns: {},
+    unlockedAbilities: [],
+    unspentStatPoints: 0,
+    wallet: {},
+    weaponArsenal: createInitialWeaponArsenal(),
+    weaponPickups: [],
+    worldFlags: {},
+    xp: 0,
+    xpToNextLevel: getXpForNextLevel(1),
+  };
+}
+
+/**
  * Clamps all initial Wilds enemies and pickups out of walls, dividers, and ponds
  * using `resolveWorldPosition` so spawns never trap loot or actors inside terrain.
  * @param gameplay - Gameplay state whose enemies and pickups should be sanitized
@@ -1773,8 +1906,50 @@ export function sanitizeWildsSpawnPositions(
   };
 }
 
-/** Calculate the exact one-point upgrade for the sheet and the actual spend. */
-export function previewStatPoint(
+/** Sum total points across all 5 core stat allocation buckets. */
+export function sumAllocatedStats(allocation: AllocatedStats): number {
+  return (
+    allocation.health +
+    allocation.mana +
+    allocation.defense +
+    allocation.attack +
+    allocation.speed
+  );
+}
+
+/**
+ * Checks whether a pending stat allocation draft can be committed without
+ * spending more points than available or refunding already-committed stats.
+ * @param pending - Staged points per core stat
+ * @param unspentStatPoints - Current unspent stat point balance
+ * @returns True when every value is a non-negative integer and 1..unspent total
+ */
+function isValidPendingAllocation(
+  pending: AllocatedStats,
+  unspentStatPoints: number,
+): boolean {
+  const values = [
+    pending.health,
+    pending.mana,
+    pending.defense,
+    pending.attack,
+    pending.speed,
+  ];
+  if (values.some((v) => !Number.isInteger(v) || v < 0)) {
+    return false;
+  }
+  const total = sumAllocatedStats(pending);
+  return total > 0 && total <= unspentStatPoints;
+}
+
+/**
+ * Calculates derived stats for a staged batch of pending stat allocations
+ * without mutating gameplay state.
+ * @param gameplay - Current gameplay state or HUD snapshot
+ * @param pending - Staged points to preview on top of committed allocations
+ * @returns Combined allocation, derived stats, total staged points, and HP/MP refills
+ */
+export function previewStatAllocations(
   gameplay: Pick<
     GameplayState,
     | "activeCustomPassives"
@@ -1785,11 +1960,14 @@ export function previewStatPoint(
     | "level"
     | "affinityPath"
   >,
-  stat: StatAllocationKey,
+  pending: AllocatedStats,
 ) {
   const nextAllocated: AllocatedStats = {
-    ...gameplay.allocatedStats,
-    [stat]: gameplay.allocatedStats[stat] + 1,
+    attack: gameplay.allocatedStats.attack + pending.attack,
+    defense: gameplay.allocatedStats.defense + pending.defense,
+    health: gameplay.allocatedStats.health + pending.health,
+    mana: gameplay.allocatedStats.mana + pending.mana,
+    speed: gameplay.allocatedStats.speed + pending.speed,
   };
   const nextStats = computeDerivedStats(
     gameplay.level,
@@ -1804,12 +1982,71 @@ export function previewStatPoint(
     (gameplay as { evolutionTier2FormId?: string | null }).evolutionTier2FormId,
     (gameplay as { evolutionTier3FormId?: string | null }).evolutionTier3FormId,
   );
+  return {
+    healAmount: pending.health * 12,
+    manaAmount: pending.mana * 25,
+    nextAllocated,
+    nextStats,
+    totalPending: sumAllocatedStats(pending),
+  };
+}
+
+/** Calculate the exact one-point upgrade for the sheet and the actual spend. */
+export function previewStatPoint(
+  gameplay: Pick<
+    GameplayState,
+    | "activeCustomPassives"
+    | "allocatedStats"
+    | "chosenCustomEvolutionId"
+    | "collectedItems"
+    | "customEvolutions"
+    | "level"
+    | "affinityPath"
+  >,
+  stat: StatAllocationKey,
+) {
+  const { nextAllocated, nextStats } = previewStatAllocations(gameplay, {
+    ...EMPTY_ALLOCATED_STATS,
+    [stat]: 1,
+  });
   return { nextAllocated, nextStats };
 }
 
 /**
+ * Atomically commits a confirmed batch of stat points on Health, Mana, Defense,
+ * Attack, or Speed and recomputes stats immediately. Rejects dead runs, negative
+ * entries (no undoing committed stats), or totals exceeding `unspentStatPoints`.
+ * @param gameplay - Current gameplay state
+ * @param pending - Staged points per core stat to permanently commit
+ * @returns Updated gameplay state plus immediate HP/MP refills
+ */
+export function allocateStatPoints(
+  gameplay: GameplayState,
+  pending: AllocatedStats,
+): { gameplay: GameplayState; healAmount: number; manaAmount: number } {
+  if (
+    gameplay.runStatus === "dead" ||
+    !isValidPendingAllocation(pending, gameplay.unspentStatPoints)
+  ) {
+    return { gameplay, healAmount: 0, manaAmount: 0 };
+  }
+  const { healAmount, manaAmount, nextAllocated, nextStats, totalPending } =
+    previewStatAllocations(gameplay, pending);
+  return {
+    gameplay: {
+      ...gameplay,
+      allocatedStats: nextAllocated,
+      stats: nextStats,
+      unspentStatPoints: gameplay.unspentStatPoints - totalPending,
+    },
+    healAmount,
+    manaAmount,
+  };
+}
+
+/**
  * Spends 1 unspent stat point directly on Health, Mana, Defense, Attack, or
- * Speed and recomputes stats immediately. Health heals +25 HP; Mana refills +25 MP.
+ * Speed and recomputes stats immediately. Health heals +12 HP; Mana refills +25 MP.
  * @param gameplay - Current gameplay state
  * @param stat - Core stat to increase
  * @returns Updated gameplay state plus immediate HP/MP refills
@@ -1818,20 +2055,10 @@ export function allocateStatPoint(
   gameplay: GameplayState,
   stat: StatAllocationKey,
 ): { gameplay: GameplayState; healAmount: number; manaAmount: number } {
-  if (gameplay.unspentStatPoints <= 0 || gameplay.runStatus === "dead") {
-    return { gameplay, healAmount: 0, manaAmount: 0 };
-  }
-  const { nextAllocated, nextStats } = previewStatPoint(gameplay, stat);
-  return {
-    gameplay: {
-      ...gameplay,
-      allocatedStats: nextAllocated,
-      stats: nextStats,
-      unspentStatPoints: gameplay.unspentStatPoints - 1,
-    },
-    healAmount: stat === "health" ? 25 : 0,
-    manaAmount: stat === "mana" ? 25 : 0,
-  };
+  return allocateStatPoints(gameplay, {
+    ...EMPTY_ALLOCATED_STATS,
+    [stat]: 1,
+  });
 }
 
 /**
@@ -3628,6 +3855,7 @@ export function triggerBasicAttack(
     ignoreCooldown?: boolean;
     isDashStrike?: boolean;
     rng?: () => number;
+    walls?: readonly WallSegment[];
   },
 ): {
   events: GameplayEvent[];
@@ -3834,6 +4062,10 @@ export function triggerBasicAttack(
   }> = [];
 
   for (const enemy of gameplay.enemies) {
+    if (!hasLineOfSight(playerPos, enemy.position, options?.walls)) {
+      remainingEnemies.push(enemy);
+      continue;
+    }
     const arch = ENEMY_ARCHETYPES[enemy.kind];
     const enemyRadius = arch.radius * (enemy.isAlpha ? 1.28 : 1);
     let strikeHits = 0;
@@ -4037,15 +4269,6 @@ export function triggerBasicAttack(
       );
       if (hit.enemy) {
         workingEnemy = hit.enemy;
-        if (heavyImpact) {
-          spawnCombatShards(
-            nextCombatShards,
-            nextIdRef,
-            workingEnemy.position,
-            1,
-            COMBAT_SHARD_HIT_MANA,
-          );
-        }
         hitStopSeconds = Math.max(
           hitStopSeconds,
           heavyImpact ? HEAVY_HIT_HITSTOP_SECONDS : LIGHT_HIT_HITSTOP_SECONDS,
@@ -4235,6 +4458,7 @@ export function requestBasicAttack(
   dodgeContext?: { dodgeRemainingSeconds: number; isDodging: boolean },
   chargeRatio = 0,
   rng: () => number = Math.random,
+  walls?: readonly WallSegment[],
 ): {
   cancelledDodge: boolean;
   events: GameplayEvent[];
@@ -4270,8 +4494,8 @@ export function requestBasicAttack(
       dir,
       resolveCollision,
       chargeRatio > 0
-        ? { chargeRatio, isDashStrike: true, rng }
-        : { isDashStrike: true, rng },
+        ? { chargeRatio, isDashStrike: true, rng, walls }
+        : { isDashStrike: true, rng, walls },
     );
     return { ...strike, cancelledDodge: true };
   }
@@ -4302,7 +4526,7 @@ export function requestBasicAttack(
     playerPos,
     dir,
     resolveCollision,
-    chargeRatio > 0 ? { chargeRatio, rng } : { rng },
+    chargeRatio > 0 ? { chargeRatio, rng, walls } : { rng, walls },
   );
   return { ...strike, cancelledDodge: false };
 }
@@ -5048,6 +5272,14 @@ export function stepGameplayLoop(
   }> = [];
 
   const tryDamagePlayer = (amount: number, sourcePos?: GridPoint): void => {
+    if (
+      sourcePos &&
+      world?.walls &&
+      world.walls.length > 0 &&
+      !hasLineOfSight(sourcePos, playerPos, world.walls)
+    ) {
+      return;
+    }
     if (playerIsDodging) {
       events.push("player-dodged");
       if (perfectDodgeCooldown <= 0) {
@@ -5503,14 +5735,14 @@ export function stepGameplayLoop(
       );
       toast = {
         accentColor: pickup.item.color,
-        body: pickup.item.description,
+        body: `${pickup.item.description} · Active this run (Boosts [U]).`,
         id: `relic:${pickup.id}:${nextIdRef.value}`,
         remainingSeconds: 3.6,
         target: {
           page: "Boosts",
           relicId: pickup.item.id,
         },
-        title: `Item Found · ${pickup.item.name}`,
+        title: `Relic · ${pickup.item.name} → Boosts`,
       };
       continue;
     }
@@ -5754,6 +5986,15 @@ export function stepGameplayLoop(
       x: proj.position.x + vx * dt,
       y: proj.position.y + vy * dt,
     };
+
+    // Solid stone walls & closed room doors shatter enemy projectiles.
+    if (
+      world?.walls &&
+      world.walls.length > 0 &&
+      findFirstWallHit(proj.position, nextPos, undefined, world.walls)
+    ) {
+      continue;
+    }
 
     // Rune Citadel fortress walls shatter incoming enemy projectiles (outgoing player shots pass freely)
     if (activeCitadels.length > 0) {
@@ -6007,13 +6248,28 @@ export function stepGameplayLoop(
       foragedXp += spot.xpAmount;
       events.push("pickup");
       if (spot.kind === "fountain") {
-        if (spot.id !== "fountain-finale")
+        if (spot.id.startsWith("fountain-rest-")) {
+          toast = {
+            accentColor: "#38bdf8",
+            body: "Full HP & MP restored. Ascend the staircase whenever you are ready.",
+            remainingSeconds: 4.5,
+            title: "Restored at Healing Fountain",
+          };
+        } else if (spot.id.endsWith("-entry")) {
+          toast = {
+            accentColor: "#38bdf8",
+            body: "Full HP & MP restored. Step through an archway when you are ready to explore this floor.",
+            remainingSeconds: 4.5,
+            title: "Entry Sanctum · Restored",
+          };
+        } else if (spot.id !== "fountain-finale") {
           toast = {
             accentColor: "#38bdf8",
             body: "Take the upper trail for a guarded relic, or follow the lower trail to the boss.",
             remainingSeconds: 5,
             title: "Fork ahead · Elite hunt",
           };
+        }
         activeEffects.push({
           affinity: null,
           angle: 0,
@@ -6090,6 +6346,7 @@ export function stepGameplayLoop(
           }
         : {}),
       ...(world ? { resolveWallCollision: world.resolveCollision } : {}),
+      ...(world?.walls ? { walls: world.walls } : {}),
     },
   );
   const nextPendingProjectiles = [...rangedStep.nextPending];
@@ -7001,6 +7258,7 @@ export function stepGameplayLoop(
   const alertedPackEnemyIds = computePackAlertedEnemyIds(
     workingEnemies,
     livingPartyPositions,
+    world?.walls,
   );
 
   for (const enemy of workingEnemies) {
@@ -7057,14 +7315,99 @@ export function stepGameplayLoop(
         }
       }
       nextTelegraph = Math.max(0, nextTelegraph - dt);
+      const prevReveal = enemy.bossRevealSeconds ?? 0;
+      const nextReveal = Math.max(0, prevReveal - dt);
+      const nextFlash = Math.max(0, enemy.hitFlashSeconds - dt);
+
+      let clientBehavior = enemy.behaviorState;
+      if (clientBehavior && clientBehavior.phaseRemainingSeconds > 0) {
+        clientBehavior = {
+          ...clientBehavior,
+          phaseRemainingSeconds: Math.max(
+            0,
+            clientBehavior.phaseRemainingSeconds - dt,
+          ),
+        };
+      }
+
+      let clientBossRuntime = enemy.bossRuntime;
+      if (clientBossRuntime?.activeMechanic) {
+        const mech = clientBossRuntime.activeMechanic;
+        if ("remainingSeconds" in mech && mech.remainingSeconds > 0) {
+          clientBossRuntime = {
+            ...clientBossRuntime,
+            activeMechanic: {
+              ...mech,
+              remainingSeconds: Math.max(0, mech.remainingSeconds - dt),
+            },
+          };
+        } else if (
+          "passRemainingSeconds" in mech &&
+          mech.passRemainingSeconds > 0
+        ) {
+          clientBossRuntime = {
+            ...clientBossRuntime,
+            activeMechanic: {
+              ...mech,
+              passRemainingSeconds: Math.max(0, mech.passRemainingSeconds - dt),
+            },
+          };
+        }
+      }
+
+      const nearLocalView =
+        Math.abs(enemy.position.x - playerPos.x) <= 26 &&
+        Math.abs(enemy.position.y - playerPos.y) <= 22;
+      if (
+        !nearLocalView &&
+        nextTelegraph === enemy.telegraphRemainingSeconds &&
+        nextReveal === prevReveal &&
+        nextFlash === enemy.hitFlashSeconds &&
+        clientBehavior === enemy.behaviorState &&
+        clientBossRuntime === enemy.bossRuntime
+      ) {
+        nextEnemies.push(enemy);
+        continue;
+      }
+
       // Co-op playback owns client enemy movement; moving here too would jitter.
       nextEnemies.push({
         ...enemy,
-        bossRevealSeconds: Math.max(0, (enemy.bossRevealSeconds ?? 0) - dt),
-        hitFlashSeconds: Math.max(0, enemy.hitFlashSeconds - dt),
+        behaviorState: clientBehavior,
+        bossRevealSeconds: nextReveal,
+        bossRuntime: clientBossRuntime,
+        hitFlashSeconds: nextFlash,
         patrolPhase: enemy.patrolPhase + dt * (enemy.isBoss ? 0.55 : 0.9),
         telegraphRemainingSeconds: nextTelegraph,
       });
+      continue;
+    }
+
+    // Fast-path: untouched non-boss enemies far from every living party member
+    // stay dormant without running construct AI or world/door collision sweeps.
+    if (
+      !enemy.isBoss &&
+      enemy.health >= enemy.maxHealth &&
+      enemy.telegraphRemainingSeconds <= 0 &&
+      enemy.hitFlashSeconds <= 0 &&
+      enemy.burnRemainingSeconds <= 0 &&
+      enemy.bleedRemainingSeconds <= 0 &&
+      enemy.poisonRemainingSeconds <= 0 &&
+      enemy.chillRemainingSeconds <= 0 &&
+      enemy.stunRemainingSeconds <= 0 &&
+      enemy.confusionRemainingSeconds <= 0 &&
+      enemy.confusionBuildup <= 0 &&
+      enemy.marks.length === 0 &&
+      !enemy.myceliumInfection &&
+      !enemy.behaviorState?.isAggroed &&
+      !alertedPackEnemyIds.has(enemy.id) &&
+      !livingPartyPositions.some(
+        (pt) =>
+          Math.abs(pt.x - enemy.position.x) <= 42 &&
+          Math.abs(pt.y - enemy.position.y) <= 36,
+      )
+    ) {
+      nextEnemies.push(enemy);
       continue;
     }
 
@@ -7433,10 +7776,16 @@ export function stepGameplayLoop(
             !isPointInWildsSafeZone(candidatePos) &&
             (homeRoom?.kind !== "combat" ||
               (candidatePos.x >= homeRoom.minX &&
-                candidatePos.x <= homeRoom.maxX)),
+                candidatePos.x <= homeRoom.maxX)) &&
+            hasLineOfSight(pos, candidatePos, world?.walls),
         )
-      : livingPartyPositions;
-    let aiTargetPos = playerPos;
+      : livingPartyPositions.filter((candidatePos) =>
+          hasLineOfSight(pos, candidatePos, world?.walls),
+        );
+    let aiTargetPos =
+      gameplay.runStatus === "downed"
+        ? (livingPartyPositions[0] ?? enemy.homePoint)
+        : playerPos;
     if (validTargets.length > 0) {
       let bestTarget = validTargets[0] ?? playerPos;
       let bestTargetDist = Number.POSITIVE_INFINITY;
@@ -7632,7 +7981,13 @@ export function stepGameplayLoop(
         x: pos.x + wx * arch.moveSpeed * 0.65 * speedMult * dt,
         y: pos.y + wy * arch.moveSpeed * 0.65 * speedMult * dt,
       });
-    } else if (enemy.construct && nextBehaviorState) {
+    } else if (
+      enemy.construct &&
+      nextBehaviorState &&
+      enemy.visualSet?.id !== "the-wanderers-enemy-hoarfrost-warden" &&
+      enemy.visualSet?.id !== "the-wanderers-enemy-fire-elemental" &&
+      enemy.visualSet?.id !== "the-wanderers-enemy-phoenix"
+    ) {
       const cStep = stepEnemyConstructBehavior({
         attackCooldownSeconds: enemy.attackCooldownSeconds,
         blueprint: enemy.construct,
@@ -7803,15 +8158,435 @@ export function stepGameplayLoop(
         // Execute telegraphed attack!
         const target = telegraphTarget ?? playerPos;
         const isAlphaSprite = enemy.isAlpha && enemy.kind === "sprite";
+        const isHoarfrostWarden =
+          enemy.visualSet?.id === "the-wanderers-enemy-hoarfrost-warden";
+        const isFireElemental =
+          enemy.visualSet?.id === "the-wanderers-enemy-fire-elemental";
+        const isPhoenix = enemy.visualSet?.id === "the-wanderers-enemy-phoenix";
+        const isCustomAlphaGuardian =
+          isHoarfrostWarden || isFireElemental || isPhoenix;
         let alphaDmgMult = 1.0;
         if (isAlphaSprite) {
           alphaDmgMult = 1.9;
-        } else if (enemy.isAlpha) {
+        } else if (enemy.isAlpha && !isCustomAlphaGuardian) {
           alphaDmgMult = 1.2;
         }
-        const attackDmg = Math.round(arch.attackDamage * alphaDmgMult);
+        const attackDmg = isCustomAlphaGuardian
+          ? (enemy.construct?.stats.attackDamage ?? arch.attackDamage)
+          : Math.round(arch.attackDamage * alphaDmgMult);
         if (control && control.missChance > 0 && rng() < control.missChance) {
           events.push("player-dodged");
+        } else if (isHoarfrostWarden && telegraphKind === "glacier-cleave") {
+          enemyActions.push({ action: "lunge", origin: pos });
+          const baseDir = normalizeDir({
+            x: target.x - pos.x,
+            y: target.y - pos.y,
+          });
+          const baseAngle = Math.atan2(baseDir.y, baseDir.x);
+          const reach = telegraphRadius ?? 3.1;
+          const pDist = Math.hypot(playerPos.x - pos.x, playerPos.y - pos.y);
+          const pAngle = Math.atan2(playerPos.y - pos.y, playerPos.x - pos.x);
+          const diff = Math.abs(
+            Math.atan2(
+              Math.sin(pAngle - baseAngle),
+              Math.cos(pAngle - baseAngle),
+            ),
+          );
+          activeEffects.push({
+            affinity: "frost",
+            angle: baseAngle,
+            color: "#38bdf8",
+            durationSeconds: 0.34,
+            id: `gcleave-${nextIdRef.value++}`,
+            kind: "slash",
+            origin: { ...pos },
+            radius: reach,
+            remainingSeconds: 0.34,
+          });
+          const cleaveCenter = {
+            x: pos.x + baseDir.x * (reach * 0.45),
+            y: pos.y + baseDir.y * (reach * 0.45),
+          };
+          coopOptions?.capturedEnemyAoes?.push({
+            center: cleaveCenter,
+            damage: Math.round(attackDmg * 1.15),
+            radius: reach * 0.62,
+            shape: "circle",
+          });
+          if (pDist <= reach && diff <= 0.92) {
+            tryDamagePlayer(Math.round(attackDmg * 1.15), pos);
+          }
+          damageCompanionsInRadius(pos, reach, attackDmg);
+          attackAnimRemaining = 0.24;
+        } else if (isHoarfrostWarden && telegraphKind === "frost-nova") {
+          enemyActions.push({ action: "snare", origin: pos });
+          const novaRadius = telegraphRadius ?? 3.2;
+          activeEffects.push({
+            affinity: "frost",
+            angle: 0,
+            color: "#0ea5e9",
+            durationSeconds: 0.42,
+            id: `fnova-${nextIdRef.value++}`,
+            kind: "nova",
+            origin: { ...pos },
+            radius: novaRadius,
+            remainingSeconds: 0.42,
+          });
+          nextGroundHazards.push({
+            color: "#38bdf8",
+            damagePerTick: Math.max(6, Math.round(attackDmg * 0.22)),
+            durationSeconds: 3.4,
+            id: `fzone-${nextIdRef.value++}`,
+            kind: "web",
+            ownerTeam: "enemy",
+            position: { ...pos },
+            radius: novaRadius * 0.88,
+            remainingSeconds: 3.4,
+            slowRatio: 0.4,
+            tickAccumulator: 0,
+            tickIntervalSeconds: 0.7,
+          });
+          coopOptions?.capturedEnemyAoes?.push({
+            center: { ...pos },
+            damage: Math.round(attackDmg * 1.05),
+            radius: novaRadius,
+            shape: "circle",
+          });
+          if (
+            Math.hypot(playerPos.x - pos.x, playerPos.y - pos.y) <= novaRadius
+          ) {
+            tryDamagePlayer(Math.round(attackDmg * 1.05), pos);
+          }
+          damageCompanionsInRadius(pos, novaRadius, attackDmg);
+          attackAnimRemaining = 0.28;
+        } else if (isHoarfrostWarden && telegraphKind === "ice-charge") {
+          enemyActions.push({ action: "lunge", origin: pos });
+          const dir = normalizeDir({
+            x: target.x - pos.x,
+            y: target.y - pos.y,
+          });
+          const dashDist = Math.min(
+            5.2,
+            Math.max(
+              2.6,
+              Math.hypot(target.x - pos.x, target.y - pos.y) * 0.96,
+            ),
+          );
+          pos = resolveCollision({
+            x: pos.x + dir.x * dashDist,
+            y: pos.y + dir.y * dashDist,
+          });
+          if (Math.abs(dir.x) > 0.05) facing = dir.x > 0 ? 1 : -1;
+          const impactRadius = 1.95;
+          activeEffects.push({
+            affinity: "frost",
+            angle: Math.atan2(dir.y, dir.x),
+            color: "#7dd3fc",
+            durationSeconds: 0.3,
+            id: `icharge-${nextIdRef.value++}`,
+            kind: "nova",
+            origin: { ...pos },
+            radius: impactRadius,
+            remainingSeconds: 0.3,
+          });
+          coopOptions?.capturedEnemyAoes?.push({
+            center: { ...pos },
+            damage: Math.round(attackDmg * 1.25),
+            radius: impactRadius,
+            shape: "circle",
+          });
+          if (
+            Math.hypot(playerPos.x - pos.x, playerPos.y - pos.y) <= impactRadius
+          ) {
+            tryDamagePlayer(Math.round(attackDmg * 1.25), pos);
+          }
+          damageCompanionsInRadius(pos, impactRadius, attackDmg);
+          attackAnimRemaining = 0.22;
+        } else if (isFireElemental && telegraphKind === "magma-slam") {
+          enemyActions.push({ action: "boss-slam", origin: pos });
+          const enraged = enemy.health <= enemy.maxHealth * 0.5;
+          const slamRadius = telegraphRadius ?? (enraged ? 3.8 : 3.2);
+          activeEffects.push({
+            affinity: "ember",
+            angle: 0,
+            color: "#f97316",
+            durationSeconds: 0.44,
+            id: `mslam-${nextIdRef.value++}`,
+            kind: "nova",
+            origin: { ...pos },
+            radius: slamRadius,
+            remainingSeconds: 0.44,
+            visualParticleSlot: "ember-nova-ring",
+            visualSourceKey: "player-ability",
+          });
+          nextGroundHazards.push({
+            color: "#ea580c",
+            damagePerTick: Math.max(10, Math.round(attackDmg * 0.26)),
+            durationSeconds: 3.6,
+            id: `mzone-${nextIdRef.value++}`,
+            kind: "flame",
+            ownerTeam: "enemy",
+            position: { ...pos },
+            radius: slamRadius * 0.88,
+            remainingSeconds: 3.6,
+            slowRatio: 0.15,
+            tickAccumulator: 0,
+            tickIntervalSeconds: 0.65,
+          });
+          coopOptions?.capturedEnemyAoes?.push({
+            center: { ...pos },
+            damage: Math.round(attackDmg * 1.18),
+            radius: slamRadius,
+            shape: "circle",
+          });
+          if (
+            Math.hypot(playerPos.x - pos.x, playerPos.y - pos.y) <= slamRadius
+          ) {
+            tryDamagePlayer(Math.round(attackDmg * 1.18), pos);
+          }
+          damageCompanionsInRadius(pos, slamRadius, attackDmg);
+          attackAnimRemaining = 0.28;
+        } else if (isFireElemental && telegraphKind === "cinder-fissure") {
+          enemyActions.push({ action: "volley", origin: pos });
+          const baseDir = normalizeDir({
+            x: target.x - pos.x,
+            y: target.y - pos.y,
+          });
+          const baseAngle = Math.atan2(baseDir.y, baseDir.x);
+          const enraged = enemy.health <= enemy.maxHealth * 0.5;
+          const offsets = enraged
+            ? [-0.34, -0.17, 0, 0.17, 0.34]
+            : [-0.22, 0, 0.22];
+          for (const offset of offsets) {
+            const ang = baseAngle + offset;
+            nextProjectiles.push({
+              color: "#fb923c",
+              damage: Math.round(attackDmg * 0.95),
+              id: `fissure-${nextIdRef.value++}`,
+              position: { ...pos },
+              radius: 0.34,
+              remainingSeconds: 1.55,
+              velocity: {
+                x: Math.cos(ang) * 9.8,
+                y: Math.sin(ang) * 9.8,
+              },
+            });
+          }
+          activeEffects.push({
+            affinity: "ember",
+            angle: baseAngle,
+            color: "#fbbf24",
+            durationSeconds: 0.32,
+            id: `fissurefx-${nextIdRef.value++}`,
+            kind: "slash",
+            origin: { ...pos },
+            radius: 2.3,
+            remainingSeconds: 0.32,
+          });
+          attackAnimRemaining = 0.24;
+        } else if (isFireElemental && telegraphKind === "ember-charge") {
+          enemyActions.push({ action: "lunge", origin: pos });
+          const enraged = enemy.health <= enemy.maxHealth * 0.5;
+          const dir = normalizeDir({
+            x: target.x - pos.x,
+            y: target.y - pos.y,
+          });
+          const dashDist = Math.min(
+            enraged ? 6.2 : 5.4,
+            Math.max(
+              2.8,
+              Math.hypot(target.x - pos.x, target.y - pos.y) * 0.96,
+            ),
+          );
+          const startPos = { ...pos };
+          pos = resolveCollision({
+            x: pos.x + dir.x * dashDist,
+            y: pos.y + dir.y * dashDist,
+          });
+          if (Math.abs(dir.x) > 0.05) facing = dir.x > 0 ? 1 : -1;
+          // Leave a scorching ember patch at the origin when charging
+          nextGroundHazards.push({
+            color: "#f97316",
+            damagePerTick: Math.max(8, Math.round(attackDmg * 0.22)),
+            durationSeconds: 2.6,
+            id: `echarge-wake-${nextIdRef.value++}`,
+            kind: "flame",
+            ownerTeam: "enemy",
+            position: {
+              x: (startPos.x + pos.x) * 0.5,
+              y: (startPos.y + pos.y) * 0.5,
+            },
+            radius: 1.4,
+            remainingSeconds: 2.6,
+            slowRatio: 0,
+            tickAccumulator: 0,
+            tickIntervalSeconds: 0.7,
+          });
+          const impactRadius = enraged ? 2.45 : 2.15;
+          activeEffects.push({
+            affinity: "ember",
+            angle: Math.atan2(dir.y, dir.x),
+            color: "#38bdf8",
+            durationSeconds: 0.34,
+            id: `echarge-${nextIdRef.value++}`,
+            kind: "nova",
+            origin: { ...pos },
+            radius: impactRadius,
+            remainingSeconds: 0.34,
+            visualParticleSlot: "ember-nova-ring",
+            visualSourceKey: "player-ability",
+          });
+          const echargeDmg = Math.round(attackDmg * 1.25);
+          coopOptions?.capturedEnemyAoes?.push({
+            center: { ...pos },
+            damage: echargeDmg,
+            radius: impactRadius,
+            shape: "circle",
+          });
+          if (
+            Math.hypot(playerPos.x - pos.x, playerPos.y - pos.y) <= impactRadius
+          ) {
+            tryDamagePlayer(echargeDmg, pos);
+          }
+          damageCompanionsInRadius(pos, impactRadius, attackDmg);
+          attackAnimRemaining = 0.24;
+        } else if (isPhoenix && telegraphKind === "solar-feather-fan") {
+          enemyActions.push({ action: "volley", origin: pos });
+          const baseDir = normalizeDir({
+            x: target.x - pos.x,
+            y: target.y - pos.y,
+          });
+          const baseAngle = Math.atan2(baseDir.y, baseDir.x);
+          const enraged = enemy.health <= enemy.maxHealth * 0.5;
+          const offsets = enraged
+            ? [-0.54, -0.36, -0.18, 0, 0.18, 0.36, 0.54]
+            : [-0.42, -0.21, 0, 0.21, 0.42];
+          for (const offset of offsets) {
+            const ang = baseAngle + offset;
+            nextProjectiles.push({
+              color: "#fbbf24",
+              damage: Math.round(attackDmg * 0.88),
+              id: `feather-${nextIdRef.value++}`,
+              position: { ...pos },
+              radius: 0.28,
+              remainingSeconds: 1.75,
+              velocity: {
+                x: Math.cos(ang) * 10.6,
+                y: Math.sin(ang) * 10.6,
+              },
+            });
+          }
+          attackAnimRemaining = 0.24;
+        } else if (isPhoenix && telegraphKind === "phoenix-dive") {
+          enemyActions.push({ action: "lunge", origin: pos });
+          const enraged = enemy.health <= enemy.maxHealth * 0.5;
+          const dir = normalizeDir({
+            x: target.x - pos.x,
+            y: target.y - pos.y,
+          });
+          const dashDist = Math.min(
+            enraged ? 6.8 : 6.0,
+            Math.max(
+              3.0,
+              Math.hypot(target.x - pos.x, target.y - pos.y) * 0.98,
+            ),
+          );
+          const startPos = { ...pos };
+          pos = resolveCollision({
+            x: pos.x + dir.x * dashDist,
+            y: pos.y + dir.y * dashDist,
+          });
+          if (Math.abs(dir.x) > 0.05) facing = dir.x > 0 ? 1 : -1;
+          if (enraged) {
+            nextGroundHazards.push({
+              color: "#f59e0b",
+              damagePerTick: Math.max(8, Math.round(attackDmg * 0.22)),
+              durationSeconds: 3.0,
+              id: `pdive-trail-${nextIdRef.value++}`,
+              kind: "flame",
+              ownerTeam: "enemy",
+              position: {
+                x: (startPos.x + pos.x) * 0.5,
+                y: (startPos.y + pos.y) * 0.5,
+              },
+              radius: 1.55,
+              remainingSeconds: 3.0,
+              slowRatio: 0,
+              tickAccumulator: 0,
+              tickIntervalSeconds: 0.65,
+            });
+          }
+          const impactRadius = enraged ? 2.55 : 2.25;
+          activeEffects.push({
+            affinity: "ember",
+            angle: Math.atan2(dir.y, dir.x),
+            color: "#f97316",
+            durationSeconds: 0.36,
+            id: `pdive-${nextIdRef.value++}`,
+            kind: "nova",
+            origin: { ...pos },
+            radius: impactRadius,
+            remainingSeconds: 0.36,
+            visualParticleSlot: "ember-nova-ring",
+            visualSourceKey: "player-ability",
+          });
+          coopOptions?.capturedEnemyAoes?.push({
+            center: { ...pos },
+            damage: Math.round(attackDmg * 1.28),
+            radius: impactRadius,
+            shape: "circle",
+          });
+          if (
+            Math.hypot(playerPos.x - pos.x, playerPos.y - pos.y) <= impactRadius
+          ) {
+            tryDamagePlayer(Math.round(attackDmg * 1.28), pos);
+          }
+          damageCompanionsInRadius(pos, impactRadius, attackDmg);
+          attackAnimRemaining = 0.26;
+        } else if (isPhoenix && telegraphKind === "supernova-ring") {
+          enemyActions.push({ action: "boss-slam", origin: pos });
+          const enraged = enemy.health <= enemy.maxHealth * 0.5;
+          const novaRadius = telegraphRadius ?? (enraged ? 4.3 : 3.6);
+          activeEffects.push({
+            affinity: "ember",
+            angle: 0,
+            color: "#fbbf24",
+            durationSeconds: 0.48,
+            id: `snova-${nextIdRef.value++}`,
+            kind: "nova",
+            origin: { ...pos },
+            radius: novaRadius,
+            remainingSeconds: 0.48,
+            visualParticleSlot: "ember-nova-ring",
+            visualSourceKey: "player-ability",
+          });
+          nextGroundHazards.push({
+            color: "#f97316",
+            damagePerTick: Math.max(9, Math.round(attackDmg * 0.24)),
+            durationSeconds: 3.4,
+            id: `szone-${nextIdRef.value++}`,
+            kind: "flame",
+            ownerTeam: "enemy",
+            position: { ...pos },
+            radius: novaRadius * 0.86,
+            remainingSeconds: 3.4,
+            slowRatio: 0,
+            tickAccumulator: 0,
+            tickIntervalSeconds: 0.65,
+          });
+          coopOptions?.capturedEnemyAoes?.push({
+            center: { ...pos },
+            damage: Math.round(attackDmg * 1.15),
+            radius: novaRadius,
+            shape: "circle",
+          });
+          if (
+            Math.hypot(playerPos.x - pos.x, playerPos.y - pos.y) <= novaRadius
+          ) {
+            tryDamagePlayer(Math.round(attackDmg * 1.15), pos);
+          }
+          damageCompanionsInRadius(pos, novaRadius, attackDmg);
+          attackAnimRemaining = 0.3;
         } else if (isAlphaSprite && telegraphKind === "ember-volley") {
           enemyActions.push({ action: "volley", origin: pos });
           const baseDir = normalizeDir({
@@ -7876,6 +8651,12 @@ export function stepGameplayLoop(
             visualParticleSlot: "verdant-zone",
             visualSourceKey: "player-ability",
           });
+          coopOptions?.capturedEnemyAoes?.push({
+            center: { ...target },
+            damage: Math.round(attackDmg * 1.15),
+            radius: snareRadius,
+            shape: "circle",
+          });
           if (dist <= snareRadius) {
             tryDamagePlayer(Math.round(attackDmg * 1.15), target);
           }
@@ -7912,6 +8693,12 @@ export function stepGameplayLoop(
             remainingSeconds: 0.3,
             visualParticleSlot: "ember-nova-ring",
             visualSourceKey: "player-ability",
+          });
+          coopOptions?.capturedEnemyAoes?.push({
+            center: { ...pos },
+            damage: Math.round(attackDmg * 1.25),
+            radius: impactRadius,
+            shape: "circle",
           });
           const slamDist = Math.hypot(playerPos.x - pos.x, playerPos.y - pos.y);
           if (slamDist <= impactRadius) {
@@ -7976,7 +8763,25 @@ export function stepGameplayLoop(
         const alphaEnraged =
           isAlphaSprite && enemy.health <= enemy.maxHealth * 0.5;
         let resolvedCooldown = arch.attackCooldownSeconds;
-        if (alphaEnraged) {
+        const isWardenEnraged =
+          isHoarfrostWarden && enemy.health <= enemy.maxHealth * 0.5;
+        const isElementalEnraged =
+          isFireElemental && enemy.health <= enemy.maxHealth * 0.5;
+        const isPhoenixEnraged =
+          isPhoenix && enemy.health <= enemy.maxHealth * 0.5;
+        if (isPhoenixEnraged) {
+          resolvedCooldown = 1.25;
+        } else if (isPhoenix) {
+          resolvedCooldown = 1.68;
+        } else if (isElementalEnraged) {
+          resolvedCooldown = 1.32;
+        } else if (isFireElemental) {
+          resolvedCooldown = 1.75;
+        } else if (isWardenEnraged) {
+          resolvedCooldown = 1.45;
+        } else if (isHoarfrostWarden) {
+          resolvedCooldown = 1.85;
+        } else if (alphaEnraged) {
           resolvedCooldown = 0.3;
         } else if (isAlphaSprite) {
           resolvedCooldown = 0.46;
@@ -7990,8 +8795,144 @@ export function stepGameplayLoop(
       if (Math.abs(toPlayerX) > 0.05) {
         facing = toPlayerX > 0 ? 1 : -1;
       }
-      if (distToPlayer <= arch.attackRange && attackCooldown <= 0) {
-        if (enemy.isAlpha && enemy.kind === "sprite") {
+      let customAttackRange = arch.attackRange;
+      if (enemy.visualSet?.id === "the-wanderers-enemy-hoarfrost-warden") {
+        customAttackRange = 6.4;
+      } else if (enemy.visualSet?.id === "the-wanderers-enemy-fire-elemental") {
+        customAttackRange = 6.8;
+      } else if (enemy.visualSet?.id === "the-wanderers-enemy-phoenix") {
+        customAttackRange = 7.2;
+      }
+      if (distToPlayer <= customAttackRange && attackCooldown <= 0) {
+        if (enemy.visualSet?.id === "the-wanderers-enemy-fire-elemental") {
+          const elementalEnraged = enemy.health <= enemy.maxHealth * 0.5;
+          const patternCycle: ReadonlyArray<{
+            duration: number;
+            kind: "magma-slam" | "cinder-fissure" | "ember-charge";
+            radius: number;
+            slot: string;
+          }> = [
+            {
+              duration: 0.5,
+              kind: "magma-slam",
+              radius: elementalEnraged ? 3.8 : 3.2,
+              slot: "attack-magma-slam",
+            },
+            {
+              duration: 0.42,
+              kind: "cinder-fissure",
+              radius: 6.4,
+              slot: "attack-cinder-fissure",
+            },
+            {
+              duration: 0.4,
+              kind: "ember-charge",
+              radius: elementalEnraged ? 2.45 : 2.15,
+              slot: "attack-ember-charge",
+            },
+          ];
+          const chosenIdx =
+            distToPlayer > 4.2 && attackPatternIndex % 3 !== 2
+              ? 2
+              : attackPatternIndex % patternCycle.length;
+          const chosen = patternCycle[chosenIdx] ?? patternCycle[0];
+          if (chosen) {
+            telegraphKind = chosen.kind;
+            telegraphDuration = chosen.duration;
+            telegraphRadius = chosen.radius;
+            telegraphRemaining = chosen.duration;
+            attackAnimSlot = chosen.slot;
+            attackAnimRemaining = chosen.duration + 0.24;
+          }
+          telegraphTarget = { ...aiTargetPos };
+          attackPatternIndex = (attackPatternIndex + 1) % patternCycle.length;
+        } else if (enemy.visualSet?.id === "the-wanderers-enemy-phoenix") {
+          const phoenixEnraged = enemy.health <= enemy.maxHealth * 0.5;
+          const patternCycle: ReadonlyArray<{
+            duration: number;
+            kind: "solar-feather-fan" | "phoenix-dive" | "supernova-ring";
+            radius: number;
+            slot: string;
+          }> = [
+            {
+              duration: 0.44,
+              kind: "solar-feather-fan",
+              radius: 6.6,
+              slot: "attack-solar-feather-fan",
+            },
+            {
+              duration: 0.42,
+              kind: "phoenix-dive",
+              radius: phoenixEnraged ? 2.55 : 2.25,
+              slot: "attack-phoenix-dive",
+            },
+            {
+              duration: 0.52,
+              kind: "supernova-ring",
+              radius: phoenixEnraged ? 4.3 : 3.6,
+              slot: "attack-supernova-ring",
+            },
+          ];
+          const chosenIdx =
+            distToPlayer > 4.4 && attackPatternIndex % 3 !== 1
+              ? 1
+              : attackPatternIndex % patternCycle.length;
+          const chosen = patternCycle[chosenIdx] ?? patternCycle[0];
+          if (chosen) {
+            telegraphKind = chosen.kind;
+            telegraphDuration = chosen.duration;
+            telegraphRadius = chosen.radius;
+            telegraphRemaining = chosen.duration;
+            attackAnimSlot = chosen.slot;
+            attackAnimRemaining = chosen.duration + 0.26;
+          }
+          telegraphTarget = { ...aiTargetPos };
+          attackPatternIndex = (attackPatternIndex + 1) % patternCycle.length;
+        } else if (
+          enemy.visualSet?.id === "the-wanderers-enemy-hoarfrost-warden"
+        ) {
+          const wardenEnraged = enemy.health <= enemy.maxHealth * 0.5;
+          const patternCycle: ReadonlyArray<{
+            duration: number;
+            kind: "glacier-cleave" | "frost-nova" | "ice-charge";
+            radius: number;
+            slot: string;
+          }> = [
+            {
+              duration: 0.42,
+              kind: "glacier-cleave",
+              radius: 3.1,
+              slot: "attack-glacier-cleave",
+            },
+            {
+              duration: 0.52,
+              kind: "frost-nova",
+              radius: wardenEnraged ? 3.8 : 3.2,
+              slot: "attack-frost-nova",
+            },
+            {
+              duration: 0.4,
+              kind: "ice-charge",
+              radius: 1.95,
+              slot: "attack-ice-charge",
+            },
+          ];
+          const chosenIdx =
+            distToPlayer > 4.2 && attackPatternIndex % 3 !== 2
+              ? 2
+              : attackPatternIndex % patternCycle.length;
+          const chosen = patternCycle[chosenIdx] ?? patternCycle[0];
+          if (chosen) {
+            telegraphKind = chosen.kind;
+            telegraphDuration = chosen.duration;
+            telegraphRadius = chosen.radius;
+            telegraphRemaining = chosen.duration;
+            attackAnimSlot = chosen.slot;
+            attackAnimRemaining = chosen.duration + 0.24;
+          }
+          telegraphTarget = { ...aiTargetPos };
+          attackPatternIndex = (attackPatternIndex + 1) % patternCycle.length;
+        } else if (enemy.isAlpha && enemy.kind === "sprite") {
           // Cycle 3 signature Alpha Bramble Sprite patterns:
           // 0: Ember Fork Volley (3-bolt spread; 5-bolt enraged), 1: Bramble Snare Ring (AoE + hazard), 2: Horned Mask Charge (gap-closer)
           const patternCycle: ReadonlyArray<{
@@ -8384,6 +9325,12 @@ export function stepGameplayLoop(
         remainingSeconds: 0.42,
       });
       nextIdRef.value += 1;
+      coopOptions?.capturedEnemyAoes?.push({
+        center: { ...prevEnemy.position },
+        damage: burstDmg,
+        radius: burstRadius,
+        shape: "circle",
+      });
       const d = Math.hypot(
         playerPos.x - prevEnemy.position.x,
         playerPos.y - prevEnemy.position.y,
@@ -8665,6 +9612,11 @@ export function stepGameplayLoop(
       ? gameplay.passives.filter((p) => !expiredPassiveDefIds.has(p.id))
       : gameplay.passives;
 
+  const enemiesUnchanged =
+    workingEnemies === gameplay.enemies &&
+    nextEnemies.length === workingEnemies.length &&
+    nextEnemies.every((entry, idx) => entry === workingEnemies[idx]);
+
   let nextGameplay: GameplayState = {
     ...gameplay,
     abilityCharges: nextAbilityCharges,
@@ -8688,7 +9640,7 @@ export function stepGameplayLoop(
     defeatedEncounterIds,
     discoveredLoreIds,
     dyingEnemies,
-    enemies: nextEnemies,
+    enemies: enemiesUnchanged ? gameplay.enemies : nextEnemies,
     floatingTexts,
     foragePickups: remainingForage,
     ...(droppedGems.length > 0
@@ -8800,6 +9752,7 @@ export function stepGameplayLoop(
         extraModifiers: flurryModifiers,
         ignoreCooldown: true,
         rng,
+        walls: world?.walls,
       },
     );
     nextGameplay = flurryRes.gameplay;
@@ -8823,7 +9776,9 @@ export function stepGameplayLoop(
       playerPos,
       nextGameplay.bufferedAttackAim,
       resolveCollision,
-      queuedChargeRatio > 0 ? { chargeRatio: queuedChargeRatio, rng } : { rng },
+      queuedChargeRatio > 0
+        ? { chargeRatio: queuedChargeRatio, rng, walls: world?.walls }
+        : { rng, walls: world?.walls },
     );
     nextGameplay = queued.gameplay;
     playerHealAmount += queued.playerHealAmount;
@@ -9076,18 +10031,39 @@ export function stepGameplayLoop(
   }
 
   // Land queued evolution skill steps before refunds, so their hits and kills count
+  let resetDodgeCooldown = false;
   if (nextGameplay.runStatus !== "dead") {
+    const isMovementDashing =
+      playerIsDodging ||
+      (nextGameplay.powerLab?.movementForm.transformRemainingSeconds ?? 0) >
+        0 ||
+      Boolean(playerPositionOverride);
+    if (playerPositionOverride) {
+      const warpPylons = detonateFrostPylonsAlongDash(
+        nextGameplay,
+        playerPos,
+        playerPositionOverride,
+      );
+      if (warpPylons.detonatedCount > 0) {
+        nextGameplay = warpPylons.gameplay;
+        resetDodgeCooldown = true;
+      }
+    }
     const evolutionStep = stepEvolutionRuntime(
       nextGameplay,
       dt,
-      playerPos,
+      playerPositionOverride ?? playerPos,
       (state, effect, origin, aim) =>
         executeAbilityEffect(state, effect, origin, aim, resolveCollision, rng),
       resolveCollision,
+      isMovementDashing,
     );
     nextGameplay = evolutionStep.gameplay;
     playerHealAmount += evolutionStep.heal;
     events.push(...evolutionStep.events);
+    if (evolutionStep.resetDodgeCooldown) {
+      resetDodgeCooldown = true;
+    }
   }
 
   // Advance Rune Citadel fortresses and refresh barrier whenever the player crosses in or out
@@ -9348,6 +10324,7 @@ export function stepGameplayLoop(
       : playerPositionOverride,
     playerPositionOverrideIgnoresInterior:
       !activeBossIntro && playerPositionOverrideIgnoresInterior,
+    ...(resetDodgeCooldown ? { resetDodgeCooldown: true } : {}),
   };
 }
 
@@ -13274,6 +14251,10 @@ export function grantSharedKillXp(
     return { gameplay, healAmount: 0 };
   }
   const countKill = options?.countKill ?? true;
+  const alreadyMaxLevel = gameplay.level >= MAX_CHARACTER_LEVEL;
+  if (alreadyMaxLevel && !isAlpha && !countKill) {
+    return { gameplay, healAmount: 0 };
+  }
   const floatingTexts = [...gameplay.floatingTexts];
   const activeEffects = [...gameplay.activeEffects];
   const nextIdRef = { value: gameplay.nextEffectId };
@@ -13300,13 +14281,23 @@ export function grantSharedKillXp(
     gameplay.evolutionTier2FormId,
     gameplay.evolutionTier3FormId,
   );
-  pushFloatingText(
-    floatingTexts,
-    nextIdRef,
-    { x: playerPos.x, y: playerPos.y + 0.45 },
-    isAlpha ? `+${gainedXp} XP · +1 PT!` : `+${gainedXp} XP`,
-    "#f59e0b",
-  );
+  if (!alreadyMaxLevel) {
+    pushFloatingText(
+      floatingTexts,
+      nextIdRef,
+      { x: playerPos.x, y: playerPos.y + 0.45 },
+      isAlpha ? `+${gainedXp} XP · +1 PT!` : `+${gainedXp} XP`,
+      "#f59e0b",
+    );
+  } else if (isAlpha) {
+    pushFloatingText(
+      floatingTexts,
+      nextIdRef,
+      { x: playerPos.x, y: playerPos.y + 0.45 },
+      "+1 PT!",
+      "#f59e0b",
+    );
+  }
   return {
     gameplay: ensureEvolutionGemOrbsSpawned(
       {

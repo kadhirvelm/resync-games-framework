@@ -57,7 +57,6 @@ export {
   drawBoostPickup,
   drawBossArenaZones,
   drawDifficultyRings,
-  drawEngravedOriginControls,
   drawEvolutionGemPickup,
   drawForageSpot,
   drawGemPickup,

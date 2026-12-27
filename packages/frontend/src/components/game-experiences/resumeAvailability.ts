@@ -4,6 +4,7 @@ import {
   SIM_SAVE_VERSION,
   saveSlotKey,
 } from "@/components/descent/logic/sim";
+import { hasStoredWanderersSave } from "@/components/the-wanderers/logic/saveSlots";
 import { STORAGE_KEYS } from "@/components/tower/persistence";
 import type { GameExperienceId } from "./gameExperienceTypes";
 
@@ -78,5 +79,6 @@ export function getResumeExperienceIds(
   const ids = new Set<GameExperienceId>();
   if (hasStoredTowerClimb(storage)) ids.add("towers-of-coreborn");
   if (hasStoredDescentRun(storage)) ids.add("descent");
+  if (hasStoredWanderersSave(storage)) ids.add("the-wanderers");
   return ids;
 }

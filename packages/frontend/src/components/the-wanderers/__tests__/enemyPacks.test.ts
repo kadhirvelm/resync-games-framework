@@ -4,17 +4,20 @@ import {
   sanitizeWildsSpawnPositions,
   stepGameplayLoop,
 } from "../logic/gameplayLoop";
+import {
+  getDiscreteRoomAtPoint,
+  RADIAL_FLOOR_PLANS,
+} from "../logic/towerRoomLayouts";
 import { DEFAULT_WANDERER_CONFIG } from "../logic/wandererSimulation";
 import {
   generateSketchWorld,
-  getRoomAtPoint,
   TOWER_STAIRCASE_PORTALS,
 } from "../logic/worldMap";
 
 const identityResolve = (pt: { x: number; y: number }) => pt;
 
 describe("The Wanderers · Curated Enemy Packs & Spatial Distribution", () => {
-  test("spawns 72 explicitly authored non-boss enemies (24 per Act) with zero blind -pair clones", () => {
+  test("spawns 134 explicitly authored non-boss enemies across all 23 Tower encounter rooms with zero blind -pair clones", () => {
     const state = createInitialGameplayState(
       DEFAULT_WANDERER_CONFIG,
       1,
@@ -22,22 +25,39 @@ describe("The Wanderers · Curated Enemy Packs & Spatial Distribution", () => {
       13,
     );
     const nonBosses = state.enemies.filter((e) => !e.isBoss);
-    expect(nonBosses).toHaveLength(72);
+    expect(nonBosses).toHaveLength(134);
 
     const uniqueIds = new Set(nonBosses.map((e) => e.id));
-    expect(uniqueIds.size).toBe(72);
+    expect(uniqueIds.size).toBe(134);
     expect(nonBosses.some((e) => e.id.endsWith("-pair"))).toBe(false);
 
     const byBiome = { earth: 0, fire: 0, frost: 0 };
     for (const enemy of nonBosses) {
-      const room = getRoomAtPoint(enemy.position);
+      const room = getDiscreteRoomAtPoint(enemy.position);
       expect(room).toBeDefined();
-      expect(room?.kind).toBe("combat");
-      if (room?.biome) {
-        byBiome[room.biome] += 1;
+      if (!room) continue;
+      expect(["combat", "treasure", "relic", "elite"]).toContain(room.role);
+      byBiome[room.biome] += 1;
+    }
+    expect(byBiome).toEqual({ earth: 56, fire: 39, frost: 39 });
+
+    // Every outer encounter room across all 3 radial floors has >= 4 enemies; entry/fountain/boss rooms have 0 non-bosses.
+    for (const plan of RADIAL_FLOOR_PLANS) {
+      for (const room of plan.rooms) {
+        const count = nonBosses.filter(
+          (e) => getDiscreteRoomAtPoint(e.position)?.id === room.id,
+        ).length;
+        if (
+          room.role === "entry" ||
+          room.role === "fountain" ||
+          room.role === "boss"
+        ) {
+          expect(count).toBe(0);
+        } else {
+          expect(count).toBeGreaterThanOrEqual(4);
+        }
       }
     }
-    expect(byBiome).toEqual({ earth: 24, fire: 24, frost: 24 });
   });
 
   test("distributes enemies with >= 3.5u separation, wall clearance, and safe staircase survey pockets", () => {
@@ -95,7 +115,7 @@ describe("The Wanderers · Curated Enemy Packs & Spatial Distribution", () => {
     }
   });
 
-  test("groups all 72 enemies into 24 synergistic 3-enemy packs with mixed roles and staggered opening cooldowns", () => {
+  test("groups all 134 enemies into synergistic 2–4 enemy packs with mixed roles and staggered opening cooldowns", () => {
     const state = createInitialGameplayState(
       DEFAULT_WANDERER_CONFIG,
       1,
@@ -114,9 +134,10 @@ describe("The Wanderers · Curated Enemy Packs & Spatial Distribution", () => {
       packs.set(enemy.packId, list);
     }
 
-    expect(packs.size).toBe(24);
+    expect(packs.size).toBeGreaterThanOrEqual(40);
     for (const [, members] of packs) {
-      expect(members).toHaveLength(3);
+      expect(members.length).toBeGreaterThanOrEqual(2);
+      expect(members.length).toBeLessThanOrEqual(4);
       const roles = new Set(members.map((m) => m.packRole));
       expect(roles.size).toBeGreaterThanOrEqual(2);
       const archetypes = new Set(

@@ -28,27 +28,74 @@
   color: #263349;
   display: grid;
   grid-template-columns: 35% minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: min(84vh, 660px);
   max-height: min(84vh, 660px);
+  overflow: hidden;
   position: relative;
   width: min(860px, 100%);
   z-index: 1;
 }
 
-/* LEFT PANE — Illustrated scenic NPC stage (mirrors .inspectLeft) */
+.modalSolo {
+  display: flex;
+  justify-content: center;
+  max-width: 100%;
+  position: relative;
+  width: min(860px, 100%);
+  z-index: 1;
+}
+
+.modalCluster {
+  align-items: stretch;
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 860px) 340px;
+  height: min(84vh, 660px);
+  justify-content: center;
+  max-height: min(84vh, 660px);
+  max-width: 1216px;
+  position: relative;
+  width: 100%;
+  z-index: 1;
+
+  > .modal {
+    height: 100%;
+    max-height: 100%;
+    width: 100%;
+  }
+}
+
+.sidePanelSlot {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* LEFT PANE — Painted storybook NPC stage (mirrors CharacterSheetModal / BackpackModal) */
 .npcLeft {
-  background: linear-gradient(#fff4ce, #fff9e7 40%, #7cab77 75%);
+  background:
+    url("/the-wanderers/ui/town-stage-bg.webp") center 58% / cover no-repeat,
+    linear-gradient(180deg, #fffaf0 0%, #f5eedc 100%);
   border-radius: 21px 0 0 21px;
   border-right: 3px solid #263349;
   display: grid;
   grid-template-rows: auto 1fr auto;
-  overflow: hidden;
+  min-height: 0;
+  overflow: hidden auto;
 
   &[data-theme="twilight"] {
-    background: linear-gradient(#ede9fe, #f5f3ff 40%, #625891 75%);
+    background:
+      url("/the-wanderers/ui/boosts-stage-bg.webp") bottom center / cover
+        no-repeat,
+      linear-gradient(180deg, #fffaf0 0%, #f5eedc 100%);
   }
 
   &[data-theme="hearth"] {
-    background: linear-gradient(#ffedd5, #fff7ed 40%, #b89563 75%);
+    background:
+      url("/the-wanderers/ui/weapon-stage-bg.webp") bottom center / cover
+        no-repeat,
+      linear-gradient(180deg, #fffaf0 0%, #f5eedc 100%);
   }
 }
 
@@ -91,13 +138,6 @@
   min-height: 240px;
   place-items: center;
   position: relative;
-}
-
-.landscape {
-  height: 100%;
-  inset: 0;
-  position: absolute;
-  width: 100%;
 }
 
 .emoteBubble {
@@ -159,15 +199,19 @@
 .portraitImage {
   border-radius: 14px;
   display: block;
+  filter: drop-shadow(0 4px 0 rgb(38 51 73 / 18%));
+  height: 228px;
   object-fit: contain;
+  width: 228px;
 }
 
 .portraitStrip {
   border-radius: 14px;
-  height: 176px;
+  filter: drop-shadow(0 4px 0 rgb(38 51 73 / 18%));
+  height: 228px;
   overflow: hidden;
   position: relative;
-  width: 176px;
+  width: 228px;
 }
 
 .portraitStripSheet {
@@ -178,13 +222,16 @@
 }
 
 .stageFloorPad {
-  background: #294f494a;
-  border: 2px solid #294f4933;
+  background: radial-gradient(
+    ellipse at center,
+    rgb(38 51 73 / 20%) 0%,
+    transparent 72%
+  );
   border-radius: 50%;
-  height: 22px;
+  height: 20px;
   position: absolute;
-  top: calc(50% + 70px);
-  width: 138px;
+  top: calc(50% + 72px);
+  width: 132px;
 }
 
 /* Dark ink footer band (mirrors .inspectBars) */
@@ -252,19 +299,21 @@
 .npcRight {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   min-height: 0;
   min-width: 0;
-  padding: 20px 26px 24px;
+  overflow: hidden auto;
+  padding: 20px 26px 22px;
 }
 
 .npcTopBar {
   align-items: center;
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
 
   h3 {
-    font-size: 25px;
+    font-size: 23px;
     font-weight: 900;
     letter-spacing: -0.04em;
     margin: 0;
@@ -286,6 +335,7 @@
 
 .tabGroup {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -297,13 +347,14 @@
   color: #263349;
   cursor: pointer;
   display: inline-flex;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 850;
   gap: 5px;
-  padding: 5px 12px;
+  padding: 5px 10px;
   transition:
     background-color 120ms ease,
     transform 120ms ease;
+  white-space: nowrap;
 
   &:hover {
     background: #fff0b8;
@@ -344,7 +395,10 @@
   justify-content: space-between;
   min-height: 0;
   overflow-y: auto;
-  padding-right: 2px;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+  scrollbar-color: #26334955 transparent;
+  scrollbar-width: thin;
 }
 
 .speechBubble {
@@ -518,7 +572,10 @@
   gap: 12px;
   min-height: 0;
   overflow-y: auto;
-  padding-right: 2px;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+  scrollbar-color: #26334955 transparent;
+  scrollbar-width: thin;
 }
 
 .rowList {
@@ -770,6 +827,25 @@
   }
 }
 
+@media (width <= 1080px) {
+  .backdrop:has(.modalCluster) {
+    align-items: safe center;
+    overflow: auto;
+  }
+
+  .modalCluster {
+    grid-template-columns: minmax(0, 860px);
+    height: auto;
+    margin-block: auto;
+    max-height: none;
+
+    > .modal {
+      height: min(76vh, 620px);
+      max-height: min(76vh, 620px);
+    }
+  }
+}
+
 /* RESPONSIVE BREAKPOINTS (mirrors CharacterSheetModal) */
 @media (width <= 820px), (height <= 600px) {
   .backdrop {
@@ -779,8 +855,9 @@
   }
 
   .modal {
+    height: min(92vh, 660px);
     margin-block: auto;
-    max-height: none;
+    max-height: calc(100vh - 20px);
   }
 
   .npcRight {
@@ -841,5 +918,23 @@
     &::before {
       display: none;
     }
+  }
+}
+
+@media (width <= 680px) {
+  .modal {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .npcLeft {
+    overflow: hidden;
+  }
+
+  .npcFooterBar {
+    grid-column: 1 / -1;
+  }
+
+  .npcTopBar {
+    flex-wrap: wrap;
   }
 }

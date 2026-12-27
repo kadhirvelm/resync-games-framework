@@ -198,9 +198,19 @@ test("static kills alone earn each evolution before its boss without skipping a 
   let bank = 0;
   let level = 1;
   const checkpoints = [];
-  for (const e of [...game.enemies].sort(
-    (a, b) => a.position.x - b.position.x,
-  )) {
+  const floorRank = (x: number): number => {
+    if (x <= -76) return 1;
+    if (x <= 72) return 2;
+    if (x <= 228) return 3;
+    return 4;
+  };
+  for (const e of [...game.enemies].sort((a, b) => {
+    const fa = floorRank(a.position.x);
+    const fb = floorRank(b.position.x);
+    if (fa !== fb) return fa - fb;
+    if (a.isBoss !== b.isBoss) return a.isBoss ? 1 : -1;
+    return a.position.x - b.position.x;
+  })) {
     if (e.isBoss) checkpoints.push(level);
     bank += enemyKillXp(e);
     while (level < 30 && bank >= getXpForNextLevel(level)) {
@@ -209,13 +219,12 @@ test("static kills alone earn each evolution before its boss without skipping a 
     }
   }
   expect(checkpoints).toEqual([10, 20, 30, 30]);
-  // Hyperbolic armor curve (K = 50, capped at 75% DR, symmetric negative shred)
+  // Hyperbolic armor curve (K = 80, capped at 65% DR, symmetric negative shred)
   expect(damageAfterArmor(100, 0)).toBe(100);
-  expect(damageAfterArmor(100, 25)).toBe(67);
-  expect(damageAfterArmor(100, 50)).toBe(50);
-  expect(damageAfterArmor(100, 100)).toBe(33);
-  expect(damageAfterArmor(100, 999)).toBe(25);
-  expect(damageAfterArmor(100, -50)).toBe(150);
+  expect(damageAfterArmor(100, 40)).toBe(67);
+  expect(damageAfterArmor(100, 80)).toBe(50);
+  expect(damageAfterArmor(100, 999)).toBe(35);
+  expect(damageAfterArmor(100, -80)).toBe(150);
 });
 
 test("forge respects dormant bosses, wards, intermediate gates and final rebirth", () => {
@@ -287,13 +296,17 @@ test("alpha kills pay the same XP by status or spear and only release the relic 
   expect(tick.xp).toBe(stab.xp);
   expect(tick.unspentStatPoints).toBe(stab.unspentStatPoints);
   expect(tick.collectedItems).toHaveLength(0);
-  const claimed = stepGameplayLoop(
-    { ...tick, hitStopSeconds: 0 },
-    cache.point,
-    false,
-    0.03,
-  ).gameplay;
-  expect(claimed.stats.wildsTraits).toContain(cache.item.wildsTrait);
+  // Hoarfrost Warden holds its full Alpha death animation before releasing the relic.
+  let afterDeath = { ...tick, hitStopSeconds: 0 };
+  for (let i = 0; i < 40; i += 1) {
+    afterDeath = stepGameplayLoop(
+      { ...afterDeath, hitStopSeconds: 0 },
+      cache.point,
+      false,
+      0.05,
+    ).gameplay;
+  }
+  expect(afterDeath.stats.wildsTraits).toContain(cache.item.wildsTrait);
   expect(relicDamageMultiplier(["hunt", "giant"], weak)).toBeCloseTo(1.45);
   expect(relicDamageMultiplier(["hunt", "giant"], guard)).toBeCloseTo(1.15);
 });

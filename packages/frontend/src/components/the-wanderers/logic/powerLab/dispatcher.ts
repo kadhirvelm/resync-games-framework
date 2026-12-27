@@ -22,6 +22,7 @@ import {
 } from "../gameplayLoop";
 import { enemyImpactMaterial } from "../gameplayTypes";
 import type { ExtendedMeleeBehavior } from "../meleeBehaviors";
+import { computePassiveLifestealHeal } from "../passives";
 import { MAX_PAYLOAD_ACTIVATIONS_PER_STEP } from "../projectileBehaviors";
 import {
   type ActiveExtendedStatus,
@@ -214,6 +215,7 @@ export interface WorkingCombatArena {
     leechHealPerHit: number;
   };
   leechHealAccumulated?: number;
+  weaponLifestealRatio?: number;
   wildsTraits?: DerivedCharacterStats["wildsTraits"];
   activeEffects: ActiveAttackEffect[];
   alphaBonusPoints: number;
@@ -351,6 +353,15 @@ export function resolveAuthoritativeEnemyHit(
   ) {
     arena.leechHealAccumulated =
       (arena.leechHealAccumulated ?? 0) + charAffinity.leechHealPerHit;
+  }
+  if (arena.weaponLifestealRatio && arena.weaponLifestealRatio > 0) {
+    const gemHeal = computePassiveLifestealHeal(
+      finalDamage,
+      arena.weaponLifestealRatio,
+    );
+    if (gemHeal > 0) {
+      arena.leechHealAccumulated = (arena.leechHealAccumulated ?? 0) + gemHeal;
+    }
   }
   const preHitHp = target.health;
   const rebirthPending =

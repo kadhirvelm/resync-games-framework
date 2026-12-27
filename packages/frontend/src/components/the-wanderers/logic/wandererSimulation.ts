@@ -54,6 +54,7 @@ export interface WandererState {
   activity: WandererActivity;
   afterimages: DodgeAfterimage[];
   dodgeBufferRemainingSeconds: number;
+  bufferedDodgeDirection?: GridPoint;
   dodgeCooldownRemainingSeconds: number;
   dodgeDirection: GridPoint;
   dodgeReadyFlashSeconds: number;
@@ -413,6 +414,7 @@ export function requestDodge(
   }
   return {
     ...state,
+    bufferedDodgeDirection: normalizeVector(moveInput) ?? undefined,
     dodgeBufferRemainingSeconds: config.dodgeBufferSeconds,
   };
 }
@@ -646,7 +648,11 @@ export function stepWanderer(
     timers.dodgeCooldownRemainingSeconds <= 0 &&
     timers.mana >= config.dodgeManaCost
   ) {
-    return triggerDodge({ ...state, ...timers }, moveInput, config);
+    return triggerDodge(
+      { ...state, ...timers },
+      normalizeVector(moveInput) ?? state.bufferedDodgeDirection ?? moveInput,
+      config,
+    );
   }
 
   // 1. Active dodge dash with shaped burst curve & seamless exit handoff
@@ -1127,6 +1133,34 @@ export function screenToWorld(
       x: camera.x + (px - width / 2) / scale,
       y: camera.y - (py - height / 2) / scale,
     },
+    bounds,
+  );
+}
+
+/**
+ * Projects a stored cursor position onto the ground beneath the current camera,
+ * so a motionless cursor keeps its on-screen aim while the camera moves.
+ * @param screenPoint - Cursor in canvas CSS pixels, or `null` when off-canvas
+ * @param camera - Current world camera
+ * @param width - Viewport width in CSS pixels
+ * @param height - Viewport height in CSS pixels
+ * @param bounds - World bounds the result is clamped to
+ * @returns Hovered world point, or `null` when the cursor is off-canvas
+ */
+export function projectHoverPoint(
+  screenPoint: GridPoint | null,
+  camera: WorldCamera,
+  width: number,
+  height: number,
+  bounds: GridBounds,
+): GridPoint | null {
+  if (!screenPoint) return null;
+  return screenToWorld(
+    screenPoint.x,
+    screenPoint.y,
+    camera,
+    width,
+    height,
     bounds,
   );
 }

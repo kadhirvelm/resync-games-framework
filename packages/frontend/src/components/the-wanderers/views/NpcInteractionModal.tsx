@@ -2,7 +2,6 @@
 
 import {
   ArrowRight,
-  ChevronDown,
   Coins,
   Flame,
   Gem,
@@ -12,15 +11,8 @@ import {
   Store,
   Tag,
   WandSparkles,
-  X,
 } from "lucide-react";
-import {
-  type CSSProperties,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import { type CSSProperties, useState } from "react";
 import type { GameplayState } from "../logic/gameplayTypes";
 import {
   getBackpackState,
@@ -34,12 +26,7 @@ import {
   evaluateServiceActionAvailability,
   evaluateShopOfferAvailability,
   formatNpcCost,
-  getAvailableDialogueChoices,
   getCurrencyBalance,
-  getDialogueTypewriterConfig,
-  type NpcCategory,
-  type NpcDialogueInteraction,
-  type NpcDialogueNode,
   type NpcInstance,
   type NpcPlayerContext,
   type NpcServiceEffect,
@@ -49,10 +36,13 @@ import {
   resolveActiveNpcSession,
   resolveInteractionSectionTitle,
   resolveNpcRoleBadge,
-  resolveNpcStageTheme,
 } from "../logic/npc";
+import {
+  NpcDialogShell,
+  NpcDialogueView,
+  useDialogueTypewriter,
+} from "./NpcDialogShell";
 import styles from "./NpcInteractionModal.module.scss";
-import { NpcVisualStage } from "./NpcVisualStage";
 
 interface NpcInteractionModalProps {
   gameplay: GameplayState;
@@ -148,64 +138,6 @@ function resolveServiceVisual(effect: NpcServiceEffect): {
         icon: <WandSparkles aria-hidden="true" size={18} />,
       };
   }
-}
-
-/**
- * Typewriter reveal hook for NPC dialogue text with category-tuned pacing
- * (rapid reveal for signposts), click/key instant-finish, and reduced-motion
- * support.
- * @param text - Active dialogue text to reveal
- * @param category - NPC category used to pick reveal speed
- * @returns Revealed character count, typing flag, and instant-finish callback
- */
-function useDialogueTypewriter(text: string | null, category?: NpcCategory) {
-  const [revealedCount, setRevealedCount] = useState(0);
-  const config = useMemo(
-    () => getDialogueTypewriterConfig(category),
-    [category],
-  );
-
-  useEffect(() => {
-    if (!text) {
-      setRevealedCount(0);
-      return;
-    }
-    const reducedMotion =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    if (reducedMotion) {
-      setRevealedCount(text.length);
-      return;
-    }
-    setRevealedCount(0);
-  }, [text]);
-
-  useEffect(() => {
-    if (!text || revealedCount >= text.length) return;
-    const prevChar = revealedCount > 0 ? (text[revealedCount - 1] ?? "") : "";
-    const delay =
-      revealedCount === 0
-        ? config.initialDelayMs
-        : config.stepDelayMs(prevChar);
-    const startedAt = performance.now();
-    const timer = window.setTimeout(() => {
-      const elapsed = Math.max(delay, performance.now() - startedAt);
-      const stepScale = Math.max(1, Math.floor(elapsed / Math.max(1, delay)));
-      const advance = Math.min(
-        config.charsPerStep * stepScale,
-        config.charsPerStep * 4,
-      );
-      setRevealedCount((count) => Math.min(text.length, count + advance));
-    }, delay);
-    return () => window.clearTimeout(timer);
-  }, [config, revealedCount, text]);
-
-  const finishNow = useCallback(() => {
-    if (text) setRevealedCount(text.length);
-  }, [text]);
-
-  const isTyping = Boolean(text && revealedCount < text.length);
-  return { finishNow, isTyping, revealedCount };
 }
 
 /**
@@ -421,104 +353,6 @@ function ShopPanel({
 }
 
 /**
- * Renders a linear or branching dialogue node with typewriter pacing,
- * comic speech bubble pointer, and numbered choice buttons.
- */
-function DialoguePanel({
-  dialogueNode,
-  finishNow,
-  gameplay,
-  isTyping,
-  onSelectDialogueChoice,
-  revealedCount,
-}: {
-  dialogueNode: NpcDialogueNode;
-  finishNow: () => void;
-  gameplay: GameplayState;
-  interaction: NpcDialogueInteraction;
-  isTyping: boolean;
-  onSelectDialogueChoice: (choiceId?: string) => void;
-  revealedCount: number;
-}) {
-  const choices = getAvailableDialogueChoices(
-    dialogueNode,
-    gameplay.worldFlags,
-  );
-  const visibleText = dialogueNode.text.slice(0, revealedCount);
-  const hiddenText = dialogueNode.text.slice(revealedCount);
-
-  return (
-    <div className={styles.dialogueLayout}>
-      <button
-        aria-label={isTyping ? "Finish reading line" : "Dialogue line"}
-        className={styles.speechBubble}
-        data-typing={isTyping}
-        onClick={isTyping ? finishNow : undefined}
-        type="button"
-      >
-        {dialogueNode.speaker ? (
-          <span className={styles.speakerTag}>{dialogueNode.speaker}</span>
-        ) : null}
-        <p className={styles.dialogueText}>
-          <span>{visibleText}</span>
-          {hiddenText ? (
-            <span aria-hidden="true" className={styles.ghostText}>
-              {hiddenText}
-            </span>
-          ) : null}
-        </p>
-        <span aria-hidden="true" className={styles.bubbleCue}>
-          {isTyping ? (
-            "Click or Space to skip"
-          ) : (
-            <ChevronDown className={styles.continueChevron} size={16} />
-          )}
-        </span>
-      </button>
-
-      <div className={styles.choiceList}>
-        {choices.length > 0 ? (
-          choices.map((choice, idx) => (
-            <button
-              className={styles.choiceBtn}
-              key={choice.id}
-              onClick={() => onSelectDialogueChoice(choice.id)}
-              type="button"
-            >
-              <span className={styles.choiceKeycap}>{idx + 1}</span>
-              <span className={styles.choiceLabel}>{choice.label}</span>
-              <ArrowRight
-                aria-hidden="true"
-                className={styles.choiceArrow}
-                size={16}
-                strokeWidth={2.75}
-              />
-            </button>
-          ))
-        ) : (
-          <button
-            className={`${styles.choiceBtn} ${styles.choiceBtnPrimary}`}
-            onClick={() => onSelectDialogueChoice()}
-            type="button"
-          >
-            <span className={styles.choiceKeycap}>Space</span>
-            <span className={styles.choiceLabel}>
-              {dialogueNode.nextNodeId ? "Continue" : "Farewell"}
-            </span>
-            <ArrowRight
-              aria-hidden="true"
-              className={styles.choiceArrow}
-              size={16}
-              strokeWidth={2.75}
-            />
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/**
  * Renders a service interaction panel (healing, upgrades, blessings, custom actions).
  */
 function ServicePanel({
@@ -641,70 +475,9 @@ export function NpcInteractionModal({
     npc?.definition.category,
   );
 
-  const availableChoices = useMemo(() => {
-    if (interaction?.kind !== "dialogue" || !dialogueNode) return [];
-    return getAvailableDialogueChoices(dialogueNode, gameplay.worldFlags);
-  }, [dialogueNode, gameplay.worldFlags, interaction?.kind]);
-
-  useEffect(() => {
-    if (!npc || !interaction) return;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      const isTextField =
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable);
-      if (isTextField) return;
-
-      if (interaction.kind === "dialogue" && dialogueNode) {
-        if (event.code === "Space" || event.code === "Enter") {
-          event.preventDefault();
-          if (isTyping) {
-            finishNow();
-            return;
-          }
-          if (availableChoices.length === 0) {
-            onSelectDialogueChoice();
-            return;
-          }
-          const soleChoice =
-            availableChoices.length === 1 ? availableChoices[0] : undefined;
-          if (soleChoice) {
-            onSelectDialogueChoice(soleChoice.id);
-          }
-          return;
-        }
-
-        if (event.code.startsWith("Digit")) {
-          const index = Number(event.code.slice(5)) - 1;
-          const picked = index >= 0 ? availableChoices[index] : undefined;
-          if (picked) {
-            event.preventDefault();
-            onSelectDialogueChoice(picked.id);
-          }
-        }
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [
-    availableChoices,
-    dialogueNode,
-    finishNow,
-    interaction,
-    isTyping,
-    npc,
-    onSelectDialogueChoice,
-  ]);
-
   if (!npc || !interaction) return null;
 
   const roleBadge = resolveNpcRoleBadge(npc, interaction);
-  const stageTheme = resolveNpcStageTheme(npc);
   const sectionTitle = resolveInteractionSectionTitle(interaction);
   const canSell =
     interaction.kind === "shop" && Boolean(interaction.sellPolicy?.enabled);
@@ -712,184 +485,141 @@ export function NpcInteractionModal({
   const shopCurrencyIds =
     interaction.kind === "shop" ? collectShopCurrencyIds(interaction) : [];
 
+  const footer =
+    interaction.kind === "shop" ? (
+      <div className={styles.footerWallet}>
+        {shopCurrencyIds.map((currencyId) => {
+          const meta = interaction.currencyMeta?.find(
+            (entry) => entry.id === currencyId,
+          );
+          const label = meta?.label ?? currencyId;
+          return (
+            <div className={styles.footerWalletRow} key={currencyId}>
+              <Coins aria-hidden="true" color="#ffdb57" size={16} />
+              <b>{label}</b>
+              <span>{getCurrencyBalance(gameplay, currencyId)}</span>
+            </div>
+          );
+        })}
+      </div>
+    ) : null;
+
+  const headerControls =
+    interaction.kind === "shop" && canSell ? (
+      <div className={styles.tabGroup} role="tablist">
+        <button
+          aria-selected={activeShopTab === "buy"}
+          className={styles.tabPill}
+          data-active={activeShopTab === "buy"}
+          onClick={() => setShopTab("buy")}
+          role="tab"
+          type="button"
+        >
+          <Store aria-hidden="true" size={14} />
+          Buy
+        </button>
+        <button
+          aria-selected={activeShopTab === "sell"}
+          className={styles.tabPill}
+          data-active={activeShopTab === "sell"}
+          onClick={() => setShopTab("sell")}
+          role="tab"
+          type="button"
+        >
+          <Coins aria-hidden="true" size={14} />
+          Sell
+        </button>
+      </div>
+    ) : null;
+
   return (
-    <div className={styles.backdrop}>
-      <button
-        aria-label="Close interaction"
-        className={styles.dismissLayer}
-        onClick={onClose}
-        tabIndex={-1}
-        type="button"
-      />
-      <div
-        aria-labelledby="wanderers-npc-title"
-        aria-modal="true"
-        className={styles.modal}
-        role="dialog"
-      >
-        {/* LEFT PANE — Illustrated NPC stage matching CharacterSheetModal */}
-        <aside className={styles.npcLeft} data-theme={stageTheme}>
-          <div className={styles.npcIdentity}>
-            <span className={styles.rolePill}>{roleBadge}</span>
-            <h2 className={styles.npcName} id="wanderers-npc-title">
-              {npc.definition.name}
-            </h2>
-            {npc.definition.title ? (
-              <span className={styles.npcTitle}>{npc.definition.title}</span>
-            ) : null}
-          </div>
+    <NpcDialogShell
+      footer={footer}
+      headerControls={headerControls}
+      interactionKind={interaction.kind}
+      isSpeaking={isTyping}
+      npc={npc}
+      onClose={onClose}
+      roleBadge={roleBadge}
+      sectionTitle={sectionTitle}
+    >
+      {interaction.kind === "shop" ? (
+        <ShopPanel
+          activeTab={activeShopTab}
+          gameplay={gameplay}
+          interaction={interaction}
+          npc={npc}
+          onBuyOffer={onBuyOffer}
+          onSellBackpackItem={onSellBackpackItem}
+          onSellItem={onSellItem}
+          playerContext={playerContext}
+          statusMessage={statusMessage}
+        />
+      ) : null}
 
-          <NpcVisualStage
-            interactionKind={interaction.kind}
-            isSpeaking={isTyping}
-            npc={npc}
-          />
+      {interaction.kind === "dialogue" && dialogueNode ? (
+        <NpcDialogueView
+          dialogueNode={dialogueNode}
+          finishNow={finishNow}
+          isTyping={isTyping}
+          onSelectChoice={(choice) => onSelectDialogueChoice(choice?.id)}
+          revealedCount={revealedCount}
+          worldFlags={gameplay.worldFlags}
+        />
+      ) : null}
 
-          {interaction.kind === "shop" ? (
-            <div className={styles.npcFooterBar}>
-              <div className={styles.footerWallet}>
-                {shopCurrencyIds.map((currencyId) => {
-                  const meta = interaction.currencyMeta?.find(
-                    (entry) => entry.id === currencyId,
-                  );
-                  const label = meta?.label ?? currencyId;
-                  return (
-                    <div className={styles.footerWalletRow} key={currencyId}>
-                      <Coins aria-hidden="true" color="#ffdb57" size={16} />
-                      <b>{label}</b>
-                      <span>{getCurrencyBalance(gameplay, currencyId)}</span>
-                    </div>
-                  );
-                })}
-              </div>
+      {interaction.kind === "service" ? (
+        <ServicePanel
+          gameplay={gameplay}
+          interaction={interaction}
+          npc={npc}
+          onExecuteService={onExecuteService}
+          playerContext={playerContext}
+          statusMessage={statusMessage}
+        />
+      ) : null}
+
+      {interaction.kind === "custom" ? (
+        <div className={styles.dialogueLayout}>
+          {interaction.description ? (
+            <div className={styles.speechBubble}>
+              <p className={styles.dialogueText}>{interaction.description}</p>
             </div>
           ) : null}
-        </aside>
-
-        {/* RIGHT PANE — Speech bubble, choices, shop wares, services, or portal CTA */}
-        <div className={styles.npcRight}>
-          <div className={styles.npcTopBar}>
-            <h3>{sectionTitle}</h3>
-
-            {interaction.kind === "shop" && canSell ? (
-              <div className={styles.tabGroup} role="tablist">
-                <button
-                  aria-selected={activeShopTab === "buy"}
-                  className={styles.tabPill}
-                  data-active={activeShopTab === "buy"}
-                  onClick={() => setShopTab("buy")}
-                  role="tab"
-                  type="button"
-                >
-                  <Store aria-hidden="true" size={14} />
-                  Buy
-                </button>
-                <button
-                  aria-selected={activeShopTab === "sell"}
-                  className={styles.tabPill}
-                  data-active={activeShopTab === "sell"}
-                  onClick={() => setShopTab("sell")}
-                  role="tab"
-                  type="button"
-                >
-                  <Coins aria-hidden="true" size={14} />
-                  Sell
-                </button>
-              </div>
+          <div className={styles.choiceList}>
+            {onCustomAction ? (
+              <button
+                className={`${styles.choiceBtn} ${styles.choiceBtnPrimary}`}
+                onClick={() =>
+                  onCustomAction(interaction.actionTag, interaction.data)
+                }
+                type="button"
+              >
+                <span className={styles.choiceKeycap}>
+                  <Sparkles aria-hidden="true" size={13} />
+                </span>
+                <span className={styles.choiceLabel}>
+                  {interaction.label ?? "Continue"}
+                </span>
+                <ArrowRight
+                  aria-hidden="true"
+                  className={styles.choiceArrow}
+                  size={16}
+                  strokeWidth={2.75}
+                />
+              </button>
             ) : null}
-
             <button
-              aria-label="Close interaction"
-              className={styles.closeBtn}
+              className={styles.choiceBtn}
               onClick={onClose}
               type="button"
             >
-              <X aria-hidden="true" size={18} />
+              <span className={styles.choiceKeycap}>Esc</span>
+              <span className={styles.choiceLabel}>Stay here</span>
             </button>
           </div>
-
-          {interaction.kind === "shop" ? (
-            <ShopPanel
-              activeTab={activeShopTab}
-              gameplay={gameplay}
-              interaction={interaction}
-              npc={npc}
-              onBuyOffer={onBuyOffer}
-              onSellBackpackItem={onSellBackpackItem}
-              onSellItem={onSellItem}
-              playerContext={playerContext}
-              statusMessage={statusMessage}
-            />
-          ) : null}
-
-          {interaction.kind === "dialogue" && dialogueNode ? (
-            <DialoguePanel
-              dialogueNode={dialogueNode}
-              finishNow={finishNow}
-              gameplay={gameplay}
-              interaction={interaction}
-              isTyping={isTyping}
-              onSelectDialogueChoice={onSelectDialogueChoice}
-              revealedCount={revealedCount}
-            />
-          ) : null}
-
-          {interaction.kind === "service" ? (
-            <ServicePanel
-              gameplay={gameplay}
-              interaction={interaction}
-              npc={npc}
-              onExecuteService={onExecuteService}
-              playerContext={playerContext}
-              statusMessage={statusMessage}
-            />
-          ) : null}
-
-          {interaction.kind === "custom" ? (
-            <div className={styles.dialogueLayout}>
-              {interaction.description ? (
-                <div className={styles.speechBubble}>
-                  <p className={styles.dialogueText}>
-                    {interaction.description}
-                  </p>
-                </div>
-              ) : null}
-              <div className={styles.choiceList}>
-                {onCustomAction ? (
-                  <button
-                    className={`${styles.choiceBtn} ${styles.choiceBtnPrimary}`}
-                    onClick={() =>
-                      onCustomAction(interaction.actionTag, interaction.data)
-                    }
-                    type="button"
-                  >
-                    <span className={styles.choiceKeycap}>
-                      <Sparkles aria-hidden="true" size={13} />
-                    </span>
-                    <span className={styles.choiceLabel}>
-                      {interaction.label ?? "Continue"}
-                    </span>
-                    <ArrowRight
-                      aria-hidden="true"
-                      className={styles.choiceArrow}
-                      size={16}
-                      strokeWidth={2.75}
-                    />
-                  </button>
-                ) : null}
-                <button
-                  className={styles.choiceBtn}
-                  onClick={onClose}
-                  type="button"
-                >
-                  <span className={styles.choiceKeycap}>Esc</span>
-                  <span className={styles.choiceLabel}>Stay here</span>
-                </button>
-              </div>
-            </div>
-          ) : null}
         </div>
-      </div>
-    </div>
+      ) : null}
+    </NpcDialogShell>
   );
 }

@@ -9,6 +9,7 @@ import type {
   WanderersCompactSnapshot,
   WanderersCoopFrameBroadcast,
   WanderersCoopSyncPayload,
+  WanderersCoopZone,
   WanderersDomainEvent,
   WanderersPoint,
   WanderersRunMode,
@@ -18,6 +19,7 @@ import {
   type MutableRefObject,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -141,6 +143,7 @@ export interface UseWanderersRoomResult {
   /** Starts or restarts a seeded authoritative run (host only). */
   startRun: (options?: {
     allowLabMutations?: boolean;
+    initialZone?: WanderersCoopZone;
     mode?: WanderersRunMode;
     seed?: number;
   }) => Promise<WanderersCommandAck>;
@@ -181,6 +184,7 @@ export interface UseWanderersRoomResult {
     events?: WanderersCoopSyncPayload["events"];
     player: WanderersCoopSyncPayload["player"];
     world?: WanderersCoopSyncPayload["world"];
+    zone?: WanderersCoopSyncPayload["zone"];
   }) => Promise<WanderersCommandAck>;
   /** React snapshot of remote party members for HUD strips. */
   teammates: CoopPartyMember[];
@@ -595,6 +599,7 @@ export function useWanderersRoom(
   const startRun = useCallback(
     async (runOptions?: {
       allowLabMutations?: boolean;
+      initialZone?: WanderersCoopZone;
       mode?: WanderersRunMode;
       seed?: number;
     }) => {
@@ -739,6 +744,7 @@ export function useWanderersRoom(
       events?: WanderersCoopSyncPayload["events"];
       player: WanderersCoopSyncPayload["player"];
       world?: WanderersCoopSyncPayload["world"];
+      zone?: WanderersCoopSyncPayload["zone"];
     }) => {
       const activeClient = clientRef.current;
       if (!activeClient) {
@@ -796,41 +802,83 @@ export function useWanderersRoom(
   }, []);
 
   const isOnlineRoom = ui.serverRoom !== null;
-  const labPolicy = getOnlineLabIsolationPolicy(ui.serverState, isOnlineRoom);
+  const isHost = ui.serverRoom?.hostPlayerId === player.id;
+  const allowLabMutationsFlag = ui.serverState?.allowLabMutations;
+  const labPolicy = useMemo(
+    () =>
+      getOnlineLabIsolationPolicy(
+        allowLabMutationsFlag === undefined
+          ? null
+          : { allowLabMutations: allowLabMutationsFlag },
+        isOnlineRoom,
+      ),
+    [allowLabMutationsFlag, isOnlineRoom],
+  );
 
-  return {
-    canApplyLabMutation: labPolicy.allowAdminMutations,
-    canSendCoopFrame,
-    client,
-    clientWorldRef,
-    createRoom,
-    error,
-    hasLivingTeammatesRef,
-    isHost: ui.serverRoom?.hostPlayerId === player.id,
-    isOnlineRoom,
-    joinRoom,
-    labPolicy,
-    leaveRoom,
-    localActor: ui.localActor,
-    needsSync: ui.needsSync,
-    remoteActorsRef,
-    requestSync,
-    room: ui.room,
-    serverRoom: ui.serverRoom,
-    serverState: ui.serverState,
-    serverStateRef,
-    startRun,
-    status,
-    stepInterpolation,
-    submitAdminAction,
-    submitAim,
-    submitCastSlot,
-    submitDodge,
-    submitMove,
-    submitReviveStep,
-    submitTestCast,
-    syncCoopFrame,
-    teammates: ui.teammates,
-    teammatesRef,
-  };
+  return useMemo(
+    () => ({
+      canApplyLabMutation: labPolicy.allowAdminMutations,
+      canSendCoopFrame,
+      client,
+      clientWorldRef,
+      createRoom,
+      error,
+      hasLivingTeammatesRef,
+      isHost,
+      isOnlineRoom,
+      joinRoom,
+      labPolicy,
+      leaveRoom,
+      localActor: ui.localActor,
+      needsSync: ui.needsSync,
+      remoteActorsRef,
+      requestSync,
+      room: ui.room,
+      serverRoom: ui.serverRoom,
+      serverState: ui.serverState,
+      serverStateRef,
+      startRun,
+      status,
+      stepInterpolation,
+      submitAdminAction,
+      submitAim,
+      submitCastSlot,
+      submitDodge,
+      submitMove,
+      submitReviveStep,
+      submitTestCast,
+      syncCoopFrame,
+      teammates: ui.teammates,
+      teammatesRef,
+    }),
+    [
+      canSendCoopFrame,
+      client,
+      createRoom,
+      error,
+      isHost,
+      isOnlineRoom,
+      joinRoom,
+      labPolicy,
+      leaveRoom,
+      requestSync,
+      startRun,
+      status,
+      stepInterpolation,
+      submitAdminAction,
+      submitAim,
+      submitCastSlot,
+      submitDodge,
+      submitMove,
+      submitReviveStep,
+      submitTestCast,
+      syncCoopFrame,
+      ui.localActor,
+      ui.needsSync,
+      ui.room,
+      ui.serverRoom,
+      ui.serverState,
+      ui.teammates,
+    ],
+  );
 }

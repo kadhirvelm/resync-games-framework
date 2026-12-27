@@ -628,6 +628,14 @@ export class WanderersRoomService implements OnModuleDestroy {
       return failAck("ROOM_FULL", "The active Wanderers run roster is full.");
     }
 
+    // Frames already in flight when the party enters the Tower still carry Haven
+    // Town coordinates, which land inside Frostspire Reach. Never store or relay
+    // them; the snapshot moves a client that missed the transition.
+    const roomZone = entry.state.roomState.zone;
+    if (payload.zone && roomZone && payload.zone !== roomZone) {
+      return { ok: true, snapshot: this.buildRecoverySnapshot(entry) };
+    }
+
     const clampedPos = {
       x: clampCoordinate(payload.player.position?.x),
       y: clampCoordinate(payload.player.position?.y),
@@ -754,19 +762,27 @@ export class WanderersRoomService implements OnModuleDestroy {
             )
             .slice(-128)
         : undefined;
+      const sanitizedOpenedDoorIds = Array.isArray(payload.world.openedDoorIds)
+        ? payload.world.openedDoorIds
+            .filter(
+              (id): id is string => typeof id === "string" && id.length > 0,
+            )
+            .slice(-256)
+        : undefined;
       acceptedWorld = {
         ...payload.world,
         collectedPickupIds: (payload.world.collectedPickupIds ?? []).slice(
-          -512,
+          -1024,
         ),
         defeatedEncounterIds: sanitizedEncounterIds,
-        defeatedEnemyIds: (payload.world.defeatedEnemyIds ?? []).slice(-512),
+        defeatedEnemyIds: (payload.world.defeatedEnemyIds ?? []).slice(-1024),
         droppedPickups: (payload.world.droppedPickups ?? []).slice(-128),
-        enemies: (payload.world.enemies ?? []).slice(0, 96),
+        enemies: (payload.world.enemies ?? []).slice(0, 512),
         enemyHazards: payload.world.enemyHazards?.slice(0, 64),
         enemyProjectiles: (payload.world.enemyProjectiles ?? []).slice(0, 64),
         hostId: auth.member.id,
-        spawnedEnemies: payload.world.spawnedEnemies?.slice(0, 32),
+        openedDoorIds: sanitizedOpenedDoorIds,
+        spawnedEnemies: payload.world.spawnedEnemies?.slice(0, 64),
       };
       entry.coopWorld = mergeCoopWorld(entry.coopWorld, acceptedWorld);
       entry.state.bossDefeated = Boolean(acceptedWorld.bossDefeated);
@@ -802,12 +818,22 @@ export class WanderersRoomService implements OnModuleDestroy {
       entry.state.roomState.phase = "wiped";
     }
 
+    const effectivePlayer =
+      transitionedToWilds && actor
+        ? {
+            ...sanitizedPlayer,
+            position: { ...actor.position },
+            velocity: { x: 0, y: 0 },
+          }
+        : sanitizedPlayer;
+
     // Relay before touching Redis: awaiting a checkpoint first would let later
     // frames overtake this one and rewind teammates and enemies.
     const broadcastFrame: WanderersCoopFrameBroadcast = {
       events: acceptedEvents,
+      partySize: entry.state.roomState.partySize,
       phase: entry.state.roomState.phase,
-      player: sanitizedPlayer,
+      player: effectivePlayer,
       roomId: entry.roomId,
       runId: activeRunId,
       towerVotePlayerIds: entry.state.roomState.towerVotePlayerIds,
@@ -827,18 +853,23 @@ export class WanderersRoomService implements OnModuleDestroy {
       if (!room) {
         entry.lastPersistedPhase = previousPhase;
       }
+      const recoverySnapshot = transitionedToWilds
+        ? this.buildRecoverySnapshot(entry)
+        : undefined;
+      if (recoverySnapshot) {
+        this.broadcaster?.emitSnapshot(entry.roomId, recoverySnapshot);
+      }
       return {
         ok: true,
         room,
-        snapshot: transitionedToWilds
-          ? this.buildRecoverySnapshot(entry)
-          : undefined,
+        snapshot: recoverySnapshot,
       };
     }
 
     if (
       auth.hostPlayerId !== auth.member.id &&
       entry.state.roomState.phase === "playing" &&
+      entry.state.roomState.zone !== "home" &&
       now - entry.lastWorldAt >= COOP_HOST_STALL_MS
     ) {
       const room = await this.replaceStalledHost(
@@ -1510,6 +1541,12 @@ function mergeCoopWorld(
       ...(incoming.defeatedEncounterIds ?? []),
     ]),
   ).slice(-128);
+  const mergedOpenedDoorIds = Array.from(
+    new Set([
+      ...(current.openedDoorIds ?? []),
+      ...(incoming.openedDoorIds ?? []),
+    ]),
+  ).slice(-256);
   return {
     ...incoming,
     collectedPickupIds: current.collectedPickupIds,
@@ -1519,13 +1556,22 @@ function mergeCoopWorld(
         : undefined,
     defeatedEnemyIds: current.defeatedEnemyIds,
     droppedPickups: current.droppedPickups,
-    enemies: [...enemies.values()].slice(0, 96),
+    enemies: [...enemies.values()].slice(0, 512),
     enemyHazards: current.enemyHazards,
+    openedDoorIds:
+      mergedOpenedDoorIds.length > 0 ? mergedOpenedDoorIds : undefined,
     // A partial stored before any full checkpoint must stay partial.
     partial: current.partial,
-    spawnedEnemies: [...spawned.values()].slice(-32),
+    spawnedEnemies: [...spawned.values()].slice(-64),
   };
 }
+
+const COOP_SANCTUM_OFFSETS: ReadonlyArray<{ x: number; y: number }> = [
+  { x: -1.5, y: 1.0 },
+  { x: 1.5, y: 1.0 },
+  { x: -1.5, y: -1.5 },
+  { x: 1.5, y: -1.5 },
+];
 
 /**
  * Prunes disconnected actors from `towerVotePlayerIds` while a `coop-wilds`
@@ -1558,10 +1604,22 @@ function reconcileCoopTowerVotes(entry: ActiveWanderersRoom): boolean {
     connectedIds.every((id) => validVotes.includes(id))
   ) {
     rs.zone = "wilds";
+    rs.partySize = connectedIds.length;
     rs.towerVotePlayerIds = [];
-    // Clear Haven Town coordinates so Wilds recovery starts cleanly in Sanctum.
+    // Reset actor & live Haven Town coordinates to Sanctum so no town (0, y)
+    // coordinate ever leaks into the Tower's Frostspire Reach region.
+    Object.values(entry.state.actors).forEach((actor, idx) => {
+      const offset = COOP_SANCTUM_OFFSETS[
+        idx % COOP_SANCTUM_OFFSETS.length
+      ] ?? {
+        x: 0,
+        y: 0,
+      };
+      actor.position = { x: -233 + offset.x, y: offset.y };
+    });
     entry.coopPlayers.clear();
     entry.coopWorld = null;
+    entry.lastWorldAt = Date.now();
     return true;
   }
   return false;

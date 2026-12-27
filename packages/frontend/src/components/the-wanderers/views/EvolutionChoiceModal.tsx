@@ -114,7 +114,7 @@ const EVOLUTION_PERKS: Record<
     { kind: "buff", label: "+22% Attack" },
     { kind: "buff", label: "+15 HP · +2 Def" },
     { kind: "buff", label: "Burn" },
-    { kind: "tradeoff", label: "Slower" },
+    { kind: "buff", label: "Orbiting Wisps" },
   ],
   frost: [
     { kind: "buff", label: "+10% Attack" },

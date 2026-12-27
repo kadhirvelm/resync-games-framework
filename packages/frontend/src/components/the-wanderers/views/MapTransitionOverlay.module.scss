@@ -1,0 +1,111 @@
+.overlay {
+  align-items: center;
+  background: #1d2738;
+  display: flex;
+  flex-direction: column;
+  inset: 0;
+  justify-content: center;
+  opacity: 0;
+  padding: 24px;
+  pointer-events: all;
+  position: fixed;
+  transition: opacity 260ms ease;
+  z-index: 90;
+}
+
+.visible {
+  opacity: 1;
+}
+
+.card {
+  align-items: center;
+  background: #fffaf0;
+  border: 3px solid #263349;
+  border-radius: 22px;
+  box-shadow:
+    0 6px #0f172a,
+    0 24px 60px rgb(8 12 24 / 50%);
+  color: #263349;
+  display: flex;
+  flex-direction: column;
+  font-family: var(--wanderers-font-ui, var(--font-inter), sans-serif);
+  gap: 8px;
+  max-width: 400px;
+  padding: 24px 28px;
+  text-align: center;
+  width: 100%;
+}
+
+.eyebrow {
+  background: #263349;
+  border-radius: 999px;
+  color: #ffe494;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 4px 11px;
+  text-transform: uppercase;
+}
+
+.title {
+  color: #263349;
+  font-family: var(--wanderers-font-display, var(--font-display), serif);
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1.04;
+  margin: 2px 0 0;
+}
+
+.subtitle {
+  color: #5b6475;
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.footsteps {
+  display: inline-flex;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.dot {
+  animation: hop 900ms ease-in-out infinite;
+  background: #e89c3d;
+  border: 2px solid #263349;
+  border-radius: 50%;
+  height: 11px;
+  width: 11px;
+}
+
+.dot:nth-child(2) {
+  animation-delay: 160ms;
+}
+
+.dot:nth-child(3) {
+  animation-delay: 320ms;
+}
+
+@keyframes hop {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: translateY(0);
+  }
+
+  50% {
+    opacity: 1;
+    transform: translateY(-5px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overlay {
+    transition: none;
+  }
+
+  .dot {
+    animation: none;
+    opacity: 0.85;
+  }
+}

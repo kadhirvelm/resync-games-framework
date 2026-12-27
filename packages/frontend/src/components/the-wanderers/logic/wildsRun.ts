@@ -100,9 +100,9 @@ const trails: ReadonlyArray<{
   weapons: ReadonlyArray<readonly [number, number]>;
 }> = [
   {
-    gems: [[-138, 1]],
+    gems: [[-96, 2]],
     key: "earth",
-    weapons: [[-187, 7]],
+    weapons: [[-207, -37]],
   },
   {
     gems: [
@@ -677,10 +677,10 @@ export function tuneWildsBoss(boss: BossConstructBlueprint, id: string): void {
 }
 
 /** Defense value that halves incoming hit damage (`50%` DR, `+100%` effective HP). */
-export const ARMOR_HALF_DAMAGE_DEFENSE = 50;
+export const ARMOR_HALF_DAMAGE_DEFENSE = 80;
 
-/** Upper cap on Defense damage reduction (`75%` DR) so extreme buff stacks still respect boss telegraphs. */
-export const MAX_ARMOR_DAMAGE_REDUCTION = 0.75;
+/** Upper cap on Defense damage reduction (`65%` DR) so extreme buff stacks still respect boss telegraphs. */
+export const MAX_ARMOR_DAMAGE_REDUCTION = 0.65;
 
 /**
  * Computes the incoming-damage multiplier for a target's Defense using the

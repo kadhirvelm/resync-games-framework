@@ -330,7 +330,8 @@ function paintArtLayersForGameplay(
         (g.powerLab?.movementForm.phaseRemainingSeconds ?? 0) > 0;
       const isBurrowed = Boolean(
         g.powerLab?.activeBurrow?.active &&
-          g.powerLab.activeBurrow.visualTheme !== "quake",
+          g.powerLab.activeBurrow.visualTheme !== "quake" &&
+          g.powerLab.activeBurrow.visualTheme !== "obelisk",
       );
       if (liftPx > 1) {
         ctx.save();

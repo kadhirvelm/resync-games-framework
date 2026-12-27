@@ -1,0 +1,434 @@
+.modal {
+  background: #fffaf0;
+  border: 3px solid;
+  border-radius: 24px;
+  box-shadow:
+    0 6px #263349,
+    0 24px 60px #18213250;
+  color: #263349;
+  display: flex;
+  flex-direction: column;
+  font: 600 14px / 1.45 var(--wanderers-font-ui, sans-serif);
+  height: min(784px, 92dvh);
+  overflow: hidden;
+  position: relative;
+  z-index: 1;
+
+  button,
+  select {
+    background: #fffdf8;
+    border: 2px solid #263349;
+    border-radius: 11px;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    font-weight: 750;
+    padding: 9px 12px;
+  }
+
+  button {
+    align-items: center;
+    box-shadow: 0 2px #263349;
+    display: flex;
+    gap: 7px;
+    justify-content: center;
+  }
+
+  button:not(:disabled):hover {
+    background: #fff0b8;
+  }
+
+  header {
+    align-items: center;
+    border-bottom: 2px solid;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    padding: 16px 22px;
+  }
+
+  h2,
+  h3 {
+    font: 800 28px / 1.1 var(--wanderers-font-display, Georgia, serif);
+    margin: 0;
+  }
+
+  p {
+    color: #48566a;
+    margin: 0;
+  }
+
+  aside {
+    border-left: 2px solid;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-height: 0;
+    min-width: 0;
+    padding: 20px;
+  }
+
+  footer {
+    display: grid;
+    font-size: 13px;
+    gap: 10px;
+
+    button {
+      background: #ffdb57;
+      font-size: 15px;
+      min-height: 48px;
+
+      &:disabled {
+        background: #eee6d6;
+        box-shadow: none;
+        color: #586272;
+        cursor: default;
+      }
+    }
+  }
+}
+
+.floors {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+
+  i {
+    border: 1px solid #fff;
+    border-radius: 50%;
+    height: 10px;
+    width: 10px;
+  }
+
+  button[aria-pressed="true"],
+  button[aria-pressed="true"]:hover {
+    background: #263349;
+    color: #ffe494;
+  }
+}
+
+.body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) clamp(310px, 29%, 360px);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  overflow: auto;
+}
+
+.atlas {
+  align-content: center;
+  background:
+    radial-gradient(#a7926629 1px, transparent 1px) 0 0 / 12px 12px,
+    #f6edd9;
+  display: grid;
+  gap: 8px;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0;
+  padding: 16px;
+
+  h3 {
+    font-size: 32px;
+  }
+}
+
+.caption {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: space-between;
+}
+
+.scroll {
+  align-content: safe center;
+  margin: 4px -5px;
+  overflow: auto;
+  padding: 5px;
+}
+
+.diagram {
+  background: #dacdb2;
+  border-radius: 5px;
+  margin: auto;
+  min-width: 600px;
+  outline: 3px solid;
+  overflow: hidden;
+  position: relative;
+  width: min(100%, calc(142dvh - 284px));
+
+  svg {
+    height: 100%;
+    inset: 0;
+    pointer-events: none;
+    position: absolute;
+    width: 100%;
+  }
+}
+
+.diagram .room {
+  background: #fffdf4;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  height: 100%;
+  inset: 0;
+  outline: none;
+  padding: 0;
+  position: absolute;
+  width: 100%;
+
+  &[data-role="elite"],
+  &[data-role="relic"] {
+    background: #ffe2bb;
+  }
+
+  &[data-role="fountain"] {
+    background: #c3f0e6;
+  }
+
+  &[data-role="boss"] {
+    background: #ffcfc2;
+  }
+
+  &[data-preview="true"],
+  &:focus-visible {
+    background: #fff0a2;
+  }
+
+  &[aria-pressed="true"],
+  &[aria-pressed="true"]:not(:disabled):hover {
+    background: #ffcf41;
+  }
+}
+
+.label {
+  font-size: 15px;
+  font-weight: 800;
+  user-select: none;
+
+  > text {
+    fill: #17293e;
+    paint-order: stroke;
+    stroke: #fffaf0;
+    stroke-linejoin: round;
+    stroke-width: 4;
+  }
+}
+
+.key {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 13px;
+  gap: 8px;
+
+  b {
+    background: #263349;
+    border-radius: 14px;
+    color: white;
+    padding: 0 7px;
+  }
+
+  i {
+    border-top: 3px dashed #aa6227;
+    margin-left: 10px;
+    width: 22px;
+  }
+
+  span {
+    background: #ffcf41;
+    border: 1px solid;
+    border-radius: 4px;
+    height: 16px;
+    margin-left: 10px;
+    width: 16px;
+  }
+}
+
+.start {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  margin: auto;
+  padding: 22px 10px;
+  text-align: center;
+
+  svg {
+    color: #a34d14;
+  }
+}
+
+.roster {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+
+  small {
+    color: #7e4217;
+    font-weight: 800;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+  }
+
+  p {
+    margin-bottom: 6px;
+  }
+}
+
+.enemy {
+  align-items: center;
+  background: white;
+  border: 1px solid #d9cdb8;
+  border-radius: 12px;
+  display: flex;
+  gap: 8px;
+  min-height: 40px;
+  padding: 2px 9px;
+
+  span {
+    flex: 1;
+  }
+
+  img {
+    object-fit: contain;
+  }
+
+  b {
+    background: #263349;
+    border-radius: 6px;
+    color: #ffe494;
+    font-size: 11px;
+    padding: 2px 6px;
+    text-transform: uppercase;
+  }
+}
+
+@media (width <= 1080px) {
+  .diagram {
+    min-width: 580px;
+  }
+
+  .atlas {
+    padding: 14px;
+  }
+
+  .modal header {
+    gap: 10px;
+    padding: 12px;
+  }
+}
+
+@media (width <= 960px) {
+  .modal {
+    display: block;
+    overflow: auto;
+
+    aside {
+      border: 0;
+      border-top: 2px solid;
+      gap: 10px;
+      padding: 14px;
+    }
+
+    h2 {
+      font-size: 22px;
+    }
+
+    header {
+      gap: 8px;
+    }
+  }
+
+  .floors {
+    width: 100%;
+
+    button {
+      flex: 1;
+      font-size: 12px;
+      padding: 6px 3px;
+    }
+  }
+
+  .body {
+    display: block;
+    overflow: visible;
+  }
+
+  .atlas {
+    grid-template-rows: auto auto auto;
+  }
+
+  .start {
+    display: none;
+  }
+
+  .roster {
+    overflow: visible;
+  }
+}
+
+@media (width <= 960px) {
+  .modal footer {
+    order: -1;
+  }
+
+  .modal select {
+    order: -2;
+  }
+
+  .diagram {
+    width: 100%;
+  }
+
+  .atlas {
+    gap: 4px;
+  }
+
+  .caption h3 {
+    font-size: 24px;
+  }
+}
+
+@media (width <= 620px) {
+  .scroll {
+    scrollbar-width: thin;
+  }
+
+  .caption p {
+    font-size: 12px;
+  }
+
+  .caption::after {
+    color: #7e4217;
+    content: "Swipe sideways to see more rooms";
+    font-size: 12px;
+  }
+
+  .modal header {
+    padding: 8px;
+  }
+
+  .modal h2 {
+    font-size: 19px;
+  }
+
+  .modal aside {
+    padding: 10px;
+  }
+
+  .modal footer {
+    gap: 4px;
+  }
+
+  .modal footer button {
+    min-height: 40px;
+  }
+
+  .key {
+    font-size: 12px;
+    gap: 5px;
+  }
+}

@@ -60,6 +60,7 @@ import {
   consumeStoredMomentum,
   stepRewindBufferByElapsedTime,
 } from "../movementMechanics";
+import { PASSIVE_CATALOG } from "../passives";
 import { createExtendedProjectileState } from "../projectileBehaviors";
 import {
   applyChargeToSpec,
@@ -135,6 +136,7 @@ import {
   stepSpatialIntegration,
 } from "./integration/waveBRuntime";
 import { stepMovementFormSafely } from "./movement/executor";
+import { hasLineOfSight } from "./projectiles/sweptCollision";
 import { createDefaultPowerRegistry, type PowerNodeRegistry } from "./registry";
 import {
   createSeededRng,
@@ -167,6 +169,22 @@ function buildArenaCharacterAffinity(
     frostBonusDamage: gameplay.stats.frostBonusDamage,
     leechHealPerHit: gameplay.stats.leechHealPerHit,
   };
+}
+
+/**
+ * Extracts weapon-bound lifesteal ratio from a compiled `PowerRecipe`
+ * (e.g. when a `Siphon Gem` / `passive:blood-clemency` is socketed).
+ */
+function extractRecipeLifestealRatio(recipe: PowerRecipe): number {
+  let ratio = 0;
+  for (const node of recipe.nodes) {
+    if (node.featureId !== "passive:blood-clemency") continue;
+    const eff = PASSIVE_CATALOG["blood-clemency"].effect;
+    if (eff.kind === "lifesteal") {
+      ratio += eff.ratio;
+    }
+  }
+  return Math.min(0.5, ratio);
 }
 
 /**
@@ -319,6 +337,7 @@ function executeSingleComboWeaponStep(
 
     const matched: Array<{ enemy: EnemyInstance; strikeHits: number }> = [];
     for (const enemy of simultaneousTargets ?? arena.enemies) {
+      if (!hasLineOfSight(effectivePos, enemy.position, world.walls)) continue;
       const arch = ENEMY_ARCHETYPES[enemy.kind];
       const enemyRadius = arch.radius * (enemy.isAlpha ? 1.28 : 1);
       let strikeHits = 0;
@@ -954,6 +973,9 @@ export function executeRecipeCast(
       castId,
       workingGameplay.enemies,
       workingGameplay.projectiles,
+      recipe.targeting.maxRange ||
+        recipe.geometry.range ||
+        compiled.effectiveRange,
     );
     if (moveRes.targetId && moveRes.targetTo)
       workingGameplay = {
@@ -1338,6 +1360,7 @@ export function executeRecipeCast(
     nextEffectIdRef,
     totalXpAwarded: 0,
     visualCues: [...workingRuntime.visualCues],
+    weaponLifestealRatio: extractRecipeLifestealRatio(recipe),
     wildsTraits: workingGameplay.stats.wildsTraits,
   });
 
@@ -1839,6 +1862,11 @@ export function executeRecipeCast(
     }> = [];
     for (const enemy of arena.enemies) {
       const arch = ENEMY_ARCHETYPES[enemy.kind];
+      if (
+        !hasLineOfSight(effectivePlayerPos, enemy.position, worldAdapter.walls)
+      ) {
+        continue;
+      }
       const enemyRadius = arch.radius * (enemy.isAlpha ? 1.28 : 1);
       let strikeHits = 0;
 
@@ -2619,6 +2647,11 @@ export function stepPowerLabTick(
 
     const hitTargets = arena.enemies
       .filter((peer) => {
+        if (
+          !hasLineOfSight(strike.position, peer.position, worldAdapter.walls)
+        ) {
+          return false;
+        }
         const arch = ENEMY_ARCHETYPES[peer.kind];
         const r = arch.radius * (peer.isAlpha ? 1.28 : 1);
         if (isFlurryWeaponStrike && strike.weaponKind) {

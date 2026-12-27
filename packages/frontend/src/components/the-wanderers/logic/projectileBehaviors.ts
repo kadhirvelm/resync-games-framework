@@ -1161,8 +1161,8 @@ export function stepExtendedProjectileState(
           bouncesUsed += 1;
           triggeredBounce = true;
           bouncePoint = {
-            x: wallHit.hitPoint.x + wallHit.normal.x * 0.001,
-            y: wallHit.hitPoint.y + wallHit.normal.y * 0.001,
+            x: wallHit.hitPoint.x + wallHit.normal.x * 0.05,
+            y: wallHit.hitPoint.y + wallHit.normal.y * 0.05,
           };
           velocityOverride = reflectVelocityOffNormal(
             { x: fwdX * speed, y: fwdY * speed },

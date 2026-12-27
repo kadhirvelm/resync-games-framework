@@ -714,3 +714,10 @@
     opacity: 0.7;
   }
 }
+
+@media (width <= 680px) {
+  .evoModal {
+    max-height: calc(100dvh - 24px);
+    overflow: hidden auto;
+  }
+}

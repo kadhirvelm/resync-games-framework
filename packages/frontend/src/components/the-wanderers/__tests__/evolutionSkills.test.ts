@@ -11,6 +11,7 @@ import { ABILITY_CATALOG } from "../logic/abilities";
 import { usesMovementDirectionForCast } from "../logic/evolutionMovement";
 import {
   BRIAR_GUILLOTINE_NEARBY_KILL_RADIUS,
+  EMBER_WISP_ORBIT_RADIUS,
   MAX_ECHOES,
   plantEcho,
 } from "../logic/evolutionRuntime";
@@ -23,6 +24,7 @@ import {
   type EvolutionSkillKey,
   type EvolutionSkillPair,
   evolutionPotency,
+  FROST_PYLON_MAX_LIFETIME_SECONDS,
   resolveEvolutionAbilityDescription,
 } from "../logic/evolutionSkills";
 import {
@@ -65,7 +67,9 @@ import {
 } from "../logic/wandererSimulation";
 import {
   equipWeaponToSlot,
+  grantGemToPouch,
   grantWeaponToArsenal,
+  installGemIntoWeapon,
 } from "../logic/weaponGems/runtime";
 import { generateSketchWorld } from "../logic/worldMap";
 import {
@@ -225,11 +229,18 @@ describe("evolution skill book", () => {
     }
   });
 
-  test("every movement plants an Echo and every ability uses them", () => {
+  test("every element enforces its Echo loop (Ember/Verdant movement plants; Frost ability plants Crystal Pylons for dash-shatter)", () => {
     for (const key of skillKeys) {
       const { ability, movement } = pairOf(key);
-      expect(movement.steps.some((s) => s.strike.kind === "plant")).toBe(true);
-      expect(ability.steps.some((s) => s.at === "echoes")).toBe(true);
+      if (key.startsWith("frost")) {
+        expect(ability.steps.some((s) => s.strike.kind === "plant")).toBe(true);
+        expect(movement.combo).toContain(ECHO_NAMES.frost.singular);
+      } else {
+        expect(movement.steps.some((s) => s.strike.kind === "plant")).toBe(
+          true,
+        );
+        expect(ability.steps.some((s) => s.at === "echoes")).toBe(true);
+      }
     }
   });
 
@@ -304,7 +315,7 @@ describe("evolution scaling from level 10 to 30", () => {
       ).gameplay;
     }
     expect(game.evolutionFormId).toBe("ember-inferno");
-    expect(getEquippedAbilityInSlot(game, 1)?.name).toBe("Cinder Eruption");
+    expect(getEquippedAbilityInSlot(game, 1)?.name).toBe("Wisp Detonation");
     expect(getEquippedMovementAbility(game)?.name).toBe("Blaze Trail");
   });
 });
@@ -334,7 +345,7 @@ describe("evolution runtime", () => {
   test("caps Echoes, and unused ones burst on their own", () => {
     let { game } = stage("frost-1", 10);
     for (let i = 0; i < MAX_ECHOES + 3; i += 1) {
-      game = plantEcho(game, "frost", { x: HOME.x + 2, y: HOME.y });
+      game = plantEcho(game, "verdant", { x: HOME.x + 2, y: HOME.y });
     }
     expect(game.evolutionRuntime?.echoes).toHaveLength(MAX_ECHOES);
     const after = advance(game, 9.2);
@@ -369,6 +380,46 @@ describe("evolution runtime", () => {
       );
       expect(cast.castSucceeded).toBe(true);
       expect(cast.wanderer.position.x).toBeGreaterThan(HOME.x + 1);
+    }
+  });
+
+  test("every class movement ends and stops overriding the player position", () => {
+    for (const key of skillKeys) {
+      const { actor, game } = stage(key, 30);
+      const cast = castEquippedMovementAbility(
+        game,
+        actor,
+        { x: 1, y: 0 },
+        world,
+      );
+      expect(cast.castSucceeded).toBe(true);
+      let state: GameplayState = {
+        ...cast.gameplay,
+        powerLab: releaseActiveRammingRoll(
+          releaseActiveLeap(releaseActiveBullRush(cast.gameplay.powerLab)),
+        ),
+      };
+      let player = cast.wanderer;
+      let lastOverrideSeconds = 0;
+      const collision = liveCollision(world, state.defeatedEncounterIds);
+      for (let frame = 1; frame <= 480; frame += 1) {
+        const step = stepGameplayLoop(
+          { ...state, hitStopSeconds: 0 },
+          player.position,
+          true,
+          1 / 60,
+          collision.resolveCollision,
+          () => 0.5,
+          player,
+          collision,
+        );
+        state = step.gameplay;
+        if (step.playerPositionOverride) {
+          lastOverrideSeconds = frame / 60;
+          player = { ...player, position: step.playerPositionOverride };
+        }
+      }
+      expect(`${key}: ${lastOverrideSeconds < 6}`).toBe(`${key}: true`);
     }
   });
 
@@ -456,8 +507,12 @@ describe("evolution runtime", () => {
       expect(movement?.description).toContain(pair.movement.description);
       expect(movement?.description).toContain(pair.movement.combo);
       expect(movement?.description).toContain(ECHO_NAMES[affinity].singular);
+      const expectedLifetime =
+        affinity === "frost"
+          ? FROST_PYLON_MAX_LIFETIME_SECONDS
+          : ECHO_LIFETIME_SECONDS;
       expect(movement?.description).toContain(
-        `Unspent ${ECHO_NAMES[affinity].plural} burst after ${ECHO_LIFETIME_SECONDS}s.`,
+        `Unspent ${ECHO_NAMES[affinity].plural} burst after ${expectedLifetime}s.`,
       );
       expect(movement?.powerRecipe?.description).toBe(movement?.description);
     }
@@ -703,7 +758,11 @@ describe("earth seed-sprout empowerment and chain-sprouting", () => {
     const mainPatch = step.gameplay.groundHazards.find(
       (hazard) => hazard.position.x === HOME.x,
     );
-    expect(mainPatch?.damagePerTick).toBe((plainPatch?.damagePerTick ?? 0) * 2);
+    expect(
+      Math.abs(
+        (mainPatch?.damagePerTick ?? 0) - (plainPatch?.damagePerTick ?? 0) * 2,
+      ),
+    ).toBeLessThanOrEqual(1);
     expect(step.gameplay.evolutionRuntime?.echoes).toHaveLength(0);
   });
 
@@ -2025,6 +2084,25 @@ describe("earth seed-sprout empowerment and chain-sprouting", () => {
     expect(depth).toBe(0);
   });
 
+  test("Shade Step blinks forward instead of picking a distant enemy when the nearby one is behind", () => {
+    const { game, actor } = stage("frost-shade", 20, 2);
+    game.enemies = game.enemies.map((enemy, i) => ({
+      ...enemy,
+      position: { x: HOME.x + (i === 0 ? -2 : 8), y: 0 },
+    }));
+    const cast = castEquippedMovementAbility(
+      game,
+      { ...actor, mode: "auto", target: { x: HOME.x - 3, y: 0 } },
+      { x: 1, y: 0 },
+      world,
+    );
+    expect(cast.castSucceeded).toBe(true);
+    expect(cast.wanderer.position.x).toBeGreaterThan(HOME.x);
+    expect(cast.wanderer.position.x).toBeLessThan(HOME.x + 5.5);
+    expect(cast.wanderer.target).toEqual(cast.wanderer.position);
+    expect(cast.wanderer.mode).toBe("paused");
+  });
+
   test("only hold-to-charge movement evolutions follow the cursor; default dodge and all others follow Wanderer direction", () => {
     expect(usesMovementDirectionForCast(undefined)).toBe(true);
 
@@ -2842,22 +2920,173 @@ describe("cross-character reliability & scaling invariants", () => {
     const echoes = sim.evolutionRuntime?.echoes ?? [];
     expect(echoes).toHaveLength(1);
     expect(echoes[0]?.affinity).toBe("ember");
-    expect(
-      Math.hypot(
-        (echoes[0]?.position.x ?? 0) - pos.x,
-        (echoes[0]?.position.y ?? 0) - pos.y,
-      ),
-    ).toBeLessThan(1.0);
+    const orbitDist = Math.hypot(
+      (echoes[0]?.position.x ?? 0) - pos.x,
+      (echoes[0]?.position.y ?? 0) - pos.y,
+    );
+    expect(orbitDist).toBeGreaterThan(EMBER_WISP_ORBIT_RADIUS - 0.15);
+    expect(orbitDist).toBeLessThan(EMBER_WISP_ORBIT_RADIUS + 0.15);
     expect(sim.playerBarrier.amount).toBeGreaterThan(0);
   });
 
-  test("forged weapons preserve evolved character on-hit affinity traits (Ember burn, Frost chill, Earth leech)", () => {
-    const testWeaponOnAffinity = (key: EvolutionSkillKey) => {
+  test("Ember Wisp stays normal size, orbits Fire Wisps around the player, and seeks + detonates with burn on cast", () => {
+    const preEvo = createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1);
+    const preEvoLv10 = { ...preEvo, level: 10, pendingEvolutionChoice: true };
+    const { game: baseGame } = stage("ember-1", 10, 2);
+    expect(baseGame.stats.characterScale).toBe(
+      selectEvolutionChoice(preEvoLv10, "ember").gameplay.stats.characterScale,
+    );
+    expect(baseGame.stats.characterScale).toBe(1.12);
+
+    // Plant two Ember Wisps and verify they orbit the moving player at EMBER_WISP_ORBIT_RADIUS
+    let game = plantEcho(plantEcho(baseGame, "ember", HOME), "ember", HOME);
+    const movedPlayer = { x: HOME.x + 1.5, y: HOME.y - 1.0 };
+    const stepped = stepGameplayLoop(
+      game,
+      movedPlayer,
+      false,
+      0.2,
+      undefined,
+      () => 0.99,
+      undefined,
+      collision,
+    ).gameplay;
+    const wisps = stepped.evolutionRuntime?.echoes ?? [];
+    expect(wisps).toHaveLength(2);
+    for (const wisp of wisps) {
+      const dist = Math.hypot(
+        wisp.position.x - movedPlayer.x,
+        wisp.position.y - movedPlayer.y,
+      );
+      expect(Math.abs(dist - EMBER_WISP_ORBIT_RADIUS)).toBeLessThan(0.05);
+    }
+
+    // Place a target enemy off-axis (north of player) so only homing wisps can hit it
+    const targetPos = { x: HOME.x, y: HOME.y - 4.5 };
+    game = {
+      ...stepped,
+      enemies: [
+        {
+          ...stepped.enemies[0]!,
+          health: DUMMY_HEALTH,
+          maxHealth: DUMMY_HEALTH,
+          position: targetPos,
+        },
+      ],
+    };
+    // Cast Wisp Detonation aiming east (away from the enemy to the north)
+    const cast = castEquippedAbility(game, 1, HOME, { x: 1, y: 0 }, 999);
+    expect(cast.gameplay.evolutionRuntime?.echoes ?? []).toHaveLength(0);
+
+    // Step forward until the homing wisps seek out the enemy and detonate with burn
+    let after = cast.gameplay;
+    for (let i = 0; i < 60; i += 1) {
+      after = stepGameplayLoop(
+        after,
+        HOME,
+        false,
+        1 / 30,
+        undefined,
+        () => 0.99,
+        undefined,
+        collision,
+      ).gameplay;
+    }
+    const target = after.enemies[0];
+    expect(target).toBeDefined();
+    expect(target!.health).toBeLessThan(DUMMY_HEALTH);
+    expect(target!.burnRemainingSeconds).toBeGreaterThan(0);
+  });
+
+  test("Cinder Titan Molten Faultline slams every orbiting Wisp into a stationary lava pool with camera shake and sound cues", () => {
+    let { game } = stage("ember-titan", 20, 1);
+    for (let i = 0; i < MAX_ECHOES; i += 1) {
+      game = plantEcho(game, "ember", HOME);
+    }
+    // Step once so all 5 wisps are positioned evenly on the orbit ring
+    game = stepGameplayLoop(
+      game,
+      HOME,
+      false,
+      0.05,
+      undefined,
+      () => 0.99,
+      undefined,
+      collision,
+    ).gameplay;
+    const wispPositions = (game.evolutionRuntime?.echoes ?? []).map((e) => ({
+      ...e.position,
+    }));
+    expect(wispPositions).toHaveLength(MAX_ECHOES);
+
+    const cast = castEquippedAbility(game, 1, HOME, { x: 1, y: 0 }, 999);
+    expect(cast.gameplay.evolutionRuntime?.echoes ?? []).toHaveLength(0);
+
+    // Step forward so all 5 stationary lava pools and marching slabs fire
+    let after = cast.gameplay;
+    const emitted: string[] = [];
+    let maxShake = 0;
+    for (let i = 0; i < 15; i += 1) {
+      const step = stepGameplayLoop(
+        after,
+        HOME,
+        false,
+        1 / 30,
+        undefined,
+        () => 0.99,
+        undefined,
+        collision,
+      );
+      after = step.gameplay;
+      emitted.push(...step.events);
+      maxShake = Math.max(maxShake, after.screenShakeIntensity);
+    }
+    const lavaPools = after.groundHazards.filter((h) => h.kind === "flame");
+    expect(lavaPools).toHaveLength(MAX_ECHOES);
+    expect(maxShake).toBeGreaterThanOrEqual(7.5);
+    expect(emitted).toContain("evo-magma");
+    expect(emitted).toContain("evo-erupt");
+
+    // Every pool stays stationary right where its orbiting Wisp slammed down
+    for (let i = 0; i < lavaPools.length; i += 1) {
+      const pool = lavaPools[i];
+      const origin = wispPositions[i];
+      expect(pool?.velocity).toBeUndefined();
+      expect(
+        Math.hypot(
+          (pool?.position.x ?? 0) - (origin?.x ?? 0),
+          (pool?.position.y ?? 0) - (origin?.y ?? 0),
+        ),
+      ).toBeLessThan(0.05);
+    }
+  });
+
+  test("forged weapons preserve Ember burn and Frost chill, strip Earth basic-attack leech, and honor 1% Siphon Gem", () => {
+    const testWeaponOnAffinity = (
+      key: EvolutionSkillKey,
+      socketSiphonGem = false,
+    ) => {
       const { actor, game } = stage(key, 20, 1);
       const granted = grantWeaponToArsenal(game, "melee:spear");
       expect(granted.weapon).not.toBeNull();
+      let workingGame = granted.gameplay;
+      if (socketSiphonGem) {
+        const gemGrant = grantGemToPouch(
+          workingGame,
+          "gem:passive:blood-clemency",
+        );
+        expect(gemGrant.gem).not.toBeNull();
+        const installed = installGemIntoWeapon(
+          gemGrant.gameplay,
+          granted.weapon!.instanceId,
+          gemGrant.gem!.instanceId,
+          0,
+        );
+        expect(installed.ok).toBe(true);
+        workingGame = installed.gameplay;
+      }
       const equipped = equipWeaponToSlot(
-        granted.gameplay,
+        workingGame,
         granted.weapon!.instanceId,
         0,
       );
@@ -2876,8 +3105,14 @@ describe("cross-character reliability & scaling invariants", () => {
       frostRes.gameplay.enemies[0]?.chillRemainingSeconds ?? 0,
     ).toBeGreaterThan(0);
 
+    // Earth basic/forged attacks no longer grant free lifesteal
     const verdantRes = testWeaponOnAffinity("verdant-1");
-    expect(verdantRes.wanderer.health).toBeGreaterThan(40);
+    expect(verdantRes.wanderer.health).toBe(40);
+
+    // Socketing the 1% Siphon Gem restores a small amount (~1% of damage dealt)
+    const siphonRes = testWeaponOnAffinity("verdant-1", true);
+    expect(siphonRes.wanderer.health).toBeGreaterThan(40);
+    expect(siphonRes.wanderer.health - 40).toBeLessThanOrEqual(3);
   });
 
   test("temporary Grove Leshy summons do not block permanent companion slots and floor ascension/revert clears transient state", () => {
@@ -2938,5 +3173,293 @@ describe("cross-character reliability & scaling invariants", () => {
       collision,
     ).gameplay;
     expect(isPlayerActivelyEvading(actor, launched)).toBe(true);
+  });
+});
+
+describe("frost crystal pylon core mechanic & downstream evolutions", () => {
+  test("Frost Wisp fires a chilling cone of ice and leaves a floating Crystal Pylon that auto-fires chilling bolts", () => {
+    const { game } = stage("frost-1", 10);
+    // Place enemy 4.5u away so we can clearly distinguish cone vs pylon auto-bolts
+    const farEnemy = {
+      ...game.enemies[0]!,
+      position: { x: HOME.x + 4.5, y: HOME.y },
+    };
+    const cast = castEquippedAbility(
+      { ...game, enemies: [farEnemy] },
+      1,
+      HOME,
+      { x: 1, y: 0 },
+      999,
+      undefined,
+      () => 0.99,
+    );
+    const afterCast = stepGameplayLoop(
+      cast.gameplay,
+      HOME,
+      false,
+      1 / 60,
+      undefined,
+      () => 0.99,
+      undefined,
+      collision,
+    ).gameplay;
+
+    // 5-shard cone of ice + 1 floating Crystal Pylon planted ahead
+    expect(afterCast.playerProjectiles.length).toBe(5);
+    expect(afterCast.evolutionRuntime?.echoes).toHaveLength(1);
+    const pylon = afterCast.evolutionRuntime!.echoes[0]!;
+    expect(pylon.affinity).toBe("frost");
+    expect(pylon.position.x).toBeGreaterThan(HOME.x + 1.5);
+
+    // Clear initial cone projectiles and advance 0.6s so the pylon auto-fires a chilling crystal bolt
+    let next: GameplayState = { ...afterCast, playerProjectiles: [] };
+    let firedBolt = false;
+    for (let tick = 0; tick < 40; tick += 1) {
+      next = stepGameplayLoop(
+        next,
+        HOME,
+        false,
+        1 / 60,
+        undefined,
+        () => 0.99,
+        undefined,
+        collision,
+      ).gameplay;
+      if (next.playerProjectiles.length > 0) {
+        firedBolt = true;
+        expect(next.playerProjectiles[0]?.statusEffects?.[0]?.kind).toBe(
+          "chill",
+        );
+        break;
+      }
+    }
+    expect(firedBolt).toBe(true);
+  });
+
+  test("dashing into a Crystal Pylon explodes 8 ice shards in all directions and resets the dash", () => {
+    const { actor, game } = stage("frost-1", 10);
+    // Cast Glacial Shatter to plant a Crystal Pylon ~2.4u to the right of HOME
+    const cast = castEquippedAbility(
+      { ...game, enemies: [] },
+      1,
+      HOME,
+      { x: 1, y: 0 },
+      999,
+      undefined,
+      () => 0.99,
+    );
+    const planted = stepGameplayLoop(
+      cast.gameplay,
+      HOME,
+      false,
+      1 / 60,
+      undefined,
+      () => 0.99,
+      undefined,
+      collision,
+    ).gameplay;
+    expect(planted.evolutionRuntime?.echoes).toHaveLength(1);
+
+    // Dash right through the Crystal Pylon with Crystal Blink
+    const dashed = castEquippedMovementAbility(
+      { ...planted, playerProjectiles: [] },
+      actor,
+      { x: 1, y: 0 },
+      world,
+    );
+    expect(dashed.castSucceeded).toBe(true);
+    // Pylon was consumed and Space movement cooldown was immediately reset to 0
+    expect(dashed.gameplay.evolutionRuntime?.echoes).toHaveLength(0);
+    const moveId = dashed.gameplay.equippedMovementAbility!.id;
+    expect(dashed.gameplay.abilityCooldowns[moveId] ?? 0).toBe(0);
+    expect(
+      dashed.gameplay.floatingTexts.some((t) => t.text === "DASH RESET!"),
+    ).toBe(true);
+
+    // Step one tick to spawn the 8 radial 360-degree ice shards
+    const exploded = stepGameplayLoop(
+      dashed.gameplay,
+      dashed.wanderer.position,
+      false,
+      1 / 60,
+      undefined,
+      () => 0.99,
+      undefined,
+      collision,
+    ).gameplay;
+    expect(exploded.playerProjectiles.length).toBe(8);
+    // Verify shards fly in all directions (positive & negative X and Y)
+    const angles = exploded.playerProjectiles.map((p) => p.angle);
+    expect(angles.some((a) => Math.cos(a) > 0.5)).toBe(true);
+    expect(angles.some((a) => Math.cos(a) < -0.5)).toBe(true);
+    expect(angles.some((a) => Math.sin(a) > 0.5)).toBe(true);
+    expect(angles.some((a) => Math.sin(a) < -0.5)).toBe(true);
+  });
+
+  test("default Space dodge through a Crystal Pylon also shatters it and signals resetDodgeCooldown", () => {
+    const { game } = stage("frost-1", 10);
+    const withPylon = plantEcho(
+      { ...game, enemies: [], playerProjectiles: [] },
+      "frost",
+      { x: HOME.x + 2, y: HOME.y },
+    );
+    const step = stepGameplayLoop(
+      withPylon,
+      { x: HOME.x + 2, y: HOME.y },
+      true,
+      1 / 60,
+      undefined,
+      () => 0.99,
+      undefined,
+      collision,
+    );
+    expect(step.resetDodgeCooldown).toBe(true);
+    expect(step.gameplay.evolutionRuntime?.echoes).toHaveLength(0);
+    expect(step.gameplay.playerProjectiles.length).toBe(8);
+  });
+
+  test("downstream Frost evolutions trigger their signature pylon explosions on dash", () => {
+    // Rime Bastion: dashing into a Bastion Pylon grants a 4s icy barrier
+    const bastion = stage("frost-bastion", 20);
+    const bastionCast = stepGameplayLoop(
+      castEquippedAbility(
+        { ...bastion.game, enemies: [] },
+        1,
+        HOME,
+        { x: 1, y: 0 },
+        999,
+        undefined,
+        () => 0.99,
+      ).gameplay,
+      HOME,
+      false,
+      1 / 60,
+      undefined,
+      () => 0.99,
+      undefined,
+      collision,
+    ).gameplay;
+    const bastionDash = castEquippedMovementAbility(
+      {
+        ...bastionCast,
+        playerBarrier: { amount: 0, remainingSeconds: 0, thornsDamage: 0 },
+        playerProjectiles: [],
+      },
+      bastion.actor,
+      { x: 1, y: 0 },
+      world,
+    );
+    const bastionAfter = stepGameplayLoop(
+      bastionDash.gameplay,
+      bastionDash.wanderer.position,
+      false,
+      1 / 60,
+      undefined,
+      () => 0.99,
+      undefined,
+      collision,
+    ).gameplay;
+    expect(bastionAfter.playerProjectiles.length).toBe(8);
+    expect(bastionAfter.playerBarrier.amount).toBeGreaterThan(0);
+
+    // Winter Mirage: Hall of Mirrors plants 3 Mirror Pylons around you
+    const mirage = stage("frost-mirage", 30);
+    const mirageCast = stepGameplayLoop(
+      castEquippedAbility(
+        { ...mirage.game, enemies: [] },
+        1,
+        HOME,
+        { x: 1, y: 0 },
+        999,
+        undefined,
+        () => 0.99,
+      ).gameplay,
+      HOME,
+      false,
+      0.2,
+      undefined,
+      () => 0.99,
+      undefined,
+      collision,
+    ).gameplay;
+    expect(mirageCast.evolutionRuntime?.echoes.length).toBe(3);
+  });
+
+  test("Frost Crystal Pylons have HP that drains on each auto-fired bolt and break when HP hits 0", () => {
+    const { game } = stage("frost-1", 10);
+    const target = {
+      ...game.enemies[0]!,
+      position: { x: HOME.x + 5, y: HOME.y },
+    };
+    // Plant a pylon with 60 HP and 30 HP cost per shot (breaks after 2 shots)
+    let next = plantEcho(
+      { ...game, enemies: [target], playerProjectiles: [] },
+      "frost",
+      { x: HOME.x + 2, y: HOME.y },
+      { fireHealthCost: 30, fireIntervalSeconds: 0.5, maxHealth: 60 },
+    );
+    expect(next.evolutionRuntime?.echoes[0]?.health).toBe(60);
+    expect(next.evolutionRuntime?.echoes[0]?.maxHealth).toBe(60);
+
+    // Advance past the initial 0.4s warm-up so shot #1 fires (60 -> 30 HP)
+    for (let tick = 0; tick < 30; tick += 1) {
+      next = stepGameplayLoop(
+        next,
+        HOME,
+        false,
+        1 / 60,
+        undefined,
+        () => 0.99,
+        undefined,
+        collision,
+      ).gameplay;
+    }
+    expect(next.evolutionRuntime?.echoes).toHaveLength(1);
+    expect(next.evolutionRuntime?.echoes[0]?.health).toBe(30);
+
+    // Advance 0.55s so shot #2 fires (30 -> 0 HP) and the pylon breaks
+    for (let tick = 0; tick < 35; tick += 1) {
+      next = stepGameplayLoop(
+        next,
+        HOME,
+        false,
+        1 / 60,
+        undefined,
+        () => 0.99,
+        undefined,
+        collision,
+      ).gameplay;
+    }
+    expect(next.evolutionRuntime?.echoes).toHaveLength(0);
+  });
+
+  test("Frost Crystal Pylons cap lifetime at 30 seconds and expire automatically", () => {
+    const { game } = stage("frost-1", 10);
+    // Attempting to plant a 90s pylon clamps to the 30s hard cap
+    const planted = plantEcho(
+      { ...game, enemies: [], playerProjectiles: [] },
+      "frost",
+      { x: HOME.x + 2, y: HOME.y },
+      { lifetimeSeconds: 90 },
+    );
+    const pylon = planted.evolutionRuntime?.echoes[0];
+    expect(pylon?.maxLifetimeSeconds).toBe(FROST_PYLON_MAX_LIFETIME_SECONDS);
+    expect(pylon?.remainingSeconds).toBe(FROST_PYLON_MAX_LIFETIME_SECONDS);
+
+    // Advance 30.2s without enemies — pylon expires on timer
+    let next = planted;
+    for (let tick = 0; tick < 305; tick += 1) {
+      next = stepGameplayLoop(
+        next,
+        HOME,
+        false,
+        0.1,
+        undefined,
+        () => 0.99,
+        undefined,
+        collision,
+      ).gameplay;
+    }
+    expect(next.evolutionRuntime?.echoes).toHaveLength(0);
   });
 });

@@ -7,10 +7,10 @@ import type { ProjectileModifier } from "../rangedProjectiles";
 /**
  * Evolution skill book.
  *
- * Every element shares one lasting object, its Echo: Ember drops Cinders, Frost
- * leaves Crystals and Earth plants Seeds. Movement skills place Echoes and class
- * abilities trigger them, so any movement of an element works with any class
- * ability of that element, whichever tier each one came from.
+ * Every element shares one lasting object, its Echo: Ember ignites orbiting
+ * Wisps, Frost leaves Crystals and Earth plants Seeds. Movement skills create
+ * Echoes and class abilities trigger them, so any movement of an element works
+ * with any class ability of that element, whichever tier each one came from.
  *
  * All damage is a ratio of current Attack. Never author flat damage here, or the
  * skill stops keeping up as soon as the player gains levels.
@@ -147,6 +147,118 @@ export interface EvolutionInfect {
   spreadRadius: number;
 }
 
+/** Optional signature payoff triggered when the player dashes into a Frost Crystal Pylon. */
+export type FrostPylonShatterExtra =
+  | {
+      kind: "burst";
+      push?: number;
+      radius: number;
+      scale: number;
+      status?: EvolutionStatus;
+      versus?: EvolutionVersus;
+      vfx?: EvolutionVfxSlot;
+    }
+  | {
+      kind: "ward";
+      healthRatio: number;
+      seconds: number;
+      vfx?: EvolutionVfxSlot;
+    }
+  | {
+      every: number;
+      kind: "zone";
+      pull?: number;
+      radius: number;
+      seconds: number;
+      status?: EvolutionStatus;
+      tick: number;
+      vfx?: EvolutionVfxSlot;
+    }
+  | {
+      clearPush: number;
+      clearRadius: number;
+      healRatio: number;
+      kind: "aegis";
+      vfx?: EvolutionVfxSlot;
+      wardRatio: number;
+      wardSeconds: number;
+    }
+  | {
+      hasteRatio: number;
+      hasteSeconds: number;
+      kind: "haste-wave";
+      push?: number;
+      radius: number;
+      scale: number;
+      status?: EvolutionStatus;
+      vfx?: EvolutionVfxSlot;
+    }
+  | {
+      kind: "zap";
+      radius: number;
+      scale: number;
+      status?: EvolutionStatus;
+      targets: number;
+      vfx?: EvolutionVfxSlot;
+    }
+  | {
+      delaySeconds: number;
+      homing?: boolean;
+      kind: "echo-volley";
+      shardCount: number;
+      shardScale: number;
+      vfx?: EvolutionVfxSlot;
+    };
+
+/** Configuration for a floating Frost Crystal Pylon planted by a Frost ability. */
+export interface FrostPylonSpec {
+  /** Chill duration in seconds applied by auto-fired crystal bolts (default `2.5`). */
+  boltChillSeconds?: number;
+  /** Chill slow ratio applied by auto-fired crystal bolts (default `0.35`). */
+  boltChillSlow?: number;
+  /** Whether auto-fired crystal bolts home onto enemies. */
+  boltHoming?: boolean;
+  /** Damage ratio of Attack per auto-fired crystal bolt (default `0.22`). */
+  boltScale?: number;
+  /** Optional extra effect triggered when the player dashes into this pylon. */
+  extraShatter?: FrostPylonShatterExtra;
+  /** Health lost by this Frost Crystal Pylon each time it auto-fires a bolt (default `20`). */
+  fireHealthCost?: number;
+  /** Seconds between automatic crystal bolts (default `1.05`). */
+  fireIntervalSeconds?: number;
+  /** Target acquisition range for auto-fired crystal bolts (default `7.5`). */
+  fireRange?: number;
+  /** Maximum duration in seconds before this pylon expires (capped at `30`s). */
+  lifetimeSeconds?: number;
+  /** Maximum Health of this Frost Crystal Pylon (default `100`). */
+  maxHealth?: number;
+  /** Whether dash-shatter shards home onto nearby enemies. */
+  shatterHoming?: boolean;
+  /** Knockback multiplier on dash-shatter shards. */
+  shatterKnockback?: number;
+  /** Extra pierce count on dash-shatter shards. */
+  shatterPierce?: number;
+  /** Number of ice shards fired in 360° when dashed into (default `8`). */
+  shatterShardCount?: number;
+  /** Damage ratio of Attack per dash-shatter shard (default `0.45`). */
+  shatterShardScale?: number;
+  /** Optional VFX override on dash-shatter (default `"evo-frost-star"`). */
+  shatterVfx?: EvolutionVfxSlot;
+}
+
+/** Default turret & dash-shatter tuning for a Frost Crystal Pylon. */
+export const DEFAULT_FROST_PYLON_SPEC = {
+  boltChillSeconds: 2.5,
+  boltChillSlow: 0.35,
+  boltScale: 0.22,
+  fireHealthCost: 20,
+  fireIntervalSeconds: 1.05,
+  fireRange: 7.5,
+  maxHealth: 100,
+  shatterShardCount: 8,
+  shatterShardScale: 0.45,
+} as const;
+
 /** One thing a skill can do at a point. */
 export type EvolutionStrike =
   | {
@@ -205,7 +317,7 @@ export type EvolutionStrike =
       /** Visual width of the painted fault line in world units. */
       width: number;
     }
-  | { kind: "plant" }
+  | { kind: "plant"; pylon?: FrostPylonSpec }
   | {
       /** Companion archetype ID to summon (e.g. `"grove-leshy"`). */
       archetypeId: "grove-leshy";
@@ -305,6 +417,8 @@ export interface EvolutionStep {
     startDistance?: number;
   };
   repeat?: { count: number; every: number };
+  /** Optional camera shake triggered when this beat fires. */
+  shake?: { intensity: number; seconds: number };
   strike: EvolutionStrike;
   vfx?: EvolutionVfxSlot;
 }
@@ -377,6 +491,8 @@ export interface EvolutionSkillPair {
 
 /** Seconds an Echo waits before it bursts on its own. */
 export const ECHO_LIFETIME_SECONDS = 9;
+/** Hard maximum lifetime in seconds for a floating Frost Crystal Pylon. */
+export const FROST_PYLON_MAX_LIFETIME_SECONDS = 30;
 /** Damage ratio of an Echo that expires unused, so movement pays off alone. */
 export const ECHO_EXPIRY_SCALE = 0.35;
 /** Blast radius of an Echo that expires unused. */
@@ -387,8 +503,8 @@ export const ECHO_NAMES: Record<
   AffinityPath,
   { plural: string; singular: string }
 > = {
-  ember: { plural: "Cinders", singular: "Cinder" },
-  frost: { plural: "Crystals", singular: "Crystal" },
+  ember: { plural: "Wisps", singular: "Wisp" },
+  frost: { plural: "Pylons", singular: "Pylon" },
   verdant: { plural: "Seeds", singular: "Seed" },
 };
 

@@ -23,13 +23,22 @@ import {
   type WorldBoostPickup,
   type WorldItemPickup,
 } from "../gameplayTypes";
-import { ITEM_RARITY_COLORS } from "../inventory";
+import {
+  addItemToBackpack,
+  type BackpackItemDefinition,
+  type BackpackStack,
+  getBackpackState,
+  ITEM_CATEGORY_LABELS,
+  ITEM_RARITY_COLORS,
+  removeFromBackpackSlot,
+} from "../inventory";
 import { validateEffectivePowerRecipe } from "../powerLab/validation";
 import type { GridPoint } from "../wandererSimulation";
 import { getWeaponBaseById, getWeaponGemById } from "./catalog";
 import {
   checkGemCompatibilityForMovement,
   checkGemCompatibilityForWeapon,
+  checkGemUnslotSafety,
   compileWeaponToRecipe,
   equipWeaponToSlot,
   getMovementGemSockets,
@@ -39,6 +48,7 @@ import {
   installGemIntoMovement,
   installGemIntoWeapon,
   MOVEMENT_WEAPON_TARGET_ID,
+  spawnWorldGemPickup,
   spawnWorldWeaponPickup,
 } from "./runtime";
 import {
@@ -46,7 +56,9 @@ import {
   type WeaponBaseDefinition,
   type WeaponGemDefinition,
   type WeaponGemSocketIndex,
+  type WeaponGemSockets,
   type WeaponInstance,
+  type WorldGemPickup,
 } from "./types";
 
 export type Find = { id: string; distance: number } & (
@@ -115,6 +127,148 @@ export interface WorldPickupPrompt {
   id: string;
   kind: "boost" | "forage" | "item" | "loot";
   label: string;
+}
+
+/** Stable drag-drop placement ID for storing a ground gem inside the Pack. */
+export const PACK_DROP_PLACEMENT_ID = "pack-stash-gem";
+
+const GEM_PACK_VALUES: Record<WeaponGemDefinition["rarity"], number> = {
+  common: 20,
+  epic: 85,
+  rare: 55,
+  relic: 120,
+  uncommon: 35,
+};
+
+/**
+ * Converts a `WeaponGemDefinition` into a storable `BackpackItemDefinition`
+ * under the dedicated `"gem"` Pack category.
+ * @param gemDef - Weapon gem blueprint
+ * @returns Backpack item blueprint referencing the gem via `metadata.gemId`
+ */
+export function gemDefToBackpackItem(
+  gemDef: WeaponGemDefinition,
+): BackpackItemDefinition {
+  return {
+    baseValue: GEM_PACK_VALUES[gemDef.rarity] ?? 35,
+    category: "gem",
+    color: gemDef.color,
+    description: gemDef.description,
+    droppable: true,
+    id: gemDef.id,
+    loreNote: `Compatible with ${gemDef.compatibleFamilies.join(" / ")} weapons.`,
+    maxStack: 10,
+    metadata: { gemId: gemDef.id },
+    name: gemDef.name,
+    rarity: gemDef.rarity,
+    sellable: true,
+    tags: ["weapon-gem", ...gemDef.compatibleFamilies],
+    tradable: true,
+  };
+}
+
+/**
+ * Extracts the underlying `WeaponGemDefinition` id from a backpack stack if
+ * that stack represents a stored weapon gem.
+ * @param stack - Occupied backpack slot
+ * @returns Canonical `gem:*` ID or `null`
+ */
+export function getGemIdFromBackpackStack(stack: BackpackStack): string | null {
+  if (stack.definition.category !== "gem") return null;
+  const metaGemId = stack.definition.metadata?.gemId;
+  if (typeof metaGemId === "string" && getWeaponGemById(metaGemId)) {
+    return metaGemId;
+  }
+  return getWeaponGemById(stack.itemId) ? stack.itemId : null;
+}
+
+/**
+ * Checks whether the player's Pack currently has room to store 1 copy of `gemDef`.
+ * @param game - Active gameplay state
+ * @param gemDef - Candidate weapon gem definition
+ * @returns Compatibility verdict with human-readable reason when full
+ */
+export function canPackStoreGem(
+  game: GameplayState,
+  gemDef: WeaponGemDefinition,
+): { allowed: boolean; reason?: string } {
+  const probe = addItemToBackpack(
+    getBackpackState(game),
+    gemDefToBackpackItem(gemDef),
+    1,
+  );
+  if (probe.added <= 0) {
+    return { allowed: false, reason: "Pack is full" };
+  }
+  return { allowed: true };
+}
+
+/**
+ * Removes 1 stored weapon gem from a Pack slot and drops it into the world as
+ * a real `WorldGemPickup` so stored gems can be equipped or shared safely.
+ * @param game - Active gameplay state
+ * @param slotIndex - Backpack slot index containing the stored gem
+ * @param point - World position where the gem pickup should spawn
+ * @param resolvePoint - Optional collision resolver keeping the drop out of walls
+ * @returns Result containing updated state and the spawned gem pickup ID
+ */
+export function takeGemFromPackToGround(
+  game: GameplayState,
+  slotIndex: number,
+  point: GridPoint,
+  resolvePoint?: (point: GridPoint) => GridPoint,
+):
+  | { ok: false; gameplay: GameplayState; message: string }
+  | {
+      ok: true;
+      gameplay: GameplayState;
+      gemDef: WeaponGemDefinition;
+      gemPickupId: string;
+      message: string;
+    } {
+  const bag = getBackpackState(game);
+  const stack = bag.slots[slotIndex];
+  if (!stack) {
+    return {
+      gameplay: game,
+      message: "That Pack slot is empty.",
+      ok: false,
+    };
+  }
+  const gemId = getGemIdFromBackpackStack(stack);
+  const gemDef = gemId ? getWeaponGemById(gemId) : undefined;
+  if (!gemDef) {
+    return {
+      gameplay: game,
+      message: "That item is not a weapon gem.",
+      ok: false,
+    };
+  }
+  const removed = removeFromBackpackSlot(bag, slotIndex, 1);
+  if (!removed.ok) {
+    return {
+      gameplay: game,
+      message: "Could not remove gem from Pack.",
+      ok: false,
+    };
+  }
+  const gemPickupId = `world-gem-${game.nextEffectId}`;
+  const withGem = spawnWorldGemPickup(
+    {
+      ...game,
+      backpack: removed.backpack,
+    },
+    gemDef.id,
+    point,
+    resolvePoint,
+  );
+  return {
+    gameplay: withGem,
+    gemDef,
+    gemPickupId,
+    message: `Took ${gemDef.name} from Pack.`,
+    ok: true,
+  };
 }
 
 /** Return reachable gear (weapons, gems, and spawned abilities) in stable distance order, without taking ownership. */
@@ -203,6 +357,7 @@ export function findNearestWorldPrompt(
     );
     if (distance > WORLD_PICKUP_PREVIEW_RADIUS) continue;
     const qtyText = pickup.quantity > 1 ? ` ×${pickup.quantity}` : "";
+    const categoryLabel = ITEM_CATEGORY_LABELS[pickup.definition.category];
     consider({
       accentColor:
         pickup.definition.color ??
@@ -210,7 +365,7 @@ export function findNearestWorldPrompt(
       distance,
       id: pickup.id,
       kind: "loot",
-      label: `${pickup.definition.name}${qtyText}`,
+      label: `${categoryLabel} · ${pickup.definition.name}${qtyText} → Pack`,
     });
   }
 
@@ -230,11 +385,11 @@ export function findNearestWorldPrompt(
       game.dyingEnemies.some(
         (d) => d.enemyId === pickup.guardianId && d.deferDropUntilComplete,
       );
-    let label = `${pickup.item.name} (${pickup.item.shortTag})`;
+    let label = `Relic · ${pickup.item.name} (${pickup.item.shortTag}) → Boosts`;
     if (guardian) {
-      label = `Defeat ${guardian.name} · ${pickup.item.name}`;
+      label = `Defeat ${guardian.name} · Relic: ${pickup.item.name}`;
     } else if (deferDying) {
-      label = `Guardian fading · ${pickup.item.name}`;
+      label = `Guardian fading · Relic: ${pickup.item.name}`;
     }
     consider({
       accentColor: pickup.item.color,
@@ -472,6 +627,37 @@ export function takeGear(
   let keptGems: WeaponGemDefinition[] = [];
   let lostGems: WeaponGemDefinition[] = [];
   if (find.kind === "gem") {
+    if (action.kind === "keep") {
+      const itemDef = gemDefToBackpackItem(find.def);
+      const added = addItemToBackpack(getBackpackState(game), itemDef, 1);
+      if (added.added <= 0) {
+        return fail("Your Pack is full.");
+      }
+      next = {
+        ...game,
+        backpack: added.backpack,
+        gemPickups: game.gemPickups?.filter((g) => g.id !== id),
+      };
+      message = "Stored in your Pack.";
+      return {
+        gameplay: {
+          ...next,
+          toast: {
+            accentColor: find.def.color,
+            body: message,
+            id: `gear:pack:${find.id}`,
+            remainingSeconds: 3,
+            target: {
+              itemId: find.def.id,
+              page: "Pack",
+            },
+            title: find.def.name,
+          },
+        },
+        message,
+        ok: true,
+      };
+    }
     if (action.kind !== "install") return fail("Choose a weapon socket.");
     if (!WEAPON_GEM_SOCKET_INDICES.includes(action.socket))
       return fail("Select a valid socket.");
@@ -679,6 +865,434 @@ export function takeGear(
     message,
     ok: true,
     weapon,
+  };
+}
+
+/**
+ * Extracts one pre-installed gem out of a reachable `WorldWeaponPickup` and
+ * drops it beside the weapon as a standalone `WorldGemPickup` so the player
+ * can inspect and socket it without replacing their equipped weapon.
+ * Preserves per-player boss-drop privacy (`boss-gem-*` prefix when extracted
+ * from a `boss-wpn-*` pickup) and enforces Power Lab prerequisite safety.
+ * @param game - Current gameplay state
+ * @param position - Current player world position
+ * @param weaponPickupId - Ground weapon pickup ID to extract from
+ * @param gemIndex - Index inside `preInstalledGemIds` (`0..2`)
+ * @param resolvePoint - Optional collision resolver keeping the spawned gem out of walls
+ * @returns Operation result with updated state, spawned gem pickup ID, and status message
+ */
+export function extractGemFromWeaponDrop(
+  game: GameplayState,
+  position: GridPoint,
+  weaponPickupId: string,
+  gemIndex: number,
+  resolvePoint?: (point: GridPoint) => GridPoint,
+):
+  | { ok: false; gameplay: GameplayState; message: string }
+  | {
+      ok: true;
+      gameplay: GameplayState;
+      gemDef: WeaponGemDefinition;
+      gemPickupId: string;
+      message: string;
+    } {
+  const fail = (message: string) => ({
+    gameplay: game,
+    message,
+    ok: false as const,
+  });
+  if (!isRunControllable(game.runStatus)) {
+    return fail("Cannot extract gems right now.");
+  }
+  const pickup = (game.weaponPickups ?? []).find(
+    (w) => w.id === weaponPickupId,
+  );
+  if (!pickup) {
+    return fail("That weapon drop is no longer on the ground.");
+  }
+  const distance = Math.hypot(
+    pickup.point.x - position.x,
+    pickup.point.y - position.y,
+  );
+  if (!(distance <= GEAR_INTERACT_RADIUS)) {
+    return fail("Move closer to extract a gem from this drop.");
+  }
+  const gemIds = pickup.preInstalledGemIds ?? [];
+  if (
+    !Number.isInteger(gemIndex) ||
+    gemIndex < 0 ||
+    gemIndex >= gemIds.length
+  ) {
+    return fail("That gem is no longer on this drop.");
+  }
+  const gemId = gemIds[gemIndex];
+  const gemDef = gemId ? getWeaponGemById(gemId) : undefined;
+  const baseDef = getWeaponBaseById(pickup.baseId);
+  if (!gemDef || !baseDef) {
+    return fail("Unknown gem or weapon blueprint.");
+  }
+
+  // Build a synthetic WeaponInstance to enforce Power Lab prerequisite rules.
+  if (gemIndex <= 2) {
+    const sockets: WeaponGemSockets = [null, null, null];
+    for (const sIdx of WEAPON_GEM_SOCKET_INDICES) {
+      const id = gemIds[sIdx];
+      if (id && getWeaponGemById(id)) {
+        sockets[sIdx] = { gemId: id, instanceId: `drop-gem-${sIdx}` };
+      }
+    }
+    const syntheticWeapon: WeaponInstance = {
+      baseId: baseDef.id,
+      color: baseDef.color,
+      equippedSlot: null,
+      family: baseDef.family,
+      instanceId: "drop-preview",
+      name: baseDef.name,
+      sockets,
+      weaponKey: baseDef.weaponKey,
+    };
+    const safety = checkGemUnslotSafety(
+      syntheticWeapon,
+      gemIndex as WeaponGemSocketIndex,
+    );
+    if (!safety.allowed) {
+      return fail(safety.reason);
+    }
+  }
+
+  const remainingGemIds = gemIds.filter((_, idx) => idx !== gemIndex);
+  const nextWeaponPickups = (game.weaponPickups ?? []).map((w) =>
+    w.id === weaponPickupId
+      ? {
+          ...w,
+          preInstalledGemIds:
+            remainingGemIds.length > 0 ? remainingGemIds : undefined,
+        }
+      : w,
+  );
+
+  // Offset the extracted gem slightly off the weapon pedestal toward the player so
+  // both pickups remain visually separated and guaranteed within interact reach.
+  const dx = position.x - pickup.point.x;
+  const dy = position.y - pickup.point.y;
+  const angle = distance > 0.35 ? Math.atan2(dy, dx) : gemIndex * 1.45 - 0.65;
+  const rawGemPoint: GridPoint = {
+    x: pickup.point.x + Math.cos(angle) * 0.68,
+    y: pickup.point.y + Math.sin(angle) * 0.68,
+  };
+  const gemPoint = resolvePoint ? resolvePoint(rawGemPoint) : rawGemPoint;
+  const isBossDrop = weaponPickupId.startsWith("boss-wpn-");
+  const gemPickupId = isBossDrop
+    ? `boss-gem-extracted-${weaponPickupId}-${game.nextEffectId}`
+    : `world-gem-${game.nextEffectId}`;
+  const spawnedGem: WorldGemPickup = {
+    gemId: gemDef.id,
+    id: gemPickupId,
+    point: { x: gemPoint.x, y: gemPoint.y },
+  };
+  const message = `Extracted ${gemDef.name} from ${baseDef.name}.`;
+
+  return {
+    gameplay: {
+      ...game,
+      gemPickups: [...(game.gemPickups ?? []), spawnedGem],
+      nextEffectId: game.nextEffectId + 1,
+      toast: {
+        accentColor: gemDef.color,
+        body: message,
+        id: `extract:${weaponPickupId}:${gemDef.id}:${game.nextEffectId}`,
+        remainingSeconds: 3,
+        title: gemDef.name,
+      },
+      weaponPickups: nextWeaponPickups,
+    },
+    gemDef,
+    gemPickupId,
+    message,
+    ok: true,
+  };
+}
+
+/**
+ * Computes all valid weapon and Movement socket destinations for dragging a
+ * single pre-installed gem directly off a reachable ground weapon drop.
+ * @param game - Current gameplay state
+ * @param position - Current player world position
+ * @param weaponPickupId - Ground weapon pickup ID holding the gem
+ * @param gemIndex - Index inside `preInstalledGemIds` (`0..2`)
+ * @param actionBindings - Current action keybinds and slot order
+ * @returns Ordered list of socket `Placement` targets (with `blocked` reasons when invalid)
+ */
+export function gearPlacementsForDropGem(
+  game: GameplayState,
+  position: GridPoint,
+  weaponPickupId: string,
+  gemIndex: number,
+  actionBindings: ActionBindingsConfig = DEFAULT_ACTION_BINDINGS,
+): Placement[] {
+  if (!isRunControllable(game.runStatus)) return [];
+  const pickup = (game.weaponPickups ?? []).find(
+    (w) => w.id === weaponPickupId,
+  );
+  if (!pickup) return [];
+  const distance = Math.hypot(
+    pickup.point.x - position.x,
+    pickup.point.y - position.y,
+  );
+  if (!(distance <= GEAR_INTERACT_RADIUS)) return [];
+  const gemIds = pickup.preInstalledGemIds ?? [];
+  const gemId = gemIds[gemIndex];
+  const gemDef = gemId ? getWeaponGemById(gemId) : undefined;
+  const baseDef = getWeaponBaseById(pickup.baseId);
+  if (!gemDef || !baseDef) return [];
+
+  let unslotBlockedReason: string | undefined;
+  if (gemIndex >= 0 && gemIndex <= 2) {
+    const sockets: WeaponGemSockets = [null, null, null];
+    for (const sIdx of WEAPON_GEM_SOCKET_INDICES) {
+      const id = gemIds[sIdx];
+      if (id && getWeaponGemById(id)) {
+        sockets[sIdx] = { gemId: id, instanceId: `drop-gem-${sIdx}` };
+      }
+    }
+    const syntheticWeapon: WeaponInstance = {
+      baseId: baseDef.id,
+      color: baseDef.color,
+      equippedSlot: null,
+      family: baseDef.family,
+      instanceId: "drop-preview",
+      name: baseDef.name,
+      sockets,
+      weaponKey: baseDef.weaponKey,
+    };
+    const safety = checkGemUnslotSafety(
+      syntheticWeapon,
+      gemIndex as WeaponGemSocketIndex,
+    );
+    if (!safety.allowed) {
+      unslotBlockedReason = safety.reason;
+    }
+  }
+
+  const arsenal = getWeaponArsenal(game);
+  const equippedWeapons = arsenal.weapons.filter(
+    (w) => w.equippedSlot !== null,
+  );
+  const targets: Placement[] = [];
+  for (const weapon of equippedWeapons) {
+    for (const socket of WEAPON_GEM_SOCKET_INDICES) {
+      const installed = weapon.sockets[socket];
+      const occupant = installed && getWeaponGemById(installed.gemId)?.name;
+      const compat = checkGemCompatibilityForWeapon(weapon, gemDef, socket);
+      targets.push({
+        action: { kind: "install", socket, weaponId: weapon.instanceId },
+        blocked:
+          unslotBlockedReason ?? (compat.allowed ? undefined : compat.reason),
+        id: `${weapon.instanceId}-${socket}`,
+        label: `${weapon.name} · Socket ${socket + 1}`,
+        occupant: occupant || undefined,
+        weapon,
+      });
+    }
+  }
+
+  if (game.equippedMovementAbility?.powerRecipe) {
+    const moveSockets = getMovementGemSockets(game);
+    const moveKeyLabel = getActionKeyLabelForContent(
+      actionBindings.slotOrder,
+      actionBindings.keybinds,
+      "movement",
+    );
+    for (const socket of WEAPON_GEM_SOCKET_INDICES) {
+      const sock = moveSockets[socket];
+      const occupant = sock ? getWeaponGemById(sock.gemId)?.name : undefined;
+      const compat = checkGemCompatibilityForMovement(game, gemDef, socket);
+      targets.push({
+        action: {
+          kind: "install",
+          socket,
+          weaponId: MOVEMENT_WEAPON_TARGET_ID,
+        },
+        blocked:
+          unslotBlockedReason ?? (compat.allowed ? undefined : compat.reason),
+        id: `install:${MOVEMENT_WEAPON_TARGET_ID}:${socket}`,
+        label: `${moveKeyLabel} · ${game.equippedMovementAbility.name} · Socket ${socket + 1}`,
+        occupant,
+      });
+    }
+  }
+
+  return targets;
+}
+
+/**
+ * Atomically extracts one pre-installed gem from a reachable ground weapon drop
+ * and installs it directly into an equipped weapon socket (or Movement socket),
+ * enforcing prerequisite safety on the drop and Power Lab compatibility on the target.
+ * @param game - Current gameplay state
+ * @param position - Current player world position
+ * @param weaponPickupId - Ground weapon pickup ID holding the gem
+ * @param gemIndex - Index inside `preInstalledGemIds` (`0..2`)
+ * @param targetWeaponId - Equipped weapon instance ID or `MOVEMENT_WEAPON_TARGET_ID`
+ * @param targetSocket - Destination socket index (`0..2`)
+ * @returns Updated gameplay state, installed gem definition, and status message
+ */
+export function extractAndInstallGemFromWeaponDrop(
+  game: GameplayState,
+  position: GridPoint,
+  weaponPickupId: string,
+  gemIndex: number,
+  targetWeaponId: string,
+  targetSocket: WeaponGemSocketIndex,
+):
+  | { ok: false; gameplay: GameplayState; message: string }
+  | {
+      ok: true;
+      gameplay: GameplayState;
+      gemDef: WeaponGemDefinition;
+      message: string;
+      weapon?: WeaponInstance;
+    } {
+  const fail = (message: string) => ({
+    gameplay: game,
+    message,
+    ok: false as const,
+  });
+  if (!isRunControllable(game.runStatus)) {
+    return fail("Cannot extract gems right now.");
+  }
+  if (!WEAPON_GEM_SOCKET_INDICES.includes(targetSocket)) {
+    return fail("Select a valid socket.");
+  }
+  const pickup = (game.weaponPickups ?? []).find(
+    (w) => w.id === weaponPickupId,
+  );
+  if (!pickup) {
+    return fail("That weapon drop is no longer on the ground.");
+  }
+  const distance = Math.hypot(
+    pickup.point.x - position.x,
+    pickup.point.y - position.y,
+  );
+  if (!(distance <= GEAR_INTERACT_RADIUS)) {
+    return fail("Move closer to extract a gem from this drop.");
+  }
+  const gemIds = pickup.preInstalledGemIds ?? [];
+  if (
+    !Number.isInteger(gemIndex) ||
+    gemIndex < 0 ||
+    gemIndex >= gemIds.length
+  ) {
+    return fail("That gem is no longer on this drop.");
+  }
+  const gemId = gemIds[gemIndex];
+  const gemDef = gemId ? getWeaponGemById(gemId) : undefined;
+  const baseDef = getWeaponBaseById(pickup.baseId);
+  if (!gemDef || !baseDef) {
+    return fail("Unknown gem or weapon blueprint.");
+  }
+
+  if (gemIndex <= 2) {
+    const sockets: WeaponGemSockets = [null, null, null];
+    for (const sIdx of WEAPON_GEM_SOCKET_INDICES) {
+      const id = gemIds[sIdx];
+      if (id && getWeaponGemById(id)) {
+        sockets[sIdx] = { gemId: id, instanceId: `drop-gem-${sIdx}` };
+      }
+    }
+    const syntheticWeapon: WeaponInstance = {
+      baseId: baseDef.id,
+      color: baseDef.color,
+      equippedSlot: null,
+      family: baseDef.family,
+      instanceId: "drop-preview",
+      name: baseDef.name,
+      sockets,
+      weaponKey: baseDef.weaponKey,
+    };
+    const safety = checkGemUnslotSafety(
+      syntheticWeapon,
+      gemIndex as WeaponGemSocketIndex,
+    );
+    if (!safety.allowed) {
+      return fail(safety.reason);
+    }
+  }
+
+  let installedState: GameplayState;
+  let updatedWeapon: WeaponInstance | undefined;
+  let message: string;
+  if (targetWeaponId === MOVEMENT_WEAPON_TARGET_ID) {
+    const moveRes = installGemIntoMovement(game, gemDef.id, targetSocket);
+    if (!moveRes.ok) return fail(moveRes.message);
+    installedState = moveRes.gameplay;
+    message = moveRes.message;
+  } else {
+    const grant = grantGemToPouch(game, gemDef.id);
+    if (!grant.gem) return fail("Choose a weapon socket.");
+    const installRes = installGemIntoWeapon(
+      grant.gameplay,
+      targetWeaponId,
+      grant.gem.instanceId,
+      targetSocket,
+    );
+    if (!installRes.ok) return fail(installRes.message);
+    const updatedArsenal = getWeaponArsenal(installRes.gameplay);
+    updatedWeapon = updatedArsenal.weapons.find(
+      (w) => w.instanceId === targetWeaponId,
+    );
+    if (updatedWeapon) {
+      const issue = validateEffectivePowerRecipe(
+        compileWeaponToRecipe(updatedWeapon),
+        game,
+        { entryPath: "ui" },
+      ).blockingDiagnostics[0];
+      if (issue) return fail(issue.message);
+    }
+    installedState = {
+      ...installRes.gameplay,
+      weaponArsenal: {
+        ...updatedArsenal,
+        gemPouch: [],
+      },
+    };
+    message = installRes.message;
+  }
+
+  const remainingGemIds = gemIds.filter((_, idx) => idx !== gemIndex);
+  const nextWeaponPickups = (installedState.weaponPickups ?? []).map((w) =>
+    w.id === weaponPickupId
+      ? {
+          ...w,
+          preInstalledGemIds:
+            remainingGemIds.length > 0 ? remainingGemIds : undefined,
+        }
+      : w,
+  );
+
+  return {
+    gameplay: {
+      ...installedState,
+      toast: {
+        accentColor: gemDef.color,
+        body: `${message} (from ${baseDef.name})`,
+        id: `extract-install:${weaponPickupId}:${gemDef.id}:${targetWeaponId}:${targetSocket}`,
+        remainingSeconds: 3,
+        target: {
+          gemId: gemDef.id,
+          page: "Weapons",
+          socketIndex: targetSocket,
+          weaponBaseId: updatedWeapon?.baseId,
+          weaponInstanceId: updatedWeapon?.instanceId,
+        },
+        title: gemDef.name,
+      },
+      weaponPickups: nextWeaponPickups,
+    },
+    gemDef,
+    message,
+    ok: true,
+    weapon: updatedWeapon,
   };
 }
 

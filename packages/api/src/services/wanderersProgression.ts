@@ -32,6 +32,30 @@ export interface WanderersRunStatsSnapshot {
   loreFound: number;
 }
 
+/** Serializable ground weapon pickup stored in an active run snapshot. */
+export interface WanderersWeaponPickupSnapshot {
+  baseId: string;
+  id: string;
+  point: { x: number; y: number };
+  preInstalledGemIds?: string[];
+}
+
+/** Serializable ground gem pickup stored in an active run snapshot. */
+export interface WanderersGemPickupSnapshot {
+  gemId: string;
+  id: string;
+  point: { x: number; y: number };
+}
+
+/** Serializable ground loot (treasure/supply/consumable) pickup stored in an active run snapshot. */
+export interface WanderersLootPickupSnapshot {
+  definitionId: string;
+  id: string;
+  instanceData?: Record<string, unknown>;
+  point: { x: number; y: number };
+  quantity: number;
+}
+
 /**
  * Serializable bookmark of an in-progress `"wilds"` run so refreshing the page
  * returns the player to their exact place and progression. Cleared whenever
@@ -41,6 +65,12 @@ export interface WanderersActiveRunSnapshot {
   /** Reproduce the seeded Wilds deal and keep claimed pickups off the ground. */
   wildsSeed?: number;
   remainingWildsPickupIds?: string[];
+  /** Full ground weapon pickups (map, boss, enemy, and player-dropped) with current gems. */
+  weaponPickups?: WanderersWeaponPickupSnapshot[];
+  /** Full ground gem pickups (map, boss, enemy, extracted, and player-dropped). */
+  gemPickups?: WanderersGemPickupSnapshot[];
+  /** Full ground treasure/supply/consumable pickups (map, boss, and enemy-dropped). */
+  lootPickups?: WanderersLootPickupSnapshot[];
   affinityPath: "ember" | "frost" | "verdant" | null;
   allocatedStats: WanderersAllocatedStatsSnapshot;
   collectedItemIds: string[];

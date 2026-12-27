@@ -4,7 +4,7 @@
 
 import {
   ArrowRight,
-  Crosshair,
+  Ban,
   Flame,
   Footprints,
   Leaf,
@@ -12,9 +12,7 @@ import {
   Plus,
   Snowflake,
   Sparkles,
-  Swords,
   X,
-  Zap,
 } from "lucide-react";
 import {
   type CSSProperties,
@@ -48,7 +46,7 @@ const ECHO_COMBO_LABELS: Record<
   NonNullable<EvolutionAbilityDescriptionParts["affinity"]>,
   string
 > = {
-  ember: "Cinders",
+  ember: "Wisps",
   frost: "Crystals",
   verdant: "Seeds",
 };
@@ -252,18 +250,14 @@ import {
   computeAbilityStatBreakdowns,
   computeScaledCooldownSeconds,
   findFirstEmptySocket,
-  getInstalledGemCount,
   getMovementGemSockets,
   getWeaponArsenal,
   getWeaponBaseById,
   getWeaponElementalReactions,
   getWeaponGemById,
-  MAX_WEAPON_GEM_SOCKETS,
   MOVEMENT_WEAPON_TARGET_ID,
   type StatBreakdown,
-  WEAPON_FAMILY_META,
   WEAPON_GEM_SOCKET_INDICES,
-  type WeaponBaseFamily,
   type WeaponGemCut,
   type WeaponGemSocketIndex,
   type WeaponInstance,
@@ -280,10 +274,11 @@ import { DropIconButton } from "./DropIconButton";
 import forgeStyles from "./WeaponForgeModal.module.scss";
 import { WeaponStageIllustration } from "./WeaponIllustration";
 import {
-  canDropGemOnSocket,
   type DraggingGemRef,
   encodeButtonDragPayload,
   encodeGemDragPayload,
+  evaluateGemCardMoveTarget,
+  evaluateGemMoveTarget,
   isDragLeavingCurrentTarget,
   parseButtonDragPayload,
   parseGemDragPayload,
@@ -294,6 +289,11 @@ export { WeaponStageIllustration };
 /** Live ground-pickup drop-target contract when inspecting a find side by side. */
 export interface PendingFindDropContext {
   accept?: (action: LootAction) => void;
+  /** Active gem placements while dragging a pre-installed gem off a weapon drop. */
+  draggingDropGem?: {
+    gemIndex: WeaponGemSocketIndex;
+    placements: Placement[];
+  } | null;
   find: Find;
   hasSelectedTarget: boolean;
   placements: Placement[];
@@ -431,15 +431,6 @@ export function FacetedGemIcon({
 }
 
 /**
- * Returns the small family glyph for weapon tabs.
- */
-function _FamilyGlyph({ family }: { family: WeaponBaseFamily }) {
-  if (family === "melee") return <Swords aria-hidden="true" size={14} />;
-  if (family === "ranged") return <Zap aria-hidden="true" size={14} />;
-  return <Crosshair aria-hidden="true" size={14} />;
-}
-
-/**
  * Resolves a fallback `ActiveAbilityDefinition` for unlocked Ink Nova on `Q`
  * when no weapon or slotted ability occupies `slot 2`.
  */
@@ -474,25 +465,6 @@ function resolveSlotAbility(
 }
 
 /**
- * Small lock icon placed beside Class & Movement tags with a delayed hover/focus
- * tooltip explaining that the skill is required and must remain equipped.
- * @param props - Custom tooltip text explaining why the skill is locked
- * @returns Accessible lock badge with delayed tooltip
- */
-function RequiredSkillLockBadge({ tooltip }: { tooltip: string }) {
-  return (
-    <span
-      aria-label={tooltip}
-      className={forgeStyles.requiredLockBadge}
-      data-tooltip={tooltip}
-      role="img"
-    >
-      <Lock aria-hidden="true" size={11} strokeWidth={2.5} />
-    </span>
-  );
-}
-
-/**
  * Bottom-left row of socketed gem orbs on each weapon / Movement card with
  * hover popovers and direct drag-and-drop gem swapping / reordering.
  * @param props - Target weapon ID, 3-socket tuple, and optional drag/drop callbacks
@@ -502,7 +474,11 @@ function CardGemBadges({
   canDrag,
   draggingGem,
   dragOverTarget,
+  dropPlacements,
+  dropTargetId,
+  gameplay,
   getActiveDraggingGem,
+  onBlockedDrop,
   onDragEndGem,
   onDragLeaveSocket,
   onDragOverSocket,
@@ -518,7 +494,11 @@ function CardGemBadges({
     socketIndex: WeaponGemSocketIndex;
     weaponId: string;
   } | null;
+  dropPlacements?: Placement[];
+  dropTargetId?: string | null;
+  gameplay: GameplayState;
   getActiveDraggingGem?: () => DraggingGemRef | null;
+  onBlockedDrop?: (reason: string) => void;
   onDragEndGem: () => void;
   onDragLeaveSocket: (
     weaponId: string,
@@ -549,28 +529,55 @@ function CardGemBadges({
         const isSelfDrag =
           draggingGem?.weaponId === targetId &&
           draggingGem.socketIndex === sIdx;
-        const isDropTarget = canDropGemOnSocket(
-          draggingGem,
-          targetId,
-          sIdx,
-          MOVEMENT_WEAPON_TARGET_ID,
+        const dropDest = dropPlacements?.find(
+          (p) => p.action.kind === "install" && p.action.socket === sIdx,
         );
+        const moveCheck = draggingGem
+          ? evaluateGemMoveTarget(gameplay, draggingGem, targetId, sIdx)
+          : null;
+        const blockedReason =
+          dropDest?.blocked ??
+          (moveCheck && !moveCheck.allowed && !moveCheck.isSelf
+            ? (moveCheck.reason ?? "Not allowed")
+            : undefined);
+        const isDropBlocked = Boolean(blockedReason);
+        const isDropTarget =
+          Boolean(dropDest && !dropDest.blocked) || Boolean(moveCheck?.allowed);
         const isDragOver =
-          isDropTarget &&
-          dragOverTarget?.weaponId === targetId &&
-          dragOverTarget.socketIndex === sIdx;
+          Boolean(
+            dropDest && !dropDest.blocked && dropTargetId === dropDest.id,
+          ) ||
+          (isDropTarget &&
+            dragOverTarget?.weaponId === targetId &&
+            dragOverTarget.socketIndex === sIdx);
+        const isBlockedHover =
+          isDropBlocked &&
+          (Boolean(dropDest && dropTargetId === dropDest.id) ||
+            (dragOverTarget?.weaponId === targetId &&
+              dragOverTarget.socketIndex === sIdx));
+        let ariaLabel = gDef
+          ? `Socket ${sIdx + 1}: ${gDef.name} — ${gDef.description}. Drag onto another socket to move or swap.`
+          : `Socket ${sIdx + 1}: Empty. Drop a gem here.`;
+        if (blockedReason) {
+          ariaLabel = `Socket ${sIdx + 1}: Not allowed — ${blockedReason}`;
+        }
         return (
           <span
-            aria-label={
-              gDef
-                ? `Socket ${sIdx + 1}: ${gDef.name} — ${gDef.description}. Drag onto another socket to move or swap.`
-                : `Socket ${sIdx + 1}: Empty. Drop a gem here.`
-            }
+            aria-disabled={isDropBlocked || undefined}
+            aria-label={ariaLabel}
             className={forgeStyles.cardGemOrb}
             data-drag-over={isDragOver}
             data-dragging={isSelfDrag}
+            data-drop-blocked={isDropBlocked || undefined}
+            data-drop-blocked-hover={isBlockedHover || undefined}
+            data-drop-hover={
+              Boolean(
+                dropDest && !dropDest.blocked && dropTargetId === dropDest.id,
+              ) || undefined
+            }
             data-drop-ready={isDropTarget}
             data-filled={Boolean(gDef)}
+            data-placement={dropDest?.id}
             draggable={Boolean(gDef && canDrag)}
             key={sIdx}
             onDragEnd={onDragEndGem}
@@ -583,19 +590,17 @@ function CardGemBadges({
             }}
             onDragOver={(e) => {
               const active = getActiveDraggingGem?.() ?? draggingGem;
-              if (
-                !canDropGemOnSocket(
-                  active,
-                  targetId,
-                  sIdx,
-                  MOVEMENT_WEAPON_TARGET_ID,
-                )
-              ) {
-                return;
-              }
+              if (!active) return;
+              const check = evaluateGemMoveTarget(
+                gameplay,
+                active,
+                targetId,
+                sIdx,
+              );
+              if (check.isSelf) return;
               e.preventDefault();
               e.stopPropagation();
-              e.dataTransfer.dropEffect = "move";
+              e.dataTransfer.dropEffect = check.allowed ? "move" : "none";
               onDragOverSocket(targetId, sIdx);
             }}
             onDragStart={(e) => {
@@ -613,18 +618,21 @@ function CardGemBadges({
                 getActiveDraggingGem?.() ??
                 draggingGem ??
                 parseGemDragPayload(e.dataTransfer.getData("text/plain"));
-              if (
-                !canDropGemOnSocket(
-                  active,
-                  targetId,
-                  sIdx,
-                  MOVEMENT_WEAPON_TARGET_ID,
-                )
-              ) {
-                return;
-              }
+              if (!active) return;
+              const check = evaluateGemMoveTarget(
+                gameplay,
+                active,
+                targetId,
+                sIdx,
+              );
+              if (check.isSelf) return;
               e.preventDefault();
               e.stopPropagation();
+              if (!check.allowed) {
+                onDragEndGem();
+                if (check.reason) onBlockedDrop?.(check.reason);
+                return;
+              }
               onDropOnSocket(targetId, sIdx, active);
             }}
             role="img"
@@ -639,8 +647,23 @@ function CardGemBadges({
             {gDef ? (
               <FacetedGemIcon color={gDef.color} cut={gDef.cut} size={13} />
             ) : null}
+            {isDropBlocked ? (
+              <span
+                aria-hidden="true"
+                className={forgeStyles.cardOrbNotAllowed}
+              >
+                <Ban aria-hidden="true" size={12} strokeWidth={2.75} />
+              </span>
+            ) : null}
             <span aria-hidden="true" className={forgeStyles.cardGemPopover}>
-              {gDef ? (
+              {blockedReason ? (
+                <>
+                  <strong className={forgeStyles.blockedPopoverTitle}>
+                    Not allowed
+                  </strong>
+                  <span>{blockedReason}</span>
+                </>
+              ) : gDef ? (
                 <>
                   <strong>{gDef.name}</strong>
                   <span>{gDef.description}</span>
@@ -657,12 +680,201 @@ function CardGemBadges({
 }
 
 /**
- * Visual-first Weapon & Hotbar Inspector modal matching `BackpackModal`:
- * - Every hotbar card (`LMB`, `RMB`, `Q`, `E`) is clickable and updates the
- *   left inspector with its illustration, full description, traits, and 4-stat
- *   readout (`Damage`, `Cooldown`, `Mana`, `Reach/Radius`).
- * - Clicking a weapon shows its 3 gem sockets; clicking `RMB` Class Ability
- *   shows its Evolution rank details and paired `Space` movement ability.
+ * Renders the three large gem sockets under the inspected weapon or movement
+ * skill, including selection, hover details and drag-and-drop rearranging.
+ * @param props - Socket contents, drag state and gem callbacks
+ * @returns Socket row with a hover tooltip
+ */
+function GemSocketRow({
+  canDrag,
+  draggingGem,
+  focusedSocket,
+  gameplay,
+  getActiveDraggingGem,
+  onBlockedDrop,
+  onDragEndGem,
+  onDragStartGem,
+  onDropGem,
+  onSelect,
+  ownerName,
+  selectedSocket,
+  sockets,
+  targetId,
+}: {
+  canDrag: boolean;
+  draggingGem: DraggingGemRef | null;
+  focusedSocket: WeaponGemSocketIndex | null;
+  gameplay: GameplayState;
+  getActiveDraggingGem: () => DraggingGemRef | null;
+  onBlockedDrop: (reason: string) => void;
+  onDragEndGem: () => void;
+  onDragStartGem: (source: DraggingGemRef) => void;
+  onDropGem: (source: DraggingGemRef, socket: WeaponGemSocketIndex) => void;
+  onSelect: (socket: WeaponGemSocketIndex | null) => void;
+  ownerName: string;
+  selectedSocket: WeaponGemSocketIndex | null;
+  sockets: readonly ({ gemId: string } | null)[];
+  targetId: string;
+}) {
+  const [hoveredSocket, setHoveredSocket] =
+    useState<WeaponGemSocketIndex | null>(null);
+  const [dragOverSocket, setDragOverSocket] =
+    useState<WeaponGemSocketIndex | null>(null);
+
+  /** Returns why the dragged gem cannot enter a socket, if it cannot. */
+  const getBlockedReason = (socket: WeaponGemSocketIndex) => {
+    if (!draggingGem) return undefined;
+    const check = evaluateGemMoveTarget(
+      gameplay,
+      draggingGem,
+      targetId,
+      socket,
+    );
+    if (check.allowed || check.isSelf) return undefined;
+    return check.reason ?? "Not allowed";
+  };
+
+  const activeSocket = draggingGem ? dragOverSocket : hoveredSocket;
+  const activeEntry = activeSocket === null ? null : sockets[activeSocket];
+  const activeGem = activeEntry ? getWeaponGemById(activeEntry.gemId) : null;
+  const activeBlockedReason =
+    activeSocket === null ? undefined : getBlockedReason(activeSocket);
+
+  return (
+    <fieldset
+      aria-label={`${ownerName} gem sockets`}
+      className={forgeStyles.socketArc}
+    >
+      {activeSocket !== null && (activeBlockedReason || activeGem) ? (
+        <div
+          className={forgeStyles.socketPopover}
+          data-blocked={activeBlockedReason ? "true" : undefined}
+          data-socket={activeSocket}
+          role="tooltip"
+        >
+          <strong>
+            {activeBlockedReason ? "Not allowed" : activeGem?.name}
+          </strong>
+          <p>{activeBlockedReason ?? activeGem?.description}</p>
+        </div>
+      ) : null}
+      {WEAPON_GEM_SOCKET_INDICES.map((idx) => {
+        const entry = sockets[idx];
+        const gem = entry ? getWeaponGemById(entry.gemId) : null;
+        const isSelected = selectedSocket === idx;
+        const blockedReason = getBlockedReason(idx);
+        const isDragOver = Boolean(draggingGem) && dragOverSocket === idx;
+        let icon = <Plus aria-hidden="true" size={16} />;
+        if (gem) {
+          icon = <FacetedGemIcon color={gem.color} cut={gem.cut} size={24} />;
+        } else if (blockedReason) {
+          icon = <Ban aria-hidden="true" color="#b91c1c" size={18} />;
+        }
+        return (
+          <button
+            aria-label={`${ownerName} socket ${idx + 1}: ${blockedReason ?? gem?.name ?? "Open"}`}
+            aria-pressed={isSelected}
+            className={forgeStyles.socketOrb}
+            data-drag-over={isDragOver && !blockedReason}
+            data-dragging={
+              draggingGem?.weaponId === targetId &&
+              draggingGem.socketIndex === idx
+            }
+            data-drop-blocked={Boolean(blockedReason) || undefined}
+            data-drop-blocked-hover={
+              (isDragOver && Boolean(blockedReason)) || undefined
+            }
+            data-filled={Boolean(gem)}
+            data-focused={focusedSocket === idx ? "true" : undefined}
+            data-selected={isSelected}
+            draggable={Boolean(gem && canDrag)}
+            key={idx}
+            onBlur={() => setHoveredSocket(null)}
+            onClick={() => onSelect(isSelected ? null : idx)}
+            onDragEnd={() => {
+              setDragOverSocket(null);
+              onDragEndGem();
+            }}
+            onDragLeave={(e) => {
+              if (
+                isDragLeavingCurrentTarget(e.currentTarget, e.relatedTarget)
+              ) {
+                setDragOverSocket((cur) => (cur === idx ? null : cur));
+              }
+            }}
+            onDragOver={(e) => {
+              const active = getActiveDraggingGem() ?? draggingGem;
+              if (!active) return;
+              const check = evaluateGemMoveTarget(
+                gameplay,
+                active,
+                targetId,
+                idx,
+              );
+              if (check.isSelf) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = check.allowed ? "move" : "none";
+              setDragOverSocket(idx);
+            }}
+            onDragStart={(e) => {
+              if (!gem || !canDrag) return;
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData(
+                "text/plain",
+                encodeGemDragPayload(targetId, idx),
+              );
+              onDragStartGem({ socketIndex: idx, weaponId: targetId });
+            }}
+            onDrop={(e) => {
+              const active =
+                getActiveDraggingGem() ??
+                draggingGem ??
+                parseGemDragPayload(e.dataTransfer.getData("text/plain"));
+              if (!active) return;
+              const check = evaluateGemMoveTarget(
+                gameplay,
+                active,
+                targetId,
+                idx,
+              );
+              if (check.isSelf) return;
+              e.preventDefault();
+              setDragOverSocket(null);
+              onDragEndGem();
+              if (!check.allowed) {
+                if (check.reason) onBlockedDrop(check.reason);
+                return;
+              }
+              onDropGem(active, idx);
+            }}
+            onFocus={() => setHoveredSocket(idx)}
+            onMouseEnter={() => setHoveredSocket(idx)}
+            onMouseLeave={() =>
+              setHoveredSocket((cur) => (cur === idx ? null : cur))
+            }
+            style={
+              gem
+                ? ({
+                    "--gem-glow": `${gem.color}66`,
+                    borderColor: gem.color,
+                  } as CSSProperties)
+                : undefined
+            }
+            type="button"
+          >
+            {icon}
+          </button>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+/**
+ * Weapon and gem page of the Journal, laid out like `BackpackModal`: the left
+ * pane inspects the selected slot (art, sockets, description, key stats, drop)
+ * and the right pane is a plain list of slots. While a new find is open its own
+ * card replaces the left pane, leaving only the choice of slot or socket.
  * @param props - Live gameplay state and weapon/gem mutation callbacks
  * @returns Accessible two-column weapon & hotbar dialog
  */
@@ -765,14 +977,10 @@ export function WeaponForgeModal({
   const [dragOverButton, setDragOverButton] =
     useState<ActionButtonIndex | null>(null);
   const [draggingGem, setDraggingGem] = useState<DraggingGemRef | null>(null);
-  const [dragOverSocket, setDragOverSocket] =
-    useState<WeaponGemSocketIndex | null>(null);
   const [dragOverCardSocket, setDragOverCardSocket] = useState<{
     socketIndex: WeaponGemSocketIndex;
     weaponId: string;
   } | null>(null);
-  const [hoveredSocket, setHoveredSocket] =
-    useState<WeaponGemSocketIndex | null>(null);
   const [hoveredStatKey, setHoveredStatKey] =
     useState<WeaponStatCellKey | null>(null);
 
@@ -804,7 +1012,6 @@ export function WeaponForgeModal({
     draggingGemRef.current = null;
     setDraggingGem(null);
     setDragOverButton(null);
-    setDragOverSocket(null);
     setDragOverCardSocket(null);
   };
 
@@ -821,16 +1028,13 @@ export function WeaponForgeModal({
     actionKeybinds,
     "movement",
   );
-  const [pendingGemReplace, setPendingGemReplace] = useState<{
-    destId: string;
-    source: "left" | "right";
-  } | null>(null);
+  const [pendingReplaceId, setPendingReplaceId] = useState<string | null>(null);
 
   const activeGemReplace =
-    pendingFind?.find.kind === "gem" && pendingGemReplace
+    pendingFind?.find.kind === "gem" && pendingReplaceId
       ? pendingFind.placements.find(
           (p) =>
-            p.id === pendingGemReplace.destId &&
+            p.id === pendingReplaceId &&
             !p.blocked &&
             p.action.kind === "install" &&
             Boolean(p.occupant),
@@ -838,21 +1042,20 @@ export function WeaponForgeModal({
       : undefined;
 
   /**
-   * Handles clicking a gem socket either on the left weapon stage or on a
-   * weapon card on the right: open sockets install immediately, while occupied
-   * sockets preview and open an inline replace confirmation.
+   * Handles clicking a gem socket for a new find: open sockets install at once,
+   * while occupied sockets open an inline replace confirmation.
    */
-  const handleGemSocketClick = (dest: Placement, source: "left" | "right") => {
+  const handleGemSocketClick = (dest: Placement) => {
     if (!pendingFind || dest.blocked || dest.action.kind !== "install") {
       return;
     }
     if (!dest.occupant && pendingFind.accept) {
-      setPendingGemReplace(null);
+      setPendingReplaceId(null);
       pendingFind.accept(dest.action);
       return;
     }
     pendingFind.preview(dest.id, true);
-    setPendingGemReplace({ destId: dest.id, source });
+    setPendingReplaceId(dest.id);
   };
 
   // Active weapon used when comparing a ground find OR when the selected slot holds a weapon
@@ -975,8 +1178,6 @@ export function WeaponForgeModal({
       ? (inspectedSummary.breakdowns[hoveredStatKey] ?? null)
       : null;
 
-  if (pendingFind && !fallbackWeapon) return null;
-
   const activeSocketGem =
     weapon && selectedSocket !== null
       ? (() => {
@@ -991,19 +1192,6 @@ export function WeaponForgeModal({
           return s ? getWeaponGemById(s.gemId) : null;
         })()
       : null;
-  const hoveredSocketGem = (() => {
-    if (hoveredSocket === null) return null;
-    if (weapon) {
-      const s = weapon.sockets[hoveredSocket];
-      return s ? (getWeaponGemById(s.gemId) ?? null) : null;
-    }
-    if (isMovementSelected) {
-      const s = movementSockets[hoveredSocket];
-      return s ? (getWeaponGemById(s.gemId) ?? null) : null;
-    }
-    return null;
-  })();
-
   const handleUninstall = (
     targetWeapon: WeaponInstance,
     socketIndex: WeaponGemSocketIndex,
@@ -1046,7 +1234,6 @@ export function WeaponForgeModal({
     }
   };
 
-  const familyMeta = weapon ? WEAPON_FAMILY_META[weapon.family] : null;
   const baseDef = weapon ? getWeaponBaseById(weapon.baseId) : null;
   const meleeSignature =
     weapon?.family === "melee"
@@ -1061,29 +1248,19 @@ export function WeaponForgeModal({
     selectedSlot,
   );
   let titleLabel = `Slot ${selectedSlotLabel} · Empty`;
-  let titleIcon = <Plus aria-hidden="true" size={18} />;
 
   if (isMovementSelected) {
     titleLabel = movementAbility?.name ?? "Dodge Dash";
-    titleIcon = <MovementAbilityIcon ability={movementAbility} size={22} />;
-  } else if (weapon && familyMeta) {
+  } else if (weapon) {
     titleLabel = weapon.name;
-    if (weapon.family === "ranged") {
-      titleIcon = (
-        <Crosshair aria-hidden="true" color={familyMeta.color} size={20} />
-      );
-    } else if (weapon.family === "beam") {
-      titleIcon = <Zap aria-hidden="true" color={familyMeta.color} size={20} />;
-    } else {
-      titleIcon = (
-        <Swords aria-hidden="true" color={familyMeta.color} size={20} />
-      );
-    }
   } else if (activeSlotAbility) {
     titleLabel = activeSlotAbility.name;
-    titleIcon = (
-      <Sparkles aria-hidden="true" color={activeSlotAbility.color} size={20} />
-    );
+  }
+
+  let paneTitle = "Loadout";
+  if (pendingFind) {
+    paneTitle =
+      pendingFind.find.kind === "gem" ? "Choose a socket" : "Choose a slot";
   }
 
   return (
@@ -1094,764 +1271,426 @@ export function WeaponForgeModal({
       id="journal-panel"
       role="tabpanel"
     >
-      {/* LEFT PANE — Grounded sketchbook stage, description card & 4-stat bar */}
-      <aside className={`${styles.inspectLeft} ${forgeStyles.forgeLeft}`}>
-        <div className={forgeStyles.forgeStageBackdrop}>
-          <div className={styles.inspectIdentity}>
-            <div className={forgeStyles.leftTitleRow}>
-              <span className={forgeStyles.leftTitleIcon}>{titleIcon}</span>
+      {/* LEFT PANE — hidden for a new find, whose own card fills this role */}
+      {pendingFind ? null : (
+        <aside className={`${styles.inspectLeft} ${forgeStyles.forgeLeft}`}>
+          <div className={forgeStyles.forgeStageBackdrop}>
+            <div className={styles.inspectIdentity}>
               <h2 className={styles.inspectName} id="wanderers-forge-title">
                 {titleLabel}
               </h2>
             </div>
-          </div>
 
-          <div className={forgeStyles.weaponStage}>
-            <div className={forgeStyles.weaponCenterpiece}>
-              {weapon ? (
-                <>
-                  <div
-                    className={forgeStyles.weaponMedallion}
-                    style={{ borderColor: "#263349" }}
-                  >
-                    <WeaponStageIllustration
-                      color={weapon.color}
-                      family={weapon.family}
-                      weaponKey={weapon.weaponKey}
+            <div className={forgeStyles.weaponStage}>
+              <div className={forgeStyles.weaponCenterpiece}>
+                {weapon ? (
+                  <>
+                    <div
+                      className={forgeStyles.weaponMedallion}
+                      style={{ borderColor: "#263349" }}
+                    >
+                      <WeaponStageIllustration
+                        color={weapon.color}
+                        family={weapon.family}
+                        weaponKey={weapon.weaponKey}
+                      />
+                    </div>
+
+                    <GemSocketRow
+                      canDrag={Boolean(onMoveGem)}
+                      draggingGem={draggingGem}
+                      focusedSocket={
+                        focusedWeaponId === weapon.instanceId
+                          ? focusedSocketIndex
+                          : null
+                      }
+                      gameplay={gameplay}
+                      getActiveDraggingGem={() => draggingGemRef.current}
+                      key={weapon.instanceId}
+                      onBlockedDrop={setErrorMessage}
+                      onDragEndGem={clearDraggingGem}
+                      onDragStartGem={startDraggingGem}
+                      onDropGem={(source, socket) => {
+                        handleMoveGem(
+                          source.weaponId,
+                          source.socketIndex,
+                          weapon.instanceId,
+                          socket,
+                        );
+                        setSelectedSocket(socket);
+                      }}
+                      onSelect={(socket) => {
+                        setFocusedSocketIndex(null);
+                        setSelectedSocket(socket);
+                      }}
+                      ownerName={weapon.name}
+                      selectedSocket={selectedSocket}
+                      sockets={weapon.sockets}
+                      targetId={weapon.instanceId}
                     />
-                  </div>
 
-                  <fieldset
-                    aria-label="Weapon gem sockets"
-                    className={forgeStyles.socketArc}
-                  >
-                    {hoveredSocket !== null && hoveredSocketGem ? (
-                      <div
-                        aria-hidden="true"
-                        className={forgeStyles.socketPopover}
-                        data-socket={hoveredSocket}
-                        role="tooltip"
-                      >
-                        <div className={forgeStyles.socketPopoverHead}>
-                          <FacetedGemIcon
-                            color={hoveredSocketGem.color}
-                            cut={hoveredSocketGem.cut}
-                            size={16}
-                          />
-                          <strong>{hoveredSocketGem.name}</strong>
-                        </div>
-                        <p>{hoveredSocketGem.description}</p>
+                    {reactions.length > 0 ? (
+                      <div className={forgeStyles.reactionBanner}>
+                        <Sparkles aria-hidden="true" size={13} />
+                        <span>
+                          {reactions.map((r) => r.label).join(" · ")} Ready!
+                        </span>
                       </div>
                     ) : null}
-                    {WEAPON_GEM_SOCKET_INDICES.map((idx) => {
-                      const sock = weapon.sockets[idx];
-                      const def = sock ? getWeaponGemById(sock.gemId) : null;
-                      const isSelected = selectedSocket === idx;
-                      const dest = pendingFind?.placements.find(
-                        (p) =>
-                          p.weapon === weapon &&
-                          p.action.kind === "install" &&
-                          p.action.socket === idx,
-                      );
-                      const orbTitle = def
-                        ? `${def.name} — ${def.tagline}`
-                        : `Empty Socket ${idx + 1}`;
-                      const isGemPlacement = pendingFind?.find.kind === "gem";
-                      const isSocketDragOver =
-                        !pendingFind &&
-                        canDropGemOnSocket(
-                          draggingGem,
-                          weapon.instanceId,
-                          idx,
-                          MOVEMENT_WEAPON_TARGET_ID,
-                        ) &&
-                        dragOverSocket === idx;
-                      const isFocusedOrb =
-                        focusedWeaponId === weapon.instanceId &&
-                        focusedSocketIndex === idx;
-                      return (
-                        <button
-                          aria-label={`${weapon.name} socket ${idx + 1}: ${def?.name ?? "Open"}`}
-                          aria-pressed={isSelected}
-                          className={forgeStyles.socketOrb}
-                          data-drag-over={isSocketDragOver}
-                          data-dragging={
-                            draggingGem?.weaponId === weapon.instanceId &&
-                            draggingGem.socketIndex === idx
-                          }
-                          data-filled={Boolean(def)}
-                          data-focused={isFocusedOrb ? "true" : undefined}
-                          data-selected={isSelected}
-                          draggable={Boolean(def && onMoveGem && !pendingFind)}
-                          key={idx}
-                          {...placementProps(pendingFind, dest)}
-                          disabled={
-                            !!pendingFind && (!dest || Boolean(dest.blocked))
-                          }
-                          onClick={() => {
-                            setFocusedSocketIndex(null);
-                            if (dest && isGemPlacement) {
-                              handleGemSocketClick(dest, "left");
-                              return;
-                            }
-                            if (dest) {
-                              pendingFind?.preview(dest.id, true);
-                              return;
-                            }
-                            setSelectedSocket(isSelected ? null : idx);
-                          }}
-                          onDragEnd={clearDraggingGem}
-                          onDragLeave={(e) => {
-                            if (
-                              isDragLeavingCurrentTarget(
-                                e.currentTarget,
-                                e.relatedTarget,
-                              ) &&
-                              dragOverSocket === idx
-                            ) {
-                              setDragOverSocket(null);
-                            }
-                          }}
-                          onDragOver={(e) => {
-                            const active =
-                              draggingGemRef.current ?? draggingGem;
-                            if (
-                              pendingFind ||
-                              !canDropGemOnSocket(
-                                active,
-                                weapon.instanceId,
-                                idx,
-                                MOVEMENT_WEAPON_TARGET_ID,
-                              )
-                            ) {
-                              return;
-                            }
-                            e.preventDefault();
-                            e.dataTransfer.dropEffect = "move";
-                            setDragOverSocket(idx);
-                          }}
-                          onDragStart={(e) => {
-                            if (!def || !onMoveGem || pendingFind) return;
-                            e.dataTransfer.effectAllowed = "move";
-                            e.dataTransfer.setData(
-                              "text/plain",
-                              encodeGemDragPayload(weapon.instanceId, idx),
-                            );
-                            startDraggingGem({
-                              socketIndex: idx,
-                              weaponId: weapon.instanceId,
-                            });
-                          }}
-                          onDrop={(e) => {
-                            const active =
-                              draggingGemRef.current ??
-                              draggingGem ??
-                              parseGemDragPayload(
-                                e.dataTransfer.getData("text/plain"),
-                              );
-                            if (
-                              pendingFind ||
-                              !active ||
-                              !canDropGemOnSocket(
-                                active,
-                                weapon.instanceId,
-                                idx,
-                                MOVEMENT_WEAPON_TARGET_ID,
-                              )
-                            ) {
-                              return;
-                            }
-                            e.preventDefault();
-                            clearDraggingGem();
-                            handleMoveGem(
-                              active.weaponId,
-                              active.socketIndex,
-                              weapon.instanceId,
-                              idx,
-                            );
-                            setSelectedSocket(idx);
-                          }}
-                          onMouseEnter={() => {
-                            setHoveredSocket(idx);
-                          }}
-                          onMouseLeave={() => {
-                            setHoveredSocket((cur) =>
-                              cur === idx ? null : cur,
-                            );
-                          }}
-                          style={
-                            def
-                              ? ({
-                                  "--gem-glow": `${def.color}66`,
-                                  borderColor: def.color,
-                                } as CSSProperties)
-                              : undefined
-                          }
-                          title={dest?.blocked ?? (def ? undefined : orbTitle)}
-                          type="button"
-                        >
-                          {def ? (
-                            <FacetedGemIcon
-                              color={def.color}
-                              cut={def.cut}
-                              size={26}
-                            />
-                          ) : (
-                            <Plus aria-hidden="true" size={18} />
-                          )}
-                          <span className={forgeStyles.socketIndex}>
-                            {idx + 1}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </fieldset>
+                  </>
+                ) : isMovementSelected ? (
+                  <>
+                    <div
+                      className={forgeStyles.weaponMedallion}
+                      style={{
+                        borderColor: movementAbility?.color ?? "#0284c7",
+                      }}
+                    >
+                      <MovementAbilityIcon
+                        ability={movementAbility}
+                        size={78}
+                      />
+                    </div>
+                    {movementAbility?.powerRecipe ? (
+                      <GemSocketRow
+                        canDrag={Boolean(onMoveGem)}
+                        draggingGem={draggingGem}
+                        focusedSocket={null}
+                        gameplay={gameplay}
+                        getActiveDraggingGem={() => draggingGemRef.current}
+                        key={MOVEMENT_WEAPON_TARGET_ID}
+                        onBlockedDrop={setErrorMessage}
+                        onDragEndGem={clearDraggingGem}
+                        onDragStartGem={startDraggingGem}
+                        onDropGem={(source, socket) => {
+                          handleMoveGem(
+                            source.weaponId,
+                            source.socketIndex,
+                            MOVEMENT_WEAPON_TARGET_ID,
+                            socket,
+                          );
+                          setSelectedSocket(socket);
+                        }}
+                        onSelect={(socket) => {
+                          setFocusedSocketIndex(null);
+                          setSelectedSocket(socket);
+                        }}
+                        ownerName={movementAbility.name}
+                        selectedSocket={selectedSocket}
+                        sockets={movementSockets}
+                        targetId={MOVEMENT_WEAPON_TARGET_ID}
+                      />
+                    ) : null}
+                  </>
+                ) : activeSlotAbility ? (
+                  <div
+                    className={forgeStyles.weaponMedallion}
+                    style={{ borderColor: activeSlotAbility.color }}
+                  >
+                    <AbilityMedallionGlyph
+                      ability={activeSlotAbility}
+                      affinityPath={gameplay.affinityPath}
+                      size={78}
+                    />
+                  </div>
+                ) : (
+                  <div
+                    className={forgeStyles.weaponMedallion}
+                    style={{ borderColor: "#64748b" }}
+                  >
+                    <Plus aria-hidden="true" color="#64748b" size={40} />
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
 
-                  {reactions.length > 0 ? (
-                    <div className={forgeStyles.reactionBanner}>
-                      <Sparkles aria-hidden="true" size={13} />
-                      <span>
-                        {reactions.map((r) => r.label).join(" · ")} Ready!
+          {/* DESCRIPTION CARD (matches BackpackModal's .selectedCard) */}
+          <div className={forgeStyles.inspectorCard}>
+            {weapon ? (
+              activeSocketGem && selectedSocket !== null ? (
+                <>
+                  <div className={forgeStyles.inspectorCardHead}>
+                    <strong>
+                      Socket {selectedSocket + 1} · {activeSocketGem.name}
+                    </strong>
+                    <span className={forgeStyles.inspectorSignature}>
+                      {activeSocketGem.tagline}
+                    </span>
+                  </div>
+                  <p className={forgeStyles.inspectorDesc}>
+                    {activeSocketGem.description}
+                  </p>
+                  {(() => {
+                    const unslotCheck = checkGemUnslotSafety(
+                      weapon,
+                      selectedSocket,
+                    );
+                    const moveTargets =
+                      onMoveGem && unslotCheck.allowed
+                        ? equippedWeapons.filter((other) => {
+                            if (other.instanceId === weapon.instanceId) {
+                              return false;
+                            }
+                            const openIdx = findFirstEmptySocket(other);
+                            if (openIdx === null) return false;
+                            return checkGemCompatibilityForWeapon(
+                              other,
+                              activeSocketGem,
+                              openIdx,
+                            ).allowed;
+                          })
+                        : [];
+                    return (
+                      <div className={forgeStyles.inspectorFooterRow}>
+                        <div className={forgeStyles.inspectorTags}>
+                          {moveTargets.map((targetWpn) => (
+                            <button
+                              aria-label={`Move ${activeSocketGem.name} to ${targetWpn.name}`}
+                              className={forgeStyles.moveGemBtn}
+                              key={targetWpn.instanceId}
+                              onClick={() =>
+                                handleMoveGem(
+                                  weapon.instanceId,
+                                  selectedSocket,
+                                  targetWpn.instanceId,
+                                )
+                              }
+                              type="button"
+                            >
+                              <ArrowRight aria-hidden="true" size={11} />
+                              {targetWpn.name}
+                            </button>
+                          ))}
+                        </div>
+                        <DropIconButton
+                          ariaLabel={`Drop ${activeSocketGem.name}`}
+                          disabled={!unslotCheck.allowed}
+                          onClick={() =>
+                            handleUninstall(weapon, selectedSocket)
+                          }
+                          tooltip={
+                            unslotCheck.allowed
+                              ? `Drop ${activeSocketGem.name}`
+                              : unslotCheck.reason
+                          }
+                        />
+                      </div>
+                    );
+                  })()}
+                </>
+              ) : (
+                <>
+                  <p className={forgeStyles.inspectorDesc}>
+                    {baseDef?.description ??
+                      compiledAbility?.description ??
+                      "Equipped combat weapon."}
+                  </p>
+                  <div className={forgeStyles.inspectorFooterRow}>
+                    <p className={forgeStyles.inspectorSignature}>
+                      {meleeSignature}
+                    </p>
+                    {onDropWeapon ? (
+                      <DropIconButton
+                        ariaLabel={`Drop ${weapon.name}`}
+                        onClick={() => handleDropWeapon(weapon.instanceId)}
+                        tooltip={`Drop ${weapon.name}`}
+                      />
+                    ) : null}
+                  </div>
+                </>
+              )
+            ) : activeSlotAbility ? (
+              <>
+                <AbilityDescriptionBlock
+                  metrics={computeEvolutionKeywordMetrics(
+                    activeSlotAbility.id,
+                    gameplay,
+                  )}
+                  parts={resolveEvolutionAbilityDescriptionParts(
+                    activeSlotAbility.id,
+                    activeSlotAbility.description,
+                  )}
+                />
+              </>
+            ) : isMovementSelected ? (
+              activeMovementSocketGem && selectedSocket !== null ? (
+                <>
+                  <div className={forgeStyles.inspectorCardHead}>
+                    <strong>
+                      Socket {selectedSocket + 1} ·{" "}
+                      {activeMovementSocketGem.name}
+                    </strong>
+                    <span className={forgeStyles.inspectorSignature}>
+                      {movementKeyLabel} · Status Gem
+                    </span>
+                  </div>
+                  <p className={forgeStyles.inspectorDesc}>
+                    {activeMovementSocketGem.description}
+                  </p>
+                  {onUninstallGem ? (
+                    <div className={forgeStyles.inspectorFooterRow}>
+                      <span className={forgeStyles.inspectorTag}>
+                        {activeMovementSocketGem.tagline}
                       </span>
+                      <DropIconButton
+                        ariaLabel={`Drop ${activeMovementSocketGem.name}`}
+                        onClick={() => {
+                          const res = onUninstallGem(
+                            MOVEMENT_WEAPON_TARGET_ID,
+                            selectedSocket,
+                          );
+                          setErrorMessage(res.ok ? null : res.message);
+                          if (res.ok) setSelectedSocket(null);
+                        }}
+                        tooltip={`Drop ${activeMovementSocketGem.name}`}
+                      />
                     </div>
                   ) : null}
                 </>
-              ) : isMovementSelected ? (
-                <>
-                  <div
-                    className={forgeStyles.weaponMedallion}
-                    style={{ borderColor: movementAbility?.color ?? "#0284c7" }}
-                  >
-                    <MovementAbilityIcon ability={movementAbility} size={78} />
-                  </div>
-                  {movementAbility?.powerRecipe ? (
-                    <fieldset
-                      aria-label="Movement gem sockets"
-                      className={forgeStyles.socketArc}
-                    >
-                      {hoveredSocket !== null && hoveredSocketGem ? (
-                        <div
-                          aria-hidden="true"
-                          className={forgeStyles.socketPopover}
-                          data-socket={hoveredSocket}
-                          role="tooltip"
-                        >
-                          <div className={forgeStyles.socketPopoverHead}>
-                            <FacetedGemIcon
-                              color={hoveredSocketGem.color}
-                              cut={hoveredSocketGem.cut}
-                              size={16}
-                            />
-                            <strong>{hoveredSocketGem.name}</strong>
-                          </div>
-                          <p>{hoveredSocketGem.description}</p>
-                        </div>
-                      ) : null}
-                      {WEAPON_GEM_SOCKET_INDICES.map((idx) => {
-                        const sock = movementSockets[idx];
-                        const def = sock ? getWeaponGemById(sock.gemId) : null;
-                        const isSelected = selectedSocket === idx;
-                        const orbTitle = def
-                          ? `${def.name} — ${def.tagline}`
-                          : `Empty Movement Socket ${idx + 1} (Status Gem)`;
-                        const isMoveSocketDragOver =
-                          !pendingFind &&
-                          draggingGem !== null &&
-                          draggingGem.weaponId === MOVEMENT_WEAPON_TARGET_ID &&
-                          draggingGem.socketIndex !== idx &&
-                          dragOverSocket === idx;
-                        return (
-                          <button
-                            aria-label={`${movementAbility.name} socket ${idx + 1}: ${def?.name ?? "Open"}`}
-                            aria-pressed={isSelected}
-                            className={forgeStyles.socketOrb}
-                            data-drag-over={isMoveSocketDragOver}
-                            data-dragging={
-                              draggingGem?.weaponId ===
-                                MOVEMENT_WEAPON_TARGET_ID &&
-                              draggingGem.socketIndex === idx
-                            }
-                            data-filled={Boolean(def)}
-                            data-selected={isSelected}
-                            draggable={Boolean(
-                              def && onMoveGem && !pendingFind,
-                            )}
-                            key={idx}
-                            onClick={() =>
-                              setSelectedSocket(isSelected ? null : idx)
-                            }
-                            onDragEnd={clearDraggingGem}
-                            onDragLeave={(e) => {
-                              if (
-                                isDragLeavingCurrentTarget(
-                                  e.currentTarget,
-                                  e.relatedTarget,
-                                ) &&
-                                dragOverSocket === idx
-                              ) {
-                                setDragOverSocket(null);
-                              }
-                            }}
-                            onDragOver={(e) => {
-                              const active =
-                                draggingGemRef.current ?? draggingGem;
-                              if (
-                                pendingFind ||
-                                !canDropGemOnSocket(
-                                  active,
-                                  MOVEMENT_WEAPON_TARGET_ID,
-                                  idx,
-                                  MOVEMENT_WEAPON_TARGET_ID,
-                                )
-                              ) {
-                                return;
-                              }
-                              e.preventDefault();
-                              e.dataTransfer.dropEffect = "move";
-                              setDragOverSocket(idx);
-                            }}
-                            onDragStart={(e) => {
-                              if (!def || !onMoveGem || pendingFind) return;
-                              e.dataTransfer.effectAllowed = "move";
-                              e.dataTransfer.setData(
-                                "text/plain",
-                                encodeGemDragPayload(
-                                  MOVEMENT_WEAPON_TARGET_ID,
-                                  idx,
-                                ),
-                              );
-                              startDraggingGem({
-                                socketIndex: idx,
-                                weaponId: MOVEMENT_WEAPON_TARGET_ID,
-                              });
-                            }}
-                            onDrop={(e) => {
-                              const active =
-                                draggingGemRef.current ??
-                                draggingGem ??
-                                parseGemDragPayload(
-                                  e.dataTransfer.getData("text/plain"),
-                                );
-                              if (
-                                pendingFind ||
-                                !active ||
-                                !canDropGemOnSocket(
-                                  active,
-                                  MOVEMENT_WEAPON_TARGET_ID,
-                                  idx,
-                                  MOVEMENT_WEAPON_TARGET_ID,
-                                )
-                              ) {
-                                return;
-                              }
-                              e.preventDefault();
-                              clearDraggingGem();
-                              handleMoveGem(
-                                MOVEMENT_WEAPON_TARGET_ID,
-                                active.socketIndex,
-                                MOVEMENT_WEAPON_TARGET_ID,
-                                idx,
-                              );
-                              setSelectedSocket(idx);
-                            }}
-                            onMouseEnter={() => setHoveredSocket(idx)}
-                            onMouseLeave={() =>
-                              setHoveredSocket((cur) =>
-                                cur === idx ? null : cur,
-                              )
-                            }
-                            style={
-                              def
-                                ? ({
-                                    "--gem-glow": `${def.color}66`,
-                                    borderColor: def.color,
-                                  } as CSSProperties)
-                                : undefined
-                            }
-                            title={def ? undefined : orbTitle}
-                            type="button"
-                          >
-                            {def ? (
-                              <FacetedGemIcon
-                                color={def.color}
-                                cut={def.cut}
-                                size={26}
-                              />
-                            ) : (
-                              <Plus aria-hidden="true" size={18} />
-                            )}
-                            <span className={forgeStyles.socketIndex}>
-                              {idx + 1}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </fieldset>
-                  ) : null}
-                </>
-              ) : activeSlotAbility ? (
-                <div
-                  className={forgeStyles.weaponMedallion}
-                  style={{ borderColor: activeSlotAbility.color }}
-                >
-                  <AbilityMedallionGlyph
-                    ability={activeSlotAbility}
-                    affinityPath={gameplay.affinityPath}
-                    size={78}
-                  />
-                </div>
               ) : (
-                <div
-                  className={forgeStyles.weaponMedallion}
-                  style={{ borderColor: "#64748b" }}
-                >
-                  <Plus aria-hidden="true" color="#64748b" size={40} />
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* DESCRIPTION CARD (matches BackpackModal's .selectedCard) */}
-        <div className={forgeStyles.inspectorCard}>
-          {activeGemReplace &&
-          pendingGemReplace?.source === "left" &&
-          activeGemReplace.weapon?.instanceId === weapon?.instanceId &&
-          pendingFind?.find.kind === "gem" ? (
-            <div
-              aria-live="polite"
-              className={forgeStyles.inlineGemReplace}
-              role="alertdialog"
-            >
-              <div>
-                <strong>Replace {activeGemReplace.occupant}?</strong>
-                <p>
-                  Socket{" "}
-                  {activeGemReplace.action.kind === "install"
-                    ? activeGemReplace.action.socket + 1
-                    : ""}{" "}
-                  will swap in <strong>{pendingFind.find.def.name}</strong> and
-                  discard <strong>{activeGemReplace.occupant}</strong>.
-                </p>
-              </div>
-              <div className={forgeStyles.replaceConfirmActions}>
-                <button
-                  className={forgeStyles.replaceCancelBtn}
-                  onClick={() => setPendingGemReplace(null)}
-                  type="button"
-                >
-                  Cancel
-                </button>
-                <button
-                  className={forgeStyles.replaceConfirmBtn}
-                  onClick={() => {
-                    const action = activeGemReplace.action;
-                    setPendingGemReplace(null);
-                    pendingFind.accept?.(action);
-                  }}
-                  type="button"
-                >
-                  Replace
-                </button>
-              </div>
-            </div>
-          ) : null}
-          {weapon ? (
-            activeSocketGem && selectedSocket !== null ? (
-              <>
-                <div className={forgeStyles.inspectorCardHead}>
-                  <strong>
-                    Socket {selectedSocket + 1} · {activeSocketGem.name}
-                  </strong>
-                  <span className={forgeStyles.inspectorSignature}>
-                    {activeSocketGem.tagline}
-                  </span>
-                </div>
-                <p className={forgeStyles.inspectorDesc}>
-                  {activeSocketGem.description}
-                </p>
-                {!pendingFind
-                  ? (() => {
-                      const unslotCheck = checkGemUnslotSafety(
-                        weapon,
-                        selectedSocket,
-                      );
-                      const moveTargets =
-                        onMoveGem && unslotCheck.allowed
-                          ? equippedWeapons.filter((other) => {
-                              if (other.instanceId === weapon.instanceId) {
-                                return false;
-                              }
-                              const openIdx = findFirstEmptySocket(other);
-                              if (openIdx === null) return false;
-                              return checkGemCompatibilityForWeapon(
-                                other,
-                                activeSocketGem,
-                                openIdx,
-                              ).allowed;
-                            })
-                          : [];
-                      return (
-                        <div className={forgeStyles.inspectorFooterRow}>
-                          <div className={forgeStyles.inspectorTags}>
-                            {moveTargets.map((targetWpn) => (
-                              <button
-                                aria-label={`Move ${activeSocketGem.name} to ${targetWpn.name}`}
-                                className={forgeStyles.moveGemBtn}
-                                key={targetWpn.instanceId}
-                                onClick={() =>
-                                  handleMoveGem(
-                                    weapon.instanceId,
-                                    selectedSocket,
-                                    targetWpn.instanceId,
-                                  )
-                                }
-                                type="button"
-                              >
-                                <ArrowRight aria-hidden="true" size={11} />
-                                {targetWpn.name}
-                              </button>
-                            ))}
-                          </div>
-                          <DropIconButton
-                            ariaLabel={`Drop ${activeSocketGem.name}`}
-                            disabled={!unslotCheck.allowed}
-                            onClick={() =>
-                              handleUninstall(weapon, selectedSocket)
-                            }
-                            tooltip={
-                              unslotCheck.allowed
-                                ? `Drop ${activeSocketGem.name}`
-                                : unslotCheck.reason
-                            }
-                          />
-                        </div>
-                      );
-                    })()
-                  : null}
-              </>
+                <>
+                  <AbilityDescriptionBlock
+                    metrics={computeEvolutionKeywordMetrics(
+                      movementAbility?.id,
+                      gameplay,
+                    )}
+                    parts={
+                      movementAbility
+                        ? resolveEvolutionAbilityDescriptionParts(
+                            movementAbility.id,
+                            movementAbility.description,
+                          )
+                        : {
+                            summary:
+                              "Snappy evasive burst with brief invulnerability frames. Dodging right through an enemy attack triggers Perfect Dodge (+25 MP and +35% next-hit empower).",
+                          }
+                    }
+                  />
+                </>
+              )
             ) : (
-              <>
-                <p className={forgeStyles.inspectorDesc}>
-                  {baseDef?.description ??
-                    compiledAbility?.description ??
-                    "Equipped combat weapon."}
-                </p>
-                {meleeSignature ? (
-                  <p className={forgeStyles.inspectorSignature}>
-                    {meleeSignature}
-                  </p>
-                ) : null}
-              </>
-            )
-          ) : activeSlotAbility ? (
-            <>
-              <AbilityDescriptionBlock
-                metrics={computeEvolutionKeywordMetrics(
-                  activeSlotAbility.id,
-                  gameplay,
-                )}
-                parts={resolveEvolutionAbilityDescriptionParts(
-                  activeSlotAbility.id,
-                  activeSlotAbility.description,
-                )}
-              />
-              {inspectedSummary && inspectedSummary.traits.length > 0 ? (
-                <div className={forgeStyles.inspectorTags}>
-                  {inspectedSummary.traits.map((trait) => (
-                    <span className={forgeStyles.inspectorTag} key={trait}>
-                      {trait}
-                    </span>
+              <p className={forgeStyles.inspectorDesc}>
+                Walk up to any weapon in the Wilds and press [G] to equip it
+                into {selectedSlotLabel}, or drag an equipped weapon or class
+                ability from another slot to move it here.
+              </p>
+            )}
+          </div>
+
+          {/* DARK-INK STAT FOOTER WITH HOVER BREAKDOWN */}
+          <div className={`${styles.inspectBars} ${forgeStyles.weaponStatBar}`}>
+            {hoveredStatBreakdown ? (
+              <div className={forgeStyles.statBreakdownPopover} role="tooltip">
+                <div className={forgeStyles.statBreakdownTitle}>
+                  {hoveredStatBreakdown.title}
+                </div>
+                <div className={forgeStyles.statBreakdownRows}>
+                  {hoveredStatBreakdown.rows.map((row) => (
+                    <div
+                      className={forgeStyles.statBreakdownRow}
+                      data-tone={row.tone}
+                      key={row.label}
+                    >
+                      <span>{row.label}</span>
+                      <strong>{row.value}</strong>
+                    </div>
                   ))}
                 </div>
-              ) : null}
-            </>
-          ) : isMovementSelected ? (
-            activeMovementSocketGem && selectedSocket !== null ? (
-              <>
-                <div className={forgeStyles.inspectorCardHead}>
-                  <strong>
-                    Socket {selectedSocket + 1} · {activeMovementSocketGem.name}
-                  </strong>
-                  <span className={forgeStyles.inspectorSignature}>
-                    {movementKeyLabel} · Status Gem
-                  </span>
+                <div className={forgeStyles.statBreakdownTotal}>
+                  <span>{hoveredStatBreakdown.totalLabel}</span>
+                  <strong>{hoveredStatBreakdown.totalValue}</strong>
                 </div>
-                <p className={forgeStyles.inspectorDesc}>
-                  {activeMovementSocketGem.description}
-                </p>
-                {onUninstallGem ? (
-                  <div className={forgeStyles.inspectorFooterRow}>
-                    <span className={forgeStyles.inspectorTag}>
-                      {activeMovementSocketGem.tagline}
-                    </span>
-                    <DropIconButton
-                      ariaLabel={`Drop ${activeMovementSocketGem.name}`}
-                      onClick={() => {
-                        const res = onUninstallGem(
-                          MOVEMENT_WEAPON_TARGET_ID,
-                          selectedSocket,
-                        );
-                        setErrorMessage(res.ok ? null : res.message);
-                        if (res.ok) setSelectedSocket(null);
-                      }}
-                      tooltip={`Drop ${activeMovementSocketGem.name}`}
-                    />
-                  </div>
+                {hoveredStatBreakdown.note ? (
+                  <p className={forgeStyles.statBreakdownNote}>
+                    {hoveredStatBreakdown.note}
+                  </p>
                 ) : null}
-              </>
-            ) : (
-              <>
-                <div className={forgeStyles.inspectorCardHead}>
-                  <strong>{movementAbility?.name ?? "Dodge Dash"}</strong>
-                  <span className={forgeStyles.inspectorSignature}>
-                    {movementKeyLabel} · Movement
-                  </span>
-                </div>
-                <AbilityDescriptionBlock
-                  metrics={computeEvolutionKeywordMetrics(
-                    movementAbility?.id,
-                    gameplay,
-                  )}
-                  parts={
-                    movementAbility
-                      ? resolveEvolutionAbilityDescriptionParts(
-                          movementAbility.id,
-                          movementAbility.description,
-                        )
-                      : {
-                          summary:
-                            "Snappy evasive burst with brief invulnerability frames. Dodging right through an enemy attack triggers Perfect Dodge (+25 MP and +35% next-hit empower).",
-                        }
-                  }
-                />
-                {inspectedSummary && inspectedSummary.traits.length > 0 ? (
-                  <div className={forgeStyles.inspectorTags}>
-                    {inspectedSummary.traits.map((trait) => (
-                      <span className={forgeStyles.inspectorTag} key={trait}>
-                        {trait}
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
-              </>
-            )
-          ) : (
-            <p className={forgeStyles.inspectorDesc}>
-              Walk up to any weapon in the Wilds and press [G] to equip it into{" "}
-              {selectedSlotLabel}, or drag an equipped weapon or class ability
-              from another slot to move it here.
-            </p>
-          )}
-        </div>
-
-        {/* DARK-INK STAT FOOTER WITH HOVER BREAKDOWN */}
-        <div className={`${styles.inspectBars} ${forgeStyles.weaponStatBar}`}>
-          {hoveredStatBreakdown ? (
-            <div className={forgeStyles.statBreakdownPopover} role="tooltip">
-              <div className={forgeStyles.statBreakdownTitle}>
-                {hoveredStatBreakdown.title}
               </div>
-              <div className={forgeStyles.statBreakdownRows}>
-                {hoveredStatBreakdown.rows.map((row) => (
-                  <div
-                    className={forgeStyles.statBreakdownRow}
-                    data-tone={row.tone}
-                    key={row.label}
+            ) : null}
+            <div className={forgeStyles.weaponStatGrid}>
+              {(
+                [
+                  {
+                    key: "primary" as const,
+                    label: inspectedSummary?.primaryLabel ?? "Damage",
+                    value: inspectedSummary?.primaryValue ?? "—",
+                  },
+                  {
+                    key: "cooldown" as const,
+                    label: "Cooldown",
+                    value: inspectedSummary?.cooldown ?? "—",
+                  },
+                  ...(inspectedSummary &&
+                  !inspectedSummary.mana.startsWith("0 ")
+                    ? [
+                        {
+                          key: "mana" as const,
+                          label: "Mana",
+                          value: inspectedSummary.mana,
+                        },
+                      ]
+                    : []),
+                  {
+                    key: "range" as const,
+                    label: inspectedSummary?.rangeLabel ?? "Reach",
+                    value: inspectedSummary?.rangeValue ?? "—",
+                  },
+                ] satisfies Array<{
+                  key: WeaponStatCellKey;
+                  label: string;
+                  value: string;
+                }>
+              ).map((cell) => {
+                const hasBreakdown = Boolean(
+                  inspectedSummary?.breakdowns[cell.key],
+                );
+                return (
+                  <button
+                    aria-label={`${cell.label}: ${cell.value}`}
+                    className={forgeStyles.weaponStatCell}
+                    data-active={
+                      hoveredStatKey === cell.key ? "true" : undefined
+                    }
+                    data-interactive={hasBreakdown ? "true" : undefined}
+                    key={cell.key}
+                    onBlur={() =>
+                      setHoveredStatKey((cur) =>
+                        cur === cell.key ? null : cur,
+                      )
+                    }
+                    onFocus={() => {
+                      if (hasBreakdown) setHoveredStatKey(cell.key);
+                    }}
+                    onMouseEnter={() => {
+                      if (hasBreakdown) setHoveredStatKey(cell.key);
+                    }}
+                    onMouseLeave={() =>
+                      setHoveredStatKey((cur) =>
+                        cur === cell.key ? null : cur,
+                      )
+                    }
+                    type="button"
                   >
-                    <span>{row.label}</span>
-                    <strong>{row.value}</strong>
-                  </div>
-                ))}
-              </div>
-              <div className={forgeStyles.statBreakdownTotal}>
-                <span>{hoveredStatBreakdown.totalLabel}</span>
-                <strong>{hoveredStatBreakdown.totalValue}</strong>
-              </div>
-              {hoveredStatBreakdown.note ? (
-                <p className={forgeStyles.statBreakdownNote}>
-                  {hoveredStatBreakdown.note}
-                </p>
-              ) : null}
+                    <span>{cell.label}</span>
+                    <strong>{cell.value}</strong>
+                  </button>
+                );
+              })}
             </div>
-          ) : null}
-          <div
-            className={forgeStyles.weaponStatGrid}
-            data-cols={inspectedSummary?.defenseValue ? "5" : "4"}
-          >
-            {(
-              [
-                {
-                  key: "primary" as const,
-                  label: inspectedSummary?.primaryLabel ?? "Damage",
-                  value: inspectedSummary?.primaryValue ?? "—",
-                },
-                ...(inspectedSummary?.defenseValue
-                  ? [
-                      {
-                        key: "defense" as const,
-                        label: "Defense",
-                        value: inspectedSummary.defenseValue,
-                      },
-                    ]
-                  : []),
-                {
-                  key: "cooldown" as const,
-                  label: "Cooldown",
-                  value: inspectedSummary?.cooldown ?? "—",
-                },
-                {
-                  key: "mana" as const,
-                  label: "Mana",
-                  value: inspectedSummary?.mana ?? "—",
-                },
-                {
-                  key: "range" as const,
-                  label: inspectedSummary?.rangeLabel ?? "Reach",
-                  value: inspectedSummary?.rangeValue ?? "—",
-                },
-              ] satisfies Array<{
-                key: WeaponStatCellKey;
-                label: string;
-                value: string;
-              }>
-            ).map((cell) => {
-              const hasBreakdown = Boolean(
-                inspectedSummary?.breakdowns[cell.key],
-              );
-              return (
-                <button
-                  aria-label={`${cell.label}: ${cell.value}`}
-                  className={forgeStyles.weaponStatCell}
-                  data-active={hoveredStatKey === cell.key ? "true" : undefined}
-                  data-interactive={hasBreakdown ? "true" : undefined}
-                  key={cell.key}
-                  onBlur={() =>
-                    setHoveredStatKey((cur) => (cur === cell.key ? null : cur))
-                  }
-                  onFocus={() => {
-                    if (hasBreakdown) setHoveredStatKey(cell.key);
-                  }}
-                  onMouseEnter={() => {
-                    if (hasBreakdown) setHoveredStatKey(cell.key);
-                  }}
-                  onMouseLeave={() =>
-                    setHoveredStatKey((cur) => (cur === cell.key ? null : cur))
-                  }
-                  type="button"
-                >
-                  <span>{cell.label}</span>
-                  <strong>{cell.value}</strong>
-                </button>
-              );
-            })}
           </div>
-        </div>
-      </aside>
+        </aside>
+      )}
 
       {/* RIGHT PANE — Hotbar Loadout & contextual Socket / Ability details */}
       <div className={`${styles.inspectRight} ${forgeStyles.forgeRight}`}>
         <div className={styles.inspectTopBar}>
+          <h3
+            className={forgeStyles.paneTitle}
+            id={pendingFind ? "wanderers-forge-title" : undefined}
+          >
+            {paneTitle}
+          </h3>
           <button
             aria-label="Close weapons"
             className={styles.sheetClose}
@@ -1862,7 +1701,7 @@ export function WeaponForgeModal({
           </button>
         </div>
 
-        {pendingFind && fallbackWeapon ? (
+        {pendingFind ? (
           <PlacementBoard
             actionKeybinds={actionKeybinds}
             actionSlotOrder={actionSlotOrder}
@@ -1870,9 +1709,8 @@ export function WeaponForgeModal({
             context={pendingFind}
             gameplay={gameplay}
             key={pendingFind.find.id}
-            onCancelGemReplace={() => setPendingGemReplace(null)}
-            onGemSocketClick={(dest) => handleGemSocketClick(dest, "right")}
-            showRightGemReplace={pendingGemReplace?.source === "right"}
+            onCancelGemReplace={() => setPendingReplaceId(null)}
+            onGemSocketClick={handleGemSocketClick}
             socket={selectedSocket}
             weapon={fallbackWeapon}
           />
@@ -1907,33 +1745,49 @@ export function WeaponForgeModal({
                   !isLockedSlot && (onSwapActionButtons || onSwapHotbarSlots),
                 );
 
-                // Determine if a currently dragged gem can be dropped onto this weapon card
-                const canCardAcceptGem = (
-                  source: DraggingGemRef | null,
-                ): boolean => {
-                  if (
-                    !source ||
-                    !cardWeapon ||
-                    cardWeapon.instanceId === source.weaponId
-                  ) {
-                    return false;
+                // Evaluate if a currently dragged gem can be dropped onto this card (or why not)
+                const evaluateCardGem = (source: DraggingGemRef | null) => {
+                  if (!source) return null;
+                  if (isLockedSlot) {
+                    return {
+                      allowed: false,
+                      reason: `Unlocks at Lv. ${unlockLevel} evolution.`,
+                    };
                   }
-                  const sourceWpn = equippedWeapons.find(
-                    (w) => w.instanceId === source.weaponId,
-                  );
-                  const movingSock = sourceWpn?.sockets[source.socketIndex];
-                  const movingDef = movingSock
-                    ? getWeaponGemById(movingSock.gemId)
-                    : null;
-                  const openIdx = findFirstEmptySocket(cardWeapon);
-                  if (!movingDef || openIdx === null) return false;
-                  return checkGemCompatibilityForWeapon(
-                    cardWeapon,
-                    movingDef,
-                    openIdx,
-                  ).allowed;
+                  if (cardWeapon) {
+                    return evaluateGemCardMoveTarget(
+                      gameplay,
+                      source,
+                      cardWeapon.instanceId,
+                    );
+                  }
+                  if (isMovementCard) {
+                    if (source.weaponId === MOVEMENT_WEAPON_TARGET_ID) {
+                      return { allowed: false, isSelf: true };
+                    }
+                    return {
+                      allowed: false,
+                      reason: "Weapon gems cannot be placed in movement slots.",
+                    };
+                  }
+                  if (cardAbility) {
+                    return {
+                      allowed: false,
+                      reason: "Abilities cannot hold weapon gems.",
+                    };
+                  }
+                  return {
+                    allowed: false,
+                    reason: "No weapon equipped in this slot.",
+                  };
                 };
-                const canAcceptDraggedGem = canCardAcceptGem(draggingGem);
+                const cardGemCheck = evaluateCardGem(draggingGem);
+                const canAcceptDraggedGem = Boolean(cardGemCheck?.allowed);
+                const isGemBlockedOnCard = Boolean(
+                  cardGemCheck && !cardGemCheck.allowed && !cardGemCheck.isSelf,
+                );
+                const isGemBlockedHover =
+                  isGemBlockedOnCard && dragOverButton === btnIdx;
 
                 const isSlotDragOver =
                   draggingButton !== null &&
@@ -1976,12 +1830,14 @@ export function WeaponForgeModal({
                       className={forgeStyles.hotbarCard}
                       data-drag-over={!isLockedSlot && isDragOver}
                       data-dragging={draggingButton === btnIdx}
+                      data-drop-blocked-hover={isGemBlockedHover || undefined}
                       data-filled={isFilled}
                       data-focused={
                         cardWeapon && focusedWeaponId === cardWeapon.instanceId
                           ? "true"
                           : undefined
                       }
+                      data-gem-blocked={isGemBlockedOnCard || undefined}
                       data-gem-target={canAcceptDraggedGem}
                       data-locked={isLockedSlot}
                       data-selected={isSelectedSlot}
@@ -1996,7 +1852,6 @@ export function WeaponForgeModal({
                           setInternalWeaponId(cardWeapon.instanceId);
                         }
                         setSelectedSocket(null);
-                        setHoveredSocket(null);
                         setErrorMessage(null);
                       }}
                       onDragEnd={clearDraggingButton}
@@ -2012,14 +1867,18 @@ export function WeaponForgeModal({
                         }
                       }}
                       onDragOver={(e) => {
-                        if (isLockedSlot) return;
                         const activeGem = draggingGemRef.current ?? draggingGem;
-                        if (canCardAcceptGem(activeGem)) {
+                        if (activeGem) {
+                          const check = evaluateCardGem(activeGem);
+                          if (!check || check.isSelf) return;
                           e.preventDefault();
-                          e.dataTransfer.dropEffect = "move";
+                          e.dataTransfer.dropEffect = check.allowed
+                            ? "move"
+                            : "none";
                           setDragOverButton(btnIdx);
                           return;
                         }
+                        if (isLockedSlot) return;
                         const activeBtn =
                           draggingButtonRef.current ?? draggingButton;
                         if (activeBtn === null || activeBtn === btnIdx) {
@@ -2050,17 +1909,18 @@ export function WeaponForgeModal({
                           draggingGemRef.current ??
                           draggingGem ??
                           parseGemDragPayload(rawPayload);
-                        if (
-                          activeGem &&
-                          cardWeapon &&
-                          canCardAcceptGem(activeGem)
-                        ) {
+                        if (activeGem) {
+                          const check = evaluateCardGem(activeGem);
                           clearDraggingGem();
-                          handleMoveGem(
-                            activeGem.weaponId,
-                            activeGem.socketIndex,
-                            cardWeapon.instanceId,
-                          );
+                          if (check?.allowed && cardWeapon) {
+                            handleMoveGem(
+                              activeGem.weaponId,
+                              activeGem.socketIndex,
+                              cardWeapon.instanceId,
+                            );
+                          } else if (check && !check.isSelf && check.reason) {
+                            setErrorMessage(check.reason);
+                          }
                           return;
                         }
                         const fromBtn =
@@ -2101,102 +1961,52 @@ export function WeaponForgeModal({
                               <kbd className={forgeStyles.hotbarKey}>
                                 {keyLabel}
                               </kbd>
-                              <span className={forgeStyles.hotbarTypeTag}>
-                                Movement
-                              </span>
-                              <RequiredSkillLockBadge tooltip="Required class skill — must stay equipped. Drag to any of the 5 slots to change its key." />
                             </div>
                             <strong className={forgeStyles.hotbarCardTitle}>
                               {movementAbility?.name ?? "Dodge Dash"}
                             </strong>
-                            <div className={forgeStyles.hotbarCardBottom}>
-                              <span className={forgeStyles.hotbarCardStats}>
-                                <span>{movementSummary.rangeValue} range</span>
-                                <span>{movementSummary.cooldown} CD</span>
-                                <span>{movementSummary.mana}</span>
-                              </span>
-                            </div>
                           </div>
                         </>
                       ) : cardWeapon ? (
-                        (() => {
-                          const wSummary = computeAbilityStatBreakdowns(
-                            compileWeaponToAbility(cardWeapon),
-                            gameplay,
-                            cardWeapon,
-                          );
-                          return (
-                            <>
-                              <span className={forgeStyles.hotbarCardArt}>
-                                <WeaponStageIllustration
-                                  color={cardWeapon.color}
-                                  family={cardWeapon.family}
-                                  weaponKey={cardWeapon.weaponKey}
-                                />
-                              </span>
-                              <div className={forgeStyles.hotbarCardBody}>
-                                <div className={forgeStyles.hotbarCardTop}>
-                                  <kbd className={forgeStyles.hotbarKey}>
-                                    {keyLabel}
-                                  </kbd>
-                                  <span className={forgeStyles.hotbarTypeTag}>
-                                    {
-                                      WEAPON_FAMILY_META[cardWeapon.family]
-                                        .label
-                                    }
-                                  </span>
-                                </div>
-                                <strong className={forgeStyles.hotbarCardTitle}>
-                                  {cardWeapon.name}
-                                </strong>
-                                <div className={forgeStyles.hotbarCardBottom}>
-                                  <span className={forgeStyles.hotbarCardStats}>
-                                    <span>{wSummary.primaryValue} dmg</span>
-                                    <span>{wSummary.cooldown}</span>
-                                  </span>
-                                </div>
-                              </div>
-                            </>
-                          );
-                        })()
+                        <>
+                          <span className={forgeStyles.hotbarCardArt}>
+                            <WeaponStageIllustration
+                              color={cardWeapon.color}
+                              family={cardWeapon.family}
+                              weaponKey={cardWeapon.weaponKey}
+                            />
+                          </span>
+                          <div className={forgeStyles.hotbarCardBody}>
+                            <div className={forgeStyles.hotbarCardTop}>
+                              <kbd className={forgeStyles.hotbarKey}>
+                                {keyLabel}
+                              </kbd>
+                            </div>
+                            <strong className={forgeStyles.hotbarCardTitle}>
+                              {cardWeapon.name}
+                            </strong>
+                          </div>
+                        </>
                       ) : cardAbility ? (
-                        (() => {
-                          const aSummary = computeAbilityStatBreakdowns(
-                            cardAbility,
-                            gameplay,
-                          );
-                          return (
-                            <>
-                              <span className={forgeStyles.hotbarCardArt}>
-                                <AbilityMedallionGlyph
-                                  ability={cardAbility}
-                                  affinityPath={gameplay.affinityPath}
-                                  size={48}
-                                />
-                              </span>
-                              <div className={forgeStyles.hotbarCardBody}>
-                                <div className={forgeStyles.hotbarCardTop}>
-                                  <kbd className={forgeStyles.hotbarKey}>
-                                    {keyLabel}
-                                  </kbd>
-                                  <span className={forgeStyles.hotbarTypeTag}>
-                                    {isClassSlot ? "Class" : "Ability"}
-                                  </span>
-                                </div>
-                                <strong className={forgeStyles.hotbarCardTitle}>
-                                  {cardAbility.name}
-                                </strong>
-                                <div className={forgeStyles.hotbarCardBottom}>
-                                  <span className={forgeStyles.hotbarCardStats}>
-                                    <span>{aSummary.primaryValue}</span>
-                                    <span>{aSummary.cooldown}</span>
-                                    <span>{aSummary.mana}</span>
-                                  </span>
-                                </div>
-                              </div>
-                            </>
-                          );
-                        })()
+                        <>
+                          <span className={forgeStyles.hotbarCardArt}>
+                            <AbilityMedallionGlyph
+                              ability={cardAbility}
+                              affinityPath={gameplay.affinityPath}
+                              size={48}
+                            />
+                          </span>
+                          <div className={forgeStyles.hotbarCardBody}>
+                            <div className={forgeStyles.hotbarCardTop}>
+                              <kbd className={forgeStyles.hotbarKey}>
+                                {keyLabel}
+                              </kbd>
+                            </div>
+                            <strong className={forgeStyles.hotbarCardTitle}>
+                              {cardAbility.name}
+                            </strong>
+                          </div>
+                        </>
                       ) : isLockedSlot ? (
                         <>
                           <span className={forgeStyles.hotbarCardArt}>
@@ -2211,16 +2021,10 @@ export function WeaponForgeModal({
                               <kbd className={forgeStyles.hotbarKey}>
                                 {keyLabel}
                               </kbd>
-                              <span className={forgeStyles.hotbarTypeTag}>
-                                Locked
-                              </span>
                             </div>
                             <strong className={forgeStyles.hotbarCardTitle}>
-                              Lv. {unlockLevel} Evolution
+                              Unlocks at Lv. {unlockLevel}
                             </strong>
-                            <span className={forgeStyles.hotbarCardStats}>
-                              Unlocks on evolution
-                            </span>
                           </div>
                         </>
                       ) : (
@@ -2241,19 +2045,28 @@ export function WeaponForgeModal({
                             <strong className={forgeStyles.hotbarCardTitle}>
                               Open Slot
                             </strong>
-                            <span className={forgeStyles.hotbarCardStats}>
-                              Equip weapon or drag here
-                            </span>
                           </div>
                         </>
                       )}
                     </button>
+                    {isGemBlockedHover && cardGemCheck?.reason ? (
+                      <span
+                        aria-live="polite"
+                        className={forgeStyles.cardNotAllowedBadge}
+                        role="status"
+                      >
+                        <Ban aria-hidden="true" size={13} strokeWidth={2.75} />
+                        <span>Not allowed</span>
+                      </span>
+                    ) : null}
                     {cardGemSockets && cardGemTargetId ? (
                       <CardGemBadges
                         canDrag={Boolean(onMoveGem && !pendingFind)}
                         draggingGem={draggingGem}
                         dragOverTarget={dragOverCardSocket}
+                        gameplay={gameplay}
                         getActiveDraggingGem={() => draggingGemRef.current}
+                        onBlockedDrop={(reason) => setErrorMessage(reason)}
                         onDragEndGem={clearDraggingGem}
                         onDragLeaveSocket={(wId, sIdx) => {
                           setDragOverCardSocket((cur) =>
@@ -2291,14 +2104,6 @@ export function WeaponForgeModal({
                         targetId={cardGemTargetId}
                       />
                     ) : null}
-                    {cardWeapon && onDropWeapon ? (
-                      <DropIconButton
-                        ariaLabel={`Drop ${cardWeapon.name}`}
-                        className={forgeStyles.hotbarCardDrop}
-                        onClick={() => handleDropWeapon(cardWeapon.instanceId)}
-                        tooltip={`Drop ${cardWeapon.name}`}
-                      />
-                    ) : null}
                   </div>
                 );
               })}
@@ -2326,6 +2131,9 @@ function placementProps(context?: PendingFindDropContext, dest?: Placement) {
   if (!dest || !context) return {};
   return {
     "aria-disabled": !!dest.blocked,
+    "data-drop-blocked": Boolean(dest.blocked) || undefined,
+    "data-drop-blocked-hover":
+      Boolean(dest.blocked && context.dragTarget === dest.id) || undefined,
     "data-drop-hover": context.dragTarget === dest.id && !dest.blocked,
     "data-drop-ready": !dest.blocked,
     "data-placement": dest.id,
@@ -2341,7 +2149,6 @@ function PlacementBoard({
   gameplay,
   onCancelGemReplace,
   onGemSocketClick,
-  showRightGemReplace,
   weapon,
   socket,
 }: {
@@ -2352,8 +2159,7 @@ function PlacementBoard({
   gameplay: GameplayState;
   onCancelGemReplace: () => void;
   onGemSocketClick: (dest: Placement) => void;
-  showRightGemReplace: boolean;
-  weapon: WeaponInstance;
+  weapon?: WeaponInstance;
   socket: WeaponGemSocketIndex | null;
 }) {
   const { find, placements, dragTarget } = context;
@@ -2410,34 +2216,14 @@ function PlacementBoard({
         : []),
     ].sort((a, b) => a.order - b.order);
 
-    const selectWeaponForLeft = (targetWeapon: WeaponInstance) => {
-      const weaponPlacements = placements.filter(
-        (p) => p.weapon?.instanceId === targetWeapon.instanceId,
-      );
-      const preferred =
-        weaponPlacements.find((p) => !p.blocked && !p.occupant) ??
-        weaponPlacements.find((p) => !p.blocked) ??
-        weaponPlacements[0];
-      if (preferred) {
-        context.preview(preferred.id, false);
-      }
-      onCancelGemReplace();
-    };
-
     return (
       <div className={forgeStyles.board}>
-        <div className={forgeStyles.sectionHead}>
-          <h4>Your Weapons</h4>
-          <small className={forgeStyles.hotbarHint}>
-            Click a weapon to inspect on the left
-          </small>
-        </div>
-        <p className={forgeStyles.gemBoardHint}>
-          Select a weapon to place <strong>{find.def.name}</strong> on the left,
-          or drag / click any socket below to move it quickly.
-        </p>
-
         <div className={forgeStyles.gemWeaponList}>
+          {gemCards.length === 0 ? (
+            <p className={forgeStyles.gemBoardHint}>
+              Equip a weapon first to socket <strong>{find.def.name}</strong>.
+            </p>
+          ) : null}
           {gemCards.map((card) => {
             if (card.kind === "movement") {
               if (!moveAbility) return null;
@@ -2445,7 +2231,6 @@ function PlacementBoard({
               const hasCompatibleSocket = movePlacements.some(
                 (p) => !p.blocked,
               );
-              const gemCount = moveSockets.filter(Boolean).length;
               return (
                 <article
                   className={forgeStyles.gemWeaponCard}
@@ -2463,16 +2248,13 @@ function PlacementBoard({
                         </kbd>
                         <strong>{moveAbility.name}</strong>
                       </div>
-                      <small>
-                        Movement · {gemCount}/{MAX_WEAPON_GEM_SOCKETS} Status
-                        Gems
-                      </small>
                     </div>
                     {!hasCompatibleSocket ? (
                       <span
                         className={forgeStyles.gemWeaponBadge}
                         data-tone="blocked"
                       >
+                        <Ban aria-hidden="true" size={12} strokeWidth={2.5} />
                         Status only
                       </span>
                     ) : null}
@@ -2486,13 +2268,25 @@ function PlacementBoard({
                         installed && getWeaponGemById(installed.gemId);
                       const isHovered = dragTarget === dest.id;
                       let slotSubtext = "Open";
-                      if (blocked) slotSubtext = "Locked";
-                      else if (isHovered)
+                      if (blocked) {
+                        slotSubtext = isHovered ? "Not allowed" : "Blocked";
+                      } else if (isHovered) {
                         slotSubtext = occupant ? "Swap" : "Drop";
-                      else if (occupant) slotSubtext = occupant;
+                      } else if (occupant) {
+                        slotSubtext = occupant;
+                      }
 
                       let slotIcon = <Plus aria-hidden="true" size={14} />;
-                      if (crystal) {
+                      if (blocked && (!crystal || isHovered)) {
+                        slotIcon = (
+                          <Ban
+                            aria-hidden="true"
+                            color="#b91c1c"
+                            size={14}
+                            strokeWidth={2.5}
+                          />
+                        );
+                      } else if (crystal) {
                         slotIcon = (
                           <FacetedGemIcon
                             color={crystal.color}
@@ -2500,19 +2294,16 @@ function PlacementBoard({
                             size={18}
                           />
                         );
-                      } else if (blocked) {
-                        slotIcon = <Lock aria-hidden="true" size={14} />;
                       }
 
                       return (
                         <button
-                          aria-label={`${moveAbility.name} socket ${action.socket + 1}: ${occupant ?? "Open"}`}
+                          aria-label={`${moveAbility.name} socket ${action.socket + 1}: ${blocked ? `Not allowed — ${blocked}` : (occupant ?? "Open")}`}
                           className={forgeStyles.gemSocketPill}
                           data-filled={Boolean(crystal)}
                           key={dest.id}
                           type="button"
                           {...placementProps(context, dest)}
-                          disabled={Boolean(blocked)}
                           onClick={() => onGemSocketClick(dest)}
                           title={
                             blocked ??
@@ -2520,9 +2311,6 @@ function PlacementBoard({
                             "Click or drop status gem here"
                           }
                         >
-                          <span className={forgeStyles.gemSocketNum}>
-                            #{action.socket + 1}
-                          </span>
                           {slotIcon}
                           <span className={forgeStyles.gemSocketLabel}>
                             {slotSubtext}
@@ -2536,7 +2324,7 @@ function PlacementBoard({
             }
 
             const group = card.weapon;
-            const isSelectedWeapon = weapon.instanceId === group.instanceId;
+            const isSelectedWeapon = weapon?.instanceId === group.instanceId;
             const groupPlacements = placements.filter(
               (p) => p.weapon?.instanceId === group.instanceId,
             );
@@ -2549,15 +2337,15 @@ function PlacementBoard({
                     actionKeybinds,
                     group.equippedSlot,
                   );
-            const gemCount = getInstalledGemCount(group);
 
             let statusBadge = null;
-            if (!isSelectedWeapon && !hasCompatibleSocket) {
+            if (!hasCompatibleSocket) {
               statusBadge = (
                 <span
                   className={forgeStyles.gemWeaponBadge}
                   data-tone="blocked"
                 >
+                  <Ban aria-hidden="true" size={12} strokeWidth={2.5} />
                   Doesn&apos;t fit
                 </span>
               );
@@ -2570,16 +2358,11 @@ function PlacementBoard({
               <article
                 className={forgeStyles.gemWeaponCard}
                 data-compatible={hasCompatibleSocket}
-                data-selected={isSelectedWeapon}
                 key={group.instanceId}
               >
-                <button
-                  aria-label={`Inspect ${group.name} (${slotLabel}) on the left`}
-                  aria-pressed={isSelectedWeapon}
+                <div
                   className={forgeStyles.gemWeaponHeader}
                   data-placement={preferredOpenPlacement?.id}
-                  onClick={() => selectWeaponForLeft(group)}
-                  type="button"
                 >
                   <div className={forgeStyles.gemWeaponArt}>
                     <WeaponStageIllustration
@@ -2593,13 +2376,9 @@ function PlacementBoard({
                       <kbd className={forgeStyles.hotbarKey}>{slotLabel}</kbd>
                       <strong>{group.name}</strong>
                     </div>
-                    <small>
-                      {WEAPON_FAMILY_META[group.family].label} · {gemCount}/
-                      {MAX_WEAPON_GEM_SOCKETS} Gems
-                    </small>
                   </div>
                   {statusBadge}
-                </button>
+                </div>
 
                 <div className={forgeStyles.gemWeaponSockets}>
                   {groupPlacements.map((dest) => {
@@ -2614,15 +2393,25 @@ function PlacementBoard({
                       socket === action.socket;
                     const isHovered = dragTarget === dest.id;
                     let slotSubtext = "Open";
-                    if (blocked) slotSubtext = "Locked";
-                    else if (isHovered) {
+                    if (blocked) {
+                      slotSubtext = isHovered ? "Not allowed" : "Blocked";
+                    } else if (isHovered) {
                       slotSubtext = occupant ? "Swap" : "Drop";
                     } else if (occupant) {
                       slotSubtext = occupant;
                     }
 
                     let slotIcon = <Plus aria-hidden="true" size={14} />;
-                    if (crystal) {
+                    if (blocked && (!crystal || isHovered)) {
+                      slotIcon = (
+                        <Ban
+                          aria-hidden="true"
+                          color="#b91c1c"
+                          size={14}
+                          strokeWidth={2.5}
+                        />
+                      );
+                    } else if (crystal) {
                       slotIcon = (
                         <FacetedGemIcon
                           color={crystal.color}
@@ -2630,26 +2419,20 @@ function PlacementBoard({
                           size={18}
                         />
                       );
-                    } else if (blocked) {
-                      slotIcon = <Lock aria-hidden="true" size={14} />;
                     }
 
                     return (
                       <button
-                        aria-label={`${group.name} socket ${action.socket + 1}: ${occupant ?? "Open"}`}
+                        aria-label={`${group.name} socket ${action.socket + 1}: ${blocked ? `Not allowed — ${blocked}` : (occupant ?? "Open")}`}
                         aria-pressed={isSelectedSocket}
                         className={forgeStyles.gemSocketPill}
                         data-filled={Boolean(crystal)}
                         key={dest.id}
                         type="button"
                         {...placementProps(context, dest)}
-                        disabled={Boolean(blocked)}
                         onClick={() => onGemSocketClick(dest)}
                         title={blocked ?? occupant ?? "Click or drop gem here"}
                       >
-                        <span className={forgeStyles.gemSocketNum}>
-                          #{action.socket + 1}
-                        </span>
                         {slotIcon}
                         <span className={forgeStyles.gemSocketLabel}>
                           {slotSubtext}
@@ -2667,7 +2450,6 @@ function PlacementBoard({
           <div
             aria-live="polite"
             className={forgeStyles.replaceConfirm}
-            data-right-only={!showRightGemReplace}
             role="alertdialog"
           >
             <div>
@@ -2706,17 +2488,14 @@ function PlacementBoard({
 
   const movementAbility = getEquippedMovementAbility(gameplay);
   const movementSockets = getMovementGemSockets(gameplay);
-  const movementSummary = movementAbility
-    ? computeAbilityStatBreakdowns(movementAbility, gameplay)
-    : {
-        cooldown: `${computeScaledCooldownSeconds(0.85, gameplay.stats).toFixed(2)}s`,
-        mana: "12 MP",
-        primaryLabel: "Distance",
-        primaryValue: "3.0m",
-        rangeLabel: "Distance",
-        rangeValue: "3.0m",
-        traits: ["i-Frames", "Perfect Dodge"],
-      };
+  const dropGemPlacements = context.draggingDropGem?.placements ?? null;
+  const moveDropGemPlacements = dropGemPlacements
+    ? dropGemPlacements.filter(
+        (p) =>
+          p.action.kind === "install" &&
+          p.action.weaponId === MOVEMENT_WEAPON_TARGET_ID,
+      )
+    : undefined;
   return (
     <div className={forgeStyles.board}>
       <div className={forgeStyles.hotbarRow}>
@@ -2744,21 +2523,10 @@ function PlacementBoard({
                   <div className={forgeStyles.hotbarCardBody}>
                     <div className={forgeStyles.hotbarCardTop}>
                       <kbd className={forgeStyles.hotbarKey}>{keyLabel}</kbd>
-                      <span className={forgeStyles.hotbarTypeTag}>
-                        Movement
-                      </span>
-                      <RequiredSkillLockBadge tooltip="Required class skill — must stay equipped." />
                     </div>
                     <strong className={forgeStyles.hotbarCardTitle}>
                       {movementAbility?.name ?? "Dodge Dash"}
                     </strong>
-                    <div className={forgeStyles.hotbarCardBottom}>
-                      <span className={forgeStyles.hotbarCardStats}>
-                        <span>{movementSummary.rangeValue} range</span>
-                        <span>{movementSummary.cooldown} CD</span>
-                        <span>{movementSummary.mana}</span>
-                      </span>
-                    </div>
                   </div>
                 </button>
                 {movementAbility?.powerRecipe ? (
@@ -2766,12 +2534,15 @@ function PlacementBoard({
                     canDrag={false}
                     draggingGem={null}
                     dragOverTarget={null}
+                    dropPlacements={moveDropGemPlacements}
+                    dropTargetId={dragTarget}
+                    gameplay={gameplay}
                     onDragEndGem={() => {}}
                     onDragLeaveSocket={() => {}}
                     onDragOverSocket={() => {}}
                     onDragStartGem={() => {}}
                     onDropOnSocket={() => {}}
-                    passthrough={true}
+                    passthrough={!dropGemPlacements}
                     sockets={movementSockets}
                     targetId={MOVEMENT_WEAPON_TARGET_ID}
                   />
@@ -2794,11 +2565,21 @@ function PlacementBoard({
           const unlockLevel = getHotbarSlotUnlockLevel(slotIdx);
           const held =
             !isLockedSlot && action.kind === "equip" ? dest.weapon : undefined;
+          const heldDropGemPlacements =
+            held && dropGemPlacements
+              ? dropGemPlacements.filter(
+                  (p) =>
+                    p.action.kind === "install" &&
+                    p.action.weaponId === held.instanceId,
+                )
+              : undefined;
+          const cardPlacement = dropGemPlacements
+            ? heldDropGemPlacements?.find((p) => !p.blocked && !p.occupant)
+            : dest;
           const cardAbility =
             !isLockedSlot && !held
               ? resolveSlotAbility(gameplay, slotIdx)
               : undefined;
-          const isClassSlot = isClassAbility(cardAbility);
           let verb = occupant ? "Replace" : "Equip";
           if (dragTarget === dest.id) {
             verb = occupant ? "Swap" : "Place";
@@ -2819,7 +2600,7 @@ function PlacementBoard({
                 data-locked={isLockedSlot}
                 data-selected={selected}
                 type="button"
-                {...placementProps(context, dest)}
+                {...placementProps(context, cardPlacement)}
                 aria-label={`${keyLabel}: ${isLockedSlot ? `Locked until Lv. ${unlockLevel}` : (held?.name ?? cardAbility?.name ?? occupant ?? "Empty")} · ${verb}`}
                 aria-pressed={selected}
                 disabled={isLockedSlot}
@@ -2839,87 +2620,41 @@ function PlacementBoard({
                 title={blocked ?? occupant ?? `Equip on ${keyLabel}`}
               >
                 {held ? (
-                  (() => {
-                    const wSummary = computeAbilityStatBreakdowns(
-                      compileWeaponToAbility(held),
-                      gameplay,
-                      held,
-                    );
-                    return (
-                      <>
-                        <span className={forgeStyles.hotbarCardArt}>
-                          <WeaponStageIllustration
-                            color={held.color}
-                            family={held.family}
-                            weaponKey={held.weaponKey}
-                          />
-                        </span>
-                        <div className={forgeStyles.hotbarCardBody}>
-                          <div className={forgeStyles.hotbarCardTop}>
-                            <kbd className={forgeStyles.hotbarKey}>
-                              {keyLabel}
-                            </kbd>
-                            <span className={forgeStyles.hotbarTypeTag}>
-                              {WEAPON_FAMILY_META[held.family].label}
-                            </span>
-                            <span className={forgeStyles.hotbarActionVerb}>
-                              {verb}
-                            </span>
-                          </div>
-                          <strong className={forgeStyles.hotbarCardTitle}>
-                            {held.name}
-                          </strong>
-                          <div className={forgeStyles.hotbarCardBottom}>
-                            <span className={forgeStyles.hotbarCardStats}>
-                              <span>{wSummary.primaryValue} dmg</span>
-                              <span>{wSummary.cooldown}</span>
-                            </span>
-                          </div>
-                        </div>
-                      </>
-                    );
-                  })()
+                  <>
+                    <span className={forgeStyles.hotbarCardArt}>
+                      <WeaponStageIllustration
+                        color={held.color}
+                        family={held.family}
+                        weaponKey={held.weaponKey}
+                      />
+                    </span>
+                    <div className={forgeStyles.hotbarCardBody}>
+                      <div className={forgeStyles.hotbarCardTop}>
+                        <kbd className={forgeStyles.hotbarKey}>{keyLabel}</kbd>
+                      </div>
+                      <strong className={forgeStyles.hotbarCardTitle}>
+                        {held.name}
+                      </strong>
+                    </div>
+                  </>
                 ) : cardAbility ? (
-                  (() => {
-                    const aSummary = computeAbilityStatBreakdowns(
-                      cardAbility,
-                      gameplay,
-                    );
-                    return (
-                      <>
-                        <span className={forgeStyles.hotbarCardArt}>
-                          <AbilityMedallionGlyph
-                            ability={cardAbility}
-                            affinityPath={gameplay.affinityPath}
-                            size={48}
-                          />
-                        </span>
-                        <div className={forgeStyles.hotbarCardBody}>
-                          <div className={forgeStyles.hotbarCardTop}>
-                            <kbd className={forgeStyles.hotbarKey}>
-                              {keyLabel}
-                            </kbd>
-                            <span className={forgeStyles.hotbarTypeTag}>
-                              {isClassSlot ? "Class" : "Ability"}
-                            </span>
-                            <span className={forgeStyles.hotbarActionVerb}>
-                              {verb}
-                            </span>
-                          </div>
-                          <strong className={forgeStyles.hotbarCardTitle}>
-                            {cardAbility.name}
-                          </strong>
-                          <div className={forgeStyles.hotbarCardBottom}>
-                            <span className={forgeStyles.hotbarCardStats}>
-                              <span>{aSummary.primaryValue}</span>
-                              <span>{aSummary.cooldown}</span>
-                              <span>{aSummary.mana}</span>
-                            </span>
-                          </div>
-                        </div>
-                      </>
-                    );
-                  })()
+                  <>
+                    <span className={forgeStyles.hotbarCardArt}>
+                      <AbilityMedallionGlyph
+                        ability={cardAbility}
+                        affinityPath={gameplay.affinityPath}
+                        size={48}
+                      />
+                    </span>
+                    <div className={forgeStyles.hotbarCardBody}>
+                      <div className={forgeStyles.hotbarCardTop}>
+                        <kbd className={forgeStyles.hotbarKey}>{keyLabel}</kbd>
+                      </div>
+                      <strong className={forgeStyles.hotbarCardTitle}>
+                        {cardAbility.name}
+                      </strong>
+                    </div>
+                  </>
                 ) : isLockedSlot ? (
                   <>
                     <span className={forgeStyles.hotbarCardArt}>
@@ -2928,16 +2663,10 @@ function PlacementBoard({
                     <div className={forgeStyles.hotbarCardBody}>
                       <div className={forgeStyles.hotbarCardTop}>
                         <kbd className={forgeStyles.hotbarKey}>{keyLabel}</kbd>
-                        <span className={forgeStyles.hotbarActionVerb}>
-                          Lv. {unlockLevel}
-                        </span>
                       </div>
                       <strong className={forgeStyles.hotbarCardTitle}>
-                        Locked Slot
+                        Unlocks at Lv. {unlockLevel}
                       </strong>
-                      <span className={forgeStyles.hotbarCardStats}>
-                        Unlocks at Lv. {unlockLevel} evolution
-                      </span>
                     </div>
                   </>
                 ) : (
@@ -2948,16 +2677,10 @@ function PlacementBoard({
                     <div className={forgeStyles.hotbarCardBody}>
                       <div className={forgeStyles.hotbarCardTop}>
                         <kbd className={forgeStyles.hotbarKey}>{keyLabel}</kbd>
-                        <span className={forgeStyles.hotbarActionVerb}>
-                          {verb}
-                        </span>
                       </div>
                       <strong className={forgeStyles.hotbarCardTitle}>
                         Open Slot
                       </strong>
-                      <span className={forgeStyles.hotbarCardStats}>
-                        Click or drop to equip
-                      </span>
                     </div>
                   </>
                 )}
@@ -2967,12 +2690,15 @@ function PlacementBoard({
                   canDrag={false}
                   draggingGem={null}
                   dragOverTarget={null}
+                  dropPlacements={heldDropGemPlacements}
+                  dropTargetId={dragTarget}
+                  gameplay={gameplay}
                   onDragEndGem={() => {}}
                   onDragLeaveSocket={() => {}}
                   onDragOverSocket={() => {}}
                   onDragStartGem={() => {}}
                   onDropOnSocket={() => {}}
-                  passthrough={true}
+                  passthrough={!dropGemPlacements}
                   sockets={held.sockets}
                   targetId={held.instanceId}
                 />

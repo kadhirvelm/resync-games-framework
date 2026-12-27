@@ -280,3 +280,20 @@ export function findFirstWallHit(
   }
   return best;
 }
+
+/**
+ * Returns `true` when the straight line from `from` to `to` does not intersect
+ * any solid wall segment (stone room walls, closed doors, or sealed gates).
+ * @param from - Attacker or observer world coordinate
+ * @param to - Target world coordinate
+ * @param walls - Solid wall segments for the current world
+ * @returns `true` if unobstructed line of sight exists
+ */
+export function hasLineOfSight(
+  from: GridPoint,
+  to: GridPoint,
+  walls?: readonly WallSegment[],
+): boolean {
+  if (!walls || walls.length === 0) return true;
+  return findFirstWallHit(from, to, undefined, walls) === null;
+}

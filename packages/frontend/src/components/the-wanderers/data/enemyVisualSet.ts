@@ -40,10 +40,15 @@ export type RegularEnemyVisualKey =
   | "rootcaller"
   | "loam-burrower"
   | "stoneback-mimic"
+  | "rime-wing"
+  | "glacier-shell"
+  | "frost-prism"
+  | "permafrost-spire"
   | "training-dummy";
 
 /** Canonical keys for Alpha Relic Guardian visual sets (lazily preloaded on approach). */
-export type AlphaVisualKey = "alpha-bramble-sprite";
+export type AlphaVisualKey =
+  "alpha-bramble-sprite" | "fire-elemental" | "hoarfrost-warden" | "phoenix";
 
 /** Canonical keys for boss visual sets (lazily preloaded on biome approach). */
 export type BossVisualKey = "mossroot-golem";
@@ -91,6 +96,29 @@ const ENEMY_PATHS: Record<EnemyVisualKey, EnemyVisualPathMap> = {
     },
     portrait: "/the-wanderers/enemies/ember-slime/portrait.png",
   },
+  "fire-elemental": {
+    clips: {
+      "attack-cinder-fissure":
+        "/the-wanderers/enemies/fire-elemental/attack-cinder-fissure-strip.png",
+      "attack-ember-charge":
+        "/the-wanderers/enemies/fire-elemental/attack-ember-charge-strip.png",
+      "attack-magma-slam":
+        "/the-wanderers/enemies/fire-elemental/attack-magma-slam-strip.png",
+      death: "/the-wanderers/enemies/fire-elemental/death-strip.png",
+      hit: "/the-wanderers/enemies/fire-elemental/hit-strip.png",
+      idle: "/the-wanderers/enemies/fire-elemental/idle-strip.png",
+      walk: "/the-wanderers/enemies/fire-elemental/walk-strip.png",
+    },
+    portrait: "/the-wanderers/enemies/fire-elemental/portrait.png",
+  },
+  "frost-prism": {
+    clips: {
+      attack: "/the-wanderers/enemies/frost-prism/attack-strip.png",
+      hit: "/the-wanderers/enemies/frost-prism/hit-strip.png",
+      idle: "/the-wanderers/enemies/frost-prism/idle-strip.png",
+    },
+    portrait: "/the-wanderers/enemies/frost-prism/portrait.png",
+  },
   "frost-slime": {
     clips: {
       attack: "/the-wanderers/enemies/frost-slime/attack-strip.png",
@@ -98,6 +126,29 @@ const ENEMY_PATHS: Record<EnemyVisualKey, EnemyVisualPathMap> = {
       idle: "/the-wanderers/enemies/frost-slime/idle-strip.png",
     },
     portrait: "/the-wanderers/enemies/frost-slime/portrait.png",
+  },
+  "glacier-shell": {
+    clips: {
+      attack: "/the-wanderers/enemies/glacier-shell/attack-strip.png",
+      hit: "/the-wanderers/enemies/glacier-shell/hit-strip.png",
+      idle: "/the-wanderers/enemies/glacier-shell/idle-strip.png",
+    },
+    portrait: "/the-wanderers/enemies/glacier-shell/portrait.png",
+  },
+  "hoarfrost-warden": {
+    clips: {
+      "attack-frost-nova":
+        "/the-wanderers/enemies/hoarfrost-warden/attack-frost-nova-strip.png",
+      "attack-glacier-cleave":
+        "/the-wanderers/enemies/hoarfrost-warden/attack-glacier-cleave-strip.png",
+      "attack-ice-charge":
+        "/the-wanderers/enemies/hoarfrost-warden/attack-ice-charge-strip.png",
+      death: "/the-wanderers/enemies/hoarfrost-warden/death-strip.png",
+      hit: "/the-wanderers/enemies/hoarfrost-warden/hit-strip.png",
+      idle: "/the-wanderers/enemies/hoarfrost-warden/idle-strip.png",
+      walk: "/the-wanderers/enemies/hoarfrost-warden/walk-strip.png",
+    },
+    portrait: "/the-wanderers/enemies/hoarfrost-warden/portrait.png",
   },
   "loam-burrower": {
     clips: {
@@ -144,6 +195,37 @@ const ENEMY_PATHS: Record<EnemyVisualKey, EnemyVisualPathMap> = {
     },
     portrait: "/the-wanderers/enemies/mushroom-archer/portrait.png",
   },
+  "permafrost-spire": {
+    clips: {
+      attack: "/the-wanderers/enemies/permafrost-spire/attack-strip.png",
+      hit: "/the-wanderers/enemies/permafrost-spire/hit-strip.png",
+      idle: "/the-wanderers/enemies/permafrost-spire/idle-strip.png",
+    },
+    portrait: "/the-wanderers/enemies/permafrost-spire/portrait.png",
+  },
+  phoenix: {
+    clips: {
+      "attack-phoenix-dive":
+        "/the-wanderers/enemies/phoenix/attack-phoenix-dive-strip.png",
+      "attack-solar-feather-fan":
+        "/the-wanderers/enemies/phoenix/attack-solar-feather-fan-strip.png",
+      "attack-supernova-ring":
+        "/the-wanderers/enemies/phoenix/attack-supernova-ring-strip.png",
+      death: "/the-wanderers/enemies/phoenix/death-strip.png",
+      hit: "/the-wanderers/enemies/phoenix/hit-strip.png",
+      idle: "/the-wanderers/enemies/phoenix/idle-strip.png",
+      walk: "/the-wanderers/enemies/phoenix/walk-strip.png",
+    },
+    portrait: "/the-wanderers/enemies/phoenix/portrait.png",
+  },
+  "rime-wing": {
+    clips: {
+      attack: "/the-wanderers/enemies/rime-wing/attack-strip.png",
+      hit: "/the-wanderers/enemies/rime-wing/hit-strip.png",
+      idle: "/the-wanderers/enemies/rime-wing/idle-strip.png",
+    },
+    portrait: "/the-wanderers/enemies/rime-wing/portrait.png",
+  },
   rootcaller: {
     clips: {
       attack: "/the-wanderers/enemies/rootcaller/attack-strip.png",
@@ -177,7 +259,13 @@ export const BOSS_VISUAL_KEYS: ReadonlySet<EnemyVisualKey> =
 
 /** All lazily decoded enemy keys (bosses + multi-attack Alpha Relic Guardians). */
 export const LAZY_ENEMY_VISUAL_KEYS: ReadonlySet<EnemyVisualKey> =
-  new Set<EnemyVisualKey>(["mossroot-golem", "alpha-bramble-sprite"]);
+  new Set<EnemyVisualKey>([
+    "mossroot-golem",
+    "alpha-bramble-sprite",
+    "fire-elemental",
+    "hoarfrost-warden",
+    "phoenix",
+  ]);
 
 /**
  * Generates horizontal strip frame rects with uniform frame duration.
@@ -468,6 +556,223 @@ function buildAlphaBrambleSpriteVisualSet(): VisualSetDefinition {
   };
 }
 
+/**
+ * Builds the multi-attack `VisualSetDefinition` for the Act 2 Hoarfrost Warden
+ * Alpha Relic Guardian (3 distinct attack patterns matching its glacier halberd & crystal shield).
+ */
+function buildHoarfrostWardenVisualSet(): VisualSetDefinition {
+  const key: AlphaVisualKey = "hoarfrost-warden";
+  const portraitId = `the-wanderers-enemy-${key}-portrait`;
+  const wardenSlot = (
+    slotId: string,
+    durations: readonly number[],
+    loop: boolean,
+  ) => ({
+    allowMirrorX: true,
+    clipName: slotId,
+    facing: "right" as const,
+    frames: buildTimedFrames(durations, BOSS_FRAME_WIDTH, BOSS_FRAME_HEIGHT),
+    layer: "actor" as const,
+    loop,
+    pivot: BOSS_PIVOT,
+    renditionId: `the-wanderers-enemy-${key}-${slotId}`,
+    slotId,
+    sockets: {
+      center: { x: 0.5, y: 0.56 },
+      feet: BOSS_PIVOT,
+      head: { x: 0.52, y: 0.24 },
+    },
+  });
+
+  return {
+    allowMirrorX: true,
+    compatibilityVersion: 1,
+    defaultFacing: "right",
+    fallbackIconRenditionId: portraitId,
+    id: `the-wanderers-enemy-${key}`,
+    name: "Hoarfrost Warden",
+    schemaVersion: 1,
+    slots: [
+      wardenSlot("idle", [180, 180, 190, 180, 180, 180], true),
+      wardenSlot("walk", [120, 110, 125, 110, 120, 115], true),
+      wardenSlot("hit", [95, 85, 60], false),
+      wardenSlot("death", [140, 170, 185, 195, 220], false),
+      wardenSlot("attack-glacier-cleave", [130, 145, 155, 110, 120], false),
+      wardenSlot("attack-frost-nova", [140, 160, 165, 120, 130], false),
+      wardenSlot("attack-ice-charge", [135, 120, 105, 120, 125], false),
+      {
+        allowMirrorX: true,
+        facing: "right",
+        frames: [
+          {
+            durationMs: 1000,
+            height: BOSS_FRAME_HEIGHT,
+            width: BOSS_FRAME_WIDTH,
+            x: 0,
+            y: 0,
+          },
+        ],
+        layer: "hud-icon",
+        loop: false,
+        pivot: BOSS_PIVOT,
+        renditionId: portraitId,
+        slotId: "portrait",
+        sockets: {
+          center: { x: 0.5, y: 0.56 },
+          feet: BOSS_PIVOT,
+          head: { x: 0.52, y: 0.24 },
+        },
+      },
+    ],
+  };
+}
+
+/**
+ * Builds the multi-attack `VisualSetDefinition` for the Act 3 Fire Elemental
+ * Alpha Relic Guardian (3 distinct attack patterns: Magma Slam, Cinder Fissure, Ember Charge).
+ */
+function buildFireElementalVisualSet(): VisualSetDefinition {
+  const key: AlphaVisualKey = "fire-elemental";
+  const portraitId = `the-wanderers-enemy-${key}-portrait`;
+  const elementalSlot = (
+    slotId: string,
+    durations: readonly number[],
+    loop: boolean,
+  ) => ({
+    allowMirrorX: true,
+    clipName: slotId,
+    facing: "right" as const,
+    frames: buildTimedFrames(durations, BOSS_FRAME_WIDTH, BOSS_FRAME_HEIGHT),
+    layer: "actor" as const,
+    loop,
+    pivot: BOSS_PIVOT,
+    renditionId: `the-wanderers-enemy-${key}-${slotId}`,
+    slotId,
+    sockets: {
+      center: { x: 0.5, y: 0.54 },
+      feet: BOSS_PIVOT,
+      head: { x: 0.52, y: 0.22 },
+    },
+  });
+
+  return {
+    allowMirrorX: true,
+    compatibilityVersion: 1,
+    defaultFacing: "right",
+    fallbackIconRenditionId: portraitId,
+    id: `the-wanderers-enemy-${key}`,
+    name: "Fire Elemental",
+    schemaVersion: 1,
+    slots: [
+      elementalSlot("idle", [170, 175, 185, 175, 180, 170], true),
+      elementalSlot("walk", [125, 115, 125, 115, 125, 120], true),
+      elementalSlot("hit", [95, 85, 65], false),
+      elementalSlot("death", [145, 170, 190, 200, 220], false),
+      elementalSlot("attack-magma-slam", [125, 150, 115, 155, 130], false),
+      elementalSlot("attack-cinder-fissure", [120, 130, 115, 140, 125], false),
+      elementalSlot("attack-ember-charge", [120, 100, 105, 125, 125], false),
+      {
+        allowMirrorX: true,
+        facing: "right",
+        frames: [
+          {
+            durationMs: 1000,
+            height: BOSS_FRAME_HEIGHT,
+            width: BOSS_FRAME_WIDTH,
+            x: 0,
+            y: 0,
+          },
+        ],
+        layer: "hud-icon",
+        loop: false,
+        pivot: BOSS_PIVOT,
+        renditionId: portraitId,
+        slotId: "portrait",
+        sockets: {
+          center: { x: 0.5, y: 0.54 },
+          feet: BOSS_PIVOT,
+          head: { x: 0.52, y: 0.22 },
+        },
+      },
+    ],
+  };
+}
+
+/**
+ * Builds the multi-attack `VisualSetDefinition` for the Act 3 Phoenix
+ * Alpha predator (3 distinct aerial patterns: Solar Feather Fan, Phoenix Dive, Supernova Ring).
+ */
+function buildPhoenixVisualSet(): VisualSetDefinition {
+  const key: AlphaVisualKey = "phoenix";
+  const portraitId = `the-wanderers-enemy-${key}-portrait`;
+  const hoverPivot = {
+    x: 0.5,
+    y: 492 / BOSS_FRAME_HEIGHT,
+  } as const;
+  const phoenixSlot = (
+    slotId: string,
+    durations: readonly number[],
+    loop: boolean,
+  ) => ({
+    allowMirrorX: true,
+    clipName: slotId,
+    facing: "right" as const,
+    frames: buildTimedFrames(durations, BOSS_FRAME_WIDTH, BOSS_FRAME_HEIGHT),
+    layer: "actor" as const,
+    loop,
+    pivot: hoverPivot,
+    renditionId: `the-wanderers-enemy-${key}-${slotId}`,
+    slotId,
+    sockets: {
+      center: { x: 0.5, y: 0.48 },
+      feet: hoverPivot,
+      head: { x: 0.56, y: 0.28 },
+    },
+  });
+
+  return {
+    allowMirrorX: true,
+    compatibilityVersion: 1,
+    defaultFacing: "right",
+    fallbackIconRenditionId: portraitId,
+    id: `the-wanderers-enemy-${key}`,
+    name: "Phoenix",
+    schemaVersion: 1,
+    slots: [
+      phoenixSlot("idle", [150, 140, 150, 150, 140, 150], true),
+      phoenixSlot("walk", [115, 110, 115, 110, 115, 110], true),
+      phoenixSlot("hit", [95, 85, 65], false),
+      phoenixSlot("death", [145, 165, 185, 200, 220], false),
+      phoenixSlot("attack-solar-feather-fan", [115, 130, 110, 145, 120], false),
+      phoenixSlot("attack-phoenix-dive", [120, 100, 105, 140, 125], false),
+      phoenixSlot("attack-supernova-ring", [125, 140, 115, 155, 130], false),
+      {
+        allowMirrorX: true,
+        facing: "right",
+        frames: [
+          {
+            durationMs: 1000,
+            height: BOSS_FRAME_HEIGHT,
+            width: BOSS_FRAME_WIDTH,
+            x: 0,
+            y: 0,
+          },
+        ],
+        layer: "hud-icon",
+        loop: false,
+        pivot: hoverPivot,
+        renditionId: portraitId,
+        slotId: "portrait",
+        sockets: {
+          center: { x: 0.5, y: 0.48 },
+          feet: hoverPivot,
+          head: { x: 0.56, y: 0.28 },
+        },
+      },
+    ],
+  };
+}
+
 /** Registered hand-drawn & biome-variant enemy and boss visual sets. */
 export const THE_WANDERERS_ENEMY_VISUALS: Record<
   EnemyVisualKey,
@@ -479,11 +784,21 @@ export const THE_WANDERERS_ENEMY_VISUALS: Record<
   ),
   "alpha-bramble-sprite": buildAlphaBrambleSpriteVisualSet(),
   "ember-slime": buildSlimeVisualSet("ember-slime", "Ember Slime"),
+  "fire-elemental": buildFireElementalVisualSet(),
+  "frost-prism": buildSlimeVisualSet("frost-prism", "Frost Prism"),
   "frost-slime": buildSlimeVisualSet("frost-slime", "Frost Slime"),
+  "glacier-shell": buildSlimeVisualSet("glacier-shell", "Glacier Shell"),
+  "hoarfrost-warden": buildHoarfrostWardenVisualSet(),
   "loam-burrower": buildSlimeVisualSet("loam-burrower", "Loam Burrower"),
   "moss-slime": buildSlimeVisualSet("moss-slime", "Moss Slime"),
   "mossroot-golem": buildMossrootGolemVisualSet(),
   "mushroom-archer": buildSlimeVisualSet("mushroom-archer", "Mushroom Archer"),
+  "permafrost-spire": buildSlimeVisualSet(
+    "permafrost-spire",
+    "Permafrost Spire",
+  ),
+  phoenix: buildPhoenixVisualSet(),
+  "rime-wing": buildSlimeVisualSet("rime-wing", "Rime Wing"),
   rootcaller: buildSlimeVisualSet("rootcaller", "Rootcaller"),
   "stoneback-mimic": (() => {
     const base = buildSlimeVisualSet("stoneback-mimic", "Stoneback Mimic");

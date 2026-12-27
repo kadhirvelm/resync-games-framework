@@ -4,13 +4,17 @@ import {
   prepareEvolutionMovement,
   queueEvolutionMovement,
 } from "./evolutionMovement";
-import { applyBriarGuillotineNearbyKillRefresh } from "./evolutionRuntime";
+import {
+  applyBriarGuillotineNearbyKillRefresh,
+  detonateFrostPylonsAlongDash,
+} from "./evolutionRuntime";
 import {
   type GameplayState,
   getEquippedAbilityInSlot,
   getEquippedMovementAbility,
   type HotbarSlotIndex,
 } from "./gameplayLoop";
+import { getWorldWithClosedRoomDoors } from "./homeTown";
 import { compilePowerRecipe } from "./powerLab/compiler";
 import { createInitialPowerLabRuntime } from "./powerLab/dispatcher";
 import {
@@ -27,6 +31,7 @@ import { computeScaledCooldownSeconds } from "./weaponGems/scaling";
 import {
   getSurfaceAt,
   getTowerFloorCorridorBoundsForX,
+  getWorldWallSegments,
   resolveWorldPosition,
   resolveWorldSegment,
   type WorldMapData,
@@ -136,11 +141,21 @@ export function isPlayerActivelyEvading(
 }
 
 /** Use the actual terrain for both hotbar and explicit in-run lab casts. */
+const liveCollisionCache = new WeakMap<
+  WorldMapData,
+  { adapter: WorldCollisionAdapter; key: string }
+>();
+
 export function liveCollision(
   world: WorldMapData,
   defeatedEncounterIds?: readonly string[],
 ): WorldCollisionAdapter {
-  return {
+  const key = defeatedEncounterIds ? defeatedEncounterIds.join(",") : "";
+  const cached = liveCollisionCache.get(world);
+  if (cached && cached.key === key) {
+    return cached.adapter;
+  }
+  const adapter: WorldCollisionAdapter = {
     bounds: world.bounds,
     getSurface: (p) => getSurfaceAt(p, world),
     isWalkable: (p) => {
@@ -153,7 +168,10 @@ export function liveCollision(
       resolveWorldSegment(from, to, world, 0.42, defeatedEncounterIds, {
         ignoreInteriorWalls: true,
       }),
+    walls: getWorldWallSegments(world, defeatedEncounterIds),
   };
+  liveCollisionCache.set(world, { adapter, key });
+  return adapter;
 }
 
 /** Checks whether a compiled recipe defines resource modifiers (e.g. Blood Magic). */
@@ -243,7 +261,10 @@ export function castLivePower(
         wanderer: actor,
       };
     }
-    const worldAdapter = liveCollision(world, game.defeatedEncounterIds);
+    const worldAdapter = liveCollision(
+      getWorldWithClosedRoomDoors(world, game.worldFlags),
+      game.defeatedEncounterIds,
+    );
     const exec = executeRecipeCast(
       { ...game, powerLab: runtime },
       runtime,
@@ -350,7 +371,10 @@ export function castLivePower(
       seq: runtime.nextSeq,
       slot,
     },
-    liveCollision(world, game.defeatedEncounterIds),
+    liveCollision(
+      getWorldWithClosedRoomDoors(world, game.worldFlags),
+      game.defeatedEncounterIds,
+    ),
     Math.random,
   );
   const refreshedCmdGameplay = applyBriarGuillotineNearbyKillRefresh(
@@ -425,7 +449,10 @@ export function castEquippedMovementAbility(
   }
   const hasAim = Math.hypot(aim.x, aim.y) > 0.01;
   const resolvedAim: GridPoint = hasAim ? aim : { x: actor.facing, y: 0 };
-  const worldAdapter = liveCollision(world, game.defeatedEncounterIds);
+  const worldAdapter = liveCollision(
+    getWorldWithClosedRoomDoors(world, game.worldFlags),
+    game.defeatedEncounterIds,
+  );
   const cast = (recipe: PowerRecipe) =>
     executeRecipeCast(
       { ...game, powerLab: runtime },
@@ -449,6 +476,7 @@ export function castEquippedMovementAbility(
     movementAbility,
     movementAbility.powerRecipe,
     actor.position,
+    resolvedAim,
   );
   const exec = cast(evolution?.recipe ?? movementAbility.powerRecipe);
   if (exec.rejected) {
@@ -575,11 +603,31 @@ export function castEquippedMovementAbility(
       movementAbility.color,
     );
   }
+  const pylonDash = detonateFrostPylonsAlongDash(
+    nextGameplay,
+    actor.position,
+    baseNextWanderer.position,
+  );
+  nextGameplay = pylonDash.gameplay;
   return {
     castSucceeded: true,
     gameplay: nextGameplay,
     wanderer: {
       ...baseNextWanderer,
+      dodgeBufferRemainingSeconds: 0,
+      lungeRemainingSeconds: 0,
+      mode: "paused",
+      target: { ...baseNextWanderer.position },
+      velocity: { x: 0, y: 0 },
+      ...(pylonDash.detonatedCount > 0
+        ? {
+            dodgeCooldownRemainingSeconds: 0,
+            dodgeReadyFlashSeconds: Math.max(
+              baseNextWanderer.dodgeReadyFlashSeconds,
+              0.25,
+            ),
+          }
+        : {}),
       facing: nextFacing,
       health: Math.min(
         exec.gameplay.stats.maxHealth,

@@ -10,6 +10,7 @@ import {
   isPointExplored,
 } from "../logic/fogOfWar";
 import { type GameplayState, isBossDormant } from "../logic/gameplayLoop";
+import { getRadialFloorPlanForX } from "../logic/towerRoomLayouts";
 import type { WandererState, WorldCamera } from "../logic/wandererSimulation";
 import {
   formatTowerRegionLabel,
@@ -121,9 +122,41 @@ function renderStaticWorldLayer(
 
     if (world.corridorBounds) {
       const corr = world.corridorBounds;
+      const radialPlan = getRadialFloorPlanForX((corr.minX + corr.maxX) * 0.5);
+
+      // Render fluid radial room role shading underneath walls & doorways on Floors 1–3
+      if (radialPlan) {
+        ctx.save();
+        for (const room of radialPlan.rooms) {
+          if (room.polygon.length < 3) continue;
+          ctx.beginPath();
+          room.polygon.forEach((pt, idx) => {
+            const mp = toPx(pt);
+            if (idx === 0) ctx.moveTo(mp.x, mp.y);
+            else ctx.lineTo(mp.x, mp.y);
+          });
+          ctx.closePath();
+          if (room.role === "boss") {
+            ctx.fillStyle = "rgba(220, 38, 38, 0.16)";
+          } else if (room.role === "fountain") {
+            ctx.fillStyle = "rgba(56, 189, 248, 0.18)";
+          } else if (room.role === "relic") {
+            ctx.fillStyle = "rgba(167, 139, 250, 0.16)";
+          } else if (room.role === "treasure") {
+            ctx.fillStyle = "rgba(250, 204, 21, 0.16)";
+          } else if (room.role === "elite") {
+            ctx.fillStyle = "rgba(245, 158, 11, 0.14)";
+          } else {
+            ctx.fillStyle = "rgba(255, 255, 255, 0.04)";
+          }
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
       ctx.strokeStyle = "#1e293b";
       ctx.lineWidth = 1.6;
-      if (world.rooms && world.rooms.length > 0) {
+      if (!radialPlan && world.rooms && world.rooms.length > 0) {
         const firstRoom = world.rooms[0];
         const lastRoom = world.rooms[world.rooms.length - 1];
         for (const room of world.rooms) {
@@ -155,14 +188,16 @@ function renderStaticWorldLayer(
           ctx.stroke();
         }
       } else {
-        const tl = toPx({ x: corr.minX, y: corr.maxY });
-        const br = toPx({ x: corr.maxX, y: corr.minY });
+        const b = radialPlan ? radialPlan.bounds : corr;
+        const tl = toPx({ x: b.minX, y: b.maxY });
+        const br = toPx({ x: b.maxX, y: b.minY });
         ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
       }
 
       if (world.hasLinearWalls) {
         for (const gate of WILDS_DIVIDER_GATES) {
           if (gate.isFloorBoundary) continue;
+          if (getRadialFloorPlanForX(gate.wallX) !== null) continue;
           if (
             gate.wallX <= corr.minX + 0.01 ||
             gate.wallX >= corr.maxX - 0.01
@@ -193,6 +228,22 @@ function renderStaticWorldLayer(
           ctx.moveTo(a.x, a.y);
           ctx.lineTo(b.x, b.y);
           ctx.stroke();
+        }
+        if (radialPlan) {
+          ctx.save();
+          ctx.strokeStyle = "rgba(255, 250, 240, 0.72)";
+          ctx.lineWidth = Math.max(1.2, 0.18 * scaleX);
+          ctx.setLineDash([4, 3]);
+          for (const door of radialPlan.doorways) {
+            const da = toPx(door.from);
+            const db = toPx(door.to);
+            ctx.beginPath();
+            ctx.moveTo(da.x, da.y);
+            ctx.lineTo(db.x, db.y);
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+          ctx.restore();
         }
       }
     }
@@ -342,6 +393,9 @@ function buildScopedFloorWorld(
   else if (regionName === "Ember Caldera") sampleX = 150;
   else if (regionName === "Astral Threshold") sampleX = 247;
   else if (regionName === "Haven Return Gate") sampleX = 277;
+  else if (regionName === "Moss-Frost Landing") sampleX = 300;
+  else if (regionName === "Frost-Ember Landing") sampleX = 324;
+  else if (regionName === "Threshold Landing") sampleX = 348;
 
   const floor = getTowerFloorCorridorBoundsForX(sampleX);
   return {
@@ -354,7 +408,9 @@ function buildScopedFloorWorld(
     },
     corridorBounds: floor,
     interiorWalls: (world.interiorWalls ?? []).filter(
-      (w) => w.from.x >= floor.minX && w.to.x <= floor.maxX,
+      (w) =>
+        Math.min(w.from.x, w.to.x) >= floor.minX - 0.01 &&
+        Math.max(w.from.x, w.to.x) <= floor.maxX + 0.01,
     ),
     landmarks: world.landmarks.filter(
       (l) => l.point.x >= floor.minX && l.point.x <= floor.maxX,
@@ -666,16 +722,20 @@ export const MiniMap = memo(function MiniMap({
       ctx.drawImage(worldLayer, 0, 0, fullMapW, fullMapH);
       ctx.drawImage(fogLayer, 0, 0, fullMapW, fullMapH);
 
-      for (const landmark of displayWorld.landmarks) {
-        if (!isPointExplored(fog, landmark.point)) continue;
-        const lp = toPx(landmark.point);
-        ctx.fillStyle = landmark.color;
-        ctx.strokeStyle = "#fffdf8";
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.arc(lp.x, lp.y, 3.2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+      // In Haven Town, landmarks represent real POIs; in Tower floors they are
+      // full-biome region definitions whose center point has no physical marker.
+      if (!displayWorld.hasLinearWalls) {
+        for (const landmark of displayWorld.landmarks) {
+          if (!isPointExplored(fog, landmark.point)) continue;
+          const lp = toPx(landmark.point);
+          ctx.fillStyle = landmark.color;
+          ctx.strokeStyle = "#fffdf8";
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(lp.x, lp.y, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
       }
 
       if (displayWorld.hasLinearWalls) {
@@ -949,24 +1009,27 @@ export const MiniMap = memo(function MiniMap({
       ctx.lineWidth = 1;
       ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
 
-      // Discovered landmarks (in-range dots only, so rim stays uncluttered)
-      for (const landmark of displayWorld.landmarks) {
-        if (!isPointExplored(fog, landmark.point)) continue;
-        const proj = projectToRadar(
-          landmark.point,
-          state.position,
-          radarRadiusUnits,
-          radarRadiusPx,
-          7,
-        );
-        if (proj.clamped) continue;
-        ctx.fillStyle = landmark.color;
-        ctx.strokeStyle = "#fffdf8";
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.arc(proj.x, proj.y, 3, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+      // Discovered POIs (Haven Town only — Tower floor landmarks are full-biome
+      // regions whose midpoint has no physical object in the world).
+      if (!displayWorld.hasLinearWalls) {
+        for (const landmark of displayWorld.landmarks) {
+          if (!isPointExplored(fog, landmark.point)) continue;
+          const proj = projectToRadar(
+            landmark.point,
+            state.position,
+            radarRadiusUnits,
+            radarRadiusPx,
+            7,
+          );
+          if (proj.clamped) continue;
+          ctx.fillStyle = landmark.color;
+          ctx.strokeStyle = "#fffdf8";
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(proj.x, proj.y, 3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
       }
 
       // Active travel target ring (with rim chevron when off-radar)

@@ -3,12 +3,17 @@
 "use client";
 
 import { getWeaponIconSrc } from "../data/weaponVisualSet";
-import type { WeaponBaseFamily, WeaponBaseKey } from "../logic/weaponGems";
+import {
+  getWeaponBaseById,
+  type WeaponBaseFamily,
+  type WeaponBaseKey,
+} from "../logic/weaponGems";
 import forgeStyles from "./WeaponForgeModal.module.scss";
 
 interface WeaponStageIllustrationProps {
   color: string;
   family: WeaponBaseFamily;
+  size?: number;
   weaponKey?: WeaponBaseKey;
 }
 
@@ -1009,8 +1014,10 @@ function renderBeamGlyph(weaponKey: WeaponBaseKey | undefined, color: string) {
 export function WeaponStageIllustration({
   color,
   family,
+  size,
   weaponKey,
 }: WeaponStageIllustrationProps) {
+  const sizeStyle = size ? { height: size, width: size } : undefined;
   const iconSrc = getWeaponIconSrc(weaponKey);
   if (iconSrc) {
     return (
@@ -1021,7 +1028,7 @@ export function WeaponStageIllustration({
         className={forgeStyles.weaponIllustration}
         draggable={false}
         src={iconSrc}
-        style={{ objectFit: "contain" }}
+        style={{ ...sizeStyle, objectFit: "contain" }}
       />
     );
   }
@@ -1037,9 +1044,44 @@ export function WeaponStageIllustration({
     <svg
       aria-hidden="true"
       className={forgeStyles.weaponIllustration}
+      style={sizeStyle}
       viewBox="0 0 84 84"
     >
       {content}
     </svg>
+  );
+}
+
+interface WeaponIllustrationProps {
+  color: string;
+  family: WeaponBaseFamily;
+  size?: number;
+  weaponId?: string;
+  weaponKey?: WeaponBaseKey;
+}
+
+/**
+ * Sized weapon illustration helper that accepts either a `weaponKey` or a
+ * catalog `weaponId` and delegates to `WeaponStageIllustration`.
+ * @param props - Weapon color, family, optional size in px, and key or catalog ID
+ * @returns Weapon illustration image or sketchbook SVG
+ */
+export function WeaponIllustration({
+  color,
+  family,
+  size,
+  weaponId,
+  weaponKey,
+}: WeaponIllustrationProps) {
+  const resolvedKey =
+    weaponKey ??
+    (weaponId ? getWeaponBaseById(weaponId)?.weaponKey : undefined);
+  return (
+    <WeaponStageIllustration
+      color={color}
+      family={family}
+      size={size}
+      weaponKey={resolvedKey}
+    />
   );
 }

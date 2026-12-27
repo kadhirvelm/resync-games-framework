@@ -5,13 +5,17 @@ import type {
   WanderersZone,
 } from "@resync-game-framework/api";
 import { WANDERERS_PROGRESSION_SCHEMA_VERSION } from "@resync-game-framework/api";
+import { THE_WANDERERS_TOWN_STRUCTURE_VISUALS } from "../data/materialVisualSet";
 import {
+  THE_WANDERERS_BLACKSMITH_PORTRAIT_SRC,
+  THE_WANDERERS_GEMOLOGIST_PORTRAIT_SRC,
   THE_WANDERERS_MAYOR_PORTRAIT_IDLE_DURATIONS_MS,
   THE_WANDERERS_MAYOR_PORTRAIT_IDLE_STRIP_SRC,
   THE_WANDERERS_MAYOR_PORTRAIT_SRC,
   THE_WANDERERS_MAYOR_PORTRAIT_TALK_DURATIONS_MS,
   THE_WANDERERS_MAYOR_PORTRAIT_TALK_STRIP_SRC,
   THE_WANDERERS_MAYOR_VISUAL_SET,
+  THE_WANDERERS_MERCHANT_PORTRAIT_SRC,
 } from "../data/npcVisualSet";
 import {
   type AffinityPath,
@@ -38,6 +42,7 @@ import {
   buildEvolutionAbilityById,
   buildEvolutionMovementAbilityById,
   computeDerivedStats,
+  createEmptyGameplayState,
   createInitialGameplayState,
   EMPTY_ALLOCATED_STATS,
   type EvolutionTier,
@@ -52,7 +57,16 @@ import {
   withDefaultLoadout,
 } from "./gameplayLoop";
 import { type BackpackState, createEmptyBackpack } from "./inventory";
+import {
+  applySanctumMetaLoadout,
+  unlockRelicsInFlags,
+} from "./metaProgression";
 import { createNpcInstance, type NpcDefinition, type NpcInstance } from "./npc";
+import {
+  getAllRadialFloorDoorways,
+  type RoomDoorwaySegment,
+} from "./towerRoomLayouts";
+import { createTutorialShrineNpcDefinition } from "./tutorial";
 import {
   DEFAULT_WANDERER_CONFIG,
   type GridBounds,
@@ -63,19 +77,27 @@ import {
 import {
   createInitialWeaponArsenal,
   getWeaponArsenal,
+  getWeaponBaseById,
+  getWeaponGemById,
   type WeaponArsenalState,
+  type WorldGemPickup,
+  type WorldWeaponPickup,
   weaponToHotbarAbility,
 } from "./weaponGems";
-import { summarizeBackpackHaul } from "./wildsLoot";
+import { summarizeBackpackHaul, WILDS_LOOT_BY_ID } from "./wildsLoot";
 import {
   isTowerStaircaseUnlocked,
   TOWER_STAIRCASE_PORTALS,
   type TowerStaircasePortal,
   type WorldMapData,
+  type WorldWallSegment,
 } from "./worldMap";
 
 /** Default spawn point for the wanderer inside Haven Town. */
 export const HOME_TOWN_SPAWN: GridPoint = { x: 0, y: -2 };
+
+/** Spawn point right in front of the Awakening Cave mouth on the west side of Haven Town. */
+export const HOME_TOWN_CAVE_EXIT_SPAWN: GridPoint = { x: -7.2, y: -0.2 };
 
 /** Default spawn point for the wanderer when entering the far-left Sanctum of the Wilds. */
 export const WILDS_ORIGIN_SPAWN: GridPoint = { x: -233, y: 0 };
@@ -92,8 +114,292 @@ export const ACTION_RETURN_HOME = "return-home";
 /** Action tag emitted by the Haven Town Storage Chest. */
 export const ACTION_OPEN_STASH = "open-stash";
 
+/** Action tag emitted by Bram the Blacksmith's forge tent in Haven Town. */
+export const ACTION_OPEN_BLACKSMITH = "open-blacksmith";
+
+/** Action tag emitted by Lyra the Gemologist's lapidary tent in Haven Town. */
+export const ACTION_OPEN_GEMOLOGIST = "open-gemologist";
+
+/** Action tag emitted by Milo the Merchant's trade tent in Haven Town. */
+export const ACTION_OPEN_MERCHANT = "open-merchant";
+
+/** Action tag emitted by the Armory Rack or Relic Pedestal in Level 0 Sanctum. */
+export const ACTION_OPEN_SANCTUM_LOADOUT = "open-sanctum-loadout";
+
+/** Action tag emitted by the Summit Sanctuary Lookout Vista to replay the ending cutscene. */
+export const ACTION_REPLAY_SUMMIT_LOOKOUT = "replay-summit-lookout";
+
 /** Action tag emitted when ascending a Tower Staircase Portal up to the next floor. */
 export const ACTION_ASCEND_TOWER_FLOOR = "ascend-tower-floor";
+
+/** Action tag emitted when opening a closed Tower room door (`[G]`). */
+export const ACTION_OPEN_ROOM_DOOR = "open-room-door";
+
+/** World-flag prefix recording which Tower room doors have been opened. */
+export const ROOM_DOOR_FLAG_PREFIX = "door_open:";
+
+/**
+ * Returns the persistent run world-flag key for one Tower room doorway.
+ * @param doorId - Canonical `RoomDoorwaySegment.id`
+ * @returns World-flag key string
+ */
+export function getRoomDoorFlagKey(doorId: string): string {
+  return `${ROOM_DOOR_FLAG_PREFIX}${doorId}`;
+}
+
+/**
+ * Returns whether the given Tower room doorway has been opened.
+ * @param worldFlags - Current `gameplay.worldFlags`
+ * @param doorId - Canonical `RoomDoorwaySegment.id`
+ * @returns `true` when opened
+ */
+export function isRoomDoorOpen(
+  worldFlags: Record<string, boolean | number | string> | undefined,
+  doorId: string,
+): boolean {
+  return Boolean(worldFlags?.[getRoomDoorFlagKey(doorId)]);
+}
+
+/**
+ * Returns every currently opened Tower room doorway ID (`RoomDoorwaySegment.id`)
+ * recorded in `worldFlags` so co-op checkpoints can keep doors in parity.
+ * @param worldFlags - Current `gameplay.worldFlags`
+ * @returns Opened doorway IDs
+ */
+export function getOpenedRoomDoorIds(
+  worldFlags: Record<string, boolean | number | string> | undefined,
+): string[] {
+  if (!worldFlags) return [];
+  const opened: string[] = [];
+  for (const door of getAllRadialFloorDoorways()) {
+    if (isRoomDoorOpen(worldFlags, door.id)) {
+      opened.push(door.id);
+    }
+  }
+  return opened;
+}
+
+/**
+ * Returns solid wall segments blocking every currently closed Tower room door.
+ * @param worldFlags - Current `gameplay.worldFlags`
+ * @returns Closed doorway segments formatted as `WorldWallSegment[]`
+ */
+export function getClosedRoomDoorSegments(
+  worldFlags: Record<string, boolean | number | string> | undefined,
+): WorldWallSegment[] {
+  const closed: WorldWallSegment[] = [];
+  for (const door of getAllRadialFloorDoorways()) {
+    if (isRoomDoorOpen(worldFlags, door.id)) continue;
+    closed.push({
+      biome: door.biome,
+      from: door.from,
+      id: `closed-door-${door.id}`,
+      to: door.to,
+    });
+  }
+  return closed;
+}
+
+const closedDoorWorldCache = new WeakMap<
+  WorldMapData,
+  { key: string; world: WorldMapData }
+>();
+
+/**
+ * Returns `world` augmented with solid collision segments for every currently
+ * closed Tower room door, cached per `world` & open-door state so normal frames
+ * allocate zero objects.
+ * @param world - Base generated world map
+ * @param worldFlags - Current `gameplay.worldFlags`
+ * @returns World map with closed room doors included in `interiorWalls`
+ */
+export function getWorldWithClosedRoomDoors(
+  world: WorldMapData,
+  worldFlags: Record<string, boolean | number | string> | undefined,
+): WorldMapData {
+  if (!world.hasLinearWalls) return world;
+  const closedDoors = getClosedRoomDoorSegments(worldFlags);
+  if (closedDoors.length === 0) return world;
+  const key = closedDoors.map((d) => d.id).join(",");
+  const cached = closedDoorWorldCache.get(world);
+  if (cached && cached.key === key) return cached.world;
+  const nextWorld: WorldMapData = {
+    ...world,
+    interiorWalls: [...(world.interiorWalls ?? []), ...closedDoors],
+  };
+  closedDoorWorldCache.set(world, { key, world: nextWorld });
+  return nextWorld;
+}
+
+/**
+ * Builds interactive gateway instances for every normal-sized room doorway
+ * across Floors 1–3. Gateways start closed (`slotName: "closed"`) to keep
+ * enemies sealed in their rooms, and automatically part when the player
+ * approaches (no `[G]` prompt).
+ * @returns Live room gateway NPC instances
+ */
+export function createTowerRoomDoorNpcs(): NpcInstance[] {
+  return getAllRadialFloorDoorways().map((door: RoomDoorwaySegment) => {
+    const center: GridPoint = {
+      x: (door.from.x + door.to.x) * 0.5,
+      y: (door.from.y + door.to.y) * 0.5,
+    };
+    const def: NpcDefinition = {
+      category: "custom",
+      collisionRadius: 0.4,
+      facing: 1,
+      hasCollision: false,
+      id: `npc-door-${door.id}`,
+      interactionRadius: 0,
+      interactions: [],
+      name: "Room Gateway",
+      promptLabel: "",
+      title: "",
+      visual: {
+        accentColor: door.accentColor ?? "#d97706",
+        bobbing: false,
+        labelColor: "#263349",
+        scale: 1,
+        shape: "tower-room-door",
+        slotName: "closed",
+      },
+    };
+    return createNpcInstance(def, center);
+  });
+}
+
+/**
+ * Automatically opens any closed Tower room gateway when the local player or
+ * any living party member walks within `triggerRadius` of it so passage and
+ * co-op enemy pathing stay seamless across all peers.
+ * @param gameplay - Current gameplay state
+ * @param playerPos - Current local player world position
+ * @param triggerRadius - Distance in world units at which a gateway parts
+ * @param extraPositions - Optional living teammate positions
+ * @returns Updated gameplay state and list of newly opened doorway IDs
+ */
+export function autoOpenNearbyTowerRoomDoors(
+  gameplay: GameplayState,
+  playerPos: GridPoint,
+  triggerRadius = 2.8,
+  extraPositions?: readonly GridPoint[],
+): { gameplay: GameplayState; openedDoorIds: string[] } {
+  const npcs = gameplay.npcs;
+  if (!npcs || npcs.length === 0) {
+    return { gameplay, openedDoorIds: [] };
+  }
+  let nextGameplay = gameplay;
+  const openedDoorIds: string[] = [];
+  for (const npc of npcs) {
+    if (
+      !npc.id.startsWith("npc-door-") ||
+      npc.definition.visual?.slotName !== "closed"
+    ) {
+      continue;
+    }
+    let withinRange =
+      Math.hypot(npc.position.x - playerPos.x, npc.position.y - playerPos.y) <=
+      triggerRadius;
+    if (!withinRange && extraPositions) {
+      for (const allyPos of extraPositions) {
+        if (
+          Math.hypot(npc.position.x - allyPos.x, npc.position.y - allyPos.y) <=
+          triggerRadius
+        ) {
+          withinRange = true;
+          break;
+        }
+      }
+    }
+    if (!withinRange) continue;
+    const doorId = npc.id.slice("npc-door-".length);
+    const res = openTowerRoomDoor(nextGameplay, doorId);
+    nextGameplay = res.gameplay;
+    if (res.opened) {
+      openedDoorIds.push(doorId);
+    }
+  }
+  return { gameplay: nextGameplay, openedDoorIds };
+}
+
+/**
+ * Opens a Tower room door, clearing its blocking segment and interaction prompt
+ * while switching its rendered sprite to the open archway.
+ * @param gameplay - Current gameplay state
+ * @param doorId - Target `RoomDoorwaySegment.id`
+ * @returns Updated gameplay state and whether the door newly opened
+ */
+export function openTowerRoomDoor(
+  gameplay: GameplayState,
+  doorId: string,
+): { gameplay: GameplayState; opened: boolean } {
+  const flagKey = getRoomDoorFlagKey(doorId);
+  const alreadyOpen = Boolean(gameplay.worldFlags?.[flagKey]);
+  const npcId = `npc-door-${doorId}`;
+  const nextNpcs = (gameplay.npcs ?? []).map((npc) => {
+    if (npc.id !== npcId) return npc;
+    return {
+      ...npc,
+      definition: {
+        ...npc.definition,
+        interactions: [],
+        promptLabel: "",
+        visual: {
+          ...npc.definition.visual,
+          shape: "tower-room-door" as const,
+          slotName: "open",
+        },
+      },
+    };
+  });
+  return {
+    gameplay: {
+      ...gameplay,
+      activeNpcInteraction: null,
+      npcs: nextNpcs,
+      worldFlags: {
+        ...(gameplay.worldFlags ?? {}),
+        [flagKey]: true,
+      },
+    },
+    opened: !alreadyOpen,
+  };
+}
+
+/**
+ * Applies saved `door_open:*` flags onto all room-door NPCs (used after
+ * hydrating a run snapshot from storage or syncing co-op state).
+ * @param gameplay - Gameplay state whose door NPCs should match `worldFlags`
+ * @returns Updated gameplay state
+ */
+export function syncTowerRoomDoorNpcs(gameplay: GameplayState): GameplayState {
+  const flags = gameplay.worldFlags;
+  const npcs = gameplay.npcs;
+  if (!npcs || npcs.length === 0) return gameplay;
+  let changed = false;
+  const nextNpcs = npcs.map((npc) => {
+    if (!npc.id.startsWith("npc-door-")) return npc;
+    const doorId = npc.id.slice("npc-door-".length);
+    const shouldBeOpen = isRoomDoorOpen(flags, doorId);
+    const isCurrentlyOpen = npc.definition.visual?.slotName === "open";
+    if (shouldBeOpen === isCurrentlyOpen) return npc;
+    changed = true;
+    return {
+      ...npc,
+      definition: {
+        ...npc.definition,
+        interactions: [],
+        promptLabel: "",
+        visual: {
+          ...npc.definition.visual,
+          shape: "tower-room-door" as const,
+          slotName: shouldBeOpen ? "open" : "closed",
+        },
+      },
+    };
+  });
+  return changed ? { ...gameplay, npcs: nextNpcs } : gameplay;
+}
 
 /** Persistent meta flag recorded once the player greets Mayor Rowan. */
 export const META_FLAG_MET_MAYOR = "met_mayor";
@@ -144,6 +450,13 @@ export function generateHomeTownWorld(): WorldMapData {
         radius: 4,
       },
       {
+        color: "#f59e0b",
+        id: "market-row",
+        name: "Market Row",
+        point: { x: 6.8, y: 2.0 },
+        radius: 4.2,
+      },
+      {
         color: "#3b92c4",
         id: "stillwater-pond",
         name: "Stillwater Pond",
@@ -153,6 +466,14 @@ export function generateHomeTownWorld(): WorldMapData {
     ],
     meadowPatches: [
       { color: "#f3ebd4", radiusX: 5.2, radiusY: 4.2, rotation: 0, x: 0, y: 0 },
+      {
+        color: "#f3ebd4",
+        radiusX: 4.5,
+        radiusY: 2.1,
+        rotation: 0,
+        x: 6.8,
+        y: 1.8,
+      },
       {
         color: "#e6eed2",
         radiusX: 5.5,
@@ -189,16 +510,26 @@ export function generateHomeTownWorld(): WorldMapData {
         ],
         width: 2.3,
       },
-      // Cross lane connecting Mayor's Garden, Town Square, and Stillwater Pond
+      // Cross lane connecting Mayor's Garden, Town Square, and Stillwater Pond bridge
       {
         points: [
           { x: -8.5, y: 0 },
           { x: -3.2, y: 0 },
           { x: 0, y: 0 },
-          { x: 4.2, y: -0.4 },
-          { x: 7.8, y: -3.6 },
+          { x: 2.8, y: -1.6 },
+          { x: 3.6, y: -3.6 },
+          { x: 4.9, y: -3.6 },
         ],
         width: 1.7,
+      },
+      // Natural east road leading seamlessly out of Haven Town toward Whispering Meadow
+      {
+        points: [
+          { x: 0, y: 0 },
+          { x: 5.5, y: 0 },
+          { x: 13.2, y: 0 },
+        ],
+        width: 2.1,
       },
     ],
     pond: {
@@ -229,8 +560,8 @@ export function generateHomeTownWorld(): WorldMapData {
         kind: "flower",
         scale: 1,
         tint: "#3b82f6",
-        x: 3.4,
-        y: 2.6,
+        x: -3.8,
+        y: -2.8,
       },
       {
         collisionRadius: 0.35,
@@ -245,16 +576,16 @@ export function generateHomeTownWorld(): WorldMapData {
         kind: "bush",
         scale: 0.95,
         tint: "#5f985b",
-        x: 4.6,
-        y: 4.0,
+        x: 3.2,
+        y: 4.5,
       },
       {
         collisionRadius: 0.45,
         kind: "rock",
         scale: 0.9,
         tint: "#9e988c",
-        x: 9.4,
-        y: -0.6,
+        x: 11.1,
+        y: -1.4,
       },
     ],
     tufts: [
@@ -276,8 +607,8 @@ export function generateHomeTownWorld(): WorldMapData {
 export function createMayorNpcDefinition(runsCompleted = 0): NpcDefinition {
   const greetingText =
     runsCompleted > 0
-      ? `Hello, Wanderer! Welcome back to Haven Town (${runsCompleted} ${runsCompleted === 1 ? "climb" : "climbs"} completed). The Tower Gate to the north is always open when you're ready for another ascent.`
-      : "Hello, Wanderer! Welcome to Haven Town. The Tower Gate to the north leads into the Spire — cull the floors, climb higher past each guardian, and return home with your haul whenever you're ready.";
+      ? `Hello again! (${runsCompleted} ${runsCompleted === 1 ? "climb" : "climbs"} done.) The Tower's open.`
+      : "Hello! Welcome to Haven Town. The Tower is just north.";
 
   return {
     category: "character",
@@ -295,7 +626,7 @@ export function createMayorNpcDefinition(runsCompleted = 0): NpcDefinition {
             choices: [
               {
                 id: "say-hello",
-                label: "Hello, Mayor!",
+                label: "Hello!",
                 nextNodeId: "friendly-reply",
                 setsFlag: { key: META_FLAG_MET_MAYOR, value: true },
               },
@@ -305,13 +636,18 @@ export function createMayorNpcDefinition(runsCompleted = 0): NpcDefinition {
                 nextNodeId: "loop-tip",
               },
               {
+                id: "ask-wanderers",
+                label: "What are the Wanderers?",
+                nextNodeId: "about-wanderers",
+              },
+              {
                 close: true,
                 id: "farewell",
-                label: "See you soon.",
+                label: "See you.",
               },
             ],
             id: "greeting",
-            speaker: "Mayor Rowan",
+            speaker: "Mayor Savi",
             text: greetingText,
           },
           {
@@ -319,33 +655,50 @@ export function createMayorNpcDefinition(runsCompleted = 0): NpcDefinition {
               {
                 close: true,
                 id: "close-friendly",
-                label: "Thanks, Mayor!",
+                label: "Thanks!",
               },
             ],
             id: "friendly-reply",
-            speaker: "Mayor Rowan",
-            text: "Hello again! It's good to have a brave Wanderer in town. Step through the Tower Gate up north whenever you're ready to ascend.",
+            speaker: "Mayor Savi",
+            text: "Good to see you. Head north whenever you're ready.",
           },
           {
             choices: [
               {
                 close: true,
                 id: "close-tip",
-                label: "Got it, thanks!",
+                label: "Got it.",
               },
             ],
             id: "loop-tip",
-            speaker: "Mayor Rowan",
-            text: "Walk north to the glowing Tower Gate and press [G] — or click Enter Tower in the menu. Defeat each floor's guardian to unseal the ascending stairs. Returning home saves your Pack while resetting your climb.",
+            speaker: "Mayor Savi",
+            text: "Press [G] at the Tower Gate. Beat each boss to climb higher. Going home keeps your Pack.",
+          },
+          {
+            choices: [
+              {
+                id: "back-from-wanderers",
+                label: "Back",
+                nextNodeId: "greeting",
+              },
+              {
+                close: true,
+                id: "close-wanderers",
+                label: "Good to know.",
+              },
+            ],
+            id: "about-wanderers",
+            speaker: "Mayor Savi",
+            text: "The Towers hum too loud for ordinary folk — yet whenever one stirs, someone like you wakes in that cave. Nobody remembers who started sending you.",
           },
         ],
         startNodeId: "greeting",
-        title: "Mayor Rowan",
+        title: "Mayor Savi",
       },
     ],
-    name: "Mayor Rowan",
-    promptLabel: "Talk to Mayor Rowan",
-    title: "Mayor of Haven Town",
+    name: "Mayor Savi",
+    promptLabel: "Talk to Mayor Savi",
+    title: "Mayor",
     visual: {
       accentColor: "#16a34a",
       bobbing: false,
@@ -357,7 +710,7 @@ export function createMayorNpcDefinition(runsCompleted = 0): NpcDefinition {
       portraitTalkDurationsMs: THE_WANDERERS_MAYOR_PORTRAIT_TALK_DURATIONS_MS,
       portraitTalkFrameCount: 4,
       portraitTalkStripUrl: THE_WANDERERS_MAYOR_PORTRAIT_TALK_STRIP_SRC,
-      scale: 1.55,
+      scale: 2.3,
       shape: "figure",
       slotName: "idle",
       visualSet: THE_WANDERERS_MAYOR_VISUAL_SET,
@@ -507,7 +860,7 @@ export function createHomeSignpostNpcDefinition(): NpcDefinition {
             ],
             id: "notice",
             speaker: "Haven Town Square",
-            text: "North: The Tower Gate — ascend floor by floor and defeat each guardian to unlock the stairs higher. West: Mayor Rowan's Garden. East: Stillwater Pond.",
+            text: "↑ Tower Gate · ← Garden & Cave · → Market Row & Pond",
           },
         ],
         startNodeId: "notice",
@@ -581,27 +934,290 @@ export function createTowerLoreSignNpcs(): NpcInstance[] {
 }
 
 /**
- * Instantiates Haven Town's default NPCs (Mayor Rowan, Storage Chest, Signpost, and Tower Gate).
+ * Builds Bram the Blacksmith's forge tent NPC in Haven Town where players
+ * spend tower materials and coins to unlock weapons for the Level 0 Sanctum.
+ * @returns Reusable Blacksmith NPC definition
+ */
+export function createBlacksmithNpcDefinition(): NpcDefinition {
+  return {
+    category: "station",
+    collisionRadius: 0.95,
+    facing: 1,
+    hasCollision: true,
+    id: "npc-blacksmith",
+    interactionRadius: 3.1,
+    interactions: [
+      {
+        actionTag: ACTION_OPEN_BLACKSMITH,
+        description:
+          "Bring tower materials to forge new weapons. Every weapon you unlock awaits you at the Armory Rack in the Tower Sanctum.",
+        id: "open-blacksmith-forge",
+        kind: "custom",
+        label: "Open Forge",
+        title: "Bram's Forge Tent",
+      },
+    ],
+    name: "Bram · Blacksmith",
+    promptLabel: "Forge Weapons",
+    title: "Master Weaponsmith",
+    visual: {
+      accentColor: "#f97316",
+      bobbing: false,
+      iconUrl: THE_WANDERERS_BLACKSMITH_PORTRAIT_SRC,
+      labelColor: "#7c2d12",
+      scale: 1.7,
+      shape: "forge-tent",
+    },
+  };
+}
+
+/**
+ * Builds Lyra the Gemologist's lapidary tent NPC in Haven Town where players
+ * craft socketable gems from tower materials for their Sanctum weapon.
+ * @returns Reusable Gemologist NPC definition
+ */
+export function createGemologistNpcDefinition(): NpcDefinition {
+  return {
+    category: "station",
+    collisionRadius: 0.95,
+    facing: 1,
+    hasCollision: true,
+    id: "npc-gemologist",
+    interactionRadius: 3.1,
+    interactions: [
+      {
+        actionTag: ACTION_OPEN_GEMOLOGIST,
+        description:
+          "Bring tower crystals and spores to cut socketable weapon gems. Crafted gems unlock permanently in the Tower Sanctum.",
+        id: "open-gemologist-bench",
+        kind: "custom",
+        label: "Craft Gems",
+        title: "Lyra's Gem Tent",
+      },
+    ],
+    name: "Lyra · Gemologist",
+    promptLabel: "Craft Gems",
+    title: "Lapidary & Gemcutter",
+    visual: {
+      accentColor: "#8b5cf6",
+      bobbing: false,
+      iconUrl: THE_WANDERERS_GEMOLOGIST_PORTRAIT_SRC,
+      labelColor: "#4c1d95",
+      scale: 1.7,
+      shape: "gem-tent",
+    },
+  };
+}
+
+/**
+ * Builds Milo the Merchant's trade tent NPC in Haven Town where players sell
+ * tower treasures for coins and purchase crafting materials & supplies.
+ * @returns Reusable Merchant NPC definition
+ */
+export function createMerchantNpcDefinition(): NpcDefinition {
+  return {
+    category: "station",
+    collisionRadius: 0.95,
+    facing: 1,
+    hasCollision: true,
+    id: "npc-merchant",
+    interactionRadius: 3.1,
+    interactions: [
+      {
+        actionTag: ACTION_OPEN_MERCHANT,
+        description:
+          "Sell treasures hauled back from the Tower for gold coins, and buy crafting materials or trail supplies for your next climb.",
+        id: "open-merchant-stall",
+        kind: "custom",
+        label: "Trade Market",
+        title: "Milo's Trade Tent",
+      },
+    ],
+    name: "Milo · Merchant",
+    promptLabel: "Trade & Sell Treasures",
+    title: "Town Curio Merchant",
+    visual: {
+      accentColor: "#eab308",
+      bobbing: false,
+      iconUrl: THE_WANDERERS_MERCHANT_PORTRAIT_SRC,
+      labelColor: "#713f12",
+      scale: 1.65,
+      shape: "merchant-tent",
+    },
+  };
+}
+
+/**
+ * Builds the Weapon Rack placed beside the Tower Gate in Haven Town where
+ * players swap their starting weapon before ascending Floor 1.
+ * @returns Weapon Rack NPC definition
+ */
+export function createSanctumArmoryNpcDefinition(): NpcDefinition {
+  return {
+    category: "station",
+    collisionRadius: 0.65,
+    facing: 1,
+    hasCollision: true,
+    id: "npc-sanctum-armory",
+    interactionRadius: 2.8,
+    interactions: [
+      {
+        actionTag: ACTION_OPEN_SANCTUM_LOADOUT,
+        data: { tab: "weapon" },
+        description:
+          "Choose your starting weapon from those forged by Bram before climbing Floor 1.",
+        id: "open-sanctum-armory",
+        kind: "custom",
+        label: "Choose Weapon",
+        title: "Weapon Rack",
+      },
+    ],
+    name: "Weapon Rack",
+    promptLabel: "Starting Weapon",
+    title: "Starting Weapon Rack",
+    visual: {
+      accentColor: "#f97316",
+      bobbing: false,
+      iconUrl: THE_WANDERERS_TOWN_STRUCTURE_VISUALS.sanctumArmory,
+      labelColor: "#7c2d12",
+      scale: 1.35,
+      shape: "armory-rack",
+    },
+  };
+}
+
+/**
+ * Builds the Gem Altar placed beside the Tower Gate in Haven Town where
+ * players socket crafted gems into their starting weapon before climbing Floor 1.
+ * @returns Gem Altar NPC definition
+ */
+export function createSanctumGemPedestalNpcDefinition(): NpcDefinition {
+  return {
+    category: "shrine",
+    collisionRadius: 0.58,
+    facing: 1,
+    hasCollision: true,
+    id: "npc-sanctum-gems",
+    interactionRadius: 2.8,
+    interactions: [
+      {
+        actionTag: ACTION_OPEN_SANCTUM_LOADOUT,
+        data: { tab: "gem" },
+        description:
+          "Socket up to 3 gems cut by Lyra into your starting weapon before climbing Floor 1.",
+        id: "open-sanctum-gems",
+        kind: "custom",
+        label: "Socket Gems",
+        title: "Gem Altar",
+      },
+    ],
+    name: "Gem Altar",
+    promptLabel: "Starting Gems",
+    title: "Starting Gem Pedestal",
+    visual: {
+      accentColor: "#a855f7",
+      bobbing: false,
+      iconUrl: THE_WANDERERS_TOWN_STRUCTURE_VISUALS.gemPedestal,
+      labelColor: "#581c87",
+      scale: 1.3,
+      shape: "gem-pedestal",
+    },
+  };
+}
+
+/**
+ * Builds the Relic Pedestal placed in Level 0 Sanctum where players equip one
+ * unlocked relic before starting their Tower ascent.
+ * @returns Sanctum Relic Pedestal NPC definition
+ */
+export function createSanctumRelicPedestalNpcDefinition(): NpcDefinition {
+  return {
+    category: "shrine",
+    collisionRadius: 0.58,
+    facing: 1,
+    hasCollision: true,
+    id: "npc-sanctum-relics",
+    interactionRadius: 2.8,
+    interactions: [
+      {
+        actionTag: ACTION_OPEN_SANCTUM_LOADOUT,
+        data: { tab: "relic" },
+        description:
+          "Equip one discovered relic to carry with you as your Tower climb begins.",
+        id: "open-sanctum-relics",
+        kind: "custom",
+        label: "Equip Starting Relic",
+        title: "Sanctum Relic Pedestal",
+      },
+    ],
+    name: "Relic Pedestal",
+    promptLabel: "Equip Relic",
+    title: "Starting Relic Altar",
+    visual: {
+      accentColor: "#0ea5e9",
+      bobbing: false,
+      iconUrl: THE_WANDERERS_TOWN_STRUCTURE_VISUALS.relicPedestal,
+      labelColor: "#0c4a6e",
+      scale: 1.3,
+      shape: "relic-pedestal",
+    },
+  };
+}
+
+/**
+ * Instantiates Haven Town's default NPCs: Mayor Rowan and Signpost in Town
+ * Square; the Storage Chest lined up just to the left of Milo, Bram, and Lyra
+ * along Market Row on the north edge of the East Road; the Relic, Armory, and
+ * Gem loadout stations lined up directly above the merchants on the right side
+ * of the Tower Gate; plus Tower Gate and Awakening Cave.
  * @param runsCompleted - Lifetime completed runs for Mayor dialogue
  * @returns Live town NPC instances
  */
 export function createHomeTownNpcs(runsCompleted = 0): NpcInstance[] {
   return [
     createNpcInstance(createMayorNpcDefinition(runsCompleted), {
-      x: 2.4,
-      y: 0.8,
+      x: 0,
+      y: 0,
     }),
     createNpcInstance(createHomeChestNpcDefinition(), {
-      x: -2.6,
-      y: -0.6,
+      x: 1.8,
+      y: 2.0,
     }),
     createNpcInstance(createHomeSignpostNpcDefinition(), {
       x: -2.4,
       y: 1.8,
     }),
+    createNpcInstance(createMerchantNpcDefinition(), {
+      x: 4.2,
+      y: 2.0,
+    }),
+    createNpcInstance(createBlacksmithNpcDefinition(), {
+      x: 6.8,
+      y: 2.0,
+    }),
+    createNpcInstance(createGemologistNpcDefinition(), {
+      x: 9.4,
+      y: 2.0,
+    }),
     createNpcInstance(createWildsGateNpcDefinition(), {
       x: 0,
       y: 5.4,
+    }),
+    createNpcInstance(createSanctumRelicPedestalNpcDefinition(), {
+      x: 4.2,
+      y: 5.4,
+    }),
+    createNpcInstance(createSanctumArmoryNpcDefinition(), {
+      x: 6.8,
+      y: 5.4,
+    }),
+    createNpcInstance(createSanctumGemPedestalNpcDefinition(), {
+      x: 9.4,
+      y: 5.4,
+    }),
+    createNpcInstance(createTutorialShrineNpcDefinition(), {
+      x: -9.4,
+      y: 0.35,
     }),
   ];
 }
@@ -680,6 +1296,7 @@ export function ascendTowerStaircasePortal(
   const nextWanderer: WandererState = {
     ...wanderer,
     activity: "idle",
+    dodgeBufferRemainingSeconds: 0,
     dodgeRemainingSeconds: 0,
     facing: 1,
     lungeRemainingSeconds: 0,
@@ -730,6 +1347,7 @@ export function ascendTowerStaircasePortal(
         activeMovementEffects: [],
         dashClones: [],
         movementTrailSegments: [],
+        rewindBuffer: { ...gameplay.powerLab.rewindBuffer, samples: [] },
       }
     : undefined;
   const nextGameplay: GameplayState = {
@@ -742,13 +1360,16 @@ export function ascendTowerStaircasePortal(
     projectiles: [],
     toast: {
       accentColor: portal.accentColor,
-      body:
-        portal.destinationFloorNumber >= 5
+      body: portal.isRestDestination
+        ? "Take a breath by the healing fountain, adjust your gear, and climb when ready."
+        : portal.destinationFloorNumber >= 5
           ? "You have reached the Summit Sanctuary of the Tower."
           : `Ascended one level higher into ${portal.destinationFloorLabel}.`,
       id: `tower-ascend:${portal.id}:${Date.now()}`,
       remainingSeconds: 4.5,
-      title: `▲ ${portal.destinationFloorLabel}`,
+      title: portal.isRestDestination
+        ? `◈ ${portal.destinationFloorLabel}`
+        : `▲ ${portal.destinationFloorLabel}`,
     },
   };
   return {
@@ -760,8 +1381,46 @@ export function ascendTowerStaircasePortal(
 }
 
 /**
- * Instantiates the Sanctum entrance portal (`x = -238`), the 5 Ascending
- * Staircase Portals across the Tower floors, and the Summit victory exit portal.
+ * Builds the Summit Vista Lookout altar inside the Tower Summit Sanctuary so
+ * players can gaze out at the distant towers and replay the spirit cutscene.
+ * @returns Summit Lookout NPC definition
+ */
+export function createSummitLookoutNpcDefinition(): NpcDefinition {
+  return {
+    category: "shrine",
+    collisionRadius: 0.56,
+    facing: 1,
+    hasCollision: true,
+    id: "npc-summit-lookout",
+    interactionRadius: 2.9,
+    interactions: [
+      {
+        actionTag: ACTION_REPLAY_SUMMIT_LOOKOUT,
+        description:
+          "Look out above the clouds toward the distant towers and recall the Spirit of the Spire's threefold blessing.",
+        id: "replay-summit-lookout",
+        kind: "custom",
+        label: "View Summit Vista",
+        title: "Summit Lookout",
+      },
+    ],
+    name: "Summit Lookout",
+    promptLabel: "Look Out Over the World",
+    title: "Overlook of Distant Towers",
+    visual: {
+      accentColor: "#fbbf24",
+      bobbing: false,
+      labelColor: "#78350f",
+      scale: 1.32,
+      shape: "relic-pedestal",
+    },
+  };
+}
+
+/**
+ * Instantiates the Sanctum entrance portal (`x = -238`), Sanctum loadout
+ * stations, Ascending Staircase Portals, lore signs, Summit Lookout, and
+ * Summit victory exit portal.
  * @returns Live portal NPC instance list
  */
 export function createWildsReturnNpcs(): NpcInstance[] {
@@ -778,7 +1437,12 @@ export function createWildsReturnNpcs(): NpcInstance[] {
       y: 0,
     }),
     ...createTowerStaircaseNpcs(),
+    ...createTowerRoomDoorNpcs(),
     ...createTowerLoreSignNpcs(),
+    createNpcInstance(createSummitLookoutNpcDefinition(), {
+      x: 277.5,
+      y: -3.6,
+    }),
     createNpcInstance(exitDef, { ...WILDS_EXIT_PORTAL_POS }),
   ];
 }
@@ -826,13 +1490,13 @@ export function createHomeTownGameplayState(
   baseConfig: WandererConfig = DEFAULT_WANDERER_CONFIG,
   preservedBackpack?: BackpackState,
 ): GameplayState {
-  const base = createInitialGameplayState(baseConfig, 1);
+  const base = createEmptyGameplayState(baseConfig);
   const backpack = preservedBackpack ?? createEmptyBackpack();
   const haul = summarizeBackpackHaul(backpack);
   const arrivalBody =
     haul.itemCount > 0
       ? `Brought home ${haul.itemCount} ${haul.itemCount === 1 ? "item" : "items"} (~${haul.totalValue}g). Open the Storage Chest [G] to stash your haul!`
-      : "Talk to Mayor Rowan [G], check your Storage Chest [G], or walk north through the Tower Gate.";
+      : "Talk to Mayor Savi [G], check your Storage Chest [G], or walk north through the Tower Gate.";
   const townState: GameplayState = {
     ...base,
     activeAuras: [],
@@ -936,14 +1600,32 @@ export function createWildsGameplayState(
       ? existingNpcs
       : [...existingNpcs, ...createWildsReturnNpcs()],
     wallet: { ...metaWallet, ...(fresh.wallet ?? {}) },
-    worldFlags: { ...metaFlags, ...(fresh.worldFlags ?? {}) },
+    worldFlags: unlockRelicsInFlags(
+      { ...metaFlags, ...(fresh.worldFlags ?? {}) },
+      [],
+    ),
   };
-  return preservedWeaponArsenal
-    ? syncPreservedArsenalOntoHotbar(
-        { ...wildsState, equippedAbilities: [] },
-        preservedWeaponArsenal,
-      )
-    : wildsState;
+  if (preservedWeaponArsenal) {
+    return syncPreservedArsenalOntoHotbar(
+      { ...wildsState, equippedAbilities: [] },
+      preservedWeaponArsenal,
+    );
+  }
+  return applySanctumMetaLoadout(wildsState, (next) =>
+    computeDerivedStats(
+      next.level,
+      next.collectedItems,
+      next.affinityPath,
+      baseConfig,
+      next.allocatedStats,
+      next.activeCustomPassives ?? [],
+      null,
+      next.evolutionTier,
+      next.evolutionFormId,
+      next.evolutionTier2FormId,
+      next.evolutionTier3FormId,
+    ),
+  );
 }
 
 /**
@@ -1078,8 +1760,28 @@ export function serializeActiveRunSnapshot(
     evolutionTier2FormId: gameplay.evolutionTier2FormId ?? null,
     evolutionTier3FormId: gameplay.evolutionTier3FormId ?? null,
     exploredMaskHex: encodeFogMaskHex(fog.cells),
+    gemPickups: (gameplay.gemPickups ?? []).map((p) => ({
+      gemId: p.gemId,
+      id: p.id,
+      point: {
+        x: Math.round(p.point.x * 100) / 100,
+        y: Math.round(p.point.y * 100) / 100,
+      },
+    })),
     health: Math.max(1, Math.round(wanderer.health)),
     level: gameplay.level,
+    lootPickups: (gameplay.lootPickups ?? []).map((p) => ({
+      definitionId: p.definition.id,
+      id: p.id,
+      ...(p.instanceData
+        ? { instanceData: { ...p.instanceData } as Record<string, unknown> }
+        : {}),
+      point: {
+        x: Math.round(p.point.x * 100) / 100,
+        y: Math.round(p.point.y * 100) / 100,
+      },
+      quantity: Math.max(1, Math.round(p.quantity || 1)),
+    })),
     mana: Math.max(0, Math.round(wanderer.mana)),
     pendingEvolutionChoice: gameplay.pendingEvolutionChoice,
     pickedUpBoostSpawnIds,
@@ -1105,6 +1807,17 @@ export function serializeActiveRunSnapshot(
     unlockedAbilities: [...gameplay.unlockedAbilities],
     unspentStatPoints: gameplay.unspentStatPoints,
     weaponArsenal: serializedArsenal,
+    weaponPickups: (gameplay.weaponPickups ?? []).map((p) => ({
+      baseId: p.baseId,
+      id: p.id,
+      point: {
+        x: Math.round(p.point.x * 100) / 100,
+        y: Math.round(p.point.y * 100) / 100,
+      },
+      ...(p.preInstalledGemIds && p.preInstalledGemIds.length > 0
+        ? { preInstalledGemIds: [...p.preInstalledGemIds] }
+        : {}),
+    })),
     wildsSeed: gameplay.wildsSeed,
     xp: gameplay.xp,
   };
@@ -1205,6 +1918,109 @@ export function hydrateActiveRunSnapshot(
     : undefined;
   /** Keep previously unclaimed drops, including all drops in legacy saves. */
   const available = (p: { id: string }) => !remaining || remaining.has(p.id);
+  const clampPickupPoint = (point: { x: number; y: number }): GridPoint => ({
+    x: Math.max(bounds.minX + 0.5, Math.min(bounds.maxX - 0.5, point.x)),
+    y: Math.max(bounds.minY + 0.5, Math.min(bounds.maxY - 0.5, point.y)),
+  });
+  const isValidPoint = (point: unknown): point is { x: number; y: number } =>
+    Boolean(
+      point &&
+        typeof point === "object" &&
+        Number.isFinite((point as { x: unknown }).x) &&
+        Number.isFinite((point as { y: unknown }).y),
+    );
+  const restoredWeaponPickups: WorldWeaponPickup[] | undefined = Array.isArray(
+    snapshot.weaponPickups,
+  )
+    ? snapshot.weaponPickups.flatMap((entry): WorldWeaponPickup[] => {
+        if (
+          !entry ||
+          typeof entry.id !== "string" ||
+          typeof entry.baseId !== "string" ||
+          !getWeaponBaseById(entry.baseId) ||
+          !isValidPoint(entry.point)
+        ) {
+          return [];
+        }
+        const preInstalledGemIds = Array.isArray(entry.preInstalledGemIds)
+          ? entry.preInstalledGemIds.filter(
+              (gemId): gemId is string =>
+                typeof gemId === "string" && Boolean(getWeaponGemById(gemId)),
+            )
+          : [];
+        return [
+          {
+            baseId: entry.baseId,
+            id: entry.id,
+            point: clampPickupPoint(entry.point),
+            ...(preInstalledGemIds.length > 0 ? { preInstalledGemIds } : {}),
+          },
+        ];
+      })
+    : baseGameplay.weaponPickups?.filter(available);
+  const restoredGemPickups: WorldGemPickup[] | undefined = Array.isArray(
+    snapshot.gemPickups,
+  )
+    ? snapshot.gemPickups.flatMap((entry): WorldGemPickup[] => {
+        if (
+          !entry ||
+          typeof entry.id !== "string" ||
+          typeof entry.gemId !== "string" ||
+          !getWeaponGemById(entry.gemId) ||
+          !isValidPoint(entry.point)
+        ) {
+          return [];
+        }
+        return [
+          {
+            gemId: entry.gemId,
+            id: entry.id,
+            point: clampPickupPoint(entry.point),
+          },
+        ];
+      })
+    : baseGameplay.gemPickups?.filter(available);
+  const restoredLootPickups: GameplayState["lootPickups"] = Array.isArray(
+    snapshot.lootPickups,
+  )
+    ? snapshot.lootPickups.flatMap((entry) => {
+        if (
+          !entry ||
+          typeof entry.id !== "string" ||
+          typeof entry.definitionId !== "string" ||
+          !isValidPoint(entry.point)
+        ) {
+          return [];
+        }
+        const definition = WILDS_LOOT_BY_ID[entry.definitionId];
+        if (!definition) return [];
+        return [
+          {
+            definition,
+            id: entry.id,
+            ...(entry.instanceData && typeof entry.instanceData === "object"
+              ? { instanceData: { ...entry.instanceData } }
+              : {}),
+            point: clampPickupPoint(entry.point),
+            quantity: Math.max(1, Math.round(entry.quantity || 1)),
+          },
+        ];
+      })
+    : baseGameplay.lootPickups?.filter(available);
+  // Ensure nextEffectId stays strictly ahead of restored pickup IDs to avoid collisions.
+  let nextEffectId = baseGameplay.nextEffectId;
+  for (const id of [
+    ...(restoredWeaponPickups ?? []).map((p) => p.id),
+    ...(restoredGemPickups ?? []).map((p) => p.id),
+    ...(restoredLootPickups ?? []).map((p) => p.id),
+  ]) {
+    const match = /-(\d+)$/.exec(id);
+    if (!match) continue;
+    const num = Number(match[1]);
+    if (Number.isFinite(num) && num >= nextEffectId) {
+      nextEffectId = num + 1;
+    }
+  }
   let gameplay: GameplayState = {
     ...baseGameplay,
     affinityPath,
@@ -1221,12 +2037,13 @@ export function hydrateActiveRunSnapshot(
     evolutionTier2FormId,
     evolutionTier3FormId,
     foragePickups: baseGameplay.foragePickups.filter(available),
-    gemPickups: baseGameplay.gemPickups?.filter(available),
+    gemPickups: restoredGemPickups,
     itemPickups: baseGameplay.itemPickups.filter(
       (i) => !pickedItemsSet.has(i.id),
     ),
     level,
-    lootPickups: baseGameplay.lootPickups?.filter(available),
+    lootPickups: restoredLootPickups,
+    nextEffectId,
     pendingEvolutionChoice:
       evolutionTier < 3 &&
       (Boolean(snapshot.pendingEvolutionChoice) ||
@@ -1249,7 +2066,7 @@ export function hydrateActiveRunSnapshot(
     unlockedAbilities,
     unspentStatPoints: Math.max(0, snapshot.unspentStatPoints ?? 0),
     weaponArsenal: restoredArsenal ?? baseGameplay.weaponArsenal,
-    weaponPickups: baseGameplay.weaponPickups?.filter(available),
+    weaponPickups: restoredWeaponPickups,
     xp: Math.max(0, snapshot.xp ?? 0),
     xpToNextLevel: getXpForNextLevel(level),
   };

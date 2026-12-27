@@ -2,11 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { REGION_ITEMS } from "../data/regionContent";
 import {
   allocateStatPoint,
+  allocateStatPoints,
   BOSS_DEATH_DURATION_SECONDS,
   BOSS_DEATH_HITSTOP_SECONDS,
   COMBAT_SHARD_KILL_MANA,
   computeDerivedStats,
   createInitialGameplayState,
+  EMPTY_ALLOCATED_STATS,
   ENEMY_DEATH_DURATION_SECONDS,
   ENEMY_DEATH_HITSTOP_SECONDS,
   ENEMY_HIT_FLASH_SECONDS,
@@ -16,6 +18,7 @@ import {
   PERFECT_DODGE_MANA_REFUND,
   PLAYER_HURT_FLASH_SECONDS,
   PLAYER_HURT_HITSTOP_SECONDS,
+  previewStatAllocations,
   previewStatPoint,
   requestBasicAttack,
   resetComboOnDodge,
@@ -51,9 +54,10 @@ describe("gameplayLoop", () => {
         preview.nextStats,
       );
     }
-    expect(previewStatPoint(state, "speed").nextStats.moveSpeed).toBeCloseTo(
-      computeDerivedStats(3, state.collectedItems, "ember").moveSpeed + 0.35,
-    );
+    expect(
+      previewStatPoint({ ...state, collectedItems: [] }, "speed").nextStats
+        .moveSpeed,
+    ).toBeCloseTo(computeDerivedStats(3, [], "ember").moveSpeed + 0.35);
 
     // High-speed builds smoothly soft-cap at 7.2 u/s and hard-cap at 8.8 u/s
     const maxedSpeed = computeDerivedStats(
@@ -65,6 +69,54 @@ describe("gameplayLoop", () => {
     );
     expect(maxedSpeed.moveSpeed).toBeLessThanOrEqual(8.8);
     expect(maxedSpeed.moveSpeed).toBeGreaterThan(7.2);
+  });
+
+  test("stages and commits batched stat allocations without allowing refund of confirmed stats", () => {
+    const initial = createInitialGameplayState();
+    const state = { ...initial, unspentStatPoints: 5 };
+    const draft = {
+      ...EMPTY_ALLOCATED_STATS,
+      attack: 2,
+      health: 2,
+      mana: 1,
+    };
+
+    const preview = previewStatAllocations(state, draft);
+    expect(preview.totalPending).toBe(5);
+    expect(preview.healAmount).toBe(24);
+    expect(preview.manaAmount).toBe(25);
+    expect(state.unspentStatPoints).toBe(5);
+    expect(state.allocatedStats).toEqual(EMPTY_ALLOCATED_STATS);
+
+    const confirmed = allocateStatPoints(state, draft);
+    expect(confirmed.gameplay.unspentStatPoints).toBe(0);
+    expect(confirmed.gameplay.allocatedStats).toEqual(draft);
+    expect(confirmed.gameplay.stats).toEqual(preview.nextStats);
+    expect(confirmed.healAmount).toBe(24);
+    expect(confirmed.manaAmount).toBe(25);
+
+    // Rejects empty batches, overspending, and negative entries (no undo after confirm)
+    expect(
+      allocateStatPoints(confirmed.gameplay, EMPTY_ALLOCATED_STATS).gameplay,
+    ).toBe(confirmed.gameplay);
+    expect(
+      allocateStatPoints(
+        { ...confirmed.gameplay, unspentStatPoints: 1 },
+        { ...EMPTY_ALLOCATED_STATS, attack: -1, health: 1 },
+      ).gameplay.allocatedStats,
+    ).toEqual(draft);
+    expect(
+      allocateStatPoints(
+        { ...confirmed.gameplay, unspentStatPoints: 2 },
+        { ...EMPTY_ALLOCATED_STATS, defense: 3 },
+      ).gameplay.unspentStatPoints,
+    ).toBe(2);
+    expect(
+      allocateStatPoints(
+        { ...state, runStatus: "dead" },
+        { ...EMPTY_ALLOCATED_STATS, attack: 1 },
+      ).gameplay.unspentStatPoints,
+    ).toBe(5);
   });
 
   test("scales base stats from level and scales boost strength off base stats", () => {
@@ -83,7 +135,7 @@ describe("gameplayLoop", () => {
     const rod = REGION_ITEMS["iron-rebar-blade"];
     const withRod = computeDerivedStats(1, rod ? [rod] : [], "ember");
     expect(withRod.attackDamage).toBe(lv1Ember.attackDamage + 7);
-    expect(withRod.characterScale).toBeGreaterThan(1);
+    expect(withRod.characterScale).toBe(1);
   });
 
   test("picks up fixed world items and applies their flat stat upgrades", () => {
@@ -135,13 +187,13 @@ describe("gameplayLoop", () => {
     expect(state.pendingEvolutionChoice).toBe(true);
     expect(state.affinityPath).toBeNull();
 
-    // Choosing Verdant Warden applies its path, +25 Max HP, leech heal, and clears pending choice
+    // Choosing Verdant Warden applies its path, +25 Max HP, zero basic-attack leech, and clears pending choice
     const chosen = selectEvolutionChoice(state, "verdant", altarPoint);
     expect(chosen.gameplay.pendingEvolutionChoice).toBe(false);
     expect(chosen.gameplay.affinityPath).toBe("verdant");
     expect(chosen.healAmount).toBe(25);
     expect(chosen.gameplay.stats.maxHealth).toBe(state.stats.maxHealth + 25);
-    expect(chosen.gameplay.stats.leechHealPerHit).toBeGreaterThan(0);
+    expect(chosen.gameplay.stats.leechHealPerHit).toBe(0);
     expect(chosen.gameplay.stats.characterScale).toBeGreaterThan(1);
   });
 
@@ -195,14 +247,16 @@ describe("gameplayLoop", () => {
     expect(allocAtk.gameplay.unspentStatPoints).toBe(
       state.unspentStatPoints - 1,
     );
-    expect(allocAtk.gameplay.stats.attackDamage).toBe(beforeAtk + 4);
+    expect(allocAtk.gameplay.stats.attackDamage).toBe(
+      Math.round(beforeAtk + 2.5),
+    );
     expect(allocAtk.gameplay.stats.inkNovaDamage).toBeGreaterThan(beforeNova);
 
     // Allocating directly into Health raises Max HP and heals immediately
     const allocHealth = allocateStatPoint(allocAtk.gameplay, "health");
-    expect(allocHealth.healAmount).toBe(25);
+    expect(allocHealth.healAmount).toBe(12);
     expect(allocHealth.gameplay.stats.maxHealth).toBe(
-      allocAtk.gameplay.stats.maxHealth + 25,
+      allocAtk.gameplay.stats.maxHealth + 12,
     );
 
     // Allocating Mana, Defense, and Speed all produce immediate combat changes
@@ -218,7 +272,7 @@ describe("gameplayLoop", () => {
 
     const allocDef = allocateStatPoint(allocMana.gameplay, "defense");
     expect(allocDef.gameplay.stats.defense).toBe(
-      allocMana.gameplay.stats.defense + 3,
+      allocMana.gameplay.stats.defense + 2,
     );
 
     const allocSpeed = allocateStatPoint(allocDef.gameplay, "speed");
@@ -831,6 +885,37 @@ describe("gameplayLoop", () => {
       { x: 1, y: 0 },
     );
     expect(finisher.events).toContain("combo-finisher");
+  });
+
+  test("non-lethal punches (including finishers) do not knock out shards or grant XP", () => {
+    const initial = createInitialGameplayState();
+    const slime = initial.enemies.find((e) => e.kind === "slime");
+    expect(slime).toBeDefined();
+    if (!slime) return;
+
+    let state = {
+      ...initial,
+      enemies: initial.enemies.map((e) =>
+        e.id === slime.id ? { ...e, health: 1000, maxHealth: 1000 } : e,
+      ),
+    };
+    const startXp = state.xp;
+    const startLevel = state.level;
+
+    for (let i = 0; i < 3; i += 1) {
+      const target = state.enemies.find((e) => e.id === slime.id);
+      expect(target).toBeDefined();
+      if (!target) return;
+      const hit = triggerBasicAttack(
+        { ...state, attackCooldownSeconds: 0 },
+        { x: target.position.x - 1, y: target.position.y },
+        { x: 1, y: 0 },
+      );
+      state = hit.gameplay;
+      expect((state.combatShards ?? []).length).toBe(0);
+      expect(state.xp).toBe(startXp);
+      expect(state.level).toBe(startLevel);
+    }
   });
 
   test("killing an enemy bursts Ink Shards that magnetically pull into the player and refill mana", () => {

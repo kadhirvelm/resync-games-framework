@@ -3,6 +3,7 @@ import {
   BOSS_PREVIEW_PRESETS,
   buildBossPreviewState,
   FLOOR_1_EARTH_CREATURE_PREVIEWS,
+  FLOOR_2_FROST_CREATURE_PREVIEWS,
   FLOOR_PREVIEW_GROUPS,
   GUARDIAN_PREVIEW_PRESETS,
   getBossPreviewPreset,
@@ -61,7 +62,12 @@ describe("bossPreview", () => {
   test("includes Alpha Bramble Sprite guardian preview cycling all 3 attack patterns", () => {
     const preset = getBossPreviewPreset("sprite-3");
     expect(preset).toBeDefined();
-    expect(GUARDIAN_PREVIEW_PRESETS.map((p) => p.bossId)).toEqual(["sprite-3"]);
+    expect(GUARDIAN_PREVIEW_PRESETS.map((p) => p.bossId)).toEqual([
+      "sprite-3",
+      "frost-warden-1",
+      "fire-phoenix-1",
+      "fire-brute-1",
+    ]);
     if (!preset) return;
 
     const { gameplay, spawnPoint } = buildBossPreviewState(preset, world);
@@ -272,8 +278,12 @@ describe("bossPreview", () => {
     ).toBe(true);
   });
 
-  test("exposes Floor 1 Earth per-floor previews for every creature, guardian, and boss", () => {
-    expect(FLOOR_PREVIEW_GROUPS.map((g) => g.id)).toEqual(["floor-1-earth"]);
+  test("exposes Floor 1 Earth and Floor 2 Frost per-floor previews for every creature, guardian, and boss", () => {
+    expect(FLOOR_PREVIEW_GROUPS.map((g) => g.id)).toEqual([
+      "floor-1-earth",
+      "floor-2-frost",
+      "floor-3-fire",
+    ]);
     expect(FLOOR_1_EARTH_CREATURE_PREVIEWS.map((p) => p.bossId)).toEqual([
       "slime-1",
       "earth-scout-1",
@@ -283,8 +293,20 @@ describe("bossPreview", () => {
       "sprite-3",
       "boss-meadow-golem",
     ]);
+    expect(FLOOR_2_FROST_CREATURE_PREVIEWS.map((p) => p.bossId)).toEqual([
+      "frost-wing-2",
+      "frost-wing-1",
+      "frost-shell-1",
+      "frost-prism-0",
+      "frost-spire-0",
+      "frost-warden-1",
+      "zone-boss-frost-colossus",
+    ]);
 
-    for (const preset of FLOOR_1_EARTH_CREATURE_PREVIEWS) {
+    for (const preset of [
+      ...FLOOR_1_EARTH_CREATURE_PREVIEWS,
+      ...FLOOR_2_FROST_CREATURE_PREVIEWS,
+    ]) {
       expect(getBossPreviewPreset(preset.bossId)).toBeDefined();
       const { gameplay, spawnPoint } = buildBossPreviewState(preset, world);
       const target = gameplay.enemies.find((e) => e.id === preset.bossId);

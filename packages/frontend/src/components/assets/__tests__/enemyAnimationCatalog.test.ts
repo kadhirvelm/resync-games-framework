@@ -14,8 +14,15 @@ describe("enemyAnimationCatalog", () => {
       "rootcaller",
       "stoneback-mimic",
       "training-dummy",
+      "frost-prism",
       "frost-slime",
+      "glacier-shell",
+      "hoarfrost-warden",
+      "permafrost-spire",
+      "rime-wing",
       "ember-slime",
+      "fire-elemental",
+      "phoenix",
     ]);
 
     const alphaSprite = catalog.animated.find(
@@ -58,6 +65,7 @@ describe("enemyAnimationCatalog", () => {
     expect(moss?.spawns.map((s) => s.id)).toEqual([
       "slime-1",
       "slime-4",
+      "slime-5",
       "slime-2",
       "slime-3",
     ]);
@@ -77,6 +85,7 @@ describe("enemyAnimationCatalog", () => {
       "Rime Entryway",
       "Rime Entryway",
       "Glacial Crossing",
+      "Frostwell Spring",
       "Glacial Crossing",
       "Permafrost Bastion",
     ]);
@@ -85,7 +94,8 @@ describe("enemyAnimationCatalog", () => {
     expect(ember?.spawns.map((s) => s.roomName)).toEqual([
       "Ash Gatehouse",
       "Magma Tunnels",
-      "Brimstone Crucible",
+      "Caldera Crown",
+      "Caldera Crown",
     ]);
   });
 

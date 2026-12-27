@@ -4,9 +4,12 @@
 
 import {
   ArrowRight,
+  Check,
   Droplet,
   Heart,
+  Minus,
   Plus,
+  RotateCcw,
   Shield,
   Snowflake,
   Sparkles,
@@ -15,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 import Image from "next/image";
-import type { CSSProperties } from "react";
+import { type CSSProperties, useState } from "react";
 import {
   getHeroIdlePreviewForEvolution,
   THE_WANDERERS_HERO_PORTRAIT_SRC,
@@ -23,9 +26,13 @@ import {
 import type { AffinityPath } from "../data/regionContent";
 import {
   type ActiveEvolutionTier,
+  type AllocatedStats,
+  EMPTY_ALLOCATED_STATS,
   getEvolutionTierSpec,
+  previewStatAllocations,
   previewStatPoint,
   type StatAllocationKey,
+  sumAllocatedStats,
 } from "../logic/gameplayLoop";
 import {
   armorDamageReductionRatio,
@@ -42,8 +49,8 @@ interface CharacterSheetModalProps {
   characterSrc: string;
   hud: WandererHudSnapshot;
   itemIconUrls?: Readonly<Record<string, string>>;
-  onAllocateStat: (stat: StatAllocationKey) => void;
   onClose: () => void;
+  onConfirmStats: (allocation: AllocatedStats) => void;
 }
 
 const STAT_ROWS = [
@@ -62,47 +69,53 @@ function statValue(value: number) {
 /**
  * Returns a plain-English description of what each core stat does, adding the
  * per-point upgrade details only when the player has unspent points to allocate.
+ * Uses staged values so speed cap descriptions update live while drafting.
  * @param stat - Core stat allocation key
- * @param hud - Live HUD snapshot for current regen and cap-aware text
+ * @param hud - Live HUD snapshot for current regen
+ * @param canAddMore - Whether at least 1 more point can still be staged
+ * @param effectiveSpeedPoints - Committed + staged speed points
+ * @param effectiveMoveSpeed - Committed + staged move speed
  * @returns Short gray description shown beneath the stat name
  */
 function getStatDescription(
   stat: StatAllocationKey,
   hud: WandererHudSnapshot,
+  canAddMore: boolean,
+  effectiveSpeedPoints: number,
+  effectiveMoveSpeed: number,
 ): string {
-  const hasPoints = hud.unspentStatPoints > 0;
   const maxDrPct = Math.round(MAX_ARMOR_DAMAGE_REDUCTION * 100);
 
   switch (stat) {
     case "health":
-      return hasPoints
-        ? "Adds 25 max HP and heals 25 right now."
+      return canAddMore
+        ? "Adds 12 max HP and heals 12 right now."
         : "Maximum HP — how much damage you can take.";
     case "mana":
-      return hasPoints
+      return canAddMore
         ? "Adds 25 max MP, refills 25, and gives +4 MP/s regen."
         : `Fuels dodges and skills (${hud.manaRegenPerSecond} MP/s regen).`;
     case "defense":
-      return hasPoints
-        ? `Adds 3 defense for less damage taken (diminishes, max ${maxDrPct}%).`
+      return canAddMore
+        ? `Adds 2 defense for less damage taken (diminishes, max ${maxDrPct}%).`
         : `Reduces incoming damage (max ${maxDrPct}% reduction).`;
     case "attack":
-      return hasPoints
-        ? "Adds 4 base damage to weapons, punches, and skills."
+      return canAddMore
+        ? "Adds 2.5 base damage to weapons, punches, and skills."
         : "Boosts weapon, punch, and skill damage.";
     case "speed": {
-      if (hud.moveSpeed >= 8.8) {
+      if (effectiveMoveSpeed >= 8.8) {
         return "Move speed and attack speed are both at max.";
       }
-      if (!hasPoints) {
-        return hud.allocatedStats.speed >= 5
+      if (!canAddMore) {
+        return effectiveSpeedPoints >= 6
           ? "Increases movement speed. Attack speed is at max."
           : "Increases movement speed and lowers attack cooldowns.";
       }
-      const moveGain = hud.moveSpeed > 7.2 ? "0.12" : "0.35";
-      return hud.allocatedStats.speed >= 5
+      const moveGain = effectiveMoveSpeed > 7.2 ? "0.12" : "0.35";
+      return effectiveSpeedPoints >= 6
         ? `Move +${moveGain} faster (max 8.8). Attack speed is at max.`
-        : `Move +${moveGain} faster (max 8.8) and cut cooldowns by 8%.`;
+        : `Move +${moveGain} faster (max 8.8) and cut cooldowns by 5%.`;
     }
   }
 }
@@ -182,16 +195,17 @@ function CharacterVisualStage({
  * Visual-first Character Inspection Sheet:
  * - Left pane: big grounded character visual, stage/evolution badge, HP/MP/XP.
  * - Right pane: 5 direct stats in order (Health, Mana, Defense, Attack, Speed)
- *   with inline `+` allocation & live before→after previews.
- * @param props - Live HUD snapshot, sprite URL, stat allocation & close callbacks
+ *   with staged `+`/`-` allocation, Undo, and Confirm (permanently saved once confirmed).
+ * @param props - Live HUD snapshot, sprite URL, confirm & close callbacks
  * @returns Accessible two-column character inspection dialog
  */
 export function CharacterSheetModal({
   characterSrc,
   hud,
-  onAllocateStat,
   onClose,
+  onConfirmStats,
 }: CharacterSheetModalProps) {
+  const [pending, setPending] = useState<AllocatedStats>(EMPTY_ALLOCATED_STATS);
   const activeTier = Math.min(
     3,
     Math.max(1, hud.evolutionTier ?? 1),
@@ -205,7 +219,53 @@ export function CharacterSheetModal({
         hud.evolutionTier3FormId,
       )
     : null;
-  const hasPoints = hud.unspentStatPoints > 0;
+  const pendingTotal = sumAllocatedStats(pending);
+  const hasPending = pendingTotal > 0;
+  const remainingPoints = Math.max(0, hud.unspentStatPoints - pendingTotal);
+  const hasUnspent = hud.unspentStatPoints > 0;
+  const canAddMore = remainingPoints > 0;
+  const exceedsBalance = pendingTotal > hud.unspentStatPoints;
+  const stagedPreview = previewStatAllocations(hud, pending);
+
+  const handleStageAdd = (stat: StatAllocationKey) => {
+    if (!canAddMore) return;
+    setPending((current) => ({
+      ...current,
+      [stat]: current[stat] + 1,
+    }));
+  };
+
+  const handleStageUndo = (stat: StatAllocationKey) => {
+    setPending((current) => {
+      if (current[stat] <= 0) return current;
+      return {
+        ...current,
+        [stat]: current[stat] - 1,
+      };
+    });
+  };
+
+  const handleUndoAll = () => {
+    setPending(EMPTY_ALLOCATED_STATS);
+  };
+
+  const handleConfirm = () => {
+    if (!hasPending || exceedsBalance) return;
+    onConfirmStats(pending);
+    setPending(EMPTY_ALLOCATED_STATS);
+  };
+
+  const ptsChipLabel = hasPending
+    ? `${remainingPoints} left · ${pendingTotal} pending`
+    : `${hud.unspentStatPoints} pts`;
+  let confirmHint = "Earn more points by leveling up.";
+  if (hasPending) {
+    confirmHint = exceedsBalance
+      ? "Points changed — undo to match balance."
+      : "Locked once confirmed.";
+  } else if (hasUnspent) {
+    confirmHint = "Stage points with + above.";
+  }
 
   const hpPct =
     hud.maxHealth > 0 ? Math.min(100, (hud.health / hud.maxHealth) * 100) : 0;
@@ -317,10 +377,11 @@ export function CharacterSheetModal({
           <span
             aria-live="polite"
             className={styles.ptsChip}
-            data-ready={hasPoints}
+            data-pending={hasPending}
+            data-ready={hasUnspent || hasPending}
           >
             <Sparkles aria-hidden="true" size={16} />
-            {hud.unspentStatPoints} pts
+            {ptsChipLabel}
           </span>
           <button
             aria-label="Close character sheet"
@@ -334,16 +395,36 @@ export function CharacterSheetModal({
         <div className={styles.statRowList}>
           {STAT_ROWS.map(({ key, label, field, color }) => {
             const current = statValue(hud[field]);
-            const next = hasPoints
-              ? statValue(previewStatPoint(hud, key).nextStats[field])
-              : null;
+            const stagedCount = pending[key];
+            let previewNext: number | null = null;
+            if (stagedCount > 0) {
+              previewNext = statValue(stagedPreview.nextStats[field]);
+            } else if (!hasPending && hasUnspent) {
+              previewNext = statValue(
+                previewStatPoint(hud, key).nextStats[field],
+              );
+            }
             const defenseDrPct =
               key === "defense"
                 ? Math.round(armorDamageReductionRatio(current) * 100)
                 : null;
+            const stagedDefenseDrPct =
+              key === "defense" && stagedCount > 0
+                ? Math.round(
+                    armorDamageReductionRatio(stagedPreview.nextStats.defense) *
+                      100,
+                  )
+                : null;
+            let labelSuffix = "";
+            if (defenseDrPct !== null && stagedDefenseDrPct !== null) {
+              labelSuffix = ` (${defenseDrPct}% → ${stagedDefenseDrPct}% DR)`;
+            } else if (defenseDrPct !== null) {
+              labelSuffix = ` (${defenseDrPct}% DR)`;
+            }
             return (
               <div
                 className={styles.statRow}
+                data-staged={stagedCount > 0}
                 key={key}
                 style={{ "--stat": color } as CSSProperties}
               >
@@ -353,32 +434,89 @@ export function CharacterSheetModal({
                 <div className={styles.statRowLabel}>
                   <strong>
                     {label}
-                    {defenseDrPct !== null ? ` (${defenseDrPct}% DR)` : ""}
+                    {labelSuffix}
+                    {stagedCount > 0 ? (
+                      <em className={styles.statStagedBadge}>+{stagedCount}</em>
+                    ) : null}
                   </strong>
-                  <small>{getStatDescription(key, hud)}</small>
+                  <small>
+                    {getStatDescription(
+                      key,
+                      hud,
+                      canAddMore,
+                      stagedPreview.nextAllocated.speed,
+                      stagedPreview.nextStats.moveSpeed,
+                    )}
+                  </small>
                 </div>
                 <div className={styles.statRowValue}>
                   <strong key={current}>{current}</strong>
-                  {next !== null && (
+                  {previewNext !== null && (
                     <span>
                       <ArrowRight aria-hidden="true" size={14} />
-                      {next}
+                      {previewNext}
                     </span>
                   )}
                 </div>
-                {hasPoints && (
-                  <button
-                    aria-label={`Increase ${label} from ${current} to ${next}`}
-                    className={styles.attrPlusBtn}
-                    onClick={() => onAllocateStat(key)}
-                    type="button"
-                  >
-                    <Plus size={19} strokeWidth={3} />
-                  </button>
+                {(hasUnspent || stagedCount > 0) && (
+                  <div className={styles.statRowActions}>
+                    {stagedCount > 0 ? (
+                      <button
+                        aria-label={`Undo 1 point from ${label}`}
+                        className={styles.attrUndoBtn}
+                        onClick={() => handleStageUndo(key)}
+                        title={`Undo 1 point from ${label}`}
+                        type="button"
+                      >
+                        <Minus size={16} strokeWidth={3} />
+                      </button>
+                    ) : null}
+                    <button
+                      aria-label={`Stage +1 ${label}`}
+                      className={styles.attrPlusBtn}
+                      disabled={!canAddMore}
+                      onClick={() => handleStageAdd(key)}
+                      title={
+                        canAddMore
+                          ? `Stage +1 ${label} (confirm to save)`
+                          : "No stat points left — undo or confirm"
+                      }
+                      type="button"
+                    >
+                      <Plus size={19} strokeWidth={3} />
+                    </button>
+                  </div>
                 )}
               </div>
             );
           })}
+        </div>
+        <div
+          className={styles.statConfirmBar}
+          data-active={hasPending}
+          role="status"
+        >
+          <span className={styles.statConfirmHint}>{confirmHint}</span>
+          <div className={styles.statConfirmButtons}>
+            <button
+              className={styles.statResetBtn}
+              disabled={!hasPending}
+              onClick={handleUndoAll}
+              type="button"
+            >
+              <RotateCcw aria-hidden="true" size={14} />
+              Undo
+            </button>
+            <button
+              className={styles.statConfirmBtn}
+              disabled={!hasPending || exceedsBalance}
+              onClick={handleConfirm}
+              type="button"
+            >
+              <Check aria-hidden="true" size={15} strokeWidth={3} />
+              {hasPending ? `Confirm (+${pendingTotal})` : "Confirm"}
+            </button>
+          </div>
         </div>
       </div>
     </div>

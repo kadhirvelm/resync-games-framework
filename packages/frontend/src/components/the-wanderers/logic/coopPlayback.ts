@@ -1,7 +1,7 @@
 import type { GridPoint } from "./wandererSimulation";
 
-/** Covers the gap between two ~15 Hz world updates plus a little slack. */
-const MIN_PLAYBACK_DELAY_MS = 100;
+/** Covers the gap between two ~18 Hz world updates plus one frame of slack. */
+const MIN_PLAYBACK_DELAY_MS = 75;
 const MAX_PLAYBACK_DELAY_MS = 300;
 /** Per-packet decay of the remembered worst lateness (half-life of ~10 s). */
 const JITTER_DECAY = 0.995;

@@ -1,10 +1,17 @@
 import { describe, expect, test } from "bun:test";
+import { isPerPlayerBossDrop } from "../logic/coopWildsRuntime";
 import {
   createInitialGameplayState,
+  type GameplayState,
   getEquippedAbilityInSlot,
   stepGameplayLoop,
   withDefaultLoadout,
 } from "../logic/gameplayLoop";
+import {
+  addItemToBackpack,
+  createEmptyBackpack,
+  getBackpackState,
+} from "../logic/inventory";
 import { DEFAULT_WANDERER_CONFIG } from "../logic/wandererSimulation";
 import {
   checkGemCompatibilityForWeapon,
@@ -31,10 +38,17 @@ import {
   WEAPON_GEM_LIST,
 } from "../logic/weaponGems";
 import {
+  canPackStoreGem,
+  extractAndInstallGemFromWeaponDrop,
+  extractGemFromWeaponDrop,
+  GEAR_INTERACT_RADIUS,
   gearPlacements,
+  gearPlacementsForDropGem,
+  getGemIdFromBackpackStack,
   nearbyGear,
   suggestedTarget,
   takeGear,
+  takeGemFromPackToGround,
 } from "../logic/weaponGems/loot";
 
 describe("Weapon & Gem Foundation", () => {
@@ -882,5 +896,284 @@ describe("Weapon & Gem Foundation", () => {
         t.action.weaponId === MOVEMENT_WEAPON_TARGET_ID,
     );
     expect(moveTarget?.label.startsWith("Q · ")).toBe(true);
+  });
+
+  test("dropping a non-starter weapon from LMB keeps starter Punch in weaponArsenal", () => {
+    const pos = { x: 0, y: 0 };
+    let state: GameplayState = {
+      ...createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1),
+      runStatus: "playing",
+    };
+    state = spawnWorldWeaponPickup(state, "ranged:chakram", pos, [
+      "gem:ranged-preset:fastBolt",
+      "gem:status:chill",
+    ]);
+    const chakramDrop = nearbyGear(state, pos).find(
+      (f) => f.kind === "weapon" && f.def.id === "ranged:chakram",
+    );
+    expect(chakramDrop?.kind).toBe("weapon");
+    if (!chakramDrop) return;
+
+    const equipped = takeGear(state, pos, chakramDrop.id, {
+      kind: "equip",
+      slot: 0,
+    });
+    expect(equipped.ok).toBe(true);
+    const equippedChakram = getWeaponArsenal(equipped.gameplay).weapons.find(
+      (w) => w.equippedSlot === 0,
+    );
+    expect(equippedChakram?.baseId).toBe("ranged:chakram");
+
+    const dropped = dropWeaponFromLoadout(
+      equipped.gameplay,
+      equippedChakram?.instanceId ?? "",
+      { x: 1, y: 0 },
+    );
+    expect(dropped.ok).toBe(true);
+    expect(getEquippedAbilityInSlot(dropped.gameplay, 0)?.id).toBe(
+      "default-punch",
+    );
+    const slot0After = getWeaponArsenal(dropped.gameplay).weapons.find(
+      (w) => w.equippedSlot === 0,
+    );
+    expect(slot0After?.baseId).toBe("melee:punch");
+    expect(slot0After?.sockets).toEqual([null, null, null]);
+    expect(dropped.gameplay.weaponPickups?.at(-1)?.preInstalledGemIds).toEqual([
+      "gem:ranged-preset:fastBolt",
+      "gem:status:chill",
+    ]);
+  });
+
+  test("extractGemFromWeaponDrop pops one gem onto the ground and preserves boss-drop privacy", () => {
+    const pos = { x: 0, y: 0 };
+    const bossDrop = {
+      baseId: "ranged:chakram",
+      id: "boss-wpn-zone-boss-frost-colossus",
+      point: { x: 1.2, y: 0 },
+      preInstalledGemIds: [
+        "gem:ranged-preset:fastBolt",
+        "gem:ranged-preset:staggeredBurst",
+        "gem:status:chill",
+      ],
+    };
+    let state: GameplayState = {
+      ...createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1),
+      runStatus: "playing",
+      weaponPickups: [bossDrop],
+    };
+
+    // Out-of-range rejection
+    const tooFar = extractGemFromWeaponDrop(
+      state,
+      { x: 5, y: 0 },
+      bossDrop.id,
+      0,
+    );
+    expect(tooFar.ok).toBe(false);
+
+    // Invalid index rejection
+    const badIdx = extractGemFromWeaponDrop(state, pos, bossDrop.id, 5);
+    expect(badIdx.ok).toBe(false);
+
+    // Valid extract near the edge of reach stays within GEAR_INTERACT_RADIUS
+    const extracted = extractGemFromWeaponDrop(state, pos, bossDrop.id, 2);
+    expect(extracted.ok).toBe(true);
+    if (!extracted.ok) return;
+    expect(extracted.gemDef.id).toBe("gem:status:chill");
+    expect(isPerPlayerBossDrop(extracted.gemPickupId)).toBe(true);
+    state = extracted.gameplay;
+
+    const updatedWeapon = state.weaponPickups?.find(
+      (w) => w.id === bossDrop.id,
+    );
+    expect(updatedWeapon?.preInstalledGemIds).toEqual([
+      "gem:ranged-preset:fastBolt",
+      "gem:ranged-preset:staggeredBurst",
+    ]);
+    const spawnedGem = state.gemPickups?.find(
+      (g) => g.id === extracted.gemPickupId,
+    );
+    expect(spawnedGem?.gemId).toBe("gem:status:chill");
+    expect(
+      Math.hypot(
+        (spawnedGem?.point.x ?? 99) - pos.x,
+        (spawnedGem?.point.y ?? 99) - pos.y,
+      ),
+    ).toBeLessThanOrEqual(GEAR_INTERACT_RADIUS);
+
+    // Extracted gem is immediately inspectable via nearbyGear
+    expect(
+      nearbyGear(state, pos).some((f) => f.id === extracted.gemPickupId),
+    ).toBe(true);
+
+    // Extracting the last gem clears preInstalledGemIds to undefined
+    const ext2 = extractGemFromWeaponDrop(state, pos, bossDrop.id, 0);
+    expect(ext2.ok).toBe(true);
+    const ext3 = extractGemFromWeaponDrop(ext2.gameplay, pos, bossDrop.id, 0);
+    expect(ext3.ok).toBe(true);
+    const emptyWeapon = ext3.gameplay.weaponPickups?.find(
+      (w) => w.id === bossDrop.id,
+    );
+    expect(emptyWeapon?.preInstalledGemIds).toBeUndefined();
+  });
+
+  test("gearPlacementsForDropGem and extractAndInstallGemFromWeaponDrop install a gem straight from a drop into an equipped socket", () => {
+    const pos = { x: 0, y: 0 };
+    let state: GameplayState = {
+      ...createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1),
+      runStatus: "playing",
+    };
+    const equippedChakram = grantWeaponToArsenal(state, "ranged:chakram", {
+      equipSlot: 0,
+      preInstalledGemIds: ["gem:ranged-preset:fastBolt"],
+    });
+    state = equippedChakram.gameplay;
+    const weaponId = equippedChakram.weapon?.instanceId ?? "";
+    expect(weaponId).not.toBe("");
+
+    const groundDrop = {
+      baseId: "ranged:chakram",
+      id: "boss-wpn-drag-test",
+      point: { x: 0.6, y: 0 },
+      preInstalledGemIds: ["gem:ranged-preset:fastBolt", "gem:status:chill"],
+    };
+    state = { ...state, weaponPickups: [groundDrop] };
+
+    // Index 0 is a duplicate Fast Bolt -> socket 1 (empty) is blocked by duplicate rule,
+    // socket 0 (holding Fast Bolt) is allowed to swap
+    const dupPlacements = gearPlacementsForDropGem(
+      state,
+      pos,
+      groundDrop.id,
+      0,
+    );
+    expect(
+      dupPlacements.find(
+        (p) => p.action.kind === "install" && p.action.socket === 1,
+      )?.blocked,
+    ).toBeDefined();
+
+    // Index 1 is Chill Gem -> open socket 1 is unblocked
+    const chillPlacements = gearPlacementsForDropGem(
+      state,
+      pos,
+      groundDrop.id,
+      1,
+    );
+    const socket1Target = chillPlacements.find(
+      (p) =>
+        p.action.kind === "install" &&
+        p.action.weaponId === weaponId &&
+        p.action.socket === 1,
+    );
+    expect(socket1Target).toBeDefined();
+    expect(socket1Target?.blocked).toBeUndefined();
+
+    // Drag-install Chill Gem straight from the ground weapon into socket 1
+    const installed = extractAndInstallGemFromWeaponDrop(
+      state,
+      pos,
+      groundDrop.id,
+      1,
+      weaponId,
+      1,
+    );
+    expect(installed.ok).toBe(true);
+    if (!installed.ok) return;
+
+    const updatedEquipped = getWeaponArsenal(installed.gameplay).weapons.find(
+      (w) => w.instanceId === weaponId,
+    );
+    expect(updatedEquipped?.sockets[0]?.gemId).toBe(
+      "gem:ranged-preset:fastBolt",
+    );
+    expect(updatedEquipped?.sockets[1]?.gemId).toBe("gem:status:chill");
+    expect(
+      installed.gameplay.weaponPickups?.find((w) => w.id === groundDrop.id)
+        ?.preInstalledGemIds,
+    ).toEqual(["gem:ranged-preset:fastBolt"]);
+  });
+
+  test("stores an un-equippable ground gem in the Pack and takes it back out later", () => {
+    const pos = { x: 0, y: 0 };
+    // Starter loadout only has melee Punch, so a ranged-only Boomerang Gem cannot be equipped
+    const initial = createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1);
+    const state = spawnWorldGemPickup(
+      initial,
+      "gem:ranged-preset:boomerang",
+      pos,
+    );
+    const find = nearbyGear(state, pos)[0];
+    expect(find?.kind).toBe("gem");
+    if (!find || find.kind !== "gem") return;
+
+    const placements = gearPlacements(state, pos, find);
+    expect(placements.every((p) => Boolean(p.blocked))).toBe(true);
+    expect(canPackStoreGem(state, find.def).allowed).toBe(true);
+
+    const stored = takeGear(state, pos, find.id, { kind: "keep" });
+    expect(stored.ok).toBe(true);
+    expect(nearbyGear(stored.gameplay, pos)).toHaveLength(0);
+
+    const storedBag = getBackpackState(stored.gameplay);
+    const gemSlot = storedBag.slots.find(
+      (s) => s?.definition.category === "gem",
+    );
+    expect(gemSlot).toBeDefined();
+    expect(gemSlot && getGemIdFromBackpackStack(gemSlot)).toBe(
+      "gem:ranged-preset:boomerang",
+    );
+    expect(stored.gameplay.toast?.target?.page).toBe("Pack");
+
+    // Take it back out to the ground as a real pickup
+    const takenOut = takeGemFromPackToGround(
+      stored.gameplay,
+      gemSlot?.slotIndex ?? 0,
+      pos,
+    );
+    expect(takenOut.ok).toBe(true);
+    if (!takenOut.ok) return;
+    expect(getBackpackState(takenOut.gameplay).slots[0]).toBeNull();
+    expect(nearbyGear(takenOut.gameplay, pos)).toHaveLength(1);
+    expect(nearbyGear(takenOut.gameplay, pos)[0]?.def.id).toBe(
+      "gem:ranged-preset:boomerang",
+    );
+  });
+
+  test("refuses to store a ground gem when the Pack is full and leaves it on the ground", () => {
+    const pos = { x: 0, y: 0 };
+    const filler: {
+      category: "ingredient";
+      description: string;
+      id: string;
+      maxStack: number;
+      name: string;
+    } = {
+      category: "ingredient",
+      description: "Filler material.",
+      id: "filler-rock",
+      maxStack: 1,
+      name: "Filler Rock",
+    };
+    const fullBag = addItemToBackpack(
+      createEmptyBackpack(1),
+      filler,
+      1,
+    ).backpack;
+    const state = spawnWorldGemPickup(
+      {
+        ...createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1),
+        backpack: fullBag,
+      },
+      "gem:ranged-preset:boomerang",
+      pos,
+    );
+    const find = nearbyGear(state, pos)[0];
+    if (!find || find.kind !== "gem") throw new Error("missing gem find");
+
+    expect(canPackStoreGem(state, find.def).allowed).toBe(false);
+    const attempt = takeGear(state, pos, find.id, { kind: "keep" });
+    expect(attempt.ok).toBe(false);
+    expect(nearbyGear(attempt.gameplay, pos)).toHaveLength(1);
   });
 });

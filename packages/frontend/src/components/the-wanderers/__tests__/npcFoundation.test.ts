@@ -3,10 +3,14 @@ import { createInitialGameplayState } from "../logic/gameplayLoop";
 import type { CollectedItemDefinition } from "../logic/gameplayTypes";
 import {
   addCurrency,
+  buildBlacksmithDialogueNodes,
+  buildGemologistDialogueNodes,
+  buildMerchantDialogueNodes,
   closeNpcInteraction,
   computeItemSellValue,
   createNpcInstance,
   DEFAULT_CURRENCY_ID,
+  DIALOGUE_ACTION_OPEN_STATION,
   evaluateShopOfferAvailability,
   executeNpcService,
   findNearestInteractableNpc,
@@ -573,5 +577,38 @@ describe("NPC Foundation — dialogue & modal presentation helpers", () => {
     expect(isSafePortraitUrl("data:image/svg+xml;base64,abc")).toBe(false);
     expect(isSafePortraitUrl("   ")).toBe(false);
     expect(isSafePortraitUrl(undefined)).toBe(false);
+  });
+
+  it("builds valid branching town NPC dialogues with primary station shortcuts", () => {
+    const trees = [
+      buildBlacksmithDialogueNodes(0, 12),
+      buildBlacksmithDialogueNodes(4, 12),
+      buildGemologistDialogueNodes(0, 18),
+      buildGemologistDialogueNodes(5, 18),
+      buildMerchantDialogueNodes(0),
+      buildMerchantDialogueNodes(240),
+    ];
+
+    for (const nodes of trees) {
+      const nodeIds = new Set(nodes.map((node) => node.id));
+      expect(nodeIds.has("greeting")).toBe(true);
+      const greeting = nodes.find((node) => node.id === "greeting");
+      expect(
+        greeting?.choices?.some(
+          (choice) => choice.actionTag === DIALOGUE_ACTION_OPEN_STATION,
+        ),
+      ).toBe(true);
+      for (const node of nodes) {
+        for (const choice of node.choices ?? []) {
+          if (choice.nextNodeId) {
+            expect(nodeIds.has(choice.nextNodeId)).toBe(true);
+          }
+        }
+      }
+    }
+
+    expect(buildBlacksmithDialogueNodes(3, 12)[0]?.text).toContain("3 of 12");
+    expect(buildGemologistDialogueNodes(2, 18)[0]?.text).toContain("2 of 18");
+    expect(buildMerchantDialogueNodes(175)[0]?.text).toContain("175g");
   });
 });

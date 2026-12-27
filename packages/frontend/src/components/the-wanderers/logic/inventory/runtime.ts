@@ -15,9 +15,10 @@ import {
 
 const CATEGORY_SORT_ORDER: Record<BackpackItemCategory, number> = {
   consumable: 2,
+  gem: 5,
   ingredient: 3,
   key: 1,
-  misc: 5,
+  misc: 6,
   quest: 0,
   valuable: 4,
 };
@@ -72,6 +73,68 @@ export interface UseBackpackSlotResult {
   ok: boolean;
   reason?: string;
   usedItem: BackpackItemDefinition | null;
+}
+
+/** Compartment identifier separating the Pack into four primary sections (+ optional Other). */
+export type BackpackSectionId =
+  "consumables" | "gems" | "materials" | "other" | "treasures";
+
+/** One rendered compartment inside the Pack modal. */
+export interface BackpackSectionGroup {
+  entries: Array<{ slotIndex: number; stack: BackpackStack }>;
+  id: BackpackSectionId;
+  label: string;
+}
+
+/**
+ * Separates occupied backpack slots into the four core compartments:
+ * Consumables, Materials, Treasures, and Gems (plus an optional `Other`
+ * group only when quest, key, or misc items are present).
+ * @param backpack - Player's backpack state
+ * @returns Ordered list of section groups
+ */
+export function groupBackpackIntoSections(
+  backpack: BackpackState,
+): BackpackSectionGroup[] {
+  const consumables: Array<{ slotIndex: number; stack: BackpackStack }> = [];
+  const materials: Array<{ slotIndex: number; stack: BackpackStack }> = [];
+  const treasures: Array<{ slotIndex: number; stack: BackpackStack }> = [];
+  const gems: Array<{ slotIndex: number; stack: BackpackStack }> = [];
+  const other: Array<{ slotIndex: number; stack: BackpackStack }> = [];
+
+  for (let slotIndex = 0; slotIndex < backpack.slots.length; slotIndex += 1) {
+    const stack = backpack.slots[slotIndex];
+    if (!stack) continue;
+    const entry = { slotIndex, stack };
+    switch (stack.definition.category) {
+      case "consumable":
+        consumables.push(entry);
+        break;
+      case "ingredient":
+        materials.push(entry);
+        break;
+      case "valuable":
+        treasures.push(entry);
+        break;
+      case "gem":
+        gems.push(entry);
+        break;
+      default:
+        other.push(entry);
+        break;
+    }
+  }
+
+  const sections: BackpackSectionGroup[] = [
+    { entries: consumables, id: "consumables", label: "Consumables" },
+    { entries: materials, id: "materials", label: "Materials" },
+    { entries: treasures, id: "treasures", label: "Treasures" },
+    { entries: gems, id: "gems", label: "Gems" },
+  ];
+  if (other.length > 0) {
+    sections.push({ entries: other, id: "other", label: "Other" });
+  }
+  return sections;
 }
 
 /**

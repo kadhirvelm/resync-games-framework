@@ -49,13 +49,22 @@ export type NpcCategory =
 
 /** Fallback procedural canvas silhouette when no `visualSet` sprite is provided. */
 export type NpcFallbackShape =
+  | "armory-rack"
   | "chest"
   | "custom"
   | "figure"
+  | "forge-tent"
+  | "gem-pedestal"
+  | "gem-tent"
+  | "merchant-tent"
   | "portal-arch"
+  | "relic-pedestal"
+  | "road-exit"
+  | "sealed-tower-gate"
   | "shrine"
   | "sign"
   | "stall"
+  | "tower-room-door"
   | "tower-stairs-portal";
 
 /** Renderer-neutral visual configuration for an NPC or interactable world object. */

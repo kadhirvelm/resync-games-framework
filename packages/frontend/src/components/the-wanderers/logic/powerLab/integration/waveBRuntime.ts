@@ -26,6 +26,7 @@ import {
 import type { GameplayState } from "../../gameplayLoop";
 import type { ExtendedMeleeBehavior } from "../../meleeBehaviors";
 import type { MeleeSkillSpec } from "../../meleeSkills";
+import { pickMovementTarget } from "../../movementAim";
 import {
   type ActiveMovementEffect,
   type BurrowState,
@@ -2567,6 +2568,7 @@ export function executeMovementNodes(
   castId: string,
   enemies: GameplayState["enemies"] = [],
   enemyProjectiles: GameplayState["projectiles"] = [],
+  targetRange = compiled.effectiveRange,
 ): {
   instantHits?: InstantMovementHit[];
   invulnExtensionSeconds?: number;
@@ -2593,19 +2595,7 @@ export function executeMovementNodes(
       ? { x: aimDir.x / normLen, y: aimDir.y / normLen }
       : { x: 1, y: 0 };
 
-  // Prefer enemy in front of aim; fall back to nearest enemy in range (e.g. surround / flank)
-  const sortedByDist = [...enemies].sort(
-    (a, b) =>
-      Math.hypot(a.position.x - playerPos.x, a.position.y - playerPos.y) -
-      Math.hypot(b.position.x - playerPos.x, b.position.y - playerPos.y),
-  );
-  const forwardTarget = sortedByDist.find(
-    (e) =>
-      (e.position.x - playerPos.x) * normAim.x +
-        (e.position.y - playerPos.y) * normAim.y >=
-      -0.05,
-  );
-  const target = forwardTarget ?? sortedByDist[0];
+  const target = pickMovementTarget(playerPos, normAim, targetRange, enemies);
 
   // Nearest incoming threat timing for Perfect Dodge evaluation
   let secondsUntilAttackLands = Number.POSITIVE_INFINITY;

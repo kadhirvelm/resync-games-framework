@@ -222,14 +222,14 @@ export const GUARDIAN_PREVIEW_PRESETS: readonly BossPreviewPreset[] = [
     affinity: null,
     arenaRadius: 0,
     bossId: "sprite-3",
-    bossPoint: { x: -156, y: 15.5 },
+    bossPoint: { x: -100, y: -33 },
     evolutionTier: 0,
     isAlphaGuardian: true,
     itemIds: ["stoneward-locket"],
     label: "Alpha Bramble Sprite",
     level: 5,
     priorEncounterIds: [],
-    spawnPointOverride: { x: -164, y: 15.5 },
+    spawnPointOverride: { x: -106, y: -33 },
     statShares: { attack: 3, defense: 2, health: 2, mana: 1, speed: 0 },
     subtitle: "Act 1 Relic Guardian · Lv. 5",
     weapons: [
@@ -241,6 +241,90 @@ export const GUARDIAN_PREVIEW_PRESETS: readonly BossPreviewPreset[] = [
       {
         baseWeaponId: "ranged:bow",
         gemIds: [],
+        slotIndex: 2,
+      },
+    ],
+  },
+  {
+    accentColor: "#0284c7",
+    affinity: "frost",
+    arenaRadius: 0,
+    bossId: "frost-warden-1",
+    bossPoint: { x: 34.5, y: 12.0 },
+    evolutionTier: 1,
+    isAlphaGuardian: true,
+    itemIds: ["stoneward-locket", "frostbite-signet"],
+    label: "Hoarfrost Warden",
+    level: 16,
+    priorEncounterIds: ["boss-meadow-golem"],
+    spawnPointOverride: { x: 26.5, y: 12.0 },
+    statShares: { attack: 4, defense: 3, health: 3, mana: 1, speed: 1 },
+    subtitle: "Act 2 Relic Guardian · Lv. 16",
+    weapons: [
+      {
+        baseWeaponId: "melee:greatsword",
+        gemIds: ["gem:melee-preset:wideCleave"],
+        slotIndex: 0,
+      },
+      {
+        baseWeaponId: "ranged:crossbow",
+        gemIds: ["gem:ranged-preset:fastBolt"],
+        slotIndex: 2,
+      },
+    ],
+  },
+  {
+    accentColor: "#f97316",
+    affinity: "ember",
+    arenaRadius: 0,
+    bossId: "fire-phoenix-1",
+    bossPoint: { x: 150.0, y: 33.0 },
+    evolutionTier: 2,
+    isAlphaGuardian: true,
+    itemIds: ["stoneward-locket", "frostbite-signet", "rimeglass-lens"],
+    label: "Phoenix",
+    level: 24,
+    priorEncounterIds: ["boss-meadow-golem", "boss-frost-colossus"],
+    spawnPointOverride: { x: 142.0, y: 33.0 },
+    statShares: { attack: 5, defense: 3, health: 4, mana: 1, speed: 2 },
+    subtitle: "Act 3 Alpha · Crucible Gauntlet",
+    weapons: [
+      {
+        baseWeaponId: "melee:greatsword",
+        gemIds: ["gem:melee-preset:wideCleave", "gem:melee-preset:critEdge"],
+        slotIndex: 0,
+      },
+      {
+        baseWeaponId: "ranged:hand-cannon",
+        gemIds: ["gem:ranged-preset:fastBolt"],
+        slotIndex: 2,
+      },
+    ],
+  },
+  {
+    accentColor: "#ea580c",
+    affinity: "ember",
+    arenaRadius: 0,
+    bossId: "fire-brute-1",
+    bossPoint: { x: 202.0, y: -31.0 },
+    evolutionTier: 2,
+    isAlphaGuardian: true,
+    itemIds: ["stoneward-locket", "frostbite-signet", "rimeglass-lens"],
+    label: "Fire Elemental",
+    level: 27,
+    priorEncounterIds: ["boss-meadow-golem", "boss-frost-colossus"],
+    spawnPointOverride: { x: 194.0, y: -31.0 },
+    statShares: { attack: 5, defense: 3, health: 4, mana: 2, speed: 2 },
+    subtitle: "Act 3 Relic Guardian · Obsidian Vault",
+    weapons: [
+      {
+        baseWeaponId: "melee:greatsword",
+        gemIds: ["gem:melee-preset:wideCleave", "gem:melee-preset:critEdge"],
+        slotIndex: 0,
+      },
+      {
+        baseWeaponId: "ranged:hand-cannon",
+        gemIds: ["gem:ranged-preset:farRange", "gem:ranged-preset:fastBolt"],
         slotIndex: 2,
       },
     ],
@@ -371,7 +455,9 @@ export const FLOOR_1_EARTH_CREATURE_PREVIEWS: readonly BossPreviewPreset[] = [
       },
     ],
   },
-  ...GUARDIAN_PREVIEW_PRESETS.map((preset) => ({
+  ...GUARDIAN_PREVIEW_PRESETS.filter(
+    (preset) => preset.bossId === "sprite-3",
+  ).map((preset) => ({
     ...preset,
     previewKind: "guardian" as const,
   })),
@@ -383,7 +469,151 @@ export const FLOOR_1_EARTH_CREATURE_PREVIEWS: readonly BossPreviewPreset[] = [
   })),
 ];
 
-/** Per-floor preview groups exposed in the Admin modal (currently Floor 1 · Earth only). */
+/**
+ * Floor 2 · Frost (Frostspire Reach) creature previews covering every distinct
+ * creature type, the Alpha Relic Guardian (Hoarfrost Warden), and the floor boss.
+ */
+export const FLOOR_2_FROST_CREATURE_PREVIEWS: readonly BossPreviewPreset[] = [
+  {
+    accentColor: "#38bdf8",
+    affinity: "frost",
+    arenaRadius: 0,
+    bossId: "frost-wing-2",
+    bossPoint: { x: -58.5, y: -14.5 },
+    evolutionTier: 1,
+    itemIds: ["stoneward-locket"],
+    label: "Frost Slime",
+    level: 11,
+    previewKind: "creature",
+    priorEncounterIds: ["boss-meadow-golem"],
+    spawnPointOverride: { x: -64.5, y: -14.5 },
+    statShares: { attack: 3, defense: 2, health: 2, mana: 1, speed: 1 },
+    subtitle: "Room 2A · Creature",
+    weapons: [
+      {
+        baseWeaponId: "melee:spear",
+        gemIds: [],
+        slotIndex: 0,
+      },
+    ],
+  },
+  {
+    accentColor: "#0284c7",
+    affinity: "frost",
+    arenaRadius: 0,
+    bossId: "frost-wing-1",
+    bossPoint: { x: -70.5, y: -15.5 },
+    evolutionTier: 1,
+    itemIds: ["stoneward-locket"],
+    label: "Rime Wing",
+    level: 12,
+    previewKind: "creature",
+    priorEncounterIds: ["boss-meadow-golem"],
+    spawnPointOverride: { x: -73.0, y: -10.5 },
+    statShares: { attack: 3, defense: 2, health: 2, mana: 1, speed: 1 },
+    subtitle: "Room 2A · Creature",
+    weapons: [
+      {
+        baseWeaponId: "melee:spear",
+        gemIds: [],
+        slotIndex: 0,
+      },
+    ],
+  },
+  {
+    accentColor: "#1d4ed8",
+    affinity: "frost",
+    arenaRadius: 0,
+    bossId: "frost-shell-1",
+    bossPoint: { x: -56.5, y: 7.5 },
+    evolutionTier: 1,
+    itemIds: ["stoneward-locket"],
+    label: "Glacier Shell",
+    level: 12,
+    previewKind: "creature",
+    priorEncounterIds: ["boss-meadow-golem"],
+    spawnPointOverride: { x: -62.5, y: 7.5 },
+    statShares: { attack: 3, defense: 2, health: 2, mana: 1, speed: 1 },
+    subtitle: "Room 2A · Creature",
+    weapons: [
+      {
+        baseWeaponId: "melee:spear",
+        gemIds: [],
+        slotIndex: 0,
+      },
+    ],
+  },
+  {
+    accentColor: "#0ea5e9",
+    affinity: "frost",
+    arenaRadius: 0,
+    bossId: "frost-prism-0",
+    bossPoint: { x: -53.5, y: 15.5 },
+    evolutionTier: 1,
+    itemIds: ["stoneward-locket"],
+    label: "Frost Prism",
+    level: 13,
+    previewKind: "creature",
+    priorEncounterIds: ["boss-meadow-golem"],
+    spawnPointOverride: { x: -59.5, y: 15.5 },
+    statShares: { attack: 3, defense: 2, health: 2, mana: 1, speed: 1 },
+    subtitle: "Room 2A · Creature",
+    weapons: [
+      {
+        baseWeaponId: "melee:spear",
+        gemIds: [],
+        slotIndex: 0,
+      },
+      {
+        baseWeaponId: "ranged:crossbow",
+        gemIds: [],
+        slotIndex: 2,
+      },
+    ],
+  },
+  {
+    accentColor: "#0369a1",
+    affinity: "frost",
+    arenaRadius: 0,
+    bossId: "frost-spire-0",
+    bossPoint: { x: -5.5, y: -15.5 },
+    evolutionTier: 1,
+    itemIds: ["stoneward-locket", "frostbite-signet"],
+    label: "Permafrost Spire",
+    level: 15,
+    previewKind: "creature",
+    priorEncounterIds: ["boss-meadow-golem"],
+    spawnPointOverride: { x: -11.5, y: -15.5 },
+    statShares: { attack: 4, defense: 3, health: 2, mana: 1, speed: 1 },
+    subtitle: "Room 2C · Creature",
+    weapons: [
+      {
+        baseWeaponId: "melee:spear",
+        gemIds: [],
+        slotIndex: 0,
+      },
+      {
+        baseWeaponId: "ranged:crossbow",
+        gemIds: [],
+        slotIndex: 2,
+      },
+    ],
+  },
+  ...GUARDIAN_PREVIEW_PRESETS.filter(
+    (preset) => preset.bossId === "frost-warden-1",
+  ).map((preset) => ({
+    ...preset,
+    previewKind: "guardian" as const,
+  })),
+  ...BOSS_PREVIEW_PRESETS.filter(
+    (preset) => preset.bossId === "zone-boss-frost-colossus",
+  ).map((preset) => ({
+    ...preset,
+    previewKind: "boss" as const,
+  })),
+];
+
+/** Per-floor preview groups exposed in the Admin modal (Floor 1 · Earth, Floor 2 · Frost, Floor 3 · Fire). */
 export const FLOOR_PREVIEW_GROUPS: readonly FloorPreviewGroup[] = [
   {
     accentColor: "#366931",
@@ -391,6 +621,35 @@ export const FLOOR_PREVIEW_GROUPS: readonly FloorPreviewGroup[] = [
     label: "Floor 1 · Earth",
     presets: FLOOR_1_EARTH_CREATURE_PREVIEWS,
     regionName: "Mossroot Hollow",
+  },
+  {
+    accentColor: "#0284c7",
+    id: "floor-2-frost",
+    label: "Floor 2 · Frost",
+    presets: FLOOR_2_FROST_CREATURE_PREVIEWS,
+    regionName: "Frostspire Reach",
+  },
+  {
+    accentColor: "#ea580c",
+    id: "floor-3-fire",
+    label: "Floor 3 · Fire",
+    presets: [
+      ...GUARDIAN_PREVIEW_PRESETS.filter(
+        (preset) =>
+          preset.bossId === "fire-phoenix-1" ||
+          preset.bossId === "fire-brute-1",
+      ).map((preset) => ({
+        ...preset,
+        previewKind: "guardian" as const,
+      })),
+      ...BOSS_PREVIEW_PRESETS.filter(
+        (preset) => preset.bossId === "zone-boss-ember-wyrm",
+      ).map((preset) => ({
+        ...preset,
+        previewKind: "boss" as const,
+      })),
+    ],
+    regionName: "Ember Caldera",
   },
 ];
 
@@ -404,6 +663,9 @@ export function getBossPreviewPreset(
 ): BossPreviewPreset | undefined {
   return (
     FLOOR_1_EARTH_CREATURE_PREVIEWS.find(
+      (preset) => preset.bossId === bossId,
+    ) ??
+    FLOOR_2_FROST_CREATURE_PREVIEWS.find(
       (preset) => preset.bossId === bossId,
     ) ??
     BOSS_PREVIEW_PRESETS.find((preset) => preset.bossId === bossId) ??
@@ -512,11 +774,20 @@ export function buildBossPreviewState(
   );
 
   // Apply tier-matched evolution branch (Tier 1 -> Tier 2 -> Tier 3) when applicable.
+  const liveTarget = gameplay.enemies.find(
+    (entry) => entry.id === preset.bossId,
+  );
+  const resolvedTargetPos =
+    !spawnInfo && liveTarget ? liveTarget.position : arenaCenter;
+  const rawSpawnPoint =
+    !spawnInfo && liveTarget
+      ? { x: resolvedTargetPos.x - 6, y: resolvedTargetPos.y }
+      : (preset.spawnPointOverride ?? {
+          x: arenaCenter.x - arenaRadius - 1.5,
+          y: arenaCenter.y,
+        });
   const spawnPoint = resolveWorldPosition(
-    preset.spawnPointOverride ?? {
-      x: arenaCenter.x - arenaRadius - 1.5,
-      y: arenaCenter.y,
-    },
+    rawSpawnPoint,
     wildsWorld,
     0.42,
     gameplay.defeatedEncounterIds,
@@ -588,7 +859,9 @@ export function buildBossPreviewState(
   } else if (preset.isAlphaGuardian || preset.previewKind === "guardian") {
     toastTitle = `Guardian Preview · ${preset.label} (Lv. ${preset.level})`;
     toastBody =
-      "Head east inside Bramble Thicket to fight the Act 1 Relic Guardian.";
+      preset.bossId === "frost-warden-1"
+        ? "Head east inside Permafrost Bastion to fight the Act 2 Relic Guardian."
+        : "Head east inside Bramble Thicket to fight the Act 1 Relic Guardian.";
   }
 
   gameplay = {

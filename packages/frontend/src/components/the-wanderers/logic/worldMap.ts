@@ -1,19 +1,39 @@
+import {
+  EARTH_FLOOR_PLAN,
+  FIRE_FLOOR_PLAN,
+  FROST_FLOOR_PLAN,
+  getAllRadialFloorWalls,
+  getRadialFloorPlanForX,
+  RADIAL_FLOOR_HALF_HEIGHT,
+} from "./towerRoomLayouts";
 import type { GridBounds, GridPoint } from "./wandererSimulation";
 
 /** Outer canvas bounds enclosing the multi-room winding West → East Wilds gauntlet. */
 const WORLD_BOUNDS: GridBounds = {
-  maxX: 296,
-  maxY: 28,
+  maxX: 368,
+  maxY: RADIAL_FLOOR_HALF_HEIGHT + 6,
   minX: -250,
-  minY: -28,
+  minY: -(RADIAL_FLOOR_HALF_HEIGHT + 6),
 };
 
-/** Walkable outer envelope of the expanded West → East multi-room gauntlet (`530 × 44`). */
+/** Eastern wall boundary separating the Summit Sanctuary (`[266, 288]`) from the Rest Landings. */
+export const WILDS_EXIT_MAX_X = 288;
+
+/** Eastern wall boundary enclosing Landing I (between Floor 1 and Floor 2). */
+export const WILDS_REST_1_2_MAX_X = 312;
+
+/** Eastern wall boundary enclosing Landing II (between Floor 2 and Floor 3). */
+export const WILDS_REST_2_3_MAX_X = 336;
+
+/** Eastern wall boundary enclosing Landing III (between Floor 3 and Floor 4). */
+export const WILDS_REST_3_4_MAX_X = 360;
+
+/** Walkable outer envelope of the expanded West → East multi-room gauntlet plus 3 inter-floor Rest Landings. */
 export const WILDS_CORRIDOR_BOUNDS: GridBounds = {
-  maxX: 288,
-  maxY: 22,
+  maxX: WILDS_REST_3_4_MAX_X,
+  maxY: RADIAL_FLOOR_HALF_HEIGHT,
   minX: -242,
-  minY: -22,
+  minY: -RADIAL_FLOOR_HALF_HEIGHT,
 };
 
 /** Eastern wall boundary separating the safe Sanctum (`x <= -224`) from Act 1. */
@@ -42,7 +62,7 @@ export type BiomeElement = "earth" | "fire" | "frost";
 
 /** Archetype role of one distinct linear room inside the Wilds gauntlet. */
 export type WorldRoomKind =
-  "boss" | "combat" | "exit" | "fountain" | "sanctum" | "treasure";
+  "boss" | "combat" | "exit" | "fountain" | "rest" | "sanctum" | "treasure";
 
 /** Descriptor for one distinct room traversed along the West → East gauntlet. */
 export interface WorldRoomDescriptor {
@@ -275,11 +295,39 @@ export const WILDS_ROOMS: readonly WorldRoomDescriptor[] = [
   {
     id: "room-exit",
     kind: "exit",
-    maxX: WILDS_CORRIDOR_BOUNDS.maxX,
+    maxX: WILDS_EXIT_MAX_X,
     maxY: 16,
     minX: WILDS_FINALE_MAX_X,
     minY: -16,
     name: "Haven Return Gate",
+  },
+  // === Inter-Floor Breathing-Room Sanctuaries (between Tower Floors) ===
+  {
+    id: "room-rest-1-2",
+    kind: "rest",
+    maxX: WILDS_REST_1_2_MAX_X,
+    maxY: 7.5,
+    minX: WILDS_EXIT_MAX_X,
+    minY: -7.5,
+    name: "Moss-Frost Landing",
+  },
+  {
+    id: "room-rest-2-3",
+    kind: "rest",
+    maxX: WILDS_REST_2_3_MAX_X,
+    maxY: 7.5,
+    minX: WILDS_REST_1_2_MAX_X,
+    minY: -7.5,
+    name: "Frost-Ember Landing",
+  },
+  {
+    id: "room-rest-3-4",
+    kind: "rest",
+    maxX: WILDS_REST_3_4_MAX_X,
+    maxY: 7.5,
+    minX: WILDS_REST_2_3_MAX_X,
+    minY: -7.5,
+    name: "Threshold Landing",
   },
 ];
 
@@ -305,6 +353,9 @@ const GATE_CENTER_Y_BY_INDEX: readonly number[] = [
   -8, // 17: 3E -> 3F Boss (Deep South)
   6.0, // 18: Act Gate 3 -> Astral Threshold (Upper Mid)
   -6.5, // 19: Final Boss Gate -> Exit Sanctuary (Lower Mid)
+  2.5, // 20: Solid wall between Summit & Landing I
+  -2.5, // 21: Solid wall between Landing I & Landing II
+  3.0, // 22: Solid wall between Landing II & Landing III
 ];
 
 /** Interior chicane & bastion walls forcing curved traversal and tactical flanking inside combat rooms. */
@@ -418,6 +469,8 @@ export interface DividerGateDescriptor {
 export interface TowerFloorInfo {
   accentColor: string;
   floorNumber: number;
+  /** True when the player is resting inside an inter-floor breathing-room landing. */
+  isRestLanding?: boolean;
   levelRange: string;
   name: string;
   shortLabel: string;
@@ -480,13 +533,46 @@ export function getTowerFloorForX(x: number): TowerFloorInfo {
       themeLabel: "Summit",
     };
   }
+  if (x <= WILDS_EXIT_MAX_X) {
+    return {
+      accentColor: "#10b981",
+      floorNumber: 5,
+      levelRange: "Cleared",
+      name: "Summit Sanctuary",
+      shortLabel: "SUMMIT",
+      themeLabel: "Return Gate",
+    };
+  }
+  if (x <= WILDS_REST_1_2_MAX_X) {
+    return {
+      accentColor: "#38bdf8",
+      floorNumber: 1,
+      isRestLanding: true,
+      levelRange: "Safe",
+      name: "Moss-Frost Landing",
+      shortLabel: "LANDING 1",
+      themeLabel: "Rest Sanctuary",
+    };
+  }
+  if (x <= WILDS_REST_2_3_MAX_X) {
+    return {
+      accentColor: "#f97316",
+      floorNumber: 2,
+      isRestLanding: true,
+      levelRange: "Safe",
+      name: "Frost-Ember Landing",
+      shortLabel: "LANDING 2",
+      themeLabel: "Rest Sanctuary",
+    };
+  }
   return {
-    accentColor: "#10b981",
-    floorNumber: 5,
-    levelRange: "Cleared",
-    name: "Summit Sanctuary",
-    shortLabel: "SUMMIT",
-    themeLabel: "Return Gate",
+    accentColor: "#a855f7",
+    floorNumber: 3,
+    isRestLanding: true,
+    levelRange: "Safe",
+    name: "Threshold Landing",
+    shortLabel: "LANDING 3",
+    themeLabel: "Rest Sanctuary",
   };
 }
 
@@ -508,25 +594,25 @@ export function getTowerFloorCorridorBoundsForX(x: number): GridBounds {
   if (x <= WILDS_STAGE_1_MAX_X) {
     return {
       maxX: WILDS_STAGE_1_MAX_X,
-      maxY: 22,
+      maxY: RADIAL_FLOOR_HALF_HEIGHT,
       minX: WILDS_SANCTUM_MAX_X,
-      minY: -22,
+      minY: -RADIAL_FLOOR_HALF_HEIGHT,
     };
   }
   if (x <= WILDS_STAGE_2_MAX_X) {
     return {
       maxX: WILDS_STAGE_2_MAX_X,
-      maxY: 22,
+      maxY: RADIAL_FLOOR_HALF_HEIGHT,
       minX: WILDS_STAGE_1_MAX_X,
-      minY: -22,
+      minY: -RADIAL_FLOOR_HALF_HEIGHT,
     };
   }
   if (x <= WILDS_STAGE_3_MAX_X) {
     return {
       maxX: WILDS_STAGE_3_MAX_X,
-      maxY: 22,
+      maxY: RADIAL_FLOOR_HALF_HEIGHT,
       minX: WILDS_STAGE_2_MAX_X,
-      minY: -22,
+      minY: -RADIAL_FLOOR_HALF_HEIGHT,
     };
   }
   if (x <= WILDS_FINALE_MAX_X) {
@@ -537,11 +623,35 @@ export function getTowerFloorCorridorBoundsForX(x: number): GridBounds {
       minY: -22,
     };
   }
+  if (x <= WILDS_EXIT_MAX_X) {
+    return {
+      maxX: WILDS_EXIT_MAX_X,
+      maxY: 16,
+      minX: WILDS_FINALE_MAX_X,
+      minY: -16,
+    };
+  }
+  if (x <= WILDS_REST_1_2_MAX_X) {
+    return {
+      maxX: WILDS_REST_1_2_MAX_X,
+      maxY: 7.5,
+      minX: WILDS_EXIT_MAX_X,
+      minY: -7.5,
+    };
+  }
+  if (x <= WILDS_REST_2_3_MAX_X) {
+    return {
+      maxX: WILDS_REST_2_3_MAX_X,
+      maxY: 7.5,
+      minX: WILDS_REST_1_2_MAX_X,
+      minY: -7.5,
+    };
+  }
   return {
-    maxX: WILDS_CORRIDOR_BOUNDS.maxX,
-    maxY: 16,
-    minX: WILDS_FINALE_MAX_X,
-    minY: -16,
+    maxX: WILDS_REST_3_4_MAX_X,
+    maxY: 7.5,
+    minX: WILDS_REST_2_3_MAX_X,
+    minY: -7.5,
   };
 }
 
@@ -569,6 +679,8 @@ export interface TowerStaircasePortal {
   destinationPoint: GridPoint;
   fromFloorNumber: number;
   id: string;
+  /** True when this staircase leads into an inter-floor resting sanctuary instead of direct combat. */
+  isRestDestination?: boolean;
   lockLabel?: string;
   position: GridPoint;
   promptLabel: string;
@@ -577,15 +689,16 @@ export interface TowerStaircasePortal {
 }
 
 /**
- * Five Ascending Staircase Portals carrying players vertically from the Tower Base
- * through Floor 1 (Earth), Floor 2 (Frost), Floor 3 (Fire), Floor 4 (Astral), and the Summit.
+ * Ascending Staircase Portals carrying players vertically from the Tower Base
+ * through Floor 1 (Earth), Rest Landing I, Floor 2 (Frost), Rest Landing II,
+ * Floor 3 (Fire), Rest Landing III, Floor 4 (Astral), and the Summit.
  */
 export const TOWER_STAIRCASE_PORTALS: readonly TowerStaircasePortal[] = [
   {
     accentColor: "#22c55e",
     destinationFloorLabel: "Floor 1 · Mossroot Hollow",
     destinationFloorNumber: 1,
-    destinationPoint: { x: -220.2, y: 4.5 },
+    destinationPoint: { ...EARTH_FLOOR_PLAN.entrySpawn },
     fromFloorNumber: 0,
     id: "npc-stairs-floor-1",
     position: { x: -227.4, y: 0 },
@@ -594,29 +707,69 @@ export const TOWER_STAIRCASE_PORTALS: readonly TowerStaircasePortal[] = [
   },
   {
     accentColor: "#38bdf8",
-    destinationFloorLabel: "Floor 2 · Frostspire Reach",
-    destinationFloorNumber: 2,
-    destinationPoint: { x: -72.2, y: 4.5 },
+    destinationFloorLabel: "Moss-Frost Landing · Rest",
+    destinationFloorNumber: 1,
+    destinationPoint: { x: 291.8, y: 0 },
     fromFloorNumber: 1,
     id: "npc-stairs-floor-2",
+    isRestDestination: true,
     lockLabel: "Defeat Mossroot Golem (Lv. 10)",
-    position: { x: -79.4, y: 0 },
+    position: { ...EARTH_FLOOR_PLAN.bossStairsPos },
+    promptLabel: "Ascend · Resting Landing",
+    requiredEncounterId: "boss-meadow-golem",
+    title: "Moss-Frost Landing Stairs",
+  },
+  {
+    accentColor: "#38bdf8",
+    destinationFloorLabel: "Floor 2 · Frostspire Reach",
+    destinationFloorNumber: 2,
+    destinationPoint: { ...FROST_FLOOR_PLAN.entrySpawn },
+    fromFloorNumber: 1,
+    id: "npc-stairs-landing-1-2",
+    position: { x: 308.6, y: 0 },
     promptLabel: "Ascend · Floor 2 · Frostspire Reach",
     requiredEncounterId: "boss-meadow-golem",
     title: "Floor 2 Staircase",
   },
   {
     accentColor: "#f97316",
-    destinationFloorLabel: "Floor 3 · Ember Caldera",
-    destinationFloorNumber: 3,
-    destinationPoint: { x: 75.8, y: -8.0 },
+    destinationFloorLabel: "Frost-Ember Landing · Rest",
+    destinationFloorNumber: 2,
+    destinationPoint: { x: 315.8, y: 0 },
     fromFloorNumber: 2,
     id: "npc-stairs-floor-3",
+    isRestDestination: true,
     lockLabel: "Defeat Frostbound Monolith (Lv. 20)",
-    position: { x: 68.6, y: 0 },
+    position: { ...FROST_FLOOR_PLAN.bossStairsPos },
+    promptLabel: "Ascend · Resting Landing",
+    requiredEncounterId: "boss-frost-colossus",
+    title: "Frost-Ember Landing Stairs",
+  },
+  {
+    accentColor: "#f97316",
+    destinationFloorLabel: "Floor 3 · Ember Caldera",
+    destinationFloorNumber: 3,
+    destinationPoint: { ...FIRE_FLOOR_PLAN.entrySpawn },
+    fromFloorNumber: 2,
+    id: "npc-stairs-landing-2-3",
+    position: { x: 332.6, y: 0 },
     promptLabel: "Ascend · Floor 3 · Ember Caldera",
     requiredEncounterId: "boss-frost-colossus",
     title: "Floor 3 Staircase",
+  },
+  {
+    accentColor: "#a855f7",
+    destinationFloorLabel: "Threshold Landing · Rest",
+    destinationFloorNumber: 3,
+    destinationPoint: { x: 339.8, y: 0 },
+    fromFloorNumber: 3,
+    id: "npc-stairs-floor-4",
+    isRestDestination: true,
+    lockLabel: "Defeat Cinder Wyrm (Lv. 30)",
+    position: { ...FIRE_FLOOR_PLAN.bossStairsPos },
+    promptLabel: "Ascend · Resting Landing",
+    requiredEncounterId: "boss-ember-wyrm",
+    title: "Threshold Landing Stairs",
   },
   {
     accentColor: "#a855f7",
@@ -624,9 +777,8 @@ export const TOWER_STAIRCASE_PORTALS: readonly TowerStaircasePortal[] = [
     destinationFloorNumber: 4,
     destinationPoint: { x: 231.8, y: 0 },
     fromFloorNumber: 3,
-    id: "npc-stairs-floor-4",
-    lockLabel: "Defeat Cinder Wyrm (Lv. 30)",
-    position: { x: 224.6, y: 0 },
+    id: "npc-stairs-landing-3-4",
+    position: { x: 356.6, y: 0 },
     promptLabel: "Ascend · Floor 4 · Astral Threshold",
     requiredEncounterId: "boss-ember-wyrm",
     title: "Summit Threshold Stairs",
@@ -674,6 +826,15 @@ export function formatTowerRegionLabel(regionName: string): string {
   if (regionName === "Ember Caldera") return "Floor 3 · Ember Caldera";
   if (regionName === "Astral Threshold") return "Floor 4 · Astral Threshold";
   if (regionName === "Haven Return Gate") return "Tower Summit · Return Gate";
+  if (regionName === "Moss-Frost Landing") {
+    return "Landing I · Moss-Frost Sanctuary";
+  }
+  if (regionName === "Frost-Ember Landing") {
+    return "Landing II · Frost-Ember Sanctuary";
+  }
+  if (regionName === "Threshold Landing") {
+    return "Landing III · Threshold Sanctuary";
+  }
   return regionName;
 }
 
@@ -792,6 +953,24 @@ export const WILDS_DIVIDER_GATES: readonly DividerGateDescriptor[] =
         wallX,
       };
     }
+    if (
+      wallX === WILDS_EXIT_MAX_X ||
+      wallX === WILDS_REST_1_2_MAX_X ||
+      wallX === WILDS_REST_2_3_MAX_X
+    ) {
+      return {
+        accentColor: "#a855f7",
+        centerY,
+        halfWidth: WILDS_GATE_HALF_WIDTH,
+        id: `wall-rest-boundary-${wallX}`,
+        isFloorBoundary: true,
+        lockLabel: "Ascend Staircase Portal",
+        maxY,
+        minY,
+        wallColor: "#6d785b",
+        wallX,
+      };
+    }
 
     const palette = getBiomeGateColors(nextRoom?.biome ?? room.biome);
     return {
@@ -860,9 +1039,9 @@ export function getRoomAtPoint(
 
 /** Canonical center positions for each Act Boss centered inside its boss room. */
 export const BIOME_BOSS_CENTERS: Record<BiomeElement, GridPoint> = {
-  earth: { x: -89, y: 0 },
-  fire: { x: 214, y: 0 },
-  frost: { x: 59, y: 0 },
+  earth: { ...EARTH_FLOOR_PLAN.bossCenter },
+  fire: { ...FIRE_FLOOR_PLAN.bossCenter },
+  frost: { ...FROST_FLOOR_PLAN.bossCenter },
 };
 
 /** Canonical center position for the Pinnacle Level 30 Final Boss (Astral Archon). */
@@ -1156,11 +1335,50 @@ const WORLD_LANDMARKS: WorldLandmark[] = [
     fillColor: "#e6f7ef",
     id: "exit-sanctuary",
     labelPoint: { x: 277, y: 12 },
-    maxX: WILDS_CORRIDOR_BOUNDS.maxX,
+    maxX: WILDS_EXIT_MAX_X,
     minX: WILDS_FINALE_MAX_X,
     name: "Haven Return Gate",
     point: { x: 277.5, y: 0 },
     radius: 10,
+    zoneStyle: "origin",
+  },
+  {
+    borderColor: "#38bdf8",
+    color: "#38bdf8",
+    fillColor: "#eef6fa",
+    id: "rest-landing-1-2",
+    labelPoint: { x: 300, y: 5.5 },
+    maxX: WILDS_REST_1_2_MAX_X,
+    minX: WILDS_EXIT_MAX_X,
+    name: "Moss-Frost Landing",
+    point: { x: 300, y: 0 },
+    radius: 11,
+    zoneStyle: "origin",
+  },
+  {
+    borderColor: "#f97316",
+    color: "#f97316",
+    fillColor: "#f8f0e7",
+    id: "rest-landing-2-3",
+    labelPoint: { x: 324, y: 5.5 },
+    maxX: WILDS_REST_2_3_MAX_X,
+    minX: WILDS_REST_1_2_MAX_X,
+    name: "Frost-Ember Landing",
+    point: { x: 324, y: 0 },
+    radius: 11,
+    zoneStyle: "origin",
+  },
+  {
+    borderColor: "#a855f7",
+    color: "#a855f7",
+    fillColor: "#f0eaf9",
+    id: "rest-landing-3-4",
+    labelPoint: { x: 348, y: 5.5 },
+    maxX: WILDS_REST_3_4_MAX_X,
+    minX: WILDS_REST_2_3_MAX_X,
+    name: "Threshold Landing",
+    point: { x: 348, y: 0 },
+    radius: 11,
     zoneStyle: "origin",
   },
 ];
@@ -1287,8 +1505,11 @@ export function isPointInSafeZone(
   point: GridPoint,
   world: WorldMapData,
 ): boolean {
-  if (world.safeZoneMaxX !== undefined) {
-    return point.x <= world.safeZoneMaxX;
+  if (world.safeZoneMaxX !== undefined && point.x <= world.safeZoneMaxX) {
+    return true;
+  }
+  if (world.hasLinearWalls && point.x > WILDS_EXIT_MAX_X) {
+    return true;
   }
   return false;
 }
@@ -1505,24 +1726,40 @@ export function generateSketchWorld(): WorldMapData {
     BIOME_BOSS_CENTERS.fire,
   ];
 
+  const radialWallsForDecor = getAllRadialFloorWalls();
   const isBlockedForDecor = (x: number, y: number): boolean => {
-    const room = getRoomAtPoint({ x, y });
+    const radialFloor = getRadialFloorPlanForX(x);
+    const room = radialFloor ? undefined : getRoomAtPoint({ x, y });
+    const minY = radialFloor ? radialFloor.bounds.minY : room?.minY;
+    const maxY = radialFloor ? radialFloor.bounds.maxY : room?.maxY;
     if (
-      !room ||
+      minY === undefined ||
+      maxY === undefined ||
       x < WILDS_SANCTUM_MAX_X + 2.4 ||
       x > WILDS_STAGE_3_MAX_X - 2.4 ||
-      y < room.minY + 2.0 ||
-      y > room.maxY - 2.0
+      y < minY + 2.0 ||
+      y > maxY - 2.0
     ) {
       return true;
     }
-    for (const gate of WILDS_DIVIDER_GATES) {
-      if (Math.abs(x - gate.wallX) < 3.0) return true;
+    if (!radialFloor) {
+      for (const gate of WILDS_DIVIDER_GATES) {
+        if (Math.abs(x - gate.wallX) < 3.0) return true;
+      }
+    }
+    for (const wall of radialWallsForDecor) {
+      if (distanceToSegment({ x, y }, wall.from, wall.to) < 2.8) return true;
+    }
+    if (radialFloor) {
+      for (const door of radialFloor.doorways) {
+        if (distanceToSegment({ x, y }, door.from, door.to) < 3.0) return true;
+      }
     }
     for (const wall of WILDS_INTERIOR_WALLS) {
       if (distanceToSegment({ x, y }, wall.from, wall.to) < 2.8) return true;
     }
     if (
+      room &&
       (room.kind === "fountain" || room.kind === "treasure") &&
       Math.hypot(
         x - (room.minX + room.maxX) * 0.5,
@@ -1674,7 +1911,7 @@ export function generateSketchWorld(): WorldMapData {
     bridge: WORLD_BRIDGE,
     corridorBounds: WILDS_CORRIDOR_BOUNDS,
     hasLinearWalls: true,
-    interiorWalls: WILDS_INTERIOR_WALLS,
+    interiorWalls: getAllRadialFloorWalls(),
     landmarks: WORLD_LANDMARKS,
     meadowPatches,
     paths,
@@ -1772,6 +2009,7 @@ function resolveLinearWalls(
   const jambRadius = halfWall + 0.35;
   const minJambDist = jambRadius + actorRadius;
   for (const jamb of DIVIDER_GATE_JAMB_PILLARS) {
+    if (getRadialFloorPlanForX(jamb.x) !== null) continue;
     const dx = x - jamb.x;
     if (Math.abs(dx) >= minJambDist) continue;
     const dy = y - jamb.y;
@@ -1785,6 +2023,10 @@ function resolveLinearWalls(
   }
 
   for (const gate of WILDS_DIVIDER_GATES) {
+    // Internal vertical hallway gates inside Floors 1–3 are replaced by fluid radial rooms.
+    if (!gate.isFloorBoundary && getRadialFloorPlanForX(gate.wallX) !== null) {
+      continue;
+    }
     const unlocked =
       !gate.isFloorBoundary &&
       isDividerGateUnlocked(gate, defeatedEncounterIds);
@@ -1814,9 +2056,18 @@ function resolveLinearWalls(
     }
   }
 
-  const room = getRoomAtPoint({ x, y });
-  const rMinY = room ? room.minY : corr.minY;
-  const rMaxY = room ? room.maxY : corr.maxY;
+  const radialFloor = getRadialFloorPlanForX(x);
+  const room = radialFloor ? undefined : getRoomAtPoint({ x, y });
+  const rMinY = radialFloor
+    ? radialFloor.bounds.minY
+    : room
+      ? room.minY
+      : corr.minY;
+  const rMaxY = radialFloor
+    ? radialFloor.bounds.maxY
+    : room
+      ? room.maxY
+      : corr.maxY;
 
   return {
     x: Math.min(corr.maxX - pad, Math.max(corr.minX + pad, x)),
@@ -1835,9 +2086,18 @@ function isPointInLinearWalls(
 
   const halfWall = WILDS_WALL_THICKNESS * 0.5;
   const pad = halfWall + actorRadius - 0.002;
-  const room = getRoomAtPoint(point);
-  const rMinY = room ? room.minY : corr.minY;
-  const rMaxY = room ? room.maxY : corr.maxY;
+  const radialFloor = getRadialFloorPlanForX(point.x);
+  const room = radialFloor ? undefined : getRoomAtPoint(point);
+  const rMinY = radialFloor
+    ? radialFloor.bounds.minY
+    : room
+      ? room.minY
+      : corr.minY;
+  const rMaxY = radialFloor
+    ? radialFloor.bounds.maxY
+    : room
+      ? room.maxY
+      : corr.maxY;
   if (
     point.x < corr.minX + pad ||
     point.x > corr.maxX - pad ||
@@ -1850,6 +2110,7 @@ function isPointInLinearWalls(
   const jambRadius = halfWall + 0.35;
   const minJambDist = jambRadius + actorRadius - 0.002;
   for (const jamb of DIVIDER_GATE_JAMB_PILLARS) {
+    if (getRadialFloorPlanForX(jamb.x) !== null) continue;
     const dx = point.x - jamb.x;
     if (Math.abs(dx) >= minJambDist) continue;
     const dy = point.y - jamb.y;
@@ -1860,6 +2121,9 @@ function isPointInLinearWalls(
   }
 
   for (const gate of WILDS_DIVIDER_GATES) {
+    if (!gate.isFloorBoundary && getRadialFloorPlanForX(gate.wallX) !== null) {
+      continue;
+    }
     const unlocked =
       !gate.isFloorBoundary &&
       isDividerGateUnlocked(gate, defeatedEncounterIds);
@@ -2011,9 +2275,18 @@ function isPointInHardWalls(
 
   const halfWall = WILDS_WALL_THICKNESS * 0.5;
   const pad = halfWall + actorRadius - 0.002;
-  const room = getRoomAtPoint(point);
-  const rMinY = room ? room.minY : corr.minY;
-  const rMaxY = room ? room.maxY : corr.maxY;
+  const radialFloor = getRadialFloorPlanForX(point.x);
+  const room = radialFloor ? undefined : getRoomAtPoint(point);
+  const rMinY = radialFloor
+    ? radialFloor.bounds.minY
+    : room
+      ? room.minY
+      : corr.minY;
+  const rMaxY = radialFloor
+    ? radialFloor.bounds.maxY
+    : room
+      ? room.maxY
+      : corr.maxY;
   if (
     point.x < corr.minX + pad ||
     point.x > corr.maxX - pad ||
@@ -2024,6 +2297,9 @@ function isPointInHardWalls(
   }
 
   for (const gate of WILDS_DIVIDER_GATES) {
+    if (!gate.isFloorBoundary && getRadialFloorPlanForX(gate.wallX) !== null) {
+      continue;
+    }
     if (
       !gate.isFloorBoundary &&
       isDividerGateUnlocked(gate, defeatedEncounterIds)
@@ -2061,6 +2337,9 @@ function clampPointToHardWalls(
   y = Math.min(corr.maxY - pad, Math.max(corr.minY + pad, y));
 
   for (const gate of WILDS_DIVIDER_GATES) {
+    if (!gate.isFloorBoundary && getRadialFloorPlanForX(gate.wallX) !== null) {
+      continue;
+    }
     if (
       !gate.isFloorBoundary &&
       isDividerGateUnlocked(gate, defeatedEncounterIds)
@@ -2073,9 +2352,18 @@ function clampPointToHardWalls(
     }
   }
 
-  const room = getRoomAtPoint({ x, y });
-  const rMinY = room ? room.minY : corr.minY;
-  const rMaxY = room ? room.maxY : corr.maxY;
+  const radialFloor = getRadialFloorPlanForX(x);
+  const room = radialFloor ? undefined : getRoomAtPoint({ x, y });
+  const rMinY = radialFloor
+    ? radialFloor.bounds.minY
+    : room
+      ? room.minY
+      : corr.minY;
+  const rMaxY = radialFloor
+    ? radialFloor.bounds.maxY
+    : room
+      ? room.maxY
+      : corr.maxY;
   return {
     x: Math.min(corr.maxX - pad, Math.max(corr.minX + pad, x)),
     y: Math.min(rMaxY - pad, Math.max(rMinY + pad, y)),
@@ -2244,6 +2532,7 @@ export function getSurfaceAt(
       (room.kind === "sanctum" ||
         room.kind === "boss" ||
         room.kind === "fountain" ||
+        room.kind === "rest" ||
         room.kind === "treasure" ||
         room.kind === "exit")
     ) {
@@ -2305,4 +2594,85 @@ export function getRegionName(point: GridPoint, world: WorldMapData): string {
   const dist = Math.hypot(point.x - closest.point.x, point.y - closest.point.y);
   if (dist <= closest.radius + 3.5) return closest.name;
   return "Open Meadow";
+}
+
+const worldWallSegmentsCache = new WeakMap<
+  WorldMapData,
+  { key: string; segments: Array<{ a: GridPoint; b: GridPoint; id: string }> }
+>();
+
+/**
+ * Returns solid wall segments (interior radial walls, closed room doors,
+ * floor boundary dividers, and outer corridor/world bounds) for exact
+ * projectile and beam wall-bounce reflection.
+ * @param world - Active generated world map (optionally augmented with closed doors)
+ * @param defeatedEncounterIds - Optional defeated boss encounter IDs unlocking act gates
+ * @returns Cached array of `{ a, b, id }` wall segments
+ */
+export function getWorldWallSegments(
+  world: WorldMapData,
+  defeatedEncounterIds?: readonly string[],
+): Array<{ a: GridPoint; b: GridPoint; id: string }> {
+  const key = defeatedEncounterIds ? defeatedEncounterIds.join(",") : "";
+  const cached = worldWallSegmentsCache.get(world);
+  if (cached && cached.key === key) {
+    return cached.segments;
+  }
+
+  const segments: Array<{ a: GridPoint; b: GridPoint; id: string }> = [];
+  for (const wall of world.interiorWalls ?? []) {
+    segments.push({ a: wall.from, b: wall.to, id: wall.id });
+  }
+
+  if (world.hasLinearWalls && world.corridorBounds) {
+    const { maxX, maxY, minX, minY } = world.corridorBounds;
+    segments.push(
+      { a: { x: minX, y: maxY }, b: { x: maxX, y: maxY }, id: "bound-north" },
+      { a: { x: minX, y: minY }, b: { x: maxX, y: minY }, id: "bound-south" },
+      { a: { x: minX, y: minY }, b: { x: minX, y: maxY }, id: "bound-west" },
+      { a: { x: maxX, y: minY }, b: { x: maxX, y: maxY }, id: "bound-east" },
+    );
+    for (const gate of WILDS_DIVIDER_GATES) {
+      if (
+        !gate.isFloorBoundary &&
+        getRadialFloorPlanForX(gate.wallX) !== null
+      ) {
+        continue;
+      }
+      const unlocked =
+        !gate.isFloorBoundary &&
+        isDividerGateUnlocked(gate, defeatedEncounterIds);
+      if (!unlocked) {
+        segments.push({
+          a: { x: gate.wallX, y: minY },
+          b: { x: gate.wallX, y: maxY },
+          id: `gate-${gate.id}`,
+        });
+      } else {
+        segments.push(
+          {
+            a: { x: gate.wallX, y: minY },
+            b: { x: gate.wallX, y: gate.centerY - gate.halfWidth },
+            id: `gate-${gate.id}-s`,
+          },
+          {
+            a: { x: gate.wallX, y: gate.centerY + gate.halfWidth },
+            b: { x: gate.wallX, y: maxY },
+            id: `gate-${gate.id}-n`,
+          },
+        );
+      }
+    }
+  } else {
+    const { maxX, maxY, minX, minY } = world.bounds;
+    segments.push(
+      { a: { x: minX, y: maxY }, b: { x: maxX, y: maxY }, id: "bound-north" },
+      { a: { x: minX, y: minY }, b: { x: maxX, y: minY }, id: "bound-south" },
+      { a: { x: minX, y: minY }, b: { x: minX, y: maxY }, id: "bound-west" },
+      { a: { x: maxX, y: minY }, b: { x: maxX, y: maxY }, id: "bound-east" },
+    );
+  }
+
+  worldWallSegmentsCache.set(world, { key, segments });
+  return segments;
 }
