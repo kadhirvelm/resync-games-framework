@@ -3,6 +3,8 @@ import { Injectable, Logger, type OnModuleDestroy } from "@nestjs/common";
 import {
   type GameRoomState,
   type GameRoomValue,
+  getWanderersCoopSpawn,
+  isFinitePoint,
   normalizeGameRoomId,
   WANDERERS_GAME_ID,
   WANDERERS_MAX_PLAYERS,
@@ -14,6 +16,7 @@ import {
   type WanderersCoopSyncPayload,
   type WanderersCoopWorldCheckpoint,
   type WanderersDeltaFrame,
+  type WanderersPoint,
   type WanderersRequestSyncPayload,
   type WanderersRunMode,
   type WanderersServerRoomState,
@@ -54,6 +57,8 @@ const COOP_MAX_COORDINATE = 512;
 const COOP_CHECKPOINT_INTERVAL_MS = 2_000;
 /** A host silent for this long loses world authority to an active teammate. */
 const COOP_HOST_STALL_MS = 5_000;
+/** How long a Tower vote waits for a dropped player, who is often just reloading. */
+const TOWER_VOTE_RECONNECT_MS = 10_000;
 /** Older ticks inside this window are reordered packets; larger gaps are restarts. */
 const COOP_STALE_TICK_WINDOW = 64;
 
@@ -71,6 +76,8 @@ export interface WanderersRoomBroadcaster {
 }
 
 interface ActiveWanderersRoom {
+  /** When each dropped player disconnected. */
+  droppedAt: Map<string, number>;
   checkingMembership: boolean;
   checkpointInFlight: boolean;
   cleanupTimer: ReturnType<typeof setTimeout> | null;
@@ -631,15 +638,13 @@ export class WanderersRoomService implements OnModuleDestroy {
     // Frames already in flight when the party enters the Tower still carry Haven
     // Town coordinates, which land inside Frostspire Reach. Never store or relay
     // them; the snapshot moves a client that missed the transition.
-    const roomZone = entry.state.roomState.zone;
-    if (payload.zone && roomZone && payload.zone !== roomZone) {
+    if (payload.zone !== entry.state.roomState.zone) {
       return { ok: true, snapshot: this.buildRecoverySnapshot(entry) };
     }
-
-    const clampedPos = {
-      x: clampCoordinate(payload.player.position?.x),
-      y: clampCoordinate(payload.player.position?.y),
-    };
+    const clampedPos = readCoopPosition(payload.player.position);
+    if (!clampedPos) {
+      return failAck("INVALID_REQUEST", "Co-op position must be finite.");
+    }
     const sanitizedPlayer: WanderersCoopPlayerState = {
       ...payload.player,
       facing: payload.player.facing === -1 ? -1 : 1,
@@ -1057,6 +1062,7 @@ export class WanderersRoomService implements OnModuleDestroy {
       ].includes(playerId);
       if (!stillConnectedElsewhere) {
         markActorDisconnected(entry.state, playerId);
+        entry.droppedAt.set(playerId, Date.now());
         if (reconcileCoopTowerVotes(entry)) {
           this.broadcaster?.emitSnapshot(
             roomId,
@@ -1116,6 +1122,7 @@ export class WanderersRoomService implements OnModuleDestroy {
       return;
     }
     markActorDisconnected(entry.state, playerId);
+    entry.droppedAt.set(playerId, Date.now());
     if (reconcileCoopTowerVotes(entry)) {
       this.broadcaster?.emitSnapshot(
         normalizedRoomId,
@@ -1250,6 +1257,7 @@ export class WanderersRoomService implements OnModuleDestroy {
       cleanupTimer: null,
       coopPlayers: new Map(),
       coopWorld: null,
+      droppedAt: new Map(),
       emptySince: null,
       hostTransferInFlight: false,
       lastCheckpointAt: 0,
@@ -1462,15 +1470,16 @@ export class WanderersRoomService implements OnModuleDestroy {
 }
 
 /**
- * Sanitizes one untrusted world coordinate.
+ * Reads an untrusted position. A malformed one is refused rather than replaced
+ * with `(0, 0)`, which is a real place inside Frostspire Reach.
  * @param value - Wire value
- * @returns Finite coordinate within the sanity limit
+ * @returns Position within the sanity limit, or `null` when malformed
  */
-function clampCoordinate(value: unknown): number {
-  return Math.max(
-    -COOP_MAX_COORDINATE,
-    Math.min(COOP_MAX_COORDINATE, Number(value) || 0),
-  );
+function readCoopPosition(value: unknown): WanderersPoint | null {
+  if (!isFinitePoint(value)) return null;
+  const clamp = (coordinate: number) =>
+    Math.max(-COOP_MAX_COORDINATE, Math.min(COOP_MAX_COORDINATE, coordinate));
+  return { x: clamp(value.x), y: clamp(value.y) };
 }
 
 /**
@@ -1566,13 +1575,6 @@ function mergeCoopWorld(
   };
 }
 
-const COOP_SANCTUM_OFFSETS: ReadonlyArray<{ x: number; y: number }> = [
-  { x: -1.5, y: 1.0 },
-  { x: 1.5, y: 1.0 },
-  { x: -1.5, y: -1.5 },
-  { x: 1.5, y: -1.5 },
-];
-
 /**
  * Prunes disconnected actors from `towerVotePlayerIds` while a `coop-wilds`
  * room is in Haven Town (`zone === "home"`), and transitions the entire room
@@ -1598,6 +1600,16 @@ function reconcileCoopTowerVotes(entry: ActiveWanderersRoom): boolean {
     .sort();
   rs.towerVotePlayerIds = validVotes;
 
+  // Entering now would leave a reloading player behind and seed the Tower for
+  // too few players. Anyone who really left stops counting after the wait.
+  const now = Date.now();
+  const isAwaitingPlayer = Object.values(entry.state.actors).some(
+    (actor) =>
+      !actor.connected &&
+      now - (entry.droppedAt.get(actor.id) ?? 0) < TOWER_VOTE_RECONNECT_MS,
+  );
+  if (isAwaitingPlayer) return false;
+
   if (
     connectedIds.length > 0 &&
     validVotes.length === connectedIds.length &&
@@ -1608,14 +1620,8 @@ function reconcileCoopTowerVotes(entry: ActiveWanderersRoom): boolean {
     rs.towerVotePlayerIds = [];
     // Reset actor & live Haven Town coordinates to Sanctum so no town (0, y)
     // coordinate ever leaks into the Tower's Frostspire Reach region.
-    Object.values(entry.state.actors).forEach((actor, idx) => {
-      const offset = COOP_SANCTUM_OFFSETS[
-        idx % COOP_SANCTUM_OFFSETS.length
-      ] ?? {
-        x: 0,
-        y: 0,
-      };
-      actor.position = { x: -233 + offset.x, y: offset.y };
+    Object.values(entry.state.actors).forEach((actor, seatIndex) => {
+      actor.position = getWanderersCoopSpawn("wilds", seatIndex);
     });
     entry.coopPlayers.clear();
     entry.coopWorld = null;
@@ -1649,6 +1655,8 @@ function readRoomState(value: unknown): WanderersServerRoomState | null {
     ...base,
     ...candidate,
   };
+  // Rooms saved before zones existed were always inside the Tower.
+  if (merged.mode === "coop-wilds") merged.zone ??= "wilds";
   if (base.contentReleasePin) {
     merged.contentReleasePin = base.contentReleasePin;
   } else {

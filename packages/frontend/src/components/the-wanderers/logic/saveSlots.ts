@@ -1,5 +1,6 @@
 import {
   WANDERERS_PROGRESSION_SCHEMA_VERSION,
+  WANDERERS_ZONE_SPAWNS,
   type WanderersProgressionRecord,
 } from "@resync-game-framework/api";
 import { createEmptyBackpack } from "./inventory/runtime";
@@ -24,9 +25,6 @@ export const SAVE_SLOT_PACK_CAPACITY = 12;
 
 /** Default capacity for Haven Town's storage vault. */
 export const SAVE_SLOT_STASH_CAPACITY = 24;
-
-/** Default Haven Town spawn coordinates for brand-new save slots. */
-const DEFAULT_HOME_SPAWN = { x: 0, y: -2 } as const;
 
 /** Minimal synchronous storage surface compatible with `window.localStorage`. */
 export type SaveSlotStorage = Pick<
@@ -140,8 +138,8 @@ export function createFreshProgressionRecord(
     metaFlags: {},
     metaWallet: {},
     playerId,
-    playerX: DEFAULT_HOME_SPAWN.x,
-    playerY: DEFAULT_HOME_SPAWN.y,
+    playerX: WANDERERS_ZONE_SPAWNS.home.x,
+    playerY: WANDERERS_ZONE_SPAWNS.home.y,
     runsCompleted: 0,
     runsStarted: 0,
     schemaVersion: WANDERERS_PROGRESSION_SCHEMA_VERSION,

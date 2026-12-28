@@ -8,15 +8,8 @@ import {
   WANDERERS_MIN_FRAME_DURATION_MS,
 } from "@resync-game-framework/api";
 
-/**
- * Default decoded RGBA byte budget for the shared Wanderers texture cache (256 MiB).
- * Startup art (~48 MiB across heroes, slimes, training dummy, VFX decals, and weapons)
- * plus an active biome's Alpha Guardian (~36 MiB), multi-phase Boss + particles (~67 MiB),
- * and up to 3 evolved co-op teammates (~16 MiB) totals ~227 MiB; keeping 256 MiB of
- * headroom ensures `hit`/`attack`/`death` strips stay resident while walking so combat
- * never stalls on re-decode.
- */
-export const DEFAULT_MEDIA_CACHE_MAX_BYTES = 256 * 1024 * 1024;
+/** Default LRU budget. Floor 1 alone uses ~263 MiB before co-op forms and skill art. */
+export const DEFAULT_MEDIA_CACHE_MAX_BYTES = 320 * 1024 * 1024;
 
 /** Supported animation playback modes for visual slot frames. */
 export type VisualLoopMode = "loop" | "once" | "ping-pong";
@@ -131,6 +124,8 @@ export interface DrawVisualSetSlotOptions {
 }
 
 interface MediaCacheEntry {
+  settled: Promise<void>;
+  finish: () => void;
   estimatedBytes: number;
   image: VisualMediaImageLike;
   status: MediaCacheEntryStatus;
@@ -306,7 +301,21 @@ export class VisualSetMediaCache {
   private readonly createImageFn: () => VisualMediaImageLike | null;
   private readonly defaultBackendOrigin: string;
   private readonly entries = new Map<string, MediaCacheEntry>();
+  private batch?: Set<Promise<void>>;
   private readonly maxBytes: number;
+
+  /** Collects unique decode completions requested synchronously, including cache hits and in-flight loads. */
+  public collectLoads(register: () => void): Promise<void>[] {
+    const loads = new Set<Promise<void>>();
+    this.batch = loads;
+    try {
+      register();
+    } finally {
+      this.batch = undefined;
+    }
+    return [...loads];
+  }
+
   private readonly renditions = new Map<string, RenditionMediaSource>();
   private errors = 0;
   private estimatedBytes = 0;
@@ -409,6 +418,7 @@ export class VisualSetMediaCache {
 
     const existing = this.entries.get(resolvedUrl);
     if (existing) {
+      this.batch?.add(existing.settled);
       // Promote to most-recently-used position.
       this.entries.delete(resolvedUrl);
       this.entries.set(resolvedUrl, existing);
@@ -431,9 +441,16 @@ export class VisualSetMediaCache {
     }
 
     this.misses += 1;
+    let finish!: () => void;
+    const settled = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    this.batch?.add(settled);
     const entry: MediaCacheEntry = {
       estimatedBytes: 0,
+      finish,
       image,
+      settled,
       status: "loading",
       url: resolvedUrl,
     };
@@ -449,6 +466,7 @@ export class VisualSetMediaCache {
         this.estimatedBytes - entry.estimatedBytes + nextBytes;
       entry.estimatedBytes = nextBytes;
       entry.status = "ready";
+      finish();
       // Refresh MRU order upon decode completion and enforce byte budget.
       this.entries.delete(resolvedUrl);
       this.entries.set(resolvedUrl, entry);
@@ -474,6 +492,7 @@ export class VisualSetMediaCache {
       this.estimatedBytes -= entry.estimatedBytes;
       entry.estimatedBytes = 0;
       entry.status = "error";
+      finish();
       this.errors += 1;
     };
     image.src = resolvedUrl;
@@ -552,6 +571,7 @@ export class VisualSetMediaCache {
    * Clears all cached media entries and resets cache accounting counters.
    */
   public clear(): void {
+    for (const entry of this.entries.values()) entry.finish();
     this.entries.clear();
     this.estimatedBytes = 0;
     this.hits = 0;

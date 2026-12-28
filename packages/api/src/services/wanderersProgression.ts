@@ -98,6 +98,8 @@ export interface WanderersActiveRunSnapshot {
   pendingEvolutionChoice: boolean;
   pickedUpBoostSpawnIds: string[];
   pickedUpItemSpawnIds: string[];
+  /** Map that `position` belongs to; missing in older saves. */
+  mapId?: "tower";
   position: { x: number; y: number };
   runStats: WanderersRunStatsSnapshot;
   runStatus: "playing" | "victory";

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import {
+  getWanderersCoopSpawn,
   WANDERERS_GAME_ID,
   type WanderersCoopFrameBroadcast,
   type WanderersCoopSyncPayload,
@@ -111,7 +112,7 @@ describe("Wanderers co-op reliability", () => {
     extra: Partial<WanderersCoopSyncPayload> = {},
   ) {
     return service.syncCoopFrame(
-      { player: player(id), roomId, runId, ...extra },
+      { player: player(id), roomId, runId, zone: "wilds", ...extra },
       socketId,
     );
   }
@@ -324,6 +325,7 @@ describe("Wanderers co-op reliability", () => {
         player: player(HOST.id, 1),
         roomId,
         runId: homeRunId,
+        zone: "home",
       },
       "sock-host",
     );
@@ -345,6 +347,7 @@ describe("Wanderers co-op reliability", () => {
         player: player(HOST.id, 2),
         roomId,
         runId: homeRunId,
+        zone: "home",
       },
       "sock-host",
     );
@@ -364,6 +367,7 @@ describe("Wanderers co-op reliability", () => {
         player: player(HOST.id, 3),
         roomId,
         runId: homeRunId,
+        zone: "home",
       },
       "sock-host",
     );
@@ -380,6 +384,7 @@ describe("Wanderers co-op reliability", () => {
         player: { ...player(ALLY.id, 1), position: { x: 0, y: 4.5 } },
         roomId,
         runId: homeRunId,
+        zone: "home",
       },
       "sock-ally",
     );
@@ -461,6 +466,85 @@ describe("Wanderers co-op reliability", () => {
     expect(frames.length).toBe(relayed + 1);
   });
 
+  test("refuses malformed positions instead of moving players to Frostspire", async () => {
+    await send(HOST.id, "sock-host", {
+      player: { ...player(HOST.id, 1), position: { x: -230, y: 1 } },
+    });
+    const relayed = frames.length;
+    for (const position of [undefined, { x: Number.NaN, y: 0 }, { x: "4" }]) {
+      const ack = await send(HOST.id, "sock-host", {
+        player: { ...player(HOST.id, 2), position: position as never },
+      });
+      expect(ack.ok).toBe(false);
+    }
+    expect(frames).toHaveLength(relayed);
+    const sync = await service.requestSync({ roomId }, "sock-host");
+    if (!sync.ok) throw new Error(sync.error.message);
+    expect(sync.snapshot?.coopPlayers?.[HOST.id]?.position).toEqual({
+      x: -230,
+      y: 1,
+    });
+  });
+
+  test("drops frames that do not say which map their position is on", async () => {
+    const relayed = frames.length;
+    const ack = await send(HOST.id, "sock-host", { zone: undefined });
+    expect(ack.ok).toBe(true);
+    expect(frames).toHaveLength(relayed);
+  });
+
+  test("a run that starts in Haven Town places everyone in town", async () => {
+    const started = await service.startRun(
+      { mode: "coop-wilds", roomId, seed: 13 },
+      "sock-host",
+    );
+    if (!started.ok) throw new Error(started.error.message);
+    const members = started.snapshot?.roomState.members ?? {};
+    expect(members[HOST.id]?.position).toEqual(
+      getWanderersCoopSpawn("home", 0),
+    );
+    expect(members[ALLY.id]?.position).toEqual(
+      getWanderersCoopSpawn("home", 1),
+    );
+  });
+
+  test("a vote waits for a reloading player but not for one who is gone", async () => {
+    const started = await service.startRun(
+      { mode: "coop-wilds", roomId, seed: 14 },
+      "sock-host",
+    );
+    if (!started.ok) throw new Error(started.error.message);
+    const run = {
+      runId: started.snapshot?.roomState.runId ?? "",
+      zone: "home" as const,
+    };
+    await send(ALLY.id, "sock-ally", run);
+    await send(HOST.id, "sock-host", {
+      ...run,
+      events: [
+        {
+          actorId: HOST.id,
+          eventId: "vote-reload",
+          kind: "tower-vote",
+          vote: "enter",
+        },
+      ],
+    });
+
+    const droppedAt = Date.now();
+    service.handleMemberDisconnect(roomId, "sock-ally");
+    await send(HOST.id, "sock-host", { ...run, player: player(HOST.id, 2) });
+    expect(frames[frames.length - 1]?.zone).toBe("home");
+
+    setSystemTime(new Date(droppedAt + 11_000));
+    try {
+      await send(HOST.id, "sock-host", { ...run, player: player(HOST.id, 3) });
+      expect(frames[frames.length - 1]?.zone).toBe("wilds");
+    } finally {
+      setSystemTime();
+    }
+  });
+
   test("does not trigger host-stall takeover while players prepare in Haven Town", async () => {
     const started = await service.startRun(
       { mode: "coop-wilds", roomId, seed: 77 },
@@ -479,6 +563,7 @@ describe("Wanderers co-op reliability", () => {
           player: { ...player(ALLY.id, 1), position: { x: 6.8, y: 5.0 } },
           roomId,
           runId: homeRunId,
+          zone: "home",
         },
         "sock-ally",
       );
@@ -508,6 +593,7 @@ describe("Wanderers co-op reliability", () => {
           player: { ...player(HOST.id, 1), position: { x: 0, y: 5.0 } },
           roomId,
           runId: homeRunId,
+          zone: "home",
         },
         "sock-host",
       );
@@ -524,6 +610,7 @@ describe("Wanderers co-op reliability", () => {
           player: { ...player(ALLY.id, 2), position: { x: 0, y: 5.0 } },
           roomId,
           runId: homeRunId,
+          zone: "home",
         },
         "sock-ally",
       );
@@ -534,6 +621,7 @@ describe("Wanderers co-op reliability", () => {
           player: { ...player(ALLY.id, 3), position: { x: -231.5, y: 1.0 } },
           roomId,
           runId: homeRunId,
+          zone: "wilds",
         },
         "sock-ally",
       );

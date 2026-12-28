@@ -54,7 +54,8 @@ export function SummitLookoutCutscene({
 }: SummitLookoutCutsceneProps) {
   const [slideIndex, setSlideIndex] = useState(0);
   const totalSlides = SUMMIT_LOOKOUT_SLIDES.length;
-  const activeSlide = SUMMIT_LOOKOUT_SLIDES[slideIndex]!;
+  const activeSlide =
+    SUMMIT_LOOKOUT_SLIDES[slideIndex] ?? SUMMIT_LOOKOUT_SLIDES[0];
   const isLastSlide = slideIndex >= totalSlides - 1;
 
   const handleNext = useCallback(() => {
@@ -93,6 +94,8 @@ export function SummitLookoutCutscene({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleBack, handleNext, onClose]);
+
+  if (!activeSlide) return null;
 
   return (
     <div

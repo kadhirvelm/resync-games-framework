@@ -295,5 +295,29 @@ export function hasLineOfSight(
   walls?: readonly WallSegment[],
 ): boolean {
   if (!walls || walls.length === 0) return true;
-  return findFirstWallHit(from, to, undefined, walls) === null;
+  // Runs for every enemy and player each frame, so it stops at the first wall
+  // and skips walls outside the sight line's box without building hit data.
+  const minX = Math.min(from.x, to.x);
+  const maxX = Math.max(from.x, to.x);
+  const minY = Math.min(from.y, to.y);
+  const maxY = Math.max(from.y, to.y);
+  const rx = to.x - from.x;
+  const ry = to.y - from.y;
+  for (const { a, b } of walls) {
+    if (a.x < minX && b.x < minX) continue;
+    if (a.x > maxX && b.x > maxX) continue;
+    if (a.y < minY && b.y < minY) continue;
+    if (a.y > maxY && b.y > maxY) continue;
+    const sx = b.x - a.x;
+    const sy = b.y - a.y;
+    const denom = rx * sy - ry * sx;
+    if (Math.abs(denom) < EPSILON) continue;
+    const qpx = a.x - from.x;
+    const qpy = a.y - from.y;
+    const t = (qpx * sy - qpy * sx) / denom;
+    if (t < 0 || t > 1) continue;
+    const u = (qpx * ry - qpy * rx) / denom;
+    if (u >= 0 && u <= 1) return false;
+  }
+  return true;
 }

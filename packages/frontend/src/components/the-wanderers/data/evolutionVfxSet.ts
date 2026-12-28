@@ -72,3 +72,9 @@ export function getLoadedEvolutionVfxImage(
   if (!img?.complete || img.naturalWidth === 0) return null;
   return img;
 }
+
+/** Returns the shared transformation art for the area loading barrier. */
+export function evolutionImages(): HTMLImageElement[] {
+  preloadEvolutionVfxImages();
+  return Object.values(imageCache);
+}

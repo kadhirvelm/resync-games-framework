@@ -919,10 +919,12 @@ export function ensureBossVisualSetRegistered(
  * `attack-strip.png`, and `portrait.png`) plus boss & Alpha rendition URL mappings
  * (boss/Alpha strips decode lazily on biome approach via `ensureBossVisualSetRegistered`).
  * @param cache - Target media cache (defaults to `wanderersMediaCache`)
+ * @param registerOnly - Let the area loader choose which enemy clips to decode.
  * @returns Number of eagerly preloaded regular enemy media renditions
  */
 export function ensureEnemyVisualSetsRegistered(
   cache: VisualSetMediaCache = wanderersMediaCache,
+  registerOnly = false,
 ): number {
   ensureSharedVfxDecalsRegistered(cache);
   let count = 0;
@@ -938,12 +940,12 @@ export function ensureEnemyVisualSetsRegistered(
       if (!path) continue;
       const url = resolveFrontendAssetUrl(path);
       cache.registerRendition(slot.renditionId, { publicUrl: url });
-      if (!isLazy || slot.slotId === "portrait") {
+      if (!registerOnly && (!isLazy || slot.slotId === "portrait")) {
         cache.getImage(url);
         if (!isLazy) count += 1;
       }
     }
-    if (!isLazy) {
+    if (!registerOnly && !isLazy) {
       ensureBossParticlesRegistered(key, cache);
     }
   }

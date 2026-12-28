@@ -62,20 +62,28 @@ export const SUMMIT_LOOKOUT_SLIDES: readonly SummitCutsceneSlide[] = [
   },
 ];
 
+function requireSummitRelicItem(id: string): ItemDefinition {
+  const item = REGION_ITEMS[id];
+  if (!item) {
+    throw new Error(`Missing summit crest relic definition: ${id}`);
+  }
+  return item;
+}
+
 /** Ordered `ItemDefinition` metadata for the 3 Tower Spirit completion relics. */
 export const SUMMIT_TRI_RELIC_ITEMS: readonly (ItemDefinition & {
   elementLabel: string;
 })[] = [
   {
-    ...REGION_ITEMS["spire-crest-earth"]!,
+    ...requireSummitRelicItem("spire-crest-earth"),
     elementLabel: "Earth",
   },
   {
-    ...REGION_ITEMS["spire-crest-fire"]!,
+    ...requireSummitRelicItem("spire-crest-fire"),
     elementLabel: "Fire",
   },
   {
-    ...REGION_ITEMS["spire-crest-frost"]!,
+    ...requireSummitRelicItem("spire-crest-frost"),
     elementLabel: "Frost",
   },
 ];

@@ -116,7 +116,6 @@ export function createModelScene(
       portal.material = portalMaterial;
     }
     const placements = new Map<string, TransformNode>();
-    let player: TransformNode | undefined;
     let clips: AnimationGroup[] = [];
     let currentClip = "";
     const timeouts = new Set<ReturnType<typeof setTimeout>>();
@@ -135,7 +134,6 @@ export function createModelScene(
       const placement = new TransformNode(entity.id, scene);
       placements.set(entity.id, placement);
       placement.position.set(...entity.position);
-      if (entity.kind === "character") player = placement;
       const fallback = CreateBox(
         `fallback-${entity.id}`,
         { size: entity.kind === "character" ? 0.65 : 1 },

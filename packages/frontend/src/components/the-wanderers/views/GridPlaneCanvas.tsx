@@ -166,6 +166,7 @@ import {
 } from "../logic/npc";
 import { ONLINE_HOTBAR_SLOTS } from "../logic/onlineProjection";
 import type { OverworldScreen } from "../logic/overworld";
+import type { PlayerMapId } from "../logic/playerMap";
 import {
   releaseActiveBullRush,
   releaseActiveCyclone,
@@ -435,6 +436,7 @@ interface DustPuff {
 }
 
 interface GridPlaneCanvasProps {
+  canDrawArea: (map: PlayerMapId, position: GridPoint) => boolean;
   /** Read current directional input when activating movement from the HUD. */
   hudMovementAimRef?: MutableRefObject<(() => GridPoint) | null>;
   online?: import("@/services/multiplayer/useWanderersRoom").UseWanderersRoomResult;
@@ -487,8 +489,10 @@ interface GridPlaneCanvasProps {
   /** Active standalone overworld screen (`"none"`, `"wilds"`, or `"bramblewick"`). */
   overworldScreen?: OverworldScreen;
   viewportSizeRef: MutableRefObject<{ height: number; width: number }>;
-  /** Zone the live refs belong to; briefly ahead of `zone` until React re-renders. */
-  liveZoneRef?: MutableRefObject<"home" | "wilds">;
+  /** Map the live refs belong to; briefly ahead of `mapId` until React re-renders. */
+  getLiveMapId: () => PlayerMapId;
+  /** Map that `world` describes. */
+  mapId: PlayerMapId;
   world: WorldMapData;
   /** Active zone (`"home"` disables combat/difficulty rings; `"wilds"` is the action world). */
   zone?: "home" | "wilds";
@@ -3890,6 +3894,7 @@ function drawCharacter(
 export const GridPlaneCanvas = memo(function GridPlaneCanvas({
   hudMovementAimRef,
   online,
+  canDrawArea,
   cameraRef,
   characterImageSrc,
   config,
@@ -3920,7 +3925,8 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
   teammatesRef,
   tutorialRef,
   viewportSizeRef,
-  liveZoneRef,
+  getLiveMapId,
+  mapId,
   world,
   zone = "wilds",
 }: GridPlaneCanvasProps) {
@@ -5165,12 +5171,17 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
         if (!isInCoopWilds()) lastTime = now;
         return;
       }
-      // Co-op swaps the live refs before React swaps `world`. Simulating in that
-      // gap would clamp the new position into the old zone's map.
+      // The live refs change before React swaps `world`. Simulating in that gap
+      // would clamp the new position into the old map's bounds.
+      if (getLiveMapId() !== mapId) {
+        lastTime = now;
+        return;
+      }
+      // Continue network and host simulation while waiting, but never paint placeholders.
       if (
-        isInCoopWilds() &&
-        liveZoneRef &&
-        liveZoneRef.current !== zoneRef.current
+        !isBackground &&
+        !canDrawArea(mapId, stateRef.current.position) &&
+        !isInCoopWilds()
       ) {
         lastTime = now;
         return;
@@ -5921,6 +5932,7 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
         }
       }
 
+      if (!canDrawArea(mapId, nextState.position)) return;
       if (world.hasLinearWalls) {
         const floorNow = getTowerFloorForX(nextState.position.x);
         if (
@@ -7692,13 +7704,15 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
     };
   }, [
     cameraRef,
+    canDrawArea,
     clearCursor,
     config,
     coopSessionRef,
     fogRef,
     gameplayRef,
     hasLivingTeammatesRef,
-    liveZoneRef,
+    getLiveMapId,
+    mapId,
     stateRef,
     teammatesRef,
     viewportSizeRef,

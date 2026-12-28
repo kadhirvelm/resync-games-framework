@@ -1655,6 +1655,7 @@ describe("Wanderers authoritative server room & combat", () => {
           phase: "victory",
           tick: 99,
         },
+        zone: "wilds",
       },
       createMockClient("sock-ally"),
     );
@@ -1684,6 +1685,7 @@ describe("Wanderers authoritative server room & combat", () => {
         },
         roomId,
         runId,
+        zone: "wilds",
       },
       createMockClient("sock-ally"),
     );
@@ -1725,6 +1727,7 @@ describe("Wanderers authoritative server room & combat", () => {
           phase: "playing",
           tick: 12,
         },
+        zone: "wilds",
       },
       createMockClient("sock-host"),
     );

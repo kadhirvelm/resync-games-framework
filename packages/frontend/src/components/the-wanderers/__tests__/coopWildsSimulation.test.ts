@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type {
-  WanderersCoopFrameBroadcast,
-  WanderersCoopWorldCheckpoint,
+import {
+  getWanderersCoopSpawn,
+  type WanderersCoopFrameBroadcast,
+  type WanderersCoopWorldCheckpoint,
 } from "@resync-game-framework/api";
 import type { CoopPartyMember } from "../logic/coopMultiplayer";
 import {
@@ -12,7 +13,6 @@ import {
   type CoopWildsSession,
   createCoopWildsSession,
   drainQueuedCoopEvents,
-  getCoopOriginSpawnPoint,
   observeAndStepCoopTick,
 } from "../logic/coopWildsRuntime";
 import { buildClassAbilityForEvolution } from "../logic/evolutions";
@@ -86,7 +86,7 @@ class CoopWildsSimulator {
     private readonly latencyMs = 25,
   ) {
     roster.forEach((entry, index) => {
-      const spawn = getCoopOriginSpawnPoint(index);
+      const spawn = getWanderersCoopSpawn("wilds", index);
       const game = createWildsGameplayState(
         roster.length,
         null,

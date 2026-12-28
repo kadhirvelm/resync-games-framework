@@ -173,8 +173,6 @@ export const SHARED_ENEMY_VFX_PATHS: Readonly<
     "/the-wanderers/vfx/enemies/thorn-dart-projectile.png",
 };
 
-const registeredSharedDecals = new WeakSet<VisualSetMediaCache>();
-
 /**
  * Eagerly queues all 4 shared painted VFX decals (`telegraph-ring`, `telegraph-lane`,
  * `safe-ring`, `vulnerable-ring`) plus shared enemy VFX sprites (`burrow-mound`,
@@ -186,8 +184,6 @@ const registeredSharedDecals = new WeakSet<VisualSetMediaCache>();
 export function ensureSharedVfxDecalsRegistered(
   cache: VisualSetMediaCache = wanderersMediaCache,
 ): number {
-  if (registeredSharedDecals.has(cache)) return 0;
-  registeredSharedDecals.add(cache);
   let count = 0;
   for (const [slot, assetPath] of Object.entries(SHARED_VFX_DECAL_PATHS)) {
     const url = resolveFrontendAssetUrl(assetPath);
@@ -481,18 +477,20 @@ const registeredParticleKeys = new WeakMap<VisualSetMediaCache, Set<string>>();
  * the 96 MiB LRU cache and load only when entering that boss's biome.
  * @param bossKey - Canonical boss visual key (e.g. `"mossroot-golem"`)
  * @param cache - Target media cache (defaults to `wanderersMediaCache`)
+ * @param refresh - Recheck residency when returning after possible LRU eviction.
  * @returns Number of particle sprites registered and queued
  */
 export function ensureBossParticlesRegistered(
   bossKey: string,
   cache: VisualSetMediaCache = wanderersMediaCache,
+  refresh = false,
 ): number {
   let seen = registeredParticleKeys.get(cache);
   if (!seen) {
     seen = new Set<string>();
     registeredParticleKeys.set(cache, seen);
   }
-  if (seen.has(bossKey)) return 0;
+  if (seen.has(bossKey) && !refresh) return 0;
 
   const entries = BOSS_PARTICLE_PATHS[bossKey];
   if (!entries) return 0;
