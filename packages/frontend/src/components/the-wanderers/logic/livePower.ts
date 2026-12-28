@@ -7,8 +7,15 @@ import {
 import {
   applyBriarGuillotineNearbyKillRefresh,
   detonateFrostPylonsAlongDash,
+  setActiveFlickerBurst,
+  startStarfallHop,
 } from "./evolutionRuntime";
 import {
+  evolutionPotency,
+  findEvolutionSkillByAbilityId,
+} from "./evolutionSkills";
+import {
+  executeTargetedAbilityStrike,
   type GameplayState,
   getEquippedAbilityInSlot,
   getEquippedMovementAbility,
@@ -22,10 +29,11 @@ import {
   executeRecipeCast,
 } from "./powerLab/simulationAdapter";
 import type { PowerRecipe, WorldCollisionAdapter } from "./powerLab/types";
-import type {
-  GridPoint,
-  WandererConfig,
-  WandererState,
+import {
+  DEFAULT_WANDERER_CONFIG,
+  type GridPoint,
+  type WandererConfig,
+  type WandererState,
 } from "./wandererSimulation";
 import { computeScaledCooldownSeconds } from "./weaponGems/scaling";
 import {
@@ -388,6 +396,253 @@ export function castLivePower(
 }
 
 /**
+ * Finds the next valid enemy for a manual `flicker-strike` hop, preferring
+ * unvisited living targets within `maxHopRange` and clear hard-wall LOS.
+ */
+function pickManualFlickerTarget(
+  game: GameplayState,
+  origin: GridPoint,
+  maxHopRange: number,
+  visitedEnemyIds: readonly string[],
+  worldAdapter: WorldCollisionAdapter,
+) {
+  const hasLos = (pos: GridPoint): boolean => {
+    if (worldAdapter.resolveHardBoundary) {
+      const hit = worldAdapter.resolveHardBoundary(origin, pos);
+      return Math.hypot(hit.x - pos.x, hit.y - pos.y) < 0.05;
+    }
+    const clamped = worldAdapter.resolveCollision(pos);
+    return Math.hypot(clamped.x - pos.x, clamped.y - pos.y) < 0.1;
+  };
+  const inRange = game.enemies.filter(
+    (enemy) =>
+      enemy.health > 0 &&
+      Math.hypot(enemy.position.x - origin.x, enemy.position.y - origin.y) <=
+        maxHopRange &&
+      hasLos(enemy.position),
+  );
+  if (inRange.length === 0) return undefined;
+  const pool = inRange.filter((enemy) => !visitedEnemyIds.includes(enemy.id));
+  if (pool.length === 0) return undefined;
+  pool.sort(
+    (a, b) =>
+      Math.hypot(a.position.x - origin.x, a.position.y - origin.y) -
+      Math.hypot(b.position.x - origin.x, b.position.y - origin.y),
+  );
+  return pool[0];
+}
+
+/**
+ * Executes one player-triggered hop of a manual burst `flicker-strike`
+ * (such as Wildfire Phantom's Wildfire Flash).
+ */
+function executeManualFlickerHop(
+  game: GameplayState,
+  actor: WandererState,
+  movementAbilityId: string,
+  color: string,
+  resolvedAim: GridPoint,
+  worldAdapter: WorldCollisionAdapter,
+  config: {
+    cooldownSeconds: number;
+    damageRatio: number;
+    hopsRemaining: number;
+    isFirstHop: boolean;
+    manaCost: number;
+    maxHopRange: number;
+    maxHops: number;
+    skillKey?: string;
+    visitedEnemyIds: readonly string[];
+    windowSeconds: number;
+  },
+): {
+  castSucceeded: boolean;
+  gameplay: GameplayState;
+  wanderer: WandererState;
+} {
+  const target = pickManualFlickerTarget(
+    game,
+    actor.position,
+    config.maxHopRange,
+    config.visitedEnemyIds,
+    worldAdapter,
+  );
+  if (!target) {
+    // On a follow-up press with no enemy in range, cleanly close the burst window with a short blink.
+    if (config.isFirstHop) {
+      return { castSucceeded: false, gameplay: game, wanderer: actor };
+    }
+    const len = Math.max(0.01, Math.hypot(resolvedAim.x, resolvedAim.y));
+    const blinkDest = worldAdapter.resolveCollision({
+      x: actor.position.x + (resolvedAim.x / len) * 3.2,
+      y: actor.position.y + (resolvedAim.y / len) * 3.2,
+    });
+    const nextGameplay = setActiveFlickerBurst(
+      {
+        ...game,
+        abilityCooldowns: {
+          ...game.abilityCooldowns,
+          [movementAbilityId]: config.cooldownSeconds,
+        },
+        playerInvulnSeconds: Math.max(
+          game.playerInvulnSeconds,
+          DEFAULT_WANDERER_CONFIG.dodgeDurationSeconds,
+        ),
+      },
+      undefined,
+    );
+    return {
+      castSucceeded: true,
+      gameplay: nextGameplay,
+      wanderer: {
+        ...actor,
+        dodgeBufferRemainingSeconds: 0,
+        lungeRemainingSeconds: 0,
+        mode: "paused",
+        position: blinkDest,
+        target: { ...blinkDest },
+        velocity: { x: 0, y: 0 },
+      },
+    };
+  }
+
+  const flankGoal: GridPoint = {
+    x:
+      target.position.x -
+      (target.position.x >= actor.position.x ? 0.55 : -0.55),
+    y: target.position.y,
+  };
+  const hopPos = worldAdapter.resolveCollision(flankGoal);
+  const nextFacing: -1 | 1 = target.position.x >= actor.position.x ? 1 : -1;
+  const runtime = game.powerLab ?? createInitialPowerLabRuntime();
+  const nextCueId = runtime.nextCueCounter;
+  const cue = {
+    color: "#38bdf8",
+    durationSeconds: 0.32,
+    id: `flicker-manual-${nextCueId}`,
+    kind: "beam" as const,
+    label: "Wildfire Flash",
+    layer: "trail" as const,
+    origin: { ...actor.position },
+    radius: 0.18,
+    remainingSeconds: 0.32,
+    target: { ...hopPos },
+  };
+  const withCue: GameplayState = {
+    ...game,
+    playerInvulnSeconds: Math.max(
+      game.playerInvulnSeconds,
+      DEFAULT_WANDERER_CONFIG.dodgeDurationSeconds,
+    ),
+    powerLab: {
+      ...runtime,
+      nextCueCounter: nextCueId + 1,
+      visualCues: [...runtime.visualCues.slice(-39), cue],
+    },
+  };
+
+  const potency = evolutionPotency(game.level);
+  const hitRes = executeTargetedAbilityStrike(
+    withCue,
+    target.id,
+    hopPos,
+    config.damageRatio * potency,
+    color,
+    worldAdapter.resolveCollision,
+    { knockbackDist: 0.25, visualSlot: "evo-cinder" },
+  );
+  let nextGameplay = hitRes.gameplay;
+  if (config.isFirstHop && config.skillKey) {
+    const skill = findEvolutionSkillByAbilityId(movementAbilityId);
+    if (skill) {
+      nextGameplay = queueEvolutionMovement(
+        nextGameplay,
+        skill.key,
+        actor.position,
+        resolvedAim,
+        color,
+      );
+    }
+  }
+  const pylonDash = detonateFrostPylonsAlongDash(
+    nextGameplay,
+    actor.position,
+    hopPos,
+  );
+  nextGameplay = pylonDash.gameplay;
+  const killedTarget = nextGameplay.enemies.length < withCue.enemies.length;
+  const remainingAfterHop = config.hopsRemaining - 1;
+  if (killedTarget) {
+    // Any kill resets both the cooldown and full hop count!
+    nextGameplay = setActiveFlickerBurst(
+      {
+        ...nextGameplay,
+        abilityCooldowns: {
+          ...nextGameplay.abilityCooldowns,
+          [movementAbilityId]: 0,
+        },
+      },
+      undefined,
+    );
+  } else if (remainingAfterHop > 0) {
+    nextGameplay = setActiveFlickerBurst(nextGameplay, {
+      abilityId: movementAbilityId,
+      color,
+      cooldownSeconds: config.cooldownSeconds,
+      damageRatio: config.damageRatio,
+      hopsRemaining: remainingAfterHop,
+      maxHopRange: config.maxHopRange,
+      maxHops: config.maxHops,
+      remainingSeconds: config.windowSeconds,
+      visitedEnemyIds: [...config.visitedEnemyIds, target.id],
+      windowSeconds: config.windowSeconds,
+    });
+  } else {
+    nextGameplay = setActiveFlickerBurst(
+      {
+        ...nextGameplay,
+        abilityCooldowns: {
+          ...nextGameplay.abilityCooldowns,
+          [movementAbilityId]:
+            pylonDash.detonatedCount > 0 ? 0 : config.cooldownSeconds,
+        },
+      },
+      undefined,
+    );
+  }
+  const nextMana = config.isFirstHop
+    ? Math.max(0, actor.mana - config.manaCost)
+    : actor.mana;
+  const refreshedFlash = pylonDash.detonatedCount > 0 || killedTarget;
+  return {
+    castSucceeded: true,
+    gameplay: nextGameplay,
+    wanderer: {
+      ...actor,
+      dodgeBufferRemainingSeconds: 0,
+      ...(refreshedFlash
+        ? {
+            dodgeCooldownRemainingSeconds: 0,
+            dodgeReadyFlashSeconds: Math.max(actor.dodgeReadyFlashSeconds, 0.3),
+          }
+        : {}),
+      facing: nextFacing,
+      health: Math.min(
+        nextGameplay.stats.maxHealth,
+        Math.max(0, actor.health + hitRes.playerHealAmount),
+      ),
+      lungeRemainingSeconds: 0,
+      mana: nextMana,
+      maxHealth: nextGameplay.stats.maxHealth,
+      mode: "paused",
+      position: hopPos,
+      target: { ...hopPos },
+      velocity: { x: 0, y: 0 },
+    },
+  };
+}
+
+/**
  * Executes the player's equipped custom movement ability on the Space dodge slot.
  * Returns `castSucceeded: false` when no custom movement ability is equipped,
  * when it is on cooldown/out of charges, when mana is insufficient, or when
@@ -403,6 +658,7 @@ export function castEquippedMovementAbility(
   actor: WandererState,
   aim: GridPoint,
   world: WorldMapData,
+  options?: { cursorWorld?: GridPoint },
 ): {
   castSucceeded: boolean;
   gameplay: GameplayState;
@@ -417,6 +673,40 @@ export function castEquippedMovementAbility(
     ? chargeState.charges <= 0
     : (game.abilityCooldowns[movementAbility.id] ?? 0) > 0;
   const runtime = game.powerLab ?? createInitialPowerLabRuntime();
+  const hasAim = Math.hypot(aim.x, aim.y) > 0.01;
+  const resolvedAim: GridPoint = hasAim ? aim : { x: actor.facing, y: 0 };
+  const worldAdapter = liveCollision(
+    getWorldWithClosedRoomDoors(world, game.worldFlags),
+    game.defeatedEncounterIds,
+  );
+  // Allow immediate follow-up hops on manual-burst flicker-strike (no cooldown/mana cost per recast)
+  const activeBurst = game.evolutionRuntime?.flickerBurst;
+  if (
+    activeBurst &&
+    activeBurst.abilityId === movementAbility.id &&
+    activeBurst.remainingSeconds > 0 &&
+    activeBurst.hopsRemaining > 0
+  ) {
+    return executeManualFlickerHop(
+      game,
+      actor,
+      movementAbility.id,
+      activeBurst.color,
+      resolvedAim,
+      worldAdapter,
+      {
+        cooldownSeconds: activeBurst.cooldownSeconds,
+        damageRatio: activeBurst.damageRatio,
+        hopsRemaining: activeBurst.hopsRemaining,
+        isFirstHop: false,
+        manaCost: 0,
+        maxHopRange: activeBurst.maxHopRange,
+        maxHops: activeBurst.maxHops,
+        visitedEnemyIds: activeBurst.visitedEnemyIds,
+        windowSeconds: activeBurst.windowSeconds,
+      },
+    );
+  }
   const hasActiveBullRush = Boolean(
     runtime.activeMovementEffects?.some((fx) => fx.kind === "bull-rush"),
   );
@@ -447,12 +737,89 @@ export function castEquippedMovementAbility(
   ) {
     return { castSucceeded: false, gameplay: game, wanderer: actor };
   }
-  const hasAim = Math.hypot(aim.x, aim.y) > 0.01;
-  const resolvedAim: GridPoint = hasAim ? aim : { x: actor.facing, y: 0 };
-  const worldAdapter = liveCollision(
-    getWorldWithClosedRoomDoors(world, game.worldFlags),
-    game.defeatedEncounterIds,
+  const safeMult = getEffectiveDodgeCooldownMultiplier(
+    game,
+    world,
+    actor.position,
   );
+  const scaledCooldownSeconds =
+    computeScaledCooldownSeconds(movementAbility.cooldownSeconds, game.stats) *
+    safeMult;
+  // First press of a manual-burst flicker-strike (e.g. Wildfire Flash): hop immediately and open recast window.
+  const evoMoveSkill = findEvolutionSkillByAbilityId(movementAbility.id);
+  if (evoMoveSkill?.pair.movement.params.visualTheme === "starfall-hop") {
+    const hopRes = startStarfallHop(
+      game,
+      actor.position,
+      resolvedAim,
+      movementAbility.id,
+      safeMult,
+      worldAdapter.resolveCollision,
+      options?.cursorWorld,
+    );
+    const hopTargetDx =
+      (hopRes.gameplay.evolutionRuntime?.starfallHop?.target.x ??
+        actor.position.x) - actor.position.x;
+    const facingDx = Math.abs(hopTargetDx) > 0.05 ? hopTargetDx : resolvedAim.x;
+    const nextFacing: -1 | 1 =
+      Math.abs(facingDx) > 0.01 ? (facingDx > 0 ? 1 : -1) : actor.facing;
+    return {
+      castSucceeded: true,
+      gameplay: hopRes.gameplay,
+      wanderer: {
+        ...actor,
+        dodgeBufferRemainingSeconds: 0,
+        facing: nextFacing,
+        lungeRemainingSeconds: 0,
+        mana: Math.max(0, actor.mana - movementAbility.manaCost),
+        mode: "paused",
+        target: { ...actor.position },
+        velocity: { x: 0, y: 0 },
+      },
+    };
+  }
+  if (
+    evoMoveSkill?.pair.movement.mechanic === "flicker-strike" &&
+    evoMoveSkill.pair.movement.params.manualBurst
+  ) {
+    const moveParams = evoMoveSkill.pair.movement.params;
+    const hops =
+      typeof moveParams.hops === "number"
+        ? Math.max(1, Math.round(moveParams.hops))
+        : 5;
+    const maxHopRange =
+      typeof moveParams.maxHopRange === "number"
+        ? Math.max(2, moveParams.maxHopRange)
+        : 5.5;
+    const windowSeconds =
+      typeof moveParams.recastWindowSeconds === "number"
+        ? Math.max(0.4, moveParams.recastWindowSeconds)
+        : 1.5;
+    const manualHop = executeManualFlickerHop(
+      game,
+      actor,
+      movementAbility.id,
+      movementAbility.color,
+      resolvedAim,
+      worldAdapter,
+      {
+        cooldownSeconds: scaledCooldownSeconds,
+        damageRatio: 0.85,
+        hopsRemaining: hops,
+        isFirstHop: true,
+        manaCost: movementAbility.manaCost,
+        maxHopRange,
+        maxHops: hops,
+        skillKey: evoMoveSkill.key,
+        visitedEnemyIds: [],
+        windowSeconds,
+      },
+    );
+    if (manualHop.castSucceeded) {
+      return manualHop;
+    }
+    // No enemy in range on press #1: fall through to standard 4u fallback blink.
+  }
   const cast = (recipe: PowerRecipe) =>
     executeRecipeCast(
       { ...game, powerLab: runtime },
@@ -492,16 +859,6 @@ export function castEquippedMovementAbility(
   if (Math.abs(resolvedAim.x) > 0.01) {
     nextFacing = resolvedAim.x > 0 ? 1 : -1;
   }
-  const safeMult = getEffectiveDodgeCooldownMultiplier(
-    game,
-    world,
-    actor.position,
-  );
-  const scaledCooldownSeconds =
-    computeScaledCooldownSeconds(
-      movementAbility.cooldownSeconds,
-      exec.gameplay.stats,
-    ) * safeMult;
   const previousEffectIds = new Set(
     (runtime.activeMovementEffects ?? []).map((fx) => fx.id),
   );
@@ -516,6 +873,12 @@ export function castEquippedMovementAbility(
         fx.kind === "ramming-roll" &&
         fx.heldMode &&
         !previousEffectIds.has(fx.id),
+    ),
+  );
+  const spawnedHeldCyclone = Boolean(
+    exec.runtime.activeMovementEffects?.some(
+      (fx) =>
+        fx.kind === "cyclone" && fx.heldMode && !previousEffectIds.has(fx.id),
     ),
   );
   const spawnedHeldLeap = Boolean(
@@ -543,7 +906,11 @@ export function castEquippedMovementAbility(
       })()
     : exec.gameplay.abilityCharges;
   const nextCooldowns =
-    chargeState || spawnedBullRush || spawnedHeldRoll || spawnedHeldLeap
+    chargeState ||
+    spawnedBullRush ||
+    spawnedHeldRoll ||
+    spawnedHeldCyclone ||
+    spawnedHeldLeap
       ? exec.gameplay.abilityCooldowns
       : {
           ...exec.gameplay.abilityCooldowns,
@@ -553,7 +920,7 @@ export function castEquippedMovementAbility(
     ? empowerEvolutionMovement(runtime, exec.runtime, game.level)
     : exec.runtime;
   let nextPowerLab =
-    spawnedBullRush || spawnedHeldRoll
+    spawnedBullRush || spawnedHeldRoll || spawnedHeldCyclone
       ? {
           ...empoweredRuntime,
           activeMovementEffects: empoweredRuntime.activeMovementEffects?.map(
@@ -564,7 +931,13 @@ export function castEquippedMovementAbility(
                 fx.kind === "ramming-roll" &&
                 fx.heldMode &&
                 !previousEffectIds.has(fx.id);
-              if (!isNewBullRush && !isNewHeldRoll) return fx;
+              const isNewHeldCyclone =
+                fx.kind === "cyclone" &&
+                fx.heldMode &&
+                !previousEffectIds.has(fx.id);
+              if (!isNewBullRush && !isNewHeldRoll && !isNewHeldCyclone) {
+                return fx;
+              }
               return {
                 ...fx,
                 deferredCooldownAbilityId: movementAbility.id,

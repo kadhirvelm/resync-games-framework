@@ -303,6 +303,7 @@ function relocateTransientState(
   const nextEvolutionRuntime = gameplay.evolutionRuntime
     ? {
         ...gameplay.evolutionRuntime,
+        basaltCrowns: [],
         beats: [],
         citadels: [],
         echoes: [],

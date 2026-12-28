@@ -54,6 +54,10 @@ export type ExtendedProjectileBehavior =
       kind: "orbit-seeker";
       maxLifetimeSeconds: number;
       orbitRadius: number;
+      /** Per-enemy cooldown in seconds before a returning seeker can strike that enemy again. */
+      rehitCooldownSeconds?: number;
+      /** When `true`, after hitting an enemy the seeker curves back into orbit around the player instead of disappearing. */
+      returnToOrbitAfterHit?: boolean;
     }
   | {
       /** Expands size and damage smoothly over travel distance. */

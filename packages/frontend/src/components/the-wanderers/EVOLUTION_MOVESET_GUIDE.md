@@ -61,8 +61,8 @@ logic/evolutionSkillDefs/
   types.ts                # Shared EvolutionStep, EvolutionStrike, EvolutionSproutEmpower, EVOLUTION_VFX_SLOTS, EVOLUTION_CUES
   shared.ts               # burn/chill/poison/stun, volley, plantAtCast, plantOnArrival, statusSeed
   verdant/                # 13 forms: verdant-1.ts .. verdant-worldtree.ts + index.ts barrel
-  ember/ (or ember.ts)    # Split ember.ts -> ember/ember-*.ts + index.ts as you upgrade Fire
-  frost.ts                # Split frost.ts -> frost/frost-*.ts + index.ts when upgrading Frost
+  ember/                  # 13 forms: ember-1.ts .. ember-titan.ts + index.ts barrel
+  frost/                  # 13 forms: frost-1.ts .. frost-*.ts + index.ts barrel
 ```
 
 Keeping one file per form makes per-form tuning, code review, and parallel art/test iteration fast and isolated.
@@ -145,6 +145,12 @@ Before adding new plumbing for Fire or Frost, check what already exists:
 | Temporary elemental summons                                                | `strike.kind: "summon"` (`isTemporary: true`)                                                                   | `evolutionRuntime.ts`, `data/companionVisualSet.ts`                                    |
 | Execute / status-payoff bursts                                             | `strike.versus: { state: "burn" \| "chill" \| "poison" \| "wounded", multiplier, consume? }`                    | `gameplayLoop.ts` (`applyBurstVersus`)                                                 |
 | Kill-triggered Echo planting or Space reset                                | `step.onKill: "plant" \| "reset-movement"`                                                                      | `evolutionRuntime.ts`                                                                  |
+| Hold-to-charge ability (`projectile` cannonball or `inhale-burst` vacuum)  | `ability.charge: EvolutionAbilityChargeSpec`                                                                    | `logic/evolutionAbilityCharge.ts`, `views/canvas/evolutionVfxRenderer.ts`              |
+| Sky barrage / meteor rain storm (caster-following or stationary)           | `strike.kind: "sky-barrage"` + `createSkyBarrage` / `stepSkyBarrages`                                           | `logic/skyBarrage.ts`, `views/canvas/evolutionVfxRenderer.ts`                          |
+| Rising/sinking turret pillar formation (crown arc firing at nearby foes)   | `strike.kind: "pillar-formation"` + `createPillarFormation` / `stepPillarFormations`                            | `logic/pillarFormation.ts`, `views/canvas/evolutionVfxRenderer.ts`                     |
+| Chain-hopping spirit/phantom bouncing between distinct enemies             | `strike.kind: "chain-phantoms"` + `stepChainPhantoms` / `pickChainPhantomTarget`                                | `logic/chainPhantoms.ts`, `views/canvas/evolutionVfxRenderer.ts`                       |
+| Grounded beacon anchors + cursor-targeted reduced-cooldown beacon hop      | `strike.plantBeacon: EvolutionBeaconSpec` + `visualTheme: "starfall-hop"`                                       | `logic/starfallStars.ts`, `views/canvas/evolutionVfxRenderer.ts`                       |
+| Contagious death-spread + on-death companion raise curse                   | `strike.deathCurse: EvolutionDeathCurse`                                                                        | `logic/evolutionSkillDefs/types.ts`, `logic/gameplayLoop.ts`                           |
 
 ---
 
@@ -166,7 +172,7 @@ When starting the Fire path pass, split `logic/evolutionSkillDefs/ember.ts` into
 
 - **Tier 1 (Lv. 10)**: `ember-1` (**Ember Wisp**) — `Wisp Detonation` / `Blaze Trail` (orbiting Fire Wisp foundation; seeking burn detonation).
 - **Branch A — Juggernaut (`ember-titan`, Cinder Titan)** → `Molten Faultline` / `Magma Charge` (`bull-rush`):
-  - `ember-inferno` (**Inferno Behemoth**) — `Cataclysm` / `Inferno Leap` (prime candidate for `holdToCharge` meteor sky-crash + gravity inhale).
+  - `ember-inferno` (**Inferno Maw**) — `Cataclysm` (hold-to-inhale wisps/foes → colossal scorched blast) / `Inferno Leap`.
   - `ember-obsidian` (**Obsidian Warlord**) — `Basalt Crown` / `Warlord Stampede` (prime candidate for basalt barrier/fortress or eruption stampede).
   - `ember-caldera` (**Caldera Colossus**) — `Walking Volcano` / `Magma Roll` (prime candidate for `holdToCharge` lava `ramming-roll` leaving magma pools).
 - **Branch B — Pyromancer (`ember-pyro`, Pyre Caller)** → `Pyre Mortar` / `Flashpoint Retreat` (`backstep`):

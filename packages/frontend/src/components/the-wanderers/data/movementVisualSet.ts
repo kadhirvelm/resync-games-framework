@@ -25,6 +25,16 @@ function movementIconPath(key: MovementIconKey): string {
 export const EVOLUTION_MOVEMENT_ICON_OVERRIDES: Readonly<
   Record<string, string>
 > = {
+  "evo-move-ember-archmage":
+    "/the-wanderers/movement/evolution/ember-archmage.png?v=1",
+  "evo-move-ember-comet":
+    "/the-wanderers/movement/evolution/ember-comet.png?v=1",
+  "evo-move-ember-meteor":
+    "/the-wanderers/movement/evolution/ember-meteor.png?v=1",
+  "evo-move-ember-phoenix":
+    "/the-wanderers/movement/evolution/ember-phoenix.png?v=1",
+  "evo-move-ember-sovereign":
+    "/the-wanderers/movement/evolution/ember-sovereign.png?v=1",
   "evo-move-verdant-1": "/the-wanderers/movement/evolution/verdant-1.png?v=1",
   "evo-move-verdant-bastion":
     "/the-wanderers/movement/evolution/verdant-bastion.png?v=1",

@@ -294,6 +294,26 @@ export interface MyceliumInfectionState {
   tickAccumulator: number;
 }
 
+/** Contagious blue-fire curse that burns an enemy, spreads on death, and raises a burning skull companion. */
+export interface BluefireCurseState {
+  /** Damage per second dealt by the blue-fire curse burn. */
+  damagePerSecond: number;
+  /** Remaining hops allowed to spread the curse to neighboring enemies on death. */
+  generationsRemaining: number;
+  /** Hard cap on concurrent summoned burning skulls. */
+  maxSkulls: number;
+  /** Remaining seconds before this host clears the curse. */
+  remainingSeconds: number;
+  /** Attack damage dealt by each blue-fire bolt fired by a raised skull. */
+  skullBoltDamage: number;
+  /** Duration in seconds that each raised burning skull follows the caster. */
+  skullLifetimeSeconds: number;
+  /** World-unit radius scanned when spreading to nearby enemies on death. */
+  spreadRadius: number;
+  /** Accumulator for `0.5s` continual blue-fire damage ticks. */
+  tickAccumulator: number;
+}
+
 /** Runtime enemy instance active in the curated region. */
 export interface EnemyInstance {
   /** Optional boss encounter arena center in world coordinates. */
@@ -308,6 +328,8 @@ export interface EnemyInstance {
   /** Cycling attack pattern counter for multi-pattern Alpha guardians. */
   attackPatternIndex?: number;
   behaviorState?: EnemyBehaviorRuntime;
+  /** Optional contagious blue-fire curse that spreads on death and raises burning skulls. */
+  bluefireCurse?: BluefireCurseState;
   bleedDamagePerSecond: number;
   bleedRemainingSeconds: number;
   bleedTickAccumulator: number;
@@ -323,6 +345,8 @@ export interface EnemyInstance {
   bossZoneRadius?: number;
   burnDamagePerSecond: number;
   burnRemainingSeconds: number;
+  /** Optional additive burn stack count (e.g. from Wildfire Phantoms, capped at `MAX_BURN_STACKS`). */
+  burnStacks?: number;
   burnTickAccumulator: number;
   chillRemainingSeconds: number;
   confusionBuildup: number;
@@ -713,6 +737,8 @@ export interface DyingEnemy {
 export interface ActiveAttackEffect {
   affinity: AffinityPath | null;
   angle: number;
+  /** Optional parabolic flight path for lobbed projectiles (e.g. volcano fireballs). */
+  arc?: { from: GridPoint; peakHeight: number; to: GridPoint };
   color: string;
   durationSeconds: number;
   id: string;

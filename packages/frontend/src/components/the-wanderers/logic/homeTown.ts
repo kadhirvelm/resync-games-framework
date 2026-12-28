@@ -1332,6 +1332,7 @@ export function ascendTowerStaircasePortal(
   const nextEvolutionRuntime = gameplay.evolutionRuntime
     ? {
         ...gameplay.evolutionRuntime,
+        basaltCrowns: [],
         beats: [],
         citadels: [],
         echoes: [],

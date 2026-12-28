@@ -13,7 +13,13 @@ import type {
 import type { EvolutionVersus } from "./evolutionSkills";
 import type { EnemyMarkKind, MarkApplication } from "./marks";
 import type { MeleeModifier, MeleeStatusApplication } from "./meleeSkills";
-import type { ProjectileModifier } from "./rangedProjectiles";
+import type {
+  BluefireCurseConfig,
+  ProjectileModifier,
+} from "./rangedProjectiles";
+
+export type { BluefireCurseConfig } from "./rangedProjectiles";
+
 import type { GridPoint } from "./wandererSimulation";
 
 /** Ground hazard archetype controlling visual style & flavor. */
@@ -35,6 +41,10 @@ export interface MyceliumInfectConfig {
 
 /** Live persistent ground zone dropped by abilities or dodge triggers. */
 export interface GroundHazard {
+  /** Optional world-space orientation angle in radians for directional trail decals. */
+  angle?: number;
+  /** Optional multiplier expanding the status-burn reach beyond the core zone radius. */
+  burnRadiusMultiplier?: number;
   color: string;
   damagePerTick: number;
   /** When true, `velocity` eases down toward zero over the zone's lifetime. */
@@ -48,12 +58,20 @@ export interface GroundHazard {
   kind: GroundHazardKind;
   /** Optional contagious mycelium infection applied to enemies standing inside this zone. */
   myceliumInfect?: MyceliumInfectConfig;
+  /** Starting world position recorded when the zone spawns (used for scorch trails). */
+  originPosition?: GridPoint;
   /** World units enemies are pulled toward the center each tick. */
   pullPerTick?: number;
   ownerTeam?: "enemy" | "player";
   position: GridPoint;
   radius: number;
+  /** Easing curve controlling how `radius` interpolates toward `endRadiusRatio`. */
+  radiusEase?: "linear" | "rapid-grow";
   remainingSeconds: number;
+  /** Number of consumed Echoes orbiting inside this zone as a burning ring. */
+  ringEchoCount?: number;
+  /** When true, spawns fading scorched path decals behind the traveling zone. */
+  scorchTrail?: boolean;
   /** Optional movement slow (`0`..`0.75`) applied to units stepping inside this hazard (defaults to `0.5` for `web`). */
   slowRatio?: number;
   /** Initial radius recorded when `endRadiusRatio` animates zone size over time. */
@@ -305,6 +323,7 @@ export type AbilityEffect =
     }
   | {
       /** Radial AoE burst scaling with Base ATK and/or Max HP (Crab Body Slam / Sephiria Cleave). */
+      bluefireCurse?: BluefireCurseConfig;
       color: string;
       damageScale: number;
       hpScale?: number;
@@ -323,6 +342,8 @@ export type AbilityEffect =
       /** Optional fixed width scale (world units) drawing one rising spire instead of splitting large radii into a cluster. */
       singleSpriteScale?: number;
       statusEffect?: MeleeStatusApplication;
+      /** Optional single enemy target ID so targeted strikes/phantoms hit only their locked prey. */
+      targetEnemyId?: string;
       /** Bonus damage against enemies already in a given state. */
       versus?: EvolutionVersus;
       /** Hand-drawn burst art that overrides the color-based default. */
@@ -337,6 +358,7 @@ export type AbilityEffect =
     }
   | {
       /** Drops a persistent ground hazard (Crab Spinnerets / Pedal Glands / Sephiria Flame Ground). */
+      burnRadiusMultiplier?: number;
       color: string;
       damagePerTick: number;
       /** When true, `velocity` eases down toward zero over the zone's lifetime. */
@@ -352,6 +374,12 @@ export type AbilityEffect =
       /** World units enemies are pulled toward the center each tick. */
       pullPerTick?: number;
       radius: number;
+      /** Easing curve controlling how `radius` interpolates toward `endRadiusRatio`. */
+      radiusEase?: "linear" | "rapid-grow";
+      /** Number of consumed Echoes orbiting inside this zone as a burning ring. */
+      ringEchoCount?: number;
+      /** When true, spawns fading scorched path decals behind the traveling zone. */
+      scorchTrail?: boolean;
       statusEffect?: MeleeStatusApplication;
       tickIntervalSeconds: number;
       /** World units per second the zone travels. */

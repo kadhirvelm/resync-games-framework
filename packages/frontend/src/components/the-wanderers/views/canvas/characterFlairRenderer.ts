@@ -328,7 +328,7 @@ export function drawCharacterEvolutionFlair(
 
   if ((playerDefenseState.tempMoveSpeedRemainingSeconds ?? 0) > 0) {
     const remaining = playerDefenseState.tempMoveSpeedRemainingSeconds ?? 0;
-    const isExpiring = remaining <= 0.8;
+    const isExpiring = remaining <= 0.45;
     const expiryAlpha = isExpiring
       ? 0.45 + Math.sin(timeSeconds * 18) * 0.25
       : 1;
@@ -337,7 +337,7 @@ export function drawCharacterEvolutionFlair(
     if (swiftImg) {
       // Lower primary swirling wind ring around the character's feet
       const baseSize =
-        ppu * 1.62 * scale * (1 + Math.sin(timeSeconds * 6.2) * 0.045);
+        ppu * 1.88 * scale * (1 + Math.sin(timeSeconds * 6.2) * 0.045);
       const baseY = sp.y - ppu * 0.05 * scale;
       ctx.save();
       ctx.translate(sp.x, baseY);
@@ -346,7 +346,7 @@ export function drawCharacterEvolutionFlair(
         1 + Math.cos(timeSeconds * 7.5) * 0.04,
         0.92 + Math.sin(timeSeconds * 6.4) * 0.05,
       );
-      ctx.globalAlpha = 0.88 * expiryAlpha;
+      ctx.globalAlpha = 0.92 * expiryAlpha;
       ctx.drawImage(
         swiftImg,
         -baseSize * 0.5,
@@ -358,9 +358,9 @@ export function drawCharacterEvolutionFlair(
 
       // Secondary mirrored upper gust ribbon drifting softly up around the waist
       const upperCycle = (timeSeconds * 1.6) % 1;
-      const upperSize = ppu * (1.18 + upperCycle * 0.26) * scale;
-      const upperY = sp.y - ppu * (0.22 + upperCycle * 0.24) * scale;
-      const upperAlpha = Math.sin(upperCycle * Math.PI) * 0.52 * expiryAlpha;
+      const upperSize = ppu * (1.32 + upperCycle * 0.28) * scale;
+      const upperY = sp.y - ppu * (0.24 + upperCycle * 0.24) * scale;
+      const upperAlpha = Math.sin(upperCycle * Math.PI) * 0.62 * expiryAlpha;
       if (upperAlpha > 0.03) {
         ctx.save();
         ctx.translate(sp.x, upperY);
@@ -575,6 +575,112 @@ export function drawCharacterEvolutionFlair(
       "#fef08a",
       "#d97706",
     );
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws the front half of the Swift/Haste wind-ribbon aura in front of the
+ * hero sprite so the swirling gusts wrap unmistakably around the character.
+ * @param ctx - Canvas 2D rendering context
+ * @param gameplay - Active gameplay state
+ * @param playerPos - Current player world position
+ * @param camera - Active world camera
+ * @param width - Viewport width in CSS pixels
+ * @param height - Viewport height in CSS pixels
+ * @param timeSeconds - Elapsed animation time in seconds
+ */
+export function drawSwiftWindForeground(
+  ctx: CanvasRenderingContext2D,
+  gameplay: GameplayState,
+  playerPos: GridPoint,
+  camera: WorldCamera,
+  width: number,
+  height: number,
+  timeSeconds: number,
+): void {
+  const remaining =
+    gameplay.playerDefenseState.tempMoveSpeedRemainingSeconds ?? 0;
+  if (remaining <= 0) return;
+
+  const sp = worldToScreen(playerPos, camera, width, height);
+  const ppu = camera.pixelsPerUnit * camera.zoom;
+  const scale = gameplay.stats.characterScale;
+  const isExpiring = remaining <= 0.45;
+  const expiryAlpha = isExpiring ? 0.45 + Math.sin(timeSeconds * 18) * 0.25 : 1;
+  const swiftImg = getSwiftWindVfxImage();
+
+  ctx.save();
+  if (swiftImg) {
+    // Front lower arc of the swirling wind ring around the hero's feet
+    const baseSize =
+      ppu * 1.88 * scale * (1 + Math.sin(timeSeconds * 6.2) * 0.045);
+    const baseY = sp.y - ppu * 0.05 * scale;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(sp.x - baseSize * 0.65, baseY, baseSize * 1.3, baseSize * 0.65);
+    ctx.clip();
+    ctx.translate(sp.x, baseY);
+    ctx.rotate(Math.sin(timeSeconds * 5.2) * 0.06);
+    ctx.scale(
+      1 + Math.cos(timeSeconds * 7.5) * 0.04,
+      0.92 + Math.sin(timeSeconds * 6.4) * 0.05,
+    );
+    ctx.globalAlpha = 0.86 * expiryAlpha;
+    ctx.drawImage(
+      swiftImg,
+      -baseSize * 0.5,
+      -baseSize * 0.5,
+      baseSize,
+      baseSize,
+    );
+    ctx.restore();
+
+    // Front half of the rising waist-level wind ribbon
+    const upperCycle = (timeSeconds * 1.6) % 1;
+    const upperSize = ppu * (1.32 + upperCycle * 0.28) * scale;
+    const upperY = sp.y - ppu * (0.24 + upperCycle * 0.24) * scale;
+    const upperAlpha = Math.sin(upperCycle * Math.PI) * 0.56 * expiryAlpha;
+    if (upperAlpha > 0.03) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(
+        sp.x - upperSize * 0.65,
+        upperY,
+        upperSize * 1.3,
+        upperSize * 0.65,
+      );
+      ctx.clip();
+      ctx.translate(sp.x, upperY);
+      ctx.scale(-1, 0.82);
+      ctx.rotate(Math.sin(timeSeconds * 6.8 + 1.4) * 0.08);
+      ctx.globalAlpha = upperAlpha;
+      ctx.drawImage(
+        swiftImg,
+        -upperSize * 0.5,
+        -upperSize * 0.5,
+        upperSize,
+        upperSize,
+      );
+      ctx.restore();
+    }
+  } else {
+    const fallbackR = ppu * 0.68 * scale;
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineCap = "round";
+    ctx.lineWidth = 2.8;
+    ctx.globalAlpha = 0.78 * expiryAlpha;
+    ctx.beginPath();
+    ctx.ellipse(
+      sp.x,
+      sp.y - ppu * 0.06 * scale,
+      fallbackR,
+      fallbackR * 0.45,
+      0,
+      0.12,
+      Math.PI - 0.12,
+    );
+    ctx.stroke();
   }
   ctx.restore();
 }

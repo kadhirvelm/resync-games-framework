@@ -582,6 +582,12 @@ const BRANCH_FORMS_WITH_CHARGE_CLIP = new Set<string>(["verdant-stag"]);
 /** Playback cadence for the 4-frame bull-rush charge loop (ms per frame). */
 const BRANCH_CHARGE_DURATIONS_MS = [85, 80, 80, 85] as const;
 
+/** Branching forms that ship a dedicated open-mouth `inhale-strip.png` clip. */
+const BRANCH_FORMS_WITH_INHALE_CLIP = new Set<string>(["ember-inferno"]);
+
+/** Playback cadence for the 4-frame Cataclysm inhale loop (ms per frame). */
+const BRANCH_INHALE_DURATIONS_MS = [110, 100, 100, 110] as const;
+
 const branchVisualSetCache = new Map<string, VisualSetDefinition>();
 
 /**
@@ -604,6 +610,7 @@ export function getBranchHeroVisualSet(formId: string): VisualSetDefinition {
 
   const prefix = `the-wanderers-branch-${formId}`;
   const hasChargeClip = BRANCH_FORMS_WITH_CHARGE_CLIP.has(formId);
+  const hasInhaleClip = BRANCH_FORMS_WITH_INHALE_CLIP.has(formId);
   const visualSet: VisualSetDefinition = {
     allowMirrorX: true,
     compatibilityVersion: 1,
@@ -611,7 +618,7 @@ export function getBranchHeroVisualSet(formId: string): VisualSetDefinition {
     fallbackIconRenditionId: `${prefix}-portrait`,
     id: prefix,
     name: `Wanderers Hero (${formId})`,
-    notes: `Animated branching evolution hero form (${formId}) with 8-frame living idle loop, 6-frame walk loop, 3-frame dodge leap, and 3-frame hit recoil${hasChargeClip ? ", plus a 4-frame lowered-head charge loop" : ""}.`,
+    notes: `Animated branching evolution hero form (${formId}) with 8-frame living idle loop, 6-frame walk loop, 3-frame dodge leap, and 3-frame hit recoil${hasChargeClip ? ", plus a 4-frame lowered-head charge loop" : ""}${hasInhaleClip ? ", plus a 4-frame open-mouth inhale loop" : ""}.`,
     schemaVersion: 1,
     slots: [
       {
@@ -673,6 +680,21 @@ export function getBranchHeroVisualSet(formId: string): VisualSetDefinition {
             },
           ]
         : []),
+      ...(hasInhaleClip
+        ? [
+            {
+              allowMirrorX: true,
+              clipName: "inhale",
+              facing: "right" as const,
+              frames: buildHorizontalFrames(BRANCH_INHALE_DURATIONS_MS),
+              layer: "actor" as const,
+              loop: true,
+              pivot: HERO_PIVOT,
+              renditionId: `${prefix}-inhale`,
+              slotId: "inhale",
+            },
+          ]
+        : []),
     ],
     tags: ["hero", "player", "sketchbook", "evolution", formId],
   };
@@ -687,6 +709,18 @@ export function getBranchHeroVisualSet(formId: string): VisualSetDefinition {
  * @returns Query suffix (`"?v=..."` or `""`)
  */
 function getBranchHeroAssetVersionSuffix(formId: string): string {
+  if (formId === "ember-archmage") {
+    return "?v=3";
+  }
+  if (formId === "ember-blitz") {
+    return "?v=3";
+  }
+  if (formId === "ember-inferno") {
+    return "?v=3";
+  }
+  if (formId === "ember-meteor") {
+    return "?v=2";
+  }
   if (formId === "verdant-briar") {
     return "?v=4";
   }
@@ -743,6 +777,13 @@ export function ensureBranchHeroVisualSetRegistered(
   if (BRANCH_FORMS_WITH_CHARGE_CLIP.has(formId)) {
     cache.registerRendition(`${prefix}-charge`, {
       publicUrl: resolveFrontendAssetUrl(`${base}/charge-strip.png?v=1`),
+    });
+  }
+  if (BRANCH_FORMS_WITH_INHALE_CLIP.has(formId)) {
+    cache.registerRendition(`${prefix}-inhale`, {
+      publicUrl: resolveFrontendAssetUrl(
+        `${base}/inhale-strip.png${versionSuffix || "?v=1"}`,
+      ),
     });
   }
   return cache.preloadVisualSet(getBranchHeroVisualSet(formId));

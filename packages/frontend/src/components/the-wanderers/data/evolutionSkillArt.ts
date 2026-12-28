@@ -21,10 +21,12 @@ export const ECHO_SPRITE_SLOT: Record<AffinityPath, EvolutionVfxSlot> = {
 export const UPRIGHT_VFX_SLOTS: ReadonlySet<string> = new Set<EvolutionVfxSlot>(
   [
     "evo-basalt",
+    "evo-basalt-pillar",
     "evo-crystal",
     "evo-ice-spires",
     "evo-obelisk",
     "evo-roots",
+    "evo-starfall-star",
     "evo-stone",
   ],
 );
@@ -97,12 +99,71 @@ export function preloadEvolutionSkillArt(
       if (step.strike.kind === "volley" && step.strike.visualSlot) {
         slots.add(step.strike.visualSlot);
       }
+      if (step.strike.kind === "lob") {
+        if (step.strike.visualSlot) slots.add(step.strike.visualSlot);
+        if (step.strike.impactVfx) slots.add(step.strike.impactVfx);
+        if (step.strike.landingZone?.vfx) {
+          slots.add(step.strike.landingZone.vfx);
+        }
+      }
       if (step.strike.kind === "summon") {
         companionArchetypes.add(step.strike.archetypeId);
+      }
+      if (step.strike.kind === "pillar-formation") {
+        if (step.strike.pillarVfx) slots.add(step.strike.pillarVfx);
+        if (step.strike.projectileVfx) slots.add(step.strike.projectileVfx);
+      }
+      if (step.strike.kind === "chain-phantoms") {
+        if (step.strike.popVfx) slots.add(step.strike.popVfx);
+      }
+      if (step.strike.kind === "sky-barrage") {
+        if (step.strike.circleVfx) slots.add(step.strike.circleVfx);
+        if (step.strike.projectileVfx) slots.add(step.strike.projectileVfx);
+        if (step.strike.impactVfx) slots.add(step.strike.impactVfx);
+      }
+      if (step.strike.kind === "burst" && step.strike.plantBeacon) {
+        if (step.strike.plantBeacon.craterVfx) {
+          slots.add(step.strike.plantBeacon.craterVfx);
+        }
+        if (step.strike.plantBeacon.visualSlot) {
+          slots.add(step.strike.plantBeacon.visualSlot);
+        }
       }
     }
     if (ability.sprout?.vfx) {
       slots.add(ability.sprout.vfx);
+    }
+    if (ability.charge) {
+      slots.add(ability.charge.visualSlot);
+      if (ability.charge.explosionVfx) {
+        slots.add(ability.charge.explosionVfx);
+      }
+      if (ability.charge.scorchVfx) {
+        slots.add(ability.charge.scorchVfx);
+      }
+    }
+    if (
+      typeof movement.params?.visualSlot === "string" &&
+      isEvolutionVfxSlot(movement.params.visualSlot)
+    ) {
+      slots.add(movement.params.visualSlot);
+    }
+    if (
+      typeof movement.params?.explosionVfx === "string" &&
+      isEvolutionVfxSlot(movement.params.explosionVfx)
+    ) {
+      slots.add(movement.params.explosionVfx);
+    }
+    if (
+      slots.has("evo-archmage-burst") ||
+      slots.has("evo-archmage-circle") ||
+      slots.has("evo-archmage-fireball") ||
+      slots.has("evo-archmage-pyre")
+    ) {
+      slots.add("evo-archmage-burst");
+      slots.add("evo-archmage-circle");
+      slots.add("evo-archmage-fireball");
+      slots.add("evo-archmage-pyre");
     }
     if (slots.has("evo-worldtree")) {
       slots.add("evo-worldtree-canopy");
@@ -125,9 +186,50 @@ export function preloadEvolutionSkillArt(
       slots.add("evo-crag-burst");
       slots.add("evo-crag-roll-shell");
     }
+    if (movement.params?.visualTheme === "comet-dash") {
+      slots.add("evo-cinder");
+    }
+    if (movement.params?.visualTheme === "solar-wheel") {
+      slots.add("evo-solar-wheel-tornado");
+      slots.add("evo-cataclysm-scorch");
+    }
+    if (slots.has("evo-sun")) {
+      slots.add("evo-cataclysm-scorch");
+      slots.add("evo-cinder");
+    }
+    if (
+      slots.has("evo-starfall-comet") ||
+      slots.has("evo-starfall-crater") ||
+      slots.has("evo-starfall-star") ||
+      movement.params?.visualTheme === "starfall-hop"
+    ) {
+      slots.add("evo-starfall-comet");
+      slots.add("evo-starfall-crater");
+      slots.add("evo-starfall-star");
+    }
     if (slots.has("evo-tectonic-line") || slots.has("evo-tectonic-burst")) {
       slots.add("evo-tectonic-line");
       slots.add("evo-tectonic-burst");
+    }
+    if (
+      slots.has("evo-phoenix") ||
+      slots.has("evo-phoenix-feather") ||
+      slots.has("evo-phoenix-fire-trail") ||
+      slots.has("evo-phoenix-flame-patch") ||
+      slots.has("evo-phoenix-blast-wave") ||
+      slots.has("evo-phoenix-slide-flame") ||
+      slots.has("evo-phoenix-impact-burst") ||
+      slots.has("evo-phoenix-swoop-form") ||
+      movement.params?.visualTheme === "phoenix"
+    ) {
+      slots.add("evo-phoenix");
+      slots.add("evo-phoenix-blast-wave");
+      slots.add("evo-phoenix-feather");
+      slots.add("evo-phoenix-fire-trail");
+      slots.add("evo-phoenix-flame-patch");
+      slots.add("evo-phoenix-impact-burst");
+      slots.add("evo-phoenix-slide-flame");
+      slots.add("evo-phoenix-swoop-form");
     }
     if (
       slots.has("evo-solstice-burst") ||
@@ -151,6 +253,17 @@ export function preloadEvolutionSkillArt(
     if (movement.params?.visualTheme === "beast-shift") {
       slots.add("evo-beast-shift");
       slots.add("evo-beast-form");
+    }
+    if (movement.params?.visualTheme === "wisp-walk") {
+      slots.add("evo-wisp-king-form");
+      slots.add("evo-bluefire");
+    }
+    if (slots.has("evo-bluefire")) {
+      companionArchetypes.add("bluefire-skull");
+    }
+    if (movement.params?.visualTheme === "flame") {
+      slots.add("evo-flame-aura");
+      slots.add("evo-cinder");
     }
     const affinity = skill.key.split("-")[0] as AffinityPath;
     slots.add(ECHO_SPRITE_SLOT[affinity]);

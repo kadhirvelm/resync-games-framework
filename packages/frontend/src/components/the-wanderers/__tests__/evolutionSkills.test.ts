@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { playCombatEventSounds } from "../audio/combatSounds";
@@ -7,13 +7,18 @@ import {
   getEvolutionVfxSrc,
   preloadEvolutionSkillArt,
 } from "../data/evolutionSkillArt";
+import { getBranchHeroVisualSet } from "../data/heroVisualSet";
+import { resolveMovementAbilityIconUrl } from "../data/movementVisualSet";
 import { ABILITY_CATALOG } from "../logic/abilities";
 import { usesMovementDirectionForCast } from "../logic/evolutionMovement";
 import {
   BRIAR_GUILLOTINE_NEARBY_KILL_RADIUS,
+  beginEvolutionAbilityCharge,
+  computeEvolutionChargedShotStats,
   EMBER_WISP_ORBIT_RADIUS,
   MAX_ECHOES,
   plantEcho,
+  releaseEvolutionAbilityCharge,
 } from "../logic/evolutionRuntime";
 import {
   ECHO_LIFETIME_SECONDS,
@@ -56,6 +61,7 @@ import {
 } from "../logic/livePower";
 import {
   releaseActiveBullRush,
+  releaseActiveCyclone,
   releaseActiveLeap,
   releaseActiveRammingRoll,
 } from "../logic/powerLab/integration/waveBRuntime";
@@ -73,9 +79,15 @@ import {
 } from "../logic/weaponGems/runtime";
 import { generateSketchWorld } from "../logic/worldMap";
 import {
+  drawArchmageFirestormsGround,
+  drawArchmageFirestormsOverhead,
   drawAttackEffects,
+  drawEvolutionFirePhantoms,
+  drawGroundHazards,
   drawPlayerProjectiles,
 } from "../views/canvas/combatVfxRenderer";
+
+import { wanderersMediaCache } from "../views/canvas/visualSetResolver";
 
 const world = generateSketchWorld();
 const collision = liveCollision(world);
@@ -239,7 +251,21 @@ describe("evolution skill book", () => {
         expect(movement.steps.some((s) => s.strike.kind === "plant")).toBe(
           true,
         );
-        expect(ability.steps.some((s) => s.at === "echoes")).toBe(true);
+        expect(
+          ability.steps.some(
+            (s) =>
+              s.at === "echoes" ||
+              Boolean(s.pattern?.extraCountPerEcho) ||
+              s.strike.kind === "chain-phantoms" ||
+              s.strike.kind === "sky-barrage" ||
+              s.strike.kind === "pillar-formation" ||
+              ((s.strike.kind === "zone" ||
+                s.strike.kind === "haste" ||
+                s.strike.kind === "volley" ||
+                s.strike.kind === "ward") &&
+                Boolean(s.strike.consumeEchoes)),
+          ),
+        ).toBe(true);
       }
     }
   });
@@ -395,8 +421,10 @@ describe("evolution runtime", () => {
       expect(cast.castSucceeded).toBe(true);
       let state: GameplayState = {
         ...cast.gameplay,
-        powerLab: releaseActiveRammingRoll(
-          releaseActiveLeap(releaseActiveBullRush(cast.gameplay.powerLab)),
+        powerLab: releaseActiveCyclone(
+          releaseActiveRammingRoll(
+            releaseActiveLeap(releaseActiveBullRush(cast.gameplay.powerLab)),
+          ),
         ),
       };
       let player = cast.wanderer;
@@ -439,18 +467,194 @@ describe("evolution runtime", () => {
     }
   });
 
-  test("Wildfire Lash kills ready the movement skill", () => {
+  test("Wildfire Phantoms consume Wisps, stack Burn across hops, and ready the movement skill on kill", () => {
     const { game } = stage("ember-blitz", 30);
     const moveId = "evo-move-ember-blitz";
+    // Kill reset check
     const fragile = {
       ...game,
       abilityCooldowns: { ...game.abilityCooldowns, [moveId]: 2.5 },
       enemies: game.enemies.map((enemy) => ({ ...enemy, health: 1 })),
     };
-    const cast = castEquippedAbility(fragile, 1, HOME, { x: 1, y: 0 }, 999);
-    const after = advance(cast.gameplay, 0.05);
-    expect(after.enemies).toHaveLength(0);
-    expect(after.abilityCooldowns[moveId] ?? 0).toBeLessThanOrEqual(0);
+    const killCast = castEquippedAbility(fragile, 1, HOME, { x: 1, y: 0 }, 999);
+    const killAfter = advance(killCast.gameplay, 1.5);
+    expect(killAfter.enemies.length).toBeLessThan(fragile.enemies.length);
+    expect(killAfter.abilityCooldowns[moveId] ?? 0).toBeLessThanOrEqual(0);
+
+    // Wisp consumption + phantom count + stacked burn check
+    let wispGame = game;
+    wispGame = plantEcho(wispGame, "ember", { x: HOME.x + 1, y: HOME.y });
+    wispGame = plantEcho(wispGame, "ember", { x: HOME.x - 1, y: HOME.y });
+    wispGame = plantEcho(wispGame, "ember", { x: HOME.x, y: HOME.y + 1 });
+    const castWithWisps = castEquippedAbility(
+      wispGame,
+      1,
+      HOME,
+      { x: 1, y: 0 },
+      999,
+    );
+    const afterSpawn = advance(castWithWisps.gameplay, 0.05);
+    expect(afterSpawn.evolutionRuntime?.echoes ?? []).toHaveLength(0);
+    expect(afterSpawn.evolutionRuntime?.firePhantoms ?? []).toHaveLength(5);
+
+    // Canvas renderer must keep save/restore balanced and pass valid CSS colors to gradients.
+    let saveDepth = 0;
+    const colorStops: string[] = [];
+    const mockCtx = {
+      arc: () => undefined,
+      beginPath: () => undefined,
+      createRadialGradient: () => ({
+        addColorStop: (_offset: number, color: string) => {
+          if (color.includes("#")) {
+            throw new SyntaxError(`Invalid gradient color stop: ${color}`);
+          }
+          colorStops.push(color);
+        },
+      }),
+      drawImage: () => undefined,
+      fill: () => undefined,
+      fillStyle: "",
+      globalAlpha: 1,
+      lineCap: "butt",
+      lineJoin: "miter",
+      lineTo: () => undefined,
+      lineWidth: 1,
+      moveTo: () => undefined,
+      restore: () => {
+        saveDepth -= 1;
+      },
+      rotate: () => undefined,
+      save: () => {
+        saveDepth += 1;
+      },
+      scale: () => undefined,
+      stroke: () => undefined,
+      strokeStyle: "",
+      translate: () => undefined,
+    } as unknown as CanvasRenderingContext2D;
+    drawEvolutionFirePhantoms(
+      mockCtx,
+      afterSpawn.evolutionRuntime?.firePhantoms ?? [],
+      {
+        deadzoneHeight: 0,
+        deadzoneWidth: 0,
+        lerpX: 1,
+        lerpY: 1,
+        pixelsPerUnit: 52,
+        roundPixels: false,
+        x: HOME.x,
+        y: HOME.y,
+        zoom: 1,
+      },
+      800,
+      600,
+      1.2,
+    );
+    expect(saveDepth).toBe(0);
+    expect(colorStops.length).toBeGreaterThan(0);
+
+    const afterHops = advance(afterSpawn, 1.8);
+    const maxBurnStacks = Math.max(
+      ...afterHops.enemies.map((e) => e.burnStacks ?? 0),
+    );
+    expect(maxBurnStacks).toBeGreaterThanOrEqual(2);
+
+    // With only 1 enemy alive, phantoms hit it once, cannot re-hit the same target, and fizzle out after 1.2s
+    const loneGame = { ...game, enemies: game.enemies.slice(0, 1) };
+    const loneCast = castEquippedAbility(
+      loneGame,
+      1,
+      HOME,
+      { x: 1, y: 0 },
+      999,
+    );
+    const afterFirstHit = advance(loneCast.gameplay, 0.5);
+    expect(afterFirstHit.evolutionRuntime?.firePhantoms?.length ?? 0).toBe(2);
+    const afterFizzle = advance(afterFirstHit, 1.4);
+    expect(afterFizzle.evolutionRuntime?.firePhantoms ?? []).toHaveLength(0);
+  });
+
+  test("Wildfire Flash hops once per Space press up to five times within the burst window and resets cooldown + count on any kill", () => {
+    const { actor, game } = stage("ember-blitz", 30, 5);
+    const moveId = "evo-move-ember-blitz";
+    let curGame = game;
+    let curActor = actor;
+    for (let hop = 1; hop <= 4; hop += 1) {
+      const res = castEquippedMovementAbility(
+        curGame,
+        curActor,
+        { x: 1, y: 0 },
+        world,
+      );
+      expect(res.castSucceeded).toBe(true);
+      expect(res.gameplay.evolutionRuntime?.flickerBurst?.hopsRemaining).toBe(
+        5 - hop,
+      );
+      expect(res.gameplay.evolutionRuntime?.flickerBurst?.maxHops).toBe(5);
+      expect(res.gameplay.abilityCooldowns[moveId] ?? 0).toBe(0);
+      curGame = res.gameplay;
+      curActor = res.wanderer;
+    }
+
+    const press5 = castEquippedMovementAbility(
+      curGame,
+      curActor,
+      { x: 1, y: 0 },
+      world,
+    );
+    expect(press5.castSucceeded).toBe(true);
+    expect(press5.gameplay.evolutionRuntime?.flickerBurst).toBeUndefined();
+    expect(press5.gameplay.abilityCooldowns[moveId] ?? 0).toBeGreaterThan(0);
+
+    // Cannot re-hit the same target: with only 1 enemy, press 2 blinks out and ends the burst
+    const loneGame = { ...game, enemies: game.enemies.slice(0, 1) };
+    const loneHop1 = castEquippedMovementAbility(
+      loneGame,
+      actor,
+      { x: 1, y: 0 },
+      world,
+    );
+    const hpAfterHop1 = loneHop1.gameplay.enemies[0]?.health ?? 0;
+    expect(hpAfterHop1).toBeLessThan(DUMMY_HEALTH);
+    const loneHop2 = castEquippedMovementAbility(
+      loneHop1.gameplay,
+      loneHop1.wanderer,
+      { x: 1, y: 0 },
+      world,
+    );
+    expect(loneHop2.castSucceeded).toBe(true);
+    expect(loneHop2.gameplay.enemies[0]?.health).toBe(hpAfterHop1);
+    expect(loneHop2.gameplay.evolutionRuntime?.flickerBurst).toBeUndefined();
+    expect(loneHop2.gameplay.abilityCooldowns[moveId] ?? 0).toBeGreaterThan(0);
+
+    // Expiry path: pressing Space once then waiting past 1.5s applies cooldown
+    const single = castEquippedMovementAbility(
+      game,
+      actor,
+      { x: 1, y: 0 },
+      world,
+    );
+    expect(single.gameplay.evolutionRuntime?.flickerBurst?.hopsRemaining).toBe(
+      4,
+    );
+    const expired = advance(single.gameplay, 1.7);
+    expect(expired.evolutionRuntime?.flickerBurst).toBeUndefined();
+    expect(expired.abilityCooldowns[moveId] ?? 0).toBeGreaterThan(0);
+
+    // Any kill (including a hop kill or basic attack kill) resets both cooldown and hop count
+    const fragile = {
+      ...single.gameplay,
+      enemies: single.gameplay.enemies.map((e) => ({ ...e, health: 1 })),
+    };
+    const killHop = castEquippedMovementAbility(
+      fragile,
+      single.wanderer,
+      { x: 1, y: 0 },
+      world,
+    );
+    expect(killHop.castSucceeded).toBe(true);
+    expect(killHop.gameplay.evolutionRuntime?.flickerBurst).toBeUndefined();
+    expect(killHop.gameplay.abilityCooldowns[moveId] ?? 0).toBe(0);
   });
 
   test("Scythe Reap hits wounded enemies harder", () => {
@@ -2117,6 +2321,7 @@ describe("earth seed-sprout empowerment and chain-sprouting", () => {
     }
 
     expect(cursorAimedKeys.sort()).toEqual([
+      "ember-phoenix",
       "verdant-obsidian",
       "verdant-titan",
     ]);
@@ -2998,67 +3203,270 @@ describe("cross-character reliability & scaling invariants", () => {
     expect(target!.burnRemainingSeconds).toBeGreaterThan(0);
   });
 
-  test("Cinder Titan Molten Faultline slams every orbiting Wisp into a stationary lava pool with camera shake and sound cues", () => {
-    let { game } = stage("ember-titan", 20, 1);
-    for (let i = 0; i < MAX_ECHOES; i += 1) {
-      game = plantEcho(game, "ember", HOME);
-    }
-    // Step once so all 5 wisps are positioned evenly on the orbit ring
-    game = stepGameplayLoop(
-      game,
-      HOME,
-      false,
-      0.05,
-      undefined,
-      () => 0.99,
-      undefined,
-      collision,
-    ).gameplay;
-    const wispPositions = (game.evolutionRuntime?.echoes ?? []).map((e) => ({
-      ...e.position,
-    }));
-    expect(wispPositions).toHaveLength(MAX_ECHOES);
+  test("Cinder Titan Molten Faultline forms a molten pool around the player that consumes orbiting Wisps to grow bigger and last longer", () => {
+    const castWithWisps = (wispCount: number) => {
+      let { game } = stage("ember-titan", 20, 1);
+      for (let i = 0; i < wispCount; i += 1) {
+        game = plantEcho(game, "ember", HOME);
+      }
+      if (wispCount > 0) {
+        game = stepGameplayLoop(
+          game,
+          HOME,
+          false,
+          0.05,
+          undefined,
+          () => 0.99,
+          undefined,
+          collision,
+        ).gameplay;
+      }
+      expect(game.evolutionRuntime?.echoes ?? []).toHaveLength(wispCount);
 
-    const cast = castEquippedAbility(game, 1, HOME, { x: 1, y: 0 }, 999);
-    expect(cast.gameplay.evolutionRuntime?.echoes ?? []).toHaveLength(0);
+      const cast = castEquippedAbility(game, 1, HOME, { x: 1, y: 0 }, 999);
+      expect(cast.gameplay.evolutionRuntime?.echoes ?? []).toHaveLength(0);
 
-    // Step forward so all 5 stationary lava pools and marching slabs fire
-    let after = cast.gameplay;
-    const emitted: string[] = [];
-    let maxShake = 0;
-    for (let i = 0; i < 15; i += 1) {
-      const step = stepGameplayLoop(
-        after,
+      let after = cast.gameplay;
+      const emitted: string[] = [];
+      let maxShake = 0;
+      for (let i = 0; i < 4; i += 1) {
+        const step = stepGameplayLoop(
+          after,
+          HOME,
+          false,
+          1 / 60,
+          undefined,
+          () => 0.99,
+          undefined,
+          collision,
+        );
+        after = step.gameplay;
+        emitted.push(...step.events);
+        maxShake = Math.max(maxShake, after.screenShakeIntensity);
+      }
+      const pools = after.groundHazards.filter((h) => h.kind === "flame");
+      expect(pools).toHaveLength(1);
+      const pool = pools[0];
+      if (!pool) throw new Error("Expected a flame ground hazard pool");
+      expect(pool.velocity).toBeUndefined();
+      expect(
+        Math.hypot(pool.position.x - HOME.x, pool.position.y - HOME.y),
+      ).toBeLessThan(0.05);
+      expect(maxShake).toBeGreaterThanOrEqual(7.5);
+      expect(emitted).toContain("evo-magma");
+      return { after, pool };
+    };
+
+    const base = castWithWisps(0);
+    const two = castWithWisps(2);
+    const full = castWithWisps(MAX_ECHOES);
+
+    expect(base.pool.radius).toBeCloseTo(2.6, 5);
+    expect(base.pool.durationSeconds).toBeCloseTo(4, 5);
+
+    expect(two.pool.radius).toBeCloseTo(2.6 + 2 * 0.6, 5);
+    expect(two.pool.durationSeconds).toBeCloseTo(4 + 2 * 0.6, 5);
+
+    expect(full.pool.radius).toBeCloseTo(2.6 + MAX_ECHOES * 0.6, 5);
+    expect(full.pool.durationSeconds).toBeCloseTo(4 + MAX_ECHOES * 0.6, 5);
+
+    expect(two.pool.radius).toBeGreaterThan(base.pool.radius);
+    expect(two.pool.durationSeconds).toBeGreaterThan(base.pool.durationSeconds);
+    expect(full.pool.radius).toBeGreaterThan(two.pool.radius);
+    expect(full.pool.durationSeconds).toBeGreaterThan(two.pool.durationSeconds);
+
+    // Ongoing damage and burn apply to enemies standing in the pool
+    let ticked = base.after;
+    for (let i = 0; i < 60; i += 1) {
+      ticked = stepGameplayLoop(
+        ticked,
         HOME,
         false,
-        1 / 30,
+        1 / 60,
         undefined,
         () => 0.99,
         undefined,
         collision,
-      );
-      after = step.gameplay;
-      emitted.push(...step.events);
-      maxShake = Math.max(maxShake, after.screenShakeIntensity);
+      ).gameplay;
     }
-    const lavaPools = after.groundHazards.filter((h) => h.kind === "flame");
-    expect(lavaPools).toHaveLength(MAX_ECHOES);
-    expect(maxShake).toBeGreaterThanOrEqual(7.5);
-    expect(emitted).toContain("evo-magma");
-    expect(emitted).toContain("evo-erupt");
+    expect(ticked.enemies[0]?.health).toBeLessThan(DUMMY_HEALTH);
+    expect(ticked.enemies[0]?.burnRemainingSeconds).toBeGreaterThan(0);
+  });
 
-    // Every pool stays stationary right where its orbiting Wisp slammed down
-    for (let i = 0; i < lavaPools.length; i += 1) {
-      const pool = lavaPools[i];
-      const origin = wispPositions[i];
-      expect(pool?.velocity).toBeUndefined();
-      expect(
-        Math.hypot(
-          (pool?.position.x ?? 0) - (origin?.x ?? 0),
-          (pool?.position.y ?? 0) - (origin?.y ?? 0),
-        ),
-      ).toBeLessThan(0.05);
+  test("Ash Runner Comet Dash uses its custom drawn Spacebar icon, fires a longer painted comet trail, and grants Swift immediately on arrival", () => {
+    const iconUrl = resolveMovementAbilityIconUrl({
+      id: "evo-move-ember-comet",
+    });
+    expect(iconUrl).toBe(
+      "/the-wanderers/movement/evolution/ember-comet.png?v=1",
+    );
+    expect(
+      existsSync(
+        join(PUBLIC_ROOT, "the-wanderers/movement/evolution/ember-comet.png"),
+      ),
+    ).toBe(true);
+    expect(preloadEvolutionSkillArt(["evo-move-ember-comet"])).toContain(
+      "evo-cinder",
+    );
+
+    const { actor, game } = stage("ember-comet", 20, 1);
+    const cast = castEquippedMovementAbility(
+      game,
+      actor,
+      { x: 1, y: 0 },
+      world,
+    );
+    const movedDistance = Math.hypot(
+      cast.wanderer.position.x - actor.position.x,
+      cast.wanderer.position.y - actor.position.y,
+    );
+    expect(movedDistance).toBeGreaterThan(5.8);
+    expect(
+      cast.gameplay.powerLab?.visualCues.some(
+        (cue) =>
+          cue.kind === "trail-segment" &&
+          cue.label === "Comet Dash" &&
+          cue.color === "#f97316",
+      ),
+    ).toBe(true);
+
+    let after = cast.gameplay;
+    for (let i = 0; i < 4; i += 1) {
+      after = stepGameplayLoop(
+        after,
+        cast.wanderer.position,
+        false,
+        1 / 60,
+        undefined,
+        () => 0.99,
+        undefined,
+        collision,
+      ).gameplay;
     }
+    expect(after.evolutionRuntime?.echoes ?? []).toHaveLength(1);
+    expect(after.playerDefenseState.tempMoveSpeedRatio).toBeCloseTo(0.2, 5);
+    expect(
+      after.playerDefenseState.tempMoveSpeedRemainingSeconds ?? 0,
+    ).toBeGreaterThan(1.5);
+  });
+
+  test("Ash Runner Comet Flare lights the player on fire in a following burning aura and boosts speed, both increasing per Wisp consumed", () => {
+    const preloaded = preloadEvolutionSkillArt(["evo-class-ember-comet"]);
+    expect(preloaded).toContain("evo-flame-aura");
+    expect(
+      existsSync(join(PUBLIC_ROOT, getEvolutionVfxSrc("evo-flame-aura"))),
+    ).toBe(true);
+
+    const castWithWisps = (wispCount: number) => {
+      let { game } = stage("ember-comet", 20, 1);
+      for (let i = 0; i < wispCount; i += 1) {
+        game = plantEcho(game, "ember", HOME);
+      }
+      if (wispCount > 0) {
+        game = stepGameplayLoop(
+          game,
+          HOME,
+          false,
+          0.05,
+          undefined,
+          () => 0.99,
+          undefined,
+          collision,
+        ).gameplay;
+      }
+      expect(game.evolutionRuntime?.echoes ?? []).toHaveLength(wispCount);
+
+      const cast = castEquippedAbility(game, 1, HOME, { x: 1, y: 0 }, 999);
+      expect(cast.gameplay.evolutionRuntime?.echoes ?? []).toHaveLength(0);
+
+      let after = cast.gameplay;
+      for (let i = 0; i < 4; i += 1) {
+        after = stepGameplayLoop(
+          after,
+          HOME,
+          false,
+          1 / 60,
+          undefined,
+          () => 0.99,
+          undefined,
+          collision,
+        ).gameplay;
+      }
+      const auras = after.groundHazards.filter((h) => h.kind === "flame");
+      expect(auras).toHaveLength(1);
+      const aura = auras[0];
+      if (!aura) throw new Error("Expected a following flame aura");
+      expect(aura.followPlayer).toBe(true);
+      expect(aura.visualParticleSlot).toBe("evo-flame-aura");
+      expect(aura.statusEffect?.kind).toBe("burn");
+      return { after, aura };
+    };
+
+    const base = castWithWisps(0);
+    const two = castWithWisps(2);
+    const full = castWithWisps(MAX_ECHOES);
+
+    expect(base.aura.radius).toBeCloseTo(2.3, 5);
+    expect(base.aura.durationSeconds).toBeCloseTo(3.2, 5);
+    expect(base.after.playerDefenseState.tempMoveSpeedRatio).toBeCloseTo(
+      0.2,
+      5,
+    );
+    expect(base.after.playerDefenseState.tempMoveSpeedMaxSeconds).toBeCloseTo(
+      2.2,
+      5,
+    );
+
+    expect(two.aura.radius).toBeCloseTo(2.3 + 2 * 0.45, 5);
+    expect(two.aura.durationSeconds).toBeCloseTo(3.2 + 2 * 0.6, 5);
+    expect(two.aura.damagePerTick).toBeGreaterThan(base.aura.damagePerTick);
+    expect(two.aura.statusEffect?.magnitude ?? 0).toBeGreaterThan(
+      base.aura.statusEffect?.magnitude ?? 0,
+    );
+    expect(two.after.playerDefenseState.tempMoveSpeedRatio).toBeCloseTo(
+      0.2 + 2 * 0.08,
+      5,
+    );
+    expect(two.after.playerDefenseState.tempMoveSpeedMaxSeconds).toBeCloseTo(
+      2.2 + 2 * 0.4,
+      5,
+    );
+
+    expect(full.aura.radius).toBeCloseTo(2.3 + MAX_ECHOES * 0.45, 5);
+    expect(full.aura.durationSeconds).toBeCloseTo(3.2 + MAX_ECHOES * 0.6, 5);
+    expect(full.aura.damagePerTick).toBeGreaterThan(two.aura.damagePerTick);
+    expect(full.aura.statusEffect?.magnitude ?? 0).toBeGreaterThan(
+      two.aura.statusEffect?.magnitude ?? 0,
+    );
+    expect(full.after.playerDefenseState.tempMoveSpeedRatio).toBeCloseTo(
+      0.2 + MAX_ECHOES * 0.08,
+      5,
+    );
+    expect(full.after.playerDefenseState.tempMoveSpeedMaxSeconds).toBeCloseTo(
+      2.2 + MAX_ECHOES * 0.4,
+      5,
+    );
+
+    // Aura follows the moving Ash Runner and burns enemies around them
+    const movedPos = { x: HOME.x + 1.2, y: HOME.y };
+    let ticked = base.after;
+    for (let i = 0; i < 60; i += 1) {
+      ticked = stepGameplayLoop(
+        ticked,
+        movedPos,
+        false,
+        1 / 60,
+        undefined,
+        () => 0.99,
+        undefined,
+        collision,
+      ).gameplay;
+    }
+    const movedAura = ticked.groundHazards.find((h) => h.kind === "flame");
+    expect(movedAura?.position.x).toBeCloseTo(movedPos.x, 3);
+    expect(movedAura?.position.y).toBeCloseTo(movedPos.y, 3);
+    expect(ticked.enemies[0]?.health).toBeLessThan(DUMMY_HEALTH);
+    expect(ticked.enemies[0]?.burnRemainingSeconds).toBeGreaterThan(0);
   });
 
   test("forged weapons preserve Ember burn and Frost chill, strip Earth basic-attack leech, and honor 1% Siphon Gem", () => {
@@ -3461,5 +3869,1590 @@ describe("frost crystal pylon core mechanic & downstream evolutions", () => {
       ).gameplay;
     }
     expect(next.evolutionRuntime?.echoes).toHaveLength(0);
+  });
+});
+
+describe("Pyre Caller (ember-pyro) rework", () => {
+  test("Flashpoint Retreat leaps forward in an arc and drops drawn burning bombs ticking for 1.5s at origin", () => {
+    const { actor, game } = stage("ember-pyro", 20);
+    const cast = castEquippedMovementAbility(
+      game,
+      actor,
+      { x: 1, y: 0 },
+      world,
+    ).gameplay;
+    const leap = cast.powerLab?.activeLeap;
+    expect(leap?.active).toBe(true);
+    // Leaps forward along aim (+X), never backwards (-X).
+    expect(leap?.to.x ?? HOME.x).toBeGreaterThan(HOME.x + 2);
+    expect(leap?.slamDamageRatio).toBe(0);
+
+    const bombFx = cast.powerLab?.activeMovementEffects?.find(
+      (fx) => fx.kind === "backstep-bombs",
+    );
+    expect(bombFx).toBeDefined();
+    if (bombFx?.kind === "backstep-bombs") {
+      expect(bombFx.bombs).toHaveLength(3);
+      expect(bombFx.bombs[0]).toEqual(HOME);
+      expect(bombFx.maxFuseSeconds).toBeCloseTo(1.5, 5);
+      expect(bombFx.remainingSeconds).toBeCloseTo(1.5, 5);
+      expect(bombFx.visualSlot).toBe("evo-pyre-bomb");
+      expect(bombFx.statusId).toBe("burn");
+    }
+
+    // After 0.6s bombs must still be ticking (not detonated early at the old 0.5s fuse).
+    const midTick = advance(cast, 0.6);
+    const midBombFx = midTick.powerLab?.activeMovementEffects?.find(
+      (fx) => fx.kind === "backstep-bombs",
+    );
+    expect(midBombFx).toBeDefined();
+
+    // After 1.6s total bombs detonate and clear out.
+    const afterBlast = advance(midTick, 1.0);
+    expect(
+      afterBlast.powerLab?.activeMovementEffects?.find(
+        (fx) => fx.kind === "backstep-bombs",
+      ),
+    ).toBeUndefined();
+  });
+
+  test("Pyre Mortar charges into a growing fire cannonball, absorbs Wisps while held, and fires along cursor on release", () => {
+    const { game } = stage("ember-pyro", 20);
+    const ability = getEquippedAbilityInSlot(game, 1);
+    expect(ability?.id).toBe("evo-class-ember-pyro");
+    if (!ability) return;
+
+    // Give the player 3 orbiting Ember Wisps.
+    let seeded = plantEcho(game, "ember", HOME);
+    seeded = plantEcho(seeded, "ember", HOME);
+    seeded = plantEcho(seeded, "ember", HOME);
+    expect(seeded.evolutionRuntime?.echoes).toHaveLength(3);
+
+    const started = beginEvolutionAbilityCharge(
+      seeded,
+      ability.id,
+      1,
+      { x: 1, y: 0 },
+      ability.color,
+    );
+    expect(started?.evolutionRuntime?.activeCharge).toBeDefined();
+    if (!started) return;
+
+    // Hold for 0.8s: charge builds up and Wisps get pulled in one by one.
+    const held = advance(started, 0.8);
+    const midCharge = held.evolutionRuntime?.activeCharge;
+    expect(midCharge).toBeDefined();
+    expect(midCharge?.elapsedSeconds ?? 0).toBeGreaterThan(0.7);
+    expect(midCharge?.absorbedEchoCount ?? 0).toBeGreaterThan(0);
+
+    const baseStats = computeEvolutionChargedShotStats(midCharge!.spec, 0, 0);
+    const grownStats = computeEvolutionChargedShotStats(
+      midCharge!.spec,
+      midCharge!.elapsedSeconds,
+      3,
+    );
+    expect(grownStats.radius).toBeGreaterThan(baseStats.radius);
+    expect(grownStats.damageScale).toBeGreaterThan(baseStats.damageScale);
+
+    // Release straight north (cursor direction); any remaining Wisps are absorbed immediately.
+    const released = releaseEvolutionAbilityCharge(held, HOME, { x: 0, y: 1 });
+    expect(released).not.toBeNull();
+    expect(released?.absorbedEchoCount).toBe(3);
+    expect(released?.gameplay.evolutionRuntime?.activeCharge).toBeUndefined();
+    expect(released?.gameplay.evolutionRuntime?.echoes).toHaveLength(0);
+
+    const fired = advance(released!.gameplay, 0.05);
+    expect(fired.playerProjectiles).toHaveLength(1);
+    const shot = fired.playerProjectiles[0]!;
+    expect(shot.visualSlot).toBe("evo-pyre-cannonball");
+    expect(shot.explosionVisualSlot).toBe("evo-meteor");
+    expect(shot.radius).toBeCloseTo(grownStats.radius, 3);
+    // Travels strictly in cursor direction (+Y).
+    expect(shot.velocity.y).toBeGreaterThan(8);
+    expect(Math.abs(shot.velocity.x)).toBeLessThan(0.5);
+  });
+});
+
+describe("Inferno Maw (ember-inferno) rework", () => {
+  test("Cataclysm inhales enemies & Wisps while held, grows blast area, and unleashes one massive burst on release", () => {
+    const visualSet = getBranchHeroVisualSet("ember-inferno");
+    expect(visualSet.slots.some((slot) => slot.slotId === "inhale")).toBe(true);
+    const preloaded = preloadEvolutionSkillArt(["evo-class-ember-inferno"]);
+    expect(preloaded).toContain("evo-cataclysm-scorch");
+
+    const { game } = stage("ember-inferno", 30, 3);
+    const ability = getEquippedAbilityInSlot(game, 1);
+    expect(ability?.id).toBe("evo-class-ember-inferno");
+    if (!ability) return;
+
+    // Quick-tap release leaves a shorter scorched zone than a charged release
+    const quickStart = beginEvolutionAbilityCharge(
+      game,
+      ability.id,
+      1,
+      { x: 1, y: 0 },
+      ability.color,
+    )!;
+    const quickRelease = releaseEvolutionAbilityCharge(quickStart, HOME, {
+      x: 1,
+      y: 0,
+    })!;
+    expect(quickRelease.events).toContain("evo-cataclysm-burst");
+    const quickDetonated = advance(quickRelease.gameplay, 0.05);
+    const quickScorch = quickDetonated.groundHazards.find(
+      (h) => h.visualParticleSlot === "evo-cataclysm-scorch",
+    );
+    expect(quickScorch).toBeDefined();
+    expect(quickScorch?.durationSeconds).toBeCloseTo(1.0, 2);
+
+    // Seed 3 orbiting Ember Wisps around the Behemoth.
+    let seeded = plantEcho(game, "ember", HOME);
+    seeded = plantEcho(seeded, "ember", HOME);
+    seeded = plantEcho(seeded, "ember", HOME);
+    expect(seeded.evolutionRuntime?.echoes).toHaveLength(3);
+
+    const started = beginEvolutionAbilityCharge(
+      seeded,
+      ability.id,
+      1,
+      { x: 1, y: 0 },
+      ability.color,
+    );
+    expect(started?.evolutionRuntime?.activeCharge?.spec.mode).toBe(
+      "inhale-burst",
+    );
+    if (!started) return;
+
+    // Hold for 0.9s: enemies are pulled inward safely and Wisps get inhaled into the mouth.
+    const held = advance(started, 0.9);
+    const midCharge = held.evolutionRuntime?.activeCharge;
+    expect(midCharge).toBeDefined();
+    expect(midCharge?.absorbedEchoCount ?? 0).toBeGreaterThan(0);
+    for (const [index, enemy] of held.enemies.entries()) {
+      const before = game.enemies[index]?.position.x ?? 0;
+      expect(enemy.position.x).toBeLessThan(before);
+      expect(enemy.position.x).toBeGreaterThan(HOME.x);
+    }
+
+    const baseStats = computeEvolutionChargedShotStats(midCharge!.spec, 0, 0);
+    const grownStats = computeEvolutionChargedShotStats(
+      midCharge!.spec,
+      midCharge!.elapsedSeconds,
+      3,
+    );
+    expect(grownStats.explosionRadius).toBeGreaterThan(
+      baseStats.explosionRadius,
+    );
+    expect(grownStats.damageScale).toBeGreaterThan(baseStats.damageScale);
+
+    // Place a far enemy inside the charged blast ring but outside the tap blast ring.
+    const farEnemyX = HOME.x + grownStats.explosionRadius - 0.6;
+    const withFarEnemy: GameplayState = {
+      ...held,
+      enemies: [
+        ...held.enemies,
+        {
+          ...held.enemies[0]!,
+          health: DUMMY_HEALTH,
+          id: "far-cataclysm-target",
+          position: { x: farEnemyX, y: HOME.y },
+        },
+      ],
+    };
+
+    const released = releaseEvolutionAbilityCharge(withFarEnemy, HOME, {
+      x: 1,
+      y: 0,
+    });
+    expect(released).not.toBeNull();
+    expect(released?.absorbedEchoCount).toBe(3);
+    expect(released?.gameplay.evolutionRuntime?.activeCharge).toBeUndefined();
+    expect(released?.gameplay.evolutionRuntime?.echoes).toHaveLength(0);
+
+    const detonated = advance(released!.gameplay, 0.05);
+    const farAfter = detonated.enemies.find(
+      (e) => e.id === "far-cataclysm-target",
+    );
+    expect(farAfter?.health).toBeLessThan(DUMMY_HEALTH);
+    expect(detonated.playerProjectiles).toHaveLength(0);
+    expect(released?.events).toContain("evo-cataclysm-burst");
+    const fullScorch = detonated.groundHazards.find(
+      (h) => h.visualParticleSlot === "evo-cataclysm-scorch",
+    );
+    expect(fullScorch).toBeDefined();
+    expect(fullScorch?.radius).toBeCloseTo(grownStats.explosionRadius, 3);
+    expect(fullScorch?.durationSeconds ?? 0).toBeGreaterThan(
+      quickScorch?.durationSeconds ?? 0,
+    );
+  });
+});
+
+describe("Obsidian Warlord (ember-obsidian) rework", () => {
+  test("Warlord Stampede uses flame VFX, charges past enemies without carrying them, and ends with a burning mini explosion", () => {
+    const preloaded = preloadEvolutionSkillArt(["evo-move-ember-obsidian"]);
+    expect(preloaded).toContain("evo-flame-aura");
+    expect(preloaded).toContain("evo-cinder");
+    expect(preloaded).toContain("evo-meteor");
+
+    const { actor, game: baseGame } = stage("ember-obsidian", 30, 2);
+    const enemyPass = baseGame.enemies[0]!;
+    const enemyEnd = baseGame.enemies[1]!;
+    const game: GameplayState = {
+      ...baseGame,
+      enemies: [
+        { ...enemyPass, position: { x: HOME.x + 1.8, y: HOME.y } },
+        { ...enemyEnd, position: { x: HOME.x + 5.2, y: HOME.y } },
+      ],
+    };
+
+    const cast = castEquippedMovementAbility(
+      game,
+      actor,
+      { x: 1, y: 0 },
+      world,
+    );
+    expect(cast.castSucceeded).toBe(true);
+    const rushFx = cast.gameplay.powerLab?.activeMovementEffects?.find(
+      (fx) => fx.kind === "bull-rush",
+    );
+    expect(rushFx).toBeDefined();
+    if (rushFx?.kind === "bull-rush") {
+      expect(rushFx.visualTheme).toBe("flame");
+      expect(rushFx.carryEnemies).toBe(false);
+      expect(rushFx.explosionVfx).toBe("evo-meteor");
+      expect(rushFx.statusId).toBe("burn");
+    }
+
+    // Charge right past the first enemy over 0.45s without dragging it along.
+    let sim = cast.gameplay;
+    let pos = { ...HOME };
+    for (let i = 0; i < 27; i += 1) {
+      const step = stepGameplayLoop(
+        sim,
+        pos,
+        isPlayerActivelyEvading(actor, sim),
+        1 / 60,
+        collision.resolveCollision,
+        () => 0.99,
+        undefined,
+        collision,
+      );
+      sim = step.gameplay;
+      if (step.playerPositionOverride) pos = step.playerPositionOverride;
+    }
+    const passed = sim.enemies.find((e) => e.id === enemyPass.id)!;
+    expect(pos.x).toBeGreaterThan(HOME.x + 3.2);
+    expect(passed.position.x).toBeCloseTo(HOME.x + 1.8, 1);
+
+    // Release to trigger the mini explosion right at the stop position.
+    sim = { ...sim, powerLab: releaseActiveBullRush(sim.powerLab) };
+    let sawBlastEffect = false;
+    for (let i = 0; i < 6; i += 1) {
+      const step = stepGameplayLoop(
+        sim,
+        pos,
+        isPlayerActivelyEvading(actor, sim),
+        1 / 60,
+        collision.resolveCollision,
+        () => 0.99,
+        undefined,
+        collision,
+      );
+      sim = step.gameplay;
+      if (step.playerPositionOverride) pos = step.playerPositionOverride;
+      if (
+        sim.activeEffects.some(
+          (fx) =>
+            fx.id.startsWith("rush-blast-") &&
+            fx.visualParticleSlot === "evo-meteor",
+        )
+      ) {
+        sawBlastEffect = true;
+      }
+    }
+    expect(sawBlastEffect).toBe(true);
+    const hitAtEnd = sim.enemies.find((e) => e.id === enemyEnd.id)!;
+    expect(hitAtEnd.burnRemainingSeconds).toBeGreaterThan(0);
+    expect(hitAtEnd.burnDamagePerSecond).toBeGreaterThan(0);
+    expect(sim.evolutionRuntime?.echoes).toHaveLength(3);
+  });
+
+  test("Basalt Crown raises a crown of pillars tallest at center and shorter left/right, fires burning fireballs, adds one pillar per consumed Wisp, and sinks after 5s", () => {
+    const preloaded = preloadEvolutionSkillArt(["evo-class-ember-obsidian"]);
+    expect(preloaded).toContain("evo-basalt-pillar");
+    expect(preloaded).toContain("evo-cinder");
+
+    const advance = (initial: GameplayState, seconds: number) => {
+      let state = initial;
+      const steps = Math.max(1, Math.round(seconds * 60));
+      let sawFireball = false;
+      for (let i = 0; i < steps; i += 1) {
+        state = stepGameplayLoop(
+          state,
+          HOME,
+          false,
+          1 / 60,
+          collision.resolveCollision,
+          () => 0.99,
+          undefined,
+          collision,
+        ).gameplay;
+        if (
+          state.playerProjectiles.some((p) => p.visualSlot === "evo-cinder")
+        ) {
+          sawFireball = true;
+        }
+      }
+      return { sawFireball, state };
+    };
+
+    const runWithWisps = (wispCount: number) => {
+      const { game: baseGame } = stage("ember-obsidian", 30, 1);
+      const target = baseGame.enemies[0];
+      if (!target) throw new Error("Missing target dummy");
+      let seeded: GameplayState = {
+        ...baseGame,
+        enemies: [{ ...target, position: { x: HOME.x + 3.4, y: HOME.y } }],
+      };
+      for (let i = 0; i < wispCount; i += 1) {
+        seeded = plantEcho(seeded, "ember", HOME);
+      }
+      const cast = castEquippedAbility(seeded, 1, HOME, { x: 1, y: 0 }, 999);
+      expect(cast.manaSpent).toBeGreaterThan(0);
+      expect(cast.gameplay.evolutionRuntime?.echoes).toHaveLength(0);
+
+      // Step one beat so the crown spawns onto `evolutionRuntime.basaltCrowns`.
+      const spawned = advance(cast.gameplay, 0.05).state;
+      const crown = spawned.evolutionRuntime?.basaltCrowns?.[0];
+      expect(crown).toBeDefined();
+      const mid = advance(spawned, 1.4);
+      const expired = advance(mid.state, 4.1);
+      return {
+        crown,
+        expired: expired.state,
+        mid: mid.state,
+        sawFireball: mid.sawFireball,
+      };
+    };
+
+    const base = runWithWisps(0);
+    expect(base.crown?.pillars).toHaveLength(5);
+    const center = base.crown?.pillars.find((p) => p.slotIndex === 0);
+    const innerRight = base.crown?.pillars.find((p) => p.slotIndex === 1);
+    const outerRight = base.crown?.pillars.find((p) => p.slotIndex === 2);
+    const innerLeft = base.crown?.pillars.find((p) => p.slotIndex === -1);
+    const outerLeft = base.crown?.pillars.find((p) => p.slotIndex === -2);
+    expect(center).toBeDefined();
+    expect(innerRight).toBeDefined();
+    expect(outerRight).toBeDefined();
+    expect(innerLeft).toBeDefined();
+    expect(outerLeft).toBeDefined();
+    // Tallest center pillar, stepping down symmetrically left & right like a crown.
+    expect(center?.heightScale ?? 0).toBeGreaterThan(
+      innerRight?.heightScale ?? 0,
+    );
+    expect(innerRight?.heightScale ?? 0).toBeGreaterThan(
+      outerRight?.heightScale ?? 0,
+    );
+    expect(innerLeft?.heightScale).toBeCloseTo(innerRight?.heightScale ?? 0, 3);
+    expect(outerLeft?.heightScale).toBeCloseTo(outerRight?.heightScale ?? 0, 3);
+    expect(innerLeft?.position.x ?? 0).toBeLessThan(HOME.x);
+    expect(innerRight?.position.x ?? 0).toBeGreaterThan(HOME.x);
+
+    expect(base.sawFireball).toBe(true);
+    expect(base.mid.enemies[0]?.burnRemainingSeconds ?? 0).toBeGreaterThan(0);
+    expect(base.mid.playerBarrier.amount).toBeGreaterThan(0);
+    // Sinks away and expires after 5s.
+    expect(base.expired.evolutionRuntime?.basaltCrowns).toHaveLength(0);
+
+    const empowered = runWithWisps(2);
+    expect(empowered.crown?.pillars).toHaveLength(7);
+    expect(empowered.mid.playerBarrier.amount).toBeGreaterThan(
+      base.mid.playerBarrier.amount,
+    );
+  });
+});
+
+describe("Caldera Core (ember-caldera) rework", () => {
+  test("Magma Roll spits a fireball that pushes enemies away and burns them, then rapidly pulls the player in and adds 2 Wisps", () => {
+    const { actor, game } = stage("ember-caldera", 30, 1);
+    const enemyStart = { x: HOME.x + 2.4, y: HOME.y };
+    const seeded: GameplayState = {
+      ...game,
+      enemies: [{ ...game.enemies[0]!, position: { ...enemyStart } }],
+    };
+
+    const cast = castEquippedMovementAbility(
+      seeded,
+      actor,
+      { x: 1, y: 0 },
+      world,
+    );
+    expect(cast.castSucceeded).toBe(true);
+    const warpFx = cast.gameplay.powerLab?.activeMovementEffects?.find(
+      (fx) => fx.kind === "delayed-warp",
+    );
+    expect(warpFx?.kind).toBe("delayed-warp");
+    if (warpFx?.kind === "delayed-warp") {
+      expect(warpFx.visualTheme).toBe("magma-pull");
+      expect(warpFx.visualSlot).toBe("evo-pyre-cannonball");
+      expect(warpFx.statusId).toBe("burn");
+    }
+
+    let state = cast.gameplay;
+    let pos = { ...cast.wanderer.position };
+    let sawEnemyBurned = false;
+    let sawEnemyPushed = false;
+    // Advance through the spit phase (0.32s) first: fireball pushes & burns enemy while player stays near start
+    for (let i = 0; i < 16; i += 1) {
+      const stepped = stepGameplayLoop(
+        state,
+        pos,
+        false,
+        1 / 60,
+        collision.resolveCollision,
+        () => 0.99,
+        undefined,
+        collision,
+      );
+      state = stepped.gameplay;
+      pos = stepped.playerPositionOverride ?? pos;
+      const e = state.enemies[0];
+      if (e && e.burnRemainingSeconds > 0) sawEnemyBurned = true;
+      if (e && e.position.x > enemyStart.x + 0.5) sawEnemyPushed = true;
+    }
+    expect(sawEnemyBurned).toBe(true);
+    expect(sawEnemyPushed).toBe(true);
+    // Player has not yet snapped to the end of the spit phase
+    expect(pos.x).toBeLessThan(HOME.x + 2.0);
+
+    // Advance through the rapid pull-in phase + wisp arrival beats
+    for (let i = 0; i < 24; i += 1) {
+      const stepped = stepGameplayLoop(
+        state,
+        pos,
+        false,
+        1 / 60,
+        collision.resolveCollision,
+        () => 0.99,
+        undefined,
+        collision,
+      );
+      state = stepped.gameplay;
+      pos = stepped.playerPositionOverride ?? pos;
+    }
+    expect(pos.x).toBeGreaterThan(HOME.x + 4.5);
+    const wisps = (state.evolutionRuntime?.echoes ?? []).filter(
+      (echo) => echo.affinity === "ember",
+    );
+    expect(wisps).toHaveLength(2);
+  });
+
+  test("Walking Volcano uses evo-walking-volcano, spits lobbed fireballs that leave small lava pools, and consumes Wisps for extra fireballs", () => {
+    const runWithWisps = (wispCount: number) => {
+      const { game } = stage("ember-caldera", 30, 1);
+      const target = game.enemies[0]!;
+      let seeded: GameplayState = {
+        ...game,
+        enemies: [{ ...target, position: { x: HOME.x + 3.1, y: HOME.y } }],
+      };
+      for (let i = 0; i < wispCount; i += 1) {
+        seeded = plantEcho(seeded, "ember", HOME);
+      }
+      const cast = castEquippedAbility(seeded, 1, HOME, { x: 1, y: 0 }, 999);
+      expect(cast.manaSpent).toBeGreaterThan(0);
+      expect(cast.gameplay.evolutionRuntime?.echoes ?? []).toHaveLength(0);
+
+      const beats = cast.gameplay.evolutionRuntime?.beats ?? [];
+      const lobBeats = beats.filter((b) => b.strike.kind === "lob");
+      const after = advance(cast.gameplay, 1.3);
+      return { after, lobBeats };
+    };
+
+    const base = runWithWisps(0);
+    // 6 waves * 2 fireballs/wave = 12 lobbed fireballs
+    expect(base.lobBeats).toHaveLength(12);
+    const volcanoZone = base.after.groundHazards.find(
+      (h) => h.visualParticleSlot === "evo-walking-volcano",
+    );
+    expect(volcanoZone).toBeDefined();
+    expect(volcanoZone?.followPlayer).toBe(true);
+    // At least one wave has landed and spawned small evo-lava-pool hazards
+    const lavaPools = base.after.groundHazards.filter(
+      (h) => h.visualParticleSlot === "evo-lava-pool",
+    );
+    expect(lavaPools.length).toBeGreaterThanOrEqual(2);
+    expect(lavaPools[0]?.radius).toBeCloseTo(1.35, 2);
+
+    const empowered = runWithWisps(3);
+    // 6 waves * (2 + 3 Wisps) = 30 lobbed fireballs around the Caldera Core
+    expect(empowered.lobBeats).toHaveLength(30);
+    const empoweredPools = empowered.after.groundHazards.filter(
+      (h) => h.visualParticleSlot === "evo-lava-pool",
+    );
+    expect(empoweredPools.length).toBeGreaterThan(lavaPools.length);
+  });
+
+  test("Cinder Witchking Wisp Walk morphs into wisp first, surges forward, stays phasing, and burns enemies on contact", () => {
+    const preloaded = preloadEvolutionSkillArt(["evo-move-ember-hellfire"]);
+    expect(preloaded).toContain("evo-wisp-king-form");
+    expect(preloaded).toContain("evo-bluefire");
+
+    const { actor, game } = stage("ember-hellfire", 30, 1);
+    const enemy = game.enemies[0]!;
+    const seeded: GameplayState = {
+      ...game,
+      enemies: [
+        {
+          ...enemy,
+          health: 1500,
+          id: "wisp-target",
+          maxHealth: 1500,
+          position: { x: HOME.x + 2.4, y: HOME.y },
+        },
+      ],
+    };
+    const cast = castEquippedMovementAbility(
+      seeded,
+      actor,
+      { x: 1, y: 0 },
+      world,
+    );
+    const form = cast.gameplay.powerLab?.movementForm;
+    expect(form?.transformKind).toBe("spirit");
+    expect(form?.transformVisualTheme).toBe("wisp-walk");
+    expect(form?.transformDurationSeconds).toBeCloseTo(2.2, 5);
+    expect(form?.transformDash).toBeDefined();
+    expect(form?.transformContactBurn).toBeDefined();
+
+    // First frame stays near origin during the brief morph-in beat before surging
+    const firstStep = stepGameplayLoop(
+      cast.gameplay,
+      HOME,
+      false,
+      1 / 60,
+      collision.resolveCollision,
+      () => 0.99,
+      undefined,
+      collision,
+    );
+    expect(firstStep.playerPositionOverride?.x ?? HOME.x).toBeCloseTo(
+      HOME.x,
+      2,
+    );
+
+    // Step through the surge dash (0.08s delay + 0.24s dash) while passing through the enemy
+    let state = firstStep.gameplay;
+    let pos = firstStep.playerPositionOverride ?? HOME;
+    for (let i = 0; i < 24; i += 1) {
+      const stepped = stepGameplayLoop(
+        state,
+        pos,
+        false,
+        1 / 60,
+        collision.resolveCollision,
+        () => 0.99,
+        undefined,
+        collision,
+      );
+      state = stepped.gameplay;
+      pos = stepped.playerPositionOverride ?? pos;
+    }
+
+    // Surged forward through the enemy and stayed transformed in wisp form
+    expect(pos.x).toBeGreaterThan(HOME.x + 4.0);
+    expect(state.powerLab?.movementForm.transformKind).toBe("spirit");
+    expect(state.powerLab?.movementForm.transformVisualTheme).toBe("wisp-walk");
+    expect(
+      state.powerLab?.movementForm.transformRemainingSeconds ?? 0,
+    ).toBeGreaterThan(1.5);
+    const burned = state.enemies.find((e) => e.id === "wisp-target");
+    expect(burned?.burnRemainingSeconds ?? 0).toBeGreaterThan(0);
+
+    // Wait past total duration to verify clean expiry back to normal
+    for (let i = 0; i < 140; i += 1) {
+      state = stepGameplayLoop(
+        state,
+        pos,
+        false,
+        1 / 60,
+        collision.resolveCollision,
+        () => 0.99,
+        undefined,
+        collision,
+      ).gameplay;
+    }
+    expect(state.powerLab?.movementForm.transformKind).toBeNull();
+    expect(state.powerLab?.movementForm.transformVisualTheme).toBeUndefined();
+    expect(state.powerLab?.movementForm.transformContactBurn).toBeUndefined();
+  });
+
+  test("Cinder Witchking Bluefire Curse spreads on death like an infection and raises burning skulls that shoot nearby enemies", () => {
+    const { game } = stage("ember-hellfire", 30, 0);
+    const dummyBase = stage("ember-hellfire", 30, 1).game.enemies[0]!;
+    const doomed = {
+      ...dummyBase,
+      health: 20,
+      id: "bf-doomed",
+      maxHealth: 20,
+      position: { x: HOME.x + 1.5, y: HOME.y },
+    };
+    const neighbor = {
+      ...dummyBase,
+      health: 2000,
+      id: "bf-neighbor",
+      maxHealth: 2000,
+      position: { x: HOME.x + 5.6, y: HOME.y },
+    };
+    const seeded: GameplayState = { ...game, enemies: [doomed, neighbor] };
+    const cast = castEquippedAbility(seeded, 1, HOME, { x: 1, y: 0 }, 999);
+    expect(cast.manaSpent).toBeGreaterThan(0);
+
+    // Step until initial Bluefire Curse burst kills `bf-doomed`
+    let state = cast.gameplay;
+    let sawSkullProjectile = false;
+    let neighborHealthDroppedFromSkull = false;
+    for (let i = 0; i < 90; i += 1) {
+      state = stepGameplayLoop(
+        state,
+        HOME,
+        false,
+        1 / 60,
+        collision.resolveCollision,
+        () => 0.99,
+        undefined,
+        collision,
+      ).gameplay;
+      if (state.playerProjectiles.some((proj) => proj.color === "#38bdf8")) {
+        sawSkullProjectile = true;
+      }
+      const n = state.enemies.find((e) => e.id === "bf-neighbor");
+      if (n && n.health < 2000) neighborHealthDroppedFromSkull = true;
+    }
+
+    // Doomed enemy died -> raised a burning skull companion
+    expect(state.enemies.find((e) => e.id === "bf-doomed")).toBeUndefined();
+    const skulls = state.companions.filter(
+      (c) => c.archetypeId === "bluefire-skull",
+    );
+    expect(skulls.length).toBeGreaterThanOrEqual(1);
+    expect(skulls[0]?.combatRole).toBe("ranged");
+    expect(skulls[0]?.visualSet?.id).toBe(
+      "the-wanderers-companion-bluefire-skull",
+    );
+    expect(skulls[0]?.remainingLifetimeSeconds ?? 0).toBeGreaterThan(0);
+
+    // Infection spread to the nearby neighbor (`bf-neighbor`) outside the initial 4.2u burst
+    const infectedNeighbor = state.enemies.find((e) => e.id === "bf-neighbor");
+    expect(infectedNeighbor?.bluefireCurse).toBeDefined();
+    expect(infectedNeighbor?.bluefireCurse?.generationsRemaining).toBe(2);
+    expect(infectedNeighbor?.burnRemainingSeconds ?? 0).toBeGreaterThan(0);
+
+    // Raised burning skull shoots blue fire bolts at the nearby enemy
+    expect(sawSkullProjectile).toBe(true);
+    expect(neighborHealthDroppedFromSkull).toBe(true);
+  });
+
+  test("Phoenix Ascendant Phoenix Flight transforms, plunges onto impact circle with camera shake + SFX, and slides forward burning strictly from the center forward for 3.5s", () => {
+    const preloaded = preloadEvolutionSkillArt([
+      "evo-move-ember-phoenix",
+      "evo-class-ember-phoenix",
+    ]);
+    expect(preloaded).toContain("evo-phoenix");
+    expect(preloaded).toContain("evo-phoenix-blast-wave");
+    expect(preloaded).toContain("evo-phoenix-feather");
+    expect(preloaded).toContain("evo-phoenix-fire-trail");
+    expect(preloaded).toContain("evo-phoenix-flame-patch");
+    expect(preloaded).toContain("evo-phoenix-impact-burst");
+    expect(preloaded).toContain("evo-phoenix-slide-flame");
+    expect(preloaded).toContain("evo-phoenix-swoop-form");
+
+    const { actor, game } = stage("ember-phoenix", 30, 1);
+    const cast = castEquippedMovementAbility(
+      game,
+      actor,
+      { x: 1, y: 0 },
+      world,
+    );
+    expect(cast.castSucceeded).toBe(true);
+    const moveId = "evo-move-ember-phoenix";
+    expect(cast.gameplay.powerLab?.activeLeap?.charging).toBe(true);
+    expect(cast.gameplay.powerLab?.activeLeap?.visualTheme).toBe("phoenix");
+    expect(cast.gameplay.abilityCooldowns[moveId] ?? 0).toBe(0);
+
+    let charging = cast.gameplay;
+    for (let tick = 0; tick < 75; tick += 1) {
+      charging = stepGameplayLoop(
+        charging,
+        HOME,
+        false,
+        1 / 60,
+        collision.resolveCollision,
+        () => 0.99,
+        undefined,
+        collision,
+        undefined,
+        { x: 1, y: 0 },
+      ).gameplay;
+    }
+
+    const chargedLeap = charging.powerLab?.activeLeap;
+    expect(chargedLeap?.chargeRatio).toBe(1);
+    expect(chargedLeap?.peakHeight ?? 0).toBeGreaterThan(10);
+    const impactX = chargedLeap?.impactPoint?.x ?? HOME.x + 12;
+    const slideEndX = chargedLeap?.to.x ?? impactX + 6;
+    expect(slideEndX).toBeGreaterThan(impactX + 2);
+    // Position an enemy inside the forward slide path to verify sweep hit + burn.
+    const targetEnemy = charging.enemies[0]!;
+    let flying: GameplayState = {
+      ...charging,
+      enemies: [
+        {
+          ...targetEnemy,
+          id: "phoenix-target",
+          position: { x: impactX + 1.5, y: HOME.y },
+        },
+      ],
+      powerLab: releaseActiveLeap(charging.powerLab),
+    };
+
+    let maxHeight = 0;
+    let maxShake = 0;
+    let sawLaunchCue = false;
+    let sawLandCue = false;
+    let sawImpactBurst = false;
+    let sawPhoenixCrash = false;
+    for (let tick = 0; tick < 95; tick += 1) {
+      const step = stepGameplayLoop(
+        flying,
+        flying.powerLab?.activeLeap?.from ?? HOME,
+        false,
+        1 / 60,
+        collision.resolveCollision,
+        () => 0.99,
+        undefined,
+        collision,
+      );
+      flying = step.gameplay;
+      const leap = flying.powerLab?.activeLeap;
+      if (leap?.active && !leap.charging) {
+        maxHeight = Math.max(maxHeight, leap.height);
+      }
+      maxShake = Math.max(maxShake, flying.screenShakeIntensity);
+      if (step.events.includes("evo-phoenix-launch")) sawLaunchCue = true;
+      if (step.events.includes("evo-phoenix-land")) sawLandCue = true;
+      if (
+        flying.activeEffects.some(
+          (fx) =>
+            fx.id.startsWith("phoenix-impact-") &&
+            fx.visualParticleSlot === "evo-phoenix-impact-burst",
+        )
+      ) {
+        sawImpactBurst = true;
+      }
+      if (
+        flying.activeEffects.some(
+          (fx) =>
+            fx.id.startsWith("phoenix-crash-") &&
+            fx.visualParticleSlot === "evo-phoenix",
+        )
+      ) {
+        sawPhoenixCrash = true;
+      }
+      if (!flying.powerLab?.activeLeap?.active && sawPhoenixCrash) break;
+    }
+
+    expect(maxHeight).toBeGreaterThan(10.5);
+    expect(maxShake).toBeGreaterThanOrEqual(15);
+    expect(sawLaunchCue).toBe(true);
+    expect(sawLandCue).toBe(true);
+    expect(sawImpactBurst).toBe(true);
+    expect(sawPhoenixCrash).toBe(true);
+    expect(flying.abilityCooldowns[moveId] ?? 0).toBeGreaterThan(2);
+    // Takeoff Wisp (1) + full-charge landing Wisps (4) = full 5 orbiting Wisps
+    expect(flying.evolutionRuntime?.echoes).toHaveLength(5);
+    // Every burning trail patch starts STRICTLY at the center of the impact circle (`impactX`) forward!
+    const trailHazards = flying.groundHazards.filter(
+      (h) => h.visualParticleSlot === "evo-phoenix-fire-trail",
+    );
+    expect(trailHazards.length).toBeGreaterThanOrEqual(4);
+    expect(trailHazards[0]?.durationSeconds).toBeCloseTo(3.5, 2);
+    expect(trailHazards.every((h) => h.position.x >= impactX - 0.15)).toBe(
+      true,
+    );
+    // Must not set `trailGroupId` (which hijacks rendering into the boss ribbon renderer)
+    expect(trailHazards.every((h) => !h.trailGroupId)).toBe(true);
+    // Enemy along the forward slide took damage + burn
+    const hitTarget = flying.enemies.find((e) => e.id === "phoenix-target");
+    expect(hitTarget?.health ?? DUMMY_HEALTH).toBeLessThan(DUMMY_HEALTH);
+    expect(hitTarget?.burnRemainingSeconds ?? 0).toBeGreaterThan(0);
+
+    // Quick-tap flight plants 1 takeoff + 1 landing Wisp (2 total)
+    const tapCast = castEquippedMovementAbility(
+      game,
+      actor,
+      { x: 1, y: 0 },
+      world,
+    );
+    let tapFlying: GameplayState = {
+      ...tapCast.gameplay,
+      powerLab: releaseActiveLeap(tapCast.gameplay.powerLab),
+    };
+    for (let tick = 0; tick < 80; tick += 1) {
+      tapFlying = stepGameplayLoop(
+        tapFlying,
+        tapFlying.powerLab?.activeLeap?.from ?? HOME,
+        false,
+        1 / 60,
+        collision.resolveCollision,
+        () => 0.99,
+        undefined,
+        collision,
+      ).gameplay;
+      if (!tapFlying.powerLab?.activeLeap?.active) break;
+    }
+    expect(tapFlying.evolutionRuntime?.echoes).toHaveLength(2);
+  });
+
+  test("Phoenix Ascendant Phoenix Barrage spawns large orbiting feathers that consume Wisps to heal and return to orbit when enemies die", () => {
+    const { game: baseGame } = stage("ember-phoenix", 30, 1);
+    const maxHp = baseGame.stats.maxHealth;
+    let gameWithWisps: GameplayState = {
+      ...baseGame,
+      enemies: [],
+    };
+    // Plant 3 orbiting Ember Wisps before casting Phoenix Barrage
+    for (let i = 0; i < 3; i += 1) {
+      gameWithWisps = plantEcho(gameWithWisps, "ember", {
+        x: HOME.x + 1.5,
+        y: HOME.y,
+      });
+    }
+    const cast = castEquippedAbility(
+      gameWithWisps,
+      1,
+      HOME,
+      { x: 1, y: 0 },
+      999,
+      undefined,
+      () => 0.99,
+    );
+    expect(cast.manaSpent).toBeGreaterThan(0);
+    expect(cast.gameplay.evolutionRuntime?.echoes ?? []).toHaveLength(0);
+
+    // Step forward briefly so cast + echo beats fire and accumulate playerHealAmount
+    let afterSpawn = cast.gameplay;
+    let totalHeal = 0;
+    for (let tick = 0; tick < 12; tick += 1) {
+      const step = stepGameplayLoop(
+        afterSpawn,
+        HOME,
+        false,
+        1 / 60,
+        undefined,
+        () => 0.99,
+        undefined,
+        collision,
+      );
+      afterSpawn = step.gameplay;
+      totalHeal += step.playerHealAmount;
+    }
+    const feathers = afterSpawn.playerProjectiles.filter(
+      (p) => p.visualSlot === "evo-phoenix-feather",
+    );
+    // 4 base feathers + 3 Wisp feathers = 7 large orbiting burning feathers
+    expect(feathers).toHaveLength(7);
+    expect(feathers[0]?.radius ?? 0).toBeGreaterThanOrEqual(0.7);
+    expect(feathers[0]?.maxLifetimeSeconds).toBeCloseTo(8, 1);
+    // 3 Wisps * 3.5% max HP healed
+    expect(totalHeal).toBeGreaterThanOrEqual(Math.floor(maxHp * 0.035) * 3 - 2);
+
+    // Spawn a fragile enemy so feathers chase out, kill it, and return to orbit around the player
+    const fragileEnemy = {
+      ...baseGame.enemies[0]!,
+      health: 1,
+      id: "fragile-prey",
+      maxHealth: 1,
+      position: { x: HOME.x + 5.5, y: HOME.y },
+    };
+    let hunting: GameplayState = {
+      ...afterSpawn,
+      enemies: [fragileEnemy],
+    };
+    hunting = advance(hunting, 1.4);
+    expect(
+      hunting.enemies.find((e) => e.id === "fragile-prey"),
+    ).toBeUndefined();
+    const returningFeathers = hunting.playerProjectiles.filter(
+      (p) => p.visualSlot === "evo-phoenix-feather",
+    );
+    // Feathers persist and return to orbit instead of vanishing after killing the enemy
+    expect(returningFeathers).toHaveLength(7);
+    expect(returningFeathers.every((p) => p.isOrbitWaiting)).toBe(true);
+  });
+
+  test("Solar Sovereign Solar Wheel becomes a fast fire tornado pulling enemies in, and Newborn Sun rapidly grows and consumes Wisps into a burning ring", () => {
+    const { actor, game: baseGame } = stage("ember-sovereign", 30, 1);
+    const moveDef = baseGame.equippedMovementAbility;
+    expect(resolveMovementAbilityIconUrl(moveDef)).toBe(
+      "/the-wanderers/movement/evolution/ember-sovereign.png?v=1",
+    );
+    const preloaded = preloadEvolutionSkillArt([
+      baseGame.equippedAbilities[1]?.id,
+      moveDef?.id,
+    ]);
+    expect(preloaded).toContain("evo-solar-wheel-tornado");
+    expect(preloaded).toContain("evo-sun");
+    expect(preloaded).toContain("evo-cataclysm-scorch");
+    expect(preloaded).toContain("evo-cinder");
+
+    // 1. Solar Wheel pulls a nearby enemy inward while spinning quickly forward
+    const enemy = {
+      ...baseGame.enemies[0]!,
+      health: DUMMY_HEALTH,
+      id: "sw-target",
+      maxHealth: DUMMY_HEALTH,
+      position: { x: HOME.x + 1.8, y: HOME.y + 2.7 },
+      stunRemainingSeconds: 60,
+    };
+    const castMove = castEquippedMovementAbility(
+      { ...baseGame, enemies: [enemy] },
+      actor,
+      { x: 1, y: 0 },
+      world,
+    );
+    const activeCy = castMove.gameplay.powerLab?.activeMovementEffects?.find(
+      (fx) => fx.kind === "cyclone",
+    );
+    expect(activeCy?.kind).toBe("cyclone");
+    const moveId = moveDef?.id ?? "evo-move-ember-sovereign";
+    // Cooldown stays paused while Space is held
+    expect(castMove.gameplay.abilityCooldowns[moveId] ?? 0).toBe(0);
+    if (activeCy?.kind === "cyclone") {
+      expect(activeCy.visualTheme).toBe("solar-wheel");
+      expect(activeCy.heldMode).toBe(true);
+      expect(activeCy.maxHoldDurationSeconds).toBeGreaterThanOrEqual(3.5);
+      expect(activeCy.pullRadius).toBeGreaterThan(activeCy.radius);
+      expect(activeCy.pullStrength).toBeGreaterThan(0);
+    }
+    // Staying held keeps the tornado active beyond 0.44s, pulls enemies in, and ignites more Wisps over time
+    const afterSpin = advance(castMove.gameplay, 1.55);
+    expect(
+      afterSpin.powerLab?.activeMovementEffects?.some(
+        (fx) => fx.kind === "cyclone" && fx.visualTheme === "solar-wheel",
+      ),
+    ).toBe(true);
+    expect(afterSpin.abilityCooldowns[moveId] ?? 0).toBe(0);
+    // 1 initial Wisp (0.22s) + 2 duration-scaled Wisps (0.65s, 1.30s) = 3 Wisps
+    expect(
+      afterSpin.evolutionRuntime?.echoes.length ?? 0,
+    ).toBeGreaterThanOrEqual(3);
+    const pulled = afterSpin.enemies.find((e) => e.id === "sw-target");
+    expect(pulled).toBeDefined();
+    // Enemy started at y + 2.7 and must be pulled closer to the tornado's y=0 path
+    expect(Math.abs((pulled?.position.y ?? 99) - HOME.y)).toBeLessThan(2.5);
+
+    // Releasing Space ends the tornado and starts its cooldown
+    const releasedMove: GameplayState = {
+      ...afterSpin,
+      powerLab: releaseActiveCyclone(afterSpin.powerLab),
+    };
+    const afterRelease = advance(releasedMove, 0.05);
+    expect(
+      afterRelease.powerLab?.activeMovementEffects?.some(
+        (fx) => fx.kind === "cyclone",
+      ),
+    ).toBe(false);
+    expect(afterRelease.abilityCooldowns[moveId] ?? 0).toBeGreaterThan(2);
+
+    // 2. Newborn Sun starts small, rapidly grows larger, lasts 4s, travels far, and consumes Wisps into a burning ring
+    let withWisps = plantEcho(baseGame, "ember", HOME);
+    withWisps = plantEcho(withWisps, "ember", HOME);
+    withWisps = plantEcho(withWisps, "ember", HOME);
+    expect(withWisps.evolutionRuntime?.echoes).toHaveLength(3);
+
+    const castSun = castEquippedAbility(
+      withWisps,
+      1,
+      HOME,
+      { x: 1, y: 0 },
+      999,
+      undefined,
+      () => 0.99,
+    );
+    const steppedStart = advance(castSun.gameplay, 1 / 60);
+    expect(steppedStart.evolutionRuntime?.echoes).toHaveLength(0);
+    const sunStart = steppedStart.groundHazards.find(
+      (h) => h.visualParticleSlot === "evo-sun",
+    );
+    expect(sunStart).toBeDefined();
+    expect(sunStart?.durationSeconds).toBeCloseTo(4.0, 2);
+    expect(sunStart?.ringEchoCount).toBe(3);
+    expect(sunStart?.radiusEase).toBe("rapid-grow");
+    expect(sunStart?.scorchTrail).toBe(true);
+    expect(sunStart?.originPosition).toBeDefined();
+    const initialRadius = sunStart?.radius ?? 0;
+    const initialX = sunStart?.position.x ?? HOME.x;
+
+    // By 2.5s the sun has rapidly swollen to giant size and traveled far across the arena
+    const steppedFar = advance(steppedStart, 2.5);
+    const sunFar = steppedFar.groundHazards.find(
+      (h) => h.visualParticleSlot === "evo-sun",
+    );
+    expect(sunFar).toBeDefined();
+    expect(sunFar!.radius).toBeGreaterThan(initialRadius * 3.0);
+    expect(sunFar!.position.x).toBeGreaterThan(initialX + 9.5);
+    expect(sunFar!.burnRadiusMultiplier).toBeCloseTo(1.9, 2);
+
+    // An enemy standing outside the core radius but inside the wide golden burn halo still gets burned
+    const outerTargetY = sunFar!.position.y + sunFar!.radius * 1.45;
+    const withOuterEnemy: GameplayState = {
+      ...steppedFar,
+      enemies: [
+        {
+          ...baseGame.enemies[0]!,
+          burnDamagePerSecond: 0,
+          burnRemainingSeconds: 0,
+          health: DUMMY_HEALTH,
+          id: "outer-burn-target",
+          maxHealth: DUMMY_HEALTH,
+          position: { x: sunFar!.position.x, y: outerTargetY },
+          stunRemainingSeconds: 60,
+        },
+      ],
+    };
+    const afterOuterTick = advance(withOuterEnemy, 0.35);
+    const outerBurned = afterOuterTick.enemies.find(
+      (e) => e.id === "outer-burn-target",
+    );
+    expect(outerBurned?.burnRemainingSeconds ?? 0).toBeGreaterThan(0);
+  });
+
+  test("Cinder Witchking Bluefire Curse instantly turns orbiting Wisps into burning skulls", () => {
+    const { game } = stage("ember-hellfire", 30, 0);
+    let seeded: GameplayState = game;
+    for (let i = 0; i < 3; i += 1) {
+      seeded = plantEcho(seeded, "ember", HOME);
+    }
+    expect(seeded.evolutionRuntime?.echoes ?? []).toHaveLength(3);
+
+    const cast = castEquippedAbility(seeded, 1, HOME, { x: 1, y: 0 }, 999);
+    expect(cast.manaSpent).toBeGreaterThan(0);
+    expect(cast.gameplay.evolutionRuntime?.echoes ?? []).toHaveLength(0);
+
+    const stepped = stepGameplayLoop(
+      cast.gameplay,
+      HOME,
+      false,
+      1 / 60,
+      collision.resolveCollision,
+      () => 0.99,
+      undefined,
+      collision,
+    ).gameplay;
+
+    const skulls = stepped.companions.filter(
+      (c) => c.archetypeId === "bluefire-skull",
+    );
+    expect(skulls).toHaveLength(3);
+    expect(skulls[0]?.combatRole).toBe("ranged");
+    expect(skulls[0]?.remainingLifetimeSeconds).toBeCloseTo(7, 1);
+    expect(skulls[0]?.visualSet?.id).toBe(
+      "the-wanderers-companion-bluefire-skull",
+    );
+    expect(stepped.playerProjectiles).toHaveLength(0);
+  });
+
+  test("Starfall Striker E crashes 5 stars into cracked craters that persist for 10s, explodes burning fragments, drops extra stars per consumed Wisp, and preloads all bespoke VFX", () => {
+    const slots = preloadEvolutionSkillArt([
+      "evo-class-ember-meteor",
+      "evo-move-ember-meteor",
+    ]);
+    expect(slots).toContain("evo-starfall-comet");
+    expect(slots).toContain("evo-starfall-crater");
+    expect(slots).toContain("evo-starfall-star");
+
+    const { game } = stage("ember-meteor", 30, 1);
+    const cast = castEquippedAbility(game, 1, HOME, { x: 1, y: 0 }, 999);
+    // Advance mid-barrage to verify burning star-fragment projectiles erupt on impact.
+    let sim = cast.gameplay;
+    let sawImpactBurningFrag = false;
+    for (let i = 0; i < 28; i += 1) {
+      sim = advance(sim, 0.05);
+      if (
+        sim.playerProjectiles.some(
+          (p) =>
+            p.visualSlot === "evo-starfall-comet" &&
+            p.statusEffects?.some((s) => s.kind === "burn"),
+        )
+      ) {
+        sawImpactBurningFrag = true;
+      }
+    }
+    expect(sawImpactBurningFrag).toBe(true);
+    const after = sim;
+
+    const stars = after.evolutionRuntime?.fallenStars ?? [];
+    expect(stars).toHaveLength(5);
+    expect(stars[0]?.durationSeconds).toBe(10);
+    // Stars fan out across a wide constellation with zero overlapping craters.
+    let maxPairDist = 0;
+    let minPairDist = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < stars.length; i += 1) {
+      for (let j = i + 1; j < stars.length; j += 1) {
+        const a = stars[i];
+        const b = stars[j];
+        if (!a || !b) continue;
+        const d = Math.hypot(
+          a.position.x - b.position.x,
+          a.position.y - b.position.y,
+        );
+        maxPairDist = Math.max(maxPairDist, d);
+        minPairDist = Math.min(minPairDist, d);
+      }
+    }
+    expect(maxPairDist).toBeGreaterThan(6.5);
+    expect(minPairDist).toBeGreaterThanOrEqual(3.2);
+    expect(
+      after.activeEffects.some(
+        (fx) => fx.visualParticleSlot === "evo-starfall-crater",
+      ),
+    ).toBe(true);
+
+    // Stars fade out and expire cleanly after 10s.
+    const expired = advance(after, 10.5);
+    expect(expired.evolutionRuntime?.fallenStars ?? []).toHaveLength(0);
+
+    // Consuming 2 orbiting Wisps drops 2 extra crashing stars (5 + 2 = 7) and trims cooldown.
+    let withWisps = plantEcho(game, "ember", HOME);
+    withWisps = plantEcho(withWisps, "ember", HOME);
+    const wispCast = castEquippedAbility(
+      withWisps,
+      1,
+      HOME,
+      { x: 1, y: 0 },
+      999,
+    );
+    expect(wispCast.gameplay.evolutionRuntime?.echoes ?? []).toHaveLength(0);
+    expect(
+      wispCast.gameplay.abilityCooldowns["evo-class-ember-meteor"],
+    ).toBeCloseTo(3.3, 2);
+    const afterWisps = advance(wispCast.gameplay, 1.5);
+    expect(afterWisps.evolutionRuntime?.fallenStars ?? []).toHaveLength(7);
+  });
+
+  test("Starfall Striker Space hops to the nearest fallen star on a much reduced cooldown (0.4s)", () => {
+    const { actor, game } = stage("ember-meteor", 30, 1);
+    const moveAbility = buildClassMovementAbilityForEvolution(
+      "ember",
+      3,
+      "ember-meteor",
+    );
+    expect(moveAbility).toBeDefined();
+    let state = setEquippedMovementAbility(game, moveAbility!);
+    // Drop 5 stars near the enemy ahead of the player
+    const castE = castEquippedAbility(state, 1, HOME, { x: 1, y: 0 }, 999);
+    state = advance(castE.gameplay, 1.4);
+    const stars = state.evolutionRuntime?.fallenStars ?? [];
+    expect(stars.length).toBeGreaterThanOrEqual(2);
+
+    const hopped = castEquippedMovementAbility(
+      state,
+      actor,
+      { x: 1, y: 0 },
+      world,
+    );
+    expect(hopped.castSucceeded).toBe(true);
+    expect(hopped.gameplay.abilityCooldowns[moveAbility!.id]).toBeCloseTo(
+      0.4,
+      2,
+    );
+    expect(hopped.gameplay.evolutionRuntime?.starfallHop?.phase).toBe(
+      "hopping",
+    );
+    expect(hopped.gameplay.evolutionRuntime?.starfallHop?.calledNewStar).toBe(
+      false,
+    );
+
+    const targetStarPos = hopped.gameplay.evolutionRuntime?.starfallHop?.target;
+    expect(targetStarPos).toBeDefined();
+
+    // Advance through the hop flight until landing.
+    let sim = hopped.gameplay;
+    let pos = actor.position;
+    const emitted: string[] = [];
+    let sawStarFragments = false;
+    let sawBurningFragment = false;
+    for (let i = 0; i < 12; i += 1) {
+      const stepped = stepGameplayLoop(
+        sim,
+        pos,
+        false,
+        0.05,
+        collision.resolveCollision,
+        () => 0.99,
+        undefined,
+        collision,
+      );
+      sim = stepped.gameplay;
+      pos = stepped.playerPositionOverride ?? pos;
+      emitted.push(...stepped.events);
+      const frags = sim.playerProjectiles.filter(
+        (p) => p.visualSlot === "evo-starfall-comet",
+      );
+      if (frags.length >= 6) {
+        sawStarFragments = true;
+      }
+      if (frags.some((p) => p.statusEffects?.some((s) => s.kind === "burn"))) {
+        sawBurningFragment = true;
+      }
+    }
+    expect(emitted).toContain("evo-starfall-hop");
+    expect(sawStarFragments).toBe(true);
+    expect(sawBurningFragment).toBe(true);
+    expect(sim.evolutionRuntime?.starfallHop).toBeUndefined();
+    expect(
+      Math.hypot(pos.x - targetStarPos!.x, pos.y - targetStarPos!.y),
+    ).toBeLessThan(0.2);
+    expect(
+      (sim.evolutionRuntime?.echoes ?? []).filter(
+        (e) => e.affinity === "ember",
+      ),
+    ).toHaveLength(1);
+  });
+
+  test("Starfall Striker Space without nearby stars calls one crashing down first then hops on a longer cooldown (2.2s)", () => {
+    const { actor, game } = stage("ember-meteor", 30, 1);
+    const moveAbility = buildClassMovementAbilityForEvolution(
+      "ember",
+      3,
+      "ember-meteor",
+    );
+    expect(moveAbility).toBeDefined();
+    const state = setEquippedMovementAbility(game, moveAbility!);
+    const cast = castEquippedMovementAbility(
+      state,
+      actor,
+      { x: 1, y: 0 },
+      world,
+    );
+    expect(cast.castSucceeded).toBe(true);
+    expect(cast.gameplay.abilityCooldowns[moveAbility!.id]).toBeCloseTo(2.2, 2);
+    expect(cast.gameplay.evolutionRuntime?.starfallHop?.phase).toBe(
+      "calling-star",
+    );
+    expect(cast.gameplay.evolutionRuntime?.starfallHop?.calledNewStar).toBe(
+      true,
+    );
+
+    let sim = cast.gameplay;
+    let pos = actor.position;
+    const emitted: string[] = [];
+    for (let i = 0; i < 20; i += 1) {
+      const stepped = stepGameplayLoop(
+        sim,
+        pos,
+        false,
+        0.05,
+        collision.resolveCollision,
+        () => 0.99,
+        undefined,
+        collision,
+      );
+      sim = stepped.gameplay;
+      pos = stepped.playerPositionOverride ?? pos;
+      emitted.push(...stepped.events);
+    }
+    expect(emitted).toContain("evo-starfall-impact");
+    expect(emitted).toContain("evo-starfall-hop");
+    expect(sim.evolutionRuntime?.fallenStars).toHaveLength(1);
+    expect(sim.evolutionRuntime?.starfallHop).toBeUndefined();
+    expect(pos.x).toBeGreaterThan(HOME.x + 4.5);
+    expect(
+      (sim.evolutionRuntime?.echoes ?? []).filter(
+        (e) => e.affinity === "ember",
+      ),
+    ).toHaveLength(2);
+  });
+
+  test("Starfall Striker Space hops to the fallen star closest to the cursor", () => {
+    const { actor, game } = stage("ember-meteor", 30, 1);
+    const moveAbility = buildClassMovementAbilityForEvolution(
+      "ember",
+      3,
+      "ember-meteor",
+    );
+    expect(moveAbility).toBeDefined();
+    const starNear = {
+      craterSeed: 1,
+      durationSeconds: 10,
+      elapsedSeconds: 0.5,
+      id: "star-near",
+      position: { x: HOME.x + 3, y: HOME.y },
+      pulseTimer: 0,
+      radius: 0.92,
+      remainingSeconds: 9.5,
+      rotationRad: 0,
+      scale: 1,
+    };
+    const starFar = {
+      ...starNear,
+      id: "star-far",
+      position: { x: HOME.x + 7.5, y: HOME.y + 1.5 },
+    };
+    const state = setEquippedMovementAbility(
+      {
+        ...game,
+        evolutionRuntime: {
+          beats: [],
+          echoes: [],
+          fallenStars: [starNear, starFar],
+          nextEchoId: 1,
+        },
+      },
+      moveAbility!,
+    );
+
+    const aimedHop = castEquippedMovementAbility(
+      state,
+      actor,
+      { x: 1, y: 0 },
+      world,
+      { cursorWorld: { x: HOME.x + 7.6, y: HOME.y + 1.4 } },
+    );
+    expect(aimedHop.castSucceeded).toBe(true);
+    expect(aimedHop.gameplay.evolutionRuntime?.starfallHop?.starId).toBe(
+      "star-far",
+    );
+
+    const fallbackHop = castEquippedMovementAbility(
+      state,
+      actor,
+      { x: 1, y: 0 },
+      world,
+    );
+    expect(fallbackHop.castSucceeded).toBe(true);
+    expect(fallbackHop.gameplay.evolutionRuntime?.starfallHop?.starId).toBe(
+      "star-near",
+    );
+  });
+});
+
+describe("Ember Archmage", () => {
+  /** Returns a camera and canvas tracking sprite draws and saved alpha across frames. */
+  function archmageCanvas() {
+    const stack: number[] = [];
+    let draws = 0;
+    const mockCtx = {
+      arc: () => undefined,
+      beginPath: () => undefined,
+      createRadialGradient: () => ({ addColorStop: () => undefined }),
+      drawImage: () => {
+        draws++;
+      },
+      ellipse: () => undefined,
+      fill: () => undefined,
+      fillStyle: "",
+      globalAlpha: 1,
+      lineCap: "butt",
+      lineJoin: "miter",
+      lineTo: () => undefined,
+      lineWidth: 1,
+      moveTo: () => undefined,
+      restore: () => {
+        mockCtx.globalAlpha = stack.pop() ?? Number.NaN;
+      },
+      rotate: () => undefined,
+      save: () => {
+        stack.push(mockCtx.globalAlpha);
+      },
+      scale: () => undefined,
+      setLineDash: () => undefined,
+      stroke: () => undefined,
+      strokeStyle: "",
+      translate: () => undefined,
+    } as unknown as CanvasRenderingContext2D;
+    const cam = {
+      deadzoneHeight: 0,
+      deadzoneWidth: 0,
+      lerpX: 1,
+      lerpY: 1,
+      pixelsPerUnit: 52,
+      roundPixels: false,
+      x: HOME.x,
+      y: HOME.y,
+      zoom: 1,
+    };
+    return { cam, drawCount: () => draws, mockCtx, stack };
+  }
+
+  test("Ember Archmage Arcane Drift leaves pulsating burning fire zones at both takeoff and landing", () => {
+    const requested: string[] = [];
+    const cache = {
+      getImage: (src: string) => {
+        requested.push(src);
+        return null;
+      },
+    } as never;
+    const slots = preloadEvolutionSkillArt(
+      ["evo-ability-ember-archmage", "evo-move-ember-archmage"],
+      cache,
+    );
+    expect(slots).toContain("evo-archmage-pyre");
+    expect(slots).toContain("evo-archmage-circle");
+    expect(slots).toContain("evo-archmage-fireball");
+    expect(slots).toContain("evo-archmage-burst");
+    expect(requested.length).toBeGreaterThanOrEqual(4);
+    expect(
+      resolveMovementAbilityIconUrl(
+        buildClassMovementAbilityForEvolution("ember", 3, "ember-archmage"),
+      ),
+    ).toContain("ember-archmage.png");
+
+    const { actor, game } = stage("ember-archmage", 30, 1);
+    const moveRes = castEquippedMovementAbility(
+      game,
+      actor,
+      { x: 1, y: 0 },
+      world,
+    );
+    expect(moveRes.castSucceeded).toBe(true);
+    expect(moveRes.wanderer.position.x).toBeCloseTo(HOME.x + 7.2);
+
+    let settled = moveRes.gameplay;
+    for (let tick = 0; tick < 12; tick += 1) {
+      settled = stepGameplayLoop(
+        settled,
+        moveRes.wanderer.position,
+        false,
+        1 / 60,
+        undefined,
+        () => 0.99,
+        undefined,
+        collision,
+      ).gameplay;
+    }
+    const pyreZones = settled.groundHazards.filter(
+      (h) => h.visualParticleSlot === "evo-archmage-pyre",
+    );
+    expect(pyreZones.length).toBe(2);
+    const { mockCtx, cam, stack, drawCount } = archmageCanvas();
+    const image = spyOn(wanderersMediaCache, "getImage").mockReturnValue({
+      crossOrigin: null,
+      naturalHeight: 512,
+      naturalWidth: 512,
+      onerror: null,
+      onload: null,
+      src: "pyre",
+    });
+    try {
+      for (let frame = 1; frame <= 3; frame++) {
+        drawGroundHazards(mockCtx, pyreZones, cam, 1280, 720, frame / 60);
+        expect(drawCount()).toBe(frame * 2);
+        expect(stack).toHaveLength(0);
+        expect(mockCtx.globalAlpha).toBe(1);
+      }
+    } finally {
+      image.mockRestore();
+    }
+    const [pyreA, pyreB] = pyreZones;
+    expect(pyreA && pyreB).toBeTruthy();
+    if (!pyreA || !pyreB) return;
+    expect(
+      Math.hypot(
+        pyreA.position.x - pyreB.position.x,
+        pyreA.position.y - pyreB.position.y,
+      ),
+    ).toBeGreaterThan(2.5);
+    expect(settled.evolutionRuntime?.echoes.length).toBe(2);
+
+    // An enemy standing on the departure pyre gets burned by the pulsating fire!
+    const burningCheck = advance(settled, 1.0);
+    const departureEnemy = burningCheck.enemies[0];
+    expect((departureEnemy?.burnRemainingSeconds ?? 0) > 0).toBe(true);
+  });
+
+  test("Ember Archmage Arcane Firestorm consumes Wisps to rain more spinning fireballs faster and boost attack speed", () => {
+    // Compare 0 Wisps vs 4 Wisps.
+    const baseStage = stage("ember-archmage", 30, 5);
+    const baseCast = castEquippedAbility(
+      baseStage.game,
+      1,
+      HOME,
+      { x: 1, y: 0 },
+      999,
+    );
+    const baseStormState = advance(baseCast.gameplay, 0.12);
+    const baseStorm = baseStormState.evolutionRuntime?.firestorms?.[0];
+    expect(baseStorm).toBeDefined();
+    expect(baseStorm?.consumedEchoCount).toBe(0);
+    expect(baseStorm?.totalFireballs).toBe(16);
+    expect(
+      baseStormState.playerDefenseState.tempAttackSpeedRatio ?? 0,
+    ).toBeCloseTo(0.15, 3);
+
+    let wispGame = baseStage.game;
+    for (let i = 0; i < 4; i += 1) {
+      wispGame = plantEcho(wispGame, "ember", HOME);
+    }
+    const wispCast = castEquippedAbility(
+      wispGame,
+      1,
+      HOME,
+      { x: 1, y: 0 },
+      999,
+    );
+    const wispStormState = advance(wispCast.gameplay, 0.12);
+    const wispStorm = wispStormState.evolutionRuntime?.firestorms?.[0];
+    expect(wispStorm).toBeDefined();
+    expect(wispStorm?.consumedEchoCount).toBe(4);
+    expect(wispStorm?.totalFireballs).toBe(36);
+    expect(wispStorm!.fireIntervalSeconds).toBeLessThan(
+      baseStorm!.fireIntervalSeconds,
+    );
+    expect(wispStorm!.radius).toBeGreaterThan(baseStorm!.radius);
+    expect(wispStormState.evolutionRuntime?.echoes).toHaveLength(0);
+    expect(
+      wispStormState.playerDefenseState.tempAttackSpeedRatio ?? 0,
+    ).toBeCloseTo(0.55, 3);
+    expect(
+      (wispStormState.playerDefenseState.tempAttackSpeedRemainingSeconds ?? 0) >
+        3.5,
+    ).toBe(true);
+
+    // Spinning fireballs are actively plummeting down in flight and render cleanly.
+    const midFlight = advance(wispStormState, 0.35);
+    const stormMid = midFlight.evolutionRuntime?.firestorms?.[0];
+    expect((stormMid?.meteors.length ?? 0) > 0).toBe(true);
+
+    const { mockCtx, cam, stack } = archmageCanvas();
+    drawArchmageFirestormsGround(
+      mockCtx,
+      midFlight.evolutionRuntime?.firestorms ?? [],
+      cam,
+      1280,
+      720,
+      1.2,
+    );
+    drawArchmageFirestormsOverhead(
+      mockCtx,
+      midFlight.evolutionRuntime?.firestorms ?? [],
+      cam,
+      1280,
+      720,
+      1.2,
+    );
+    expect(stack).toHaveLength(0);
+
+    // Letting the storm run rains impacts that damage and burn enemies inside the wide radius.
+    const afterStorm = advance(midFlight, 2.0);
+    const totalDamage = afterStorm.enemies.reduce(
+      (sum, e) => sum + (e.maxHealth - e.health),
+      0,
+    );
+    expect(totalDamage).toBeGreaterThan(0);
+    expect(
+      afterStorm.enemies.some((e) => (e.burnRemainingSeconds ?? 0) > 0),
+    ).toBe(true);
   });
 });

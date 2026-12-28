@@ -265,12 +265,13 @@ export function queueEvolutionMovement(
       movementInvulnSeconds(pair.movement),
     ),
   };
-  // Bespoke runtime-driven movements (`monolith` leap, `crag` roll, `mycelium` burrow)
+  // Bespoke runtime-driven movements (`monolith` leap, `phoenix` leap, `crag` roll, `mycelium` burrow)
   // emit their own crash/detonation VFX and Echoes directly from `applyEvolutionMovementEvents`.
   const hasBespokeTouchdownEvent =
     (pair.movement.mechanic === "leap" &&
       pair.movement.params.holdToCharge &&
-      pair.movement.params.visualTheme === "monolith") ||
+      (pair.movement.params.visualTheme === "monolith" ||
+        pair.movement.params.visualTheme === "phoenix")) ||
     (pair.movement.mechanic === "ramming-roll" &&
       pair.movement.params.holdToCharge &&
       pair.movement.params.visualTheme === "crag") ||
@@ -281,6 +282,7 @@ export function queueEvolutionMovement(
       affinity,
       aim,
       color,
+      from: { ...origin },
       steps: [],
     });
   }

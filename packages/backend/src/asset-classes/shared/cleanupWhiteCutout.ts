@@ -549,6 +549,12 @@ function selectProtectedBodyBounds(
 ): ProtectedBodyBounds {
   const corePixelSet = new Set<number>();
   const protectedBodies = components.slice(0, presetConfig.maxBodyCount);
+  const mainBody = components[0];
+  if (presetConfig.maxBodyCount === 1 && mainBody) {
+    protectedBodies.push(
+      ...selectBeltedLowerBellyComponents(components, mainBody),
+    );
+  }
   for (const body of protectedBodies) {
     for (const pixel of body.pixels) {
       corePixelSet.add(pixel);
@@ -589,6 +595,30 @@ function selectProtectedBodyBounds(
     midTopY: upper.minY + upperHeight * 0.25,
     right: Math.max(upper.maxX, lower.maxX) - inset,
   };
+}
+
+/**
+ * Protects lower-belly white regions separated from the main torso by a belt
+ * so `single-body-character` removes an oversized halo pocket above the head
+ * without punching holes in the lower body directly underneath the belt.
+ */
+function selectBeltedLowerBellyComponents(
+  components: readonly WhiteComponent[],
+  main: WhiteComponent,
+): WhiteComponent[] {
+  const mainWidth = main.maxX - main.minX + 1;
+  const mainHeight = main.maxY - main.minY + 1;
+  const maxBeltGap = Math.round(mainHeight * 0.25);
+  const tiltOverlapY = Math.round(mainHeight * 0.12);
+  const tiltMarginX = Math.round(mainWidth * 0.08);
+  return components.slice(1).filter((comp) => {
+    const gapBelowMain = comp.minY - main.maxY;
+    if (gapBelowMain < -tiltOverlapY || gapBelowMain > maxBeltGap) return false;
+    if (comp.cy < main.maxY - Math.round(mainHeight * 0.08)) return false;
+    if (comp.cx < main.minX - tiltMarginX) return false;
+    if (comp.cx > main.maxX + tiltMarginX) return false;
+    return comp.haloTransparentRatio < 0.35;
+  });
 }
 
 /** Returns true when a near-white component should remain opaque. */

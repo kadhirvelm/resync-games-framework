@@ -6,6 +6,7 @@ import {
   extractBossVisualKey,
   tagBossVfxOutputs,
 } from "../data/bossParticleSet";
+import { getEvolutionCompanionVisualSet } from "../data/companionVisualSet";
 import { getEnemyVisualSet } from "../data/enemyVisualSet";
 import {
   type AffinityPath,
@@ -26,6 +27,7 @@ import {
   type ActiveAbilityDefinition,
   absorbDamageWithBarrier,
   applyPlayerSlow,
+  type BluefireCurseConfig,
   EMPTY_BARRIER_STATE,
   EMPTY_DEFENSIVE_STATE,
   type GroundHazard,
@@ -158,6 +160,7 @@ import {
   BASIC_ATTACK_HALF_ANGLE_RAD,
   BASIC_ATTACK_RANGE,
   type BaseStats,
+  type BluefireCurseState,
   BOSS_DEATH_DURATION_SECONDS,
   BOSS_DEATH_HITSTOP_SECONDS,
   CLASS_ABILITY_SLOT_INDEX,
@@ -258,6 +261,7 @@ import {
   computeMeleeStrikeOffsets,
   evaluateWeaponSignatureHit,
   isTargetInWeaponHitVolume,
+  MAX_BURN_STACKS,
   MAX_POISON_STACKS,
   MELEE_WEAPON_CATALOG,
   type MeleeModifier,
@@ -3635,6 +3639,8 @@ function damageEnemy(
 
   let burnRemaining = enemy.burnRemainingSeconds;
   let burnDps = enemy.burnDamagePerSecond;
+  let burnStacks =
+    enemy.burnRemainingSeconds > 0 ? Math.max(1, enemy.burnStacks ?? 1) : 0;
   let chillRemaining = enemy.chillRemainingSeconds;
   let bleedRemaining = enemy.bleedRemainingSeconds;
   let bleedDps = enemy.bleedDamagePerSecond;
@@ -3650,6 +3656,7 @@ function damageEnemy(
   if (affinity === "ember") {
     burnRemaining = Math.max(burnRemaining, 2.5);
     burnDps = Math.max(burnDps, stats.burnDamagePerSecond);
+    burnStacks = Math.max(burnStacks, 1);
   } else if (affinity === "frost") {
     chillRemaining = Math.max(chillRemaining, 2.5);
     totalDamage += stats.frostBonusDamage;
@@ -3657,8 +3664,32 @@ function damageEnemy(
 
   for (const status of options?.extraStatuses ?? []) {
     if (status.kind === "burn") {
-      burnRemaining = Math.max(burnRemaining, status.durationSeconds);
-      burnDps = Math.max(burnDps, status.magnitude);
+      if (status.stack) {
+        const prevStacks = burnRemaining > 0 ? Math.max(1, burnStacks) : 0;
+        burnStacks = Math.min(MAX_BURN_STACKS, prevStacks + 1);
+        const stackedCap = Math.max(
+          burnDps,
+          status.magnitude * MAX_BURN_STACKS,
+        );
+        burnDps =
+          prevStacks > 0
+            ? Math.min(stackedCap, burnDps + status.magnitude)
+            : Math.max(burnDps, status.magnitude);
+        burnRemaining = Math.max(burnRemaining, status.durationSeconds);
+        if (burnStacks > 1) {
+          pushFloatingText(
+            floatingTexts,
+            nextIdRef,
+            { x: enemy.position.x, y: enemy.position.y + 0.42 },
+            `BURN ×${burnStacks}`,
+            "#fb923c",
+          );
+        }
+      } else {
+        burnRemaining = Math.max(burnRemaining, status.durationSeconds);
+        burnDps = Math.max(burnDps, status.magnitude);
+        burnStacks = Math.max(burnStacks, 1);
+      }
     } else if (status.kind === "chill") {
       chillRemaining = Math.max(chillRemaining, status.durationSeconds);
     } else if (status.kind === "bleed") {
@@ -3795,6 +3826,7 @@ function damageEnemy(
       bossRuntime: nextBossRuntime,
       burnDamagePerSecond: burnDps,
       burnRemainingSeconds: burnRemaining,
+      burnStacks,
       chillRemainingSeconds: chillRemaining,
       confusionBuildup,
       confusionRemainingSeconds: confusionRemaining,
@@ -5270,6 +5302,7 @@ export function stepGameplayLoop(
     powerMultiplier: number;
     spreadRadius: number;
   }> = [];
+  const bluefireDeaths: BluefireDeathEvent[] = [];
 
   const tryDamagePlayer = (amount: number, sourcePos?: GridPoint): void => {
     if (
@@ -6493,20 +6526,28 @@ export function stepGameplayLoop(
         playerHealAmount += currentStats.leechHealPerHit;
       }
       if (dmgRes.enemy) {
+        const updatedEnemy = hit.bluefireCurse
+          ? applyBluefireCurse(dmgRes.enemy, hit.bluefireCurse)
+          : dmgRes.enemy;
         activeEffects.push({
           affinity: hit.affinity,
           angle: Math.atan2(hit.knockbackDir.y, hit.knockbackDir.x),
-          color: hit.affinity ? currentStats.attackColor : "#3b82f6",
+          color: hit.bluefireCurse
+            ? "#38bdf8"
+            : hit.affinity
+              ? currentStats.attackColor
+              : "#3b82f6",
           durationSeconds: 0.2,
           id: `ranged-hit-${nextIdRef.value}`,
           kind: "hit-spark",
-          origin: { ...dmgRes.enemy.position },
+          origin: { ...updatedEnemy.position },
           radius: Math.max(0.55, arch.radius * 1.25),
           remainingSeconds: 0.2,
         });
         nextIdRef.value += 1;
-        workingEnemies[idx] = dmgRes.enemy;
+        workingEnemies[idx] = updatedEnemy;
       } else {
+        maybeQueueBluefireDeath(targetEnemy, hit.bluefireCurse, bluefireDeaths);
         const deathFx = recordEnemyDeath(
           targetEnemy,
           hit.knockbackDir,
@@ -6695,6 +6736,7 @@ export function stepGameplayLoop(
       nextIdRef.value += 1;
       workingEnemies[idx] = dmgRes.enemy;
     } else {
+      maybeQueueBluefireDeath(targetEnemy, undefined, bluefireDeaths);
       const deathFx = recordEnemyDeath(
         targetEnemy,
         hit.knockbackDir,
@@ -6771,6 +6813,7 @@ export function stepGameplayLoop(
       nextIdRef.value += 1;
       workingEnemies[idx] = dmgRes.enemy;
     } else {
+      maybeQueueBluefireDeath(targetEnemy, undefined, bluefireDeaths);
       const deathFx = recordEnemyDeath(
         targetEnemy,
         { x: 1, y: 0 },
@@ -6808,6 +6851,7 @@ export function stepGameplayLoop(
   );
   if (standardExplosions.length > 0) {
     let sawVerdantBloom = false;
+    let sawFireBlast = false;
     for (const det of standardExplosions) {
       const pushDist = det.knockbackDist ?? 0.85;
       const explosionAffinity = det.affinity ?? affinityPath;
@@ -6816,6 +6860,11 @@ export function stepGameplayLoop(
         det.visualSlot === "evo-solstice-burst"
       ) {
         sawVerdantBloom = true;
+      } else if (
+        explosionAffinity === "ember" ||
+        det.visualSlot === "evo-meteor"
+      ) {
+        sawFireBlast = true;
       }
       activeEffects.push({
         affinity: explosionAffinity,
@@ -6870,6 +6919,7 @@ export function stepGameplayLoop(
         if (dmgRes.enemy) {
           workingEnemies[i] = dmgRes.enemy;
         } else {
+          maybeQueueBluefireDeath(enemy, undefined, bluefireDeaths);
           const deathFx = recordEnemyDeath(
             enemy,
             knockDir,
@@ -6904,6 +6954,9 @@ export function stepGameplayLoop(
     shake = mergeShake(shake.seconds, shake.intensity, 0.14, 4.5);
     if (sawVerdantBloom) {
       events.push("evo-seed-bloom");
+    }
+    if (sawFireBlast) {
+      events.push("evo-meteor");
     }
   }
 
@@ -6991,6 +7044,12 @@ export function stepGameplayLoop(
         });
         continue;
       }
+      const outerBurnRadius =
+        hazard.burnRadiusMultiplier &&
+        hazard.burnRadiusMultiplier > 1 &&
+        hazard.statusEffect
+          ? hazard.radius * hazard.burnRadiusMultiplier
+          : hazard.radius;
       for (let i = workingEnemies.length - 1; i >= 0; i -= 1) {
         const enemy = workingEnemies[i];
         if (!enemy) continue;
@@ -7000,7 +7059,22 @@ export function stepGameplayLoop(
           enemy.position.x - hazard.position.x,
           enemy.position.y - hazard.position.y,
         );
-        if (dist > hazard.radius + enemyR) continue;
+        if (dist > outerBurnRadius + enemyR) continue;
+        if (dist > hazard.radius + enemyR) {
+          // Outer solar corona halo: apply burning status without extra core tick/pull damage
+          if (hazard.statusEffect?.kind === "burn") {
+            const burnMag = Math.max(1, hazard.statusEffect.magnitude);
+            workingEnemies[i] = {
+              ...enemy,
+              burnDamagePerSecond: Math.max(enemy.burnDamagePerSecond, burnMag),
+              burnRemainingSeconds: Math.max(
+                enemy.burnRemainingSeconds,
+                hazard.statusEffect.durationSeconds,
+              ),
+            };
+          }
+          continue;
+        }
         const pull = Math.min(hazard.pullPerTick ?? 0, dist * 0.85);
         const dmgRes = damageEnemy(
           enemy,
@@ -7033,6 +7107,7 @@ export function stepGameplayLoop(
             ? applyMyceliumInfection(dmgRes.enemy, hazard.myceliumInfect)
             : dmgRes.enemy;
         } else {
+          maybeQueueBluefireDeath(enemy, undefined, bluefireDeaths);
           const deathFx = recordEnemyDeath(
             enemy,
             { x: 0, y: 1 },
@@ -7399,6 +7474,7 @@ export function stepGameplayLoop(
       enemy.confusionBuildup <= 0 &&
       enemy.marks.length === 0 &&
       !enemy.myceliumInfection &&
+      !enemy.bluefireCurse &&
       !enemy.behaviorState?.isAggroed &&
       !alertedPackEnemyIds.has(enemy.id) &&
       !livingPartyPositions.some(
@@ -7443,6 +7519,7 @@ export function stepGameplayLoop(
       burnRemaining > 0
         ? Math.max(enemy.burnDamagePerSecond, currentStats.burnDamagePerSecond)
         : 0;
+    const burnStacks = burnRemaining > 0 ? enemy.burnStacks : 0;
     let burnAcc = enemy.burnTickAccumulator;
     const bleedRemaining = Math.max(0, enemy.bleedRemainingSeconds - dt);
     const bleedDps = bleedRemaining > 0 ? enemy.bleedDamagePerSecond : 0;
@@ -7551,6 +7628,43 @@ export function stepGameplayLoop(
 
     // Contagious Mycelium Infection: continual damage every 0.5s and periodic neighbor spread
     let nextMyceliumInfection = enemy.myceliumInfection;
+    let nextBluefireCurse = enemy.bluefireCurse;
+    if (nextBluefireCurse && health > 0) {
+      let bfTickAcc = nextBluefireCurse.tickAccumulator;
+      if (!warded && nextBluefireCurse.damagePerSecond > 0) {
+        bfTickAcc += dt;
+        if (bfTickAcc >= 0.5) {
+          bfTickAcc -= 0.5;
+          const bfTickDmg = Math.max(
+            2,
+            Math.round(nextBluefireCurse.damagePerSecond * 0.5 * dotAmp),
+          );
+          health = Math.max(isImmortalDummyDot ? 1 : 0, health - bfTickDmg);
+          dotDamageDealt += bfTickDmg;
+          pushFloatingText(
+            floatingTexts,
+            nextIdRef,
+            enemy.position,
+            `-${bfTickDmg}`,
+            "#38bdf8",
+          );
+        }
+      }
+      const nextBfRemaining = Math.max(
+        0,
+        nextBluefireCurse.remainingSeconds - dt,
+      );
+      nextBluefireCurse =
+        nextBfRemaining > 0
+          ? {
+              ...nextBluefireCurse,
+              remainingSeconds: nextBfRemaining,
+              tickAccumulator: bfTickAcc,
+            }
+          : undefined;
+    } else if (health > 0) {
+      nextBluefireCurse = undefined;
+    }
     if (nextMyceliumInfection && nextMyceliumInfection.remainingSeconds > 0) {
       const nextRemaining = Math.max(
         0,
@@ -7662,6 +7776,7 @@ export function stepGameplayLoop(
     }
 
     if (health <= 0) {
+      maybeQueueBluefireDeath(enemy, undefined, bluefireDeaths);
       const xpAwarded = enemyKillXp(enemy);
       const outcome = recordDefeatedBossOutcome(
         enemy,
@@ -9040,12 +9155,14 @@ export function stepGameplayLoop(
       bleedDamagePerSecond: bleedDps,
       bleedRemainingSeconds: bleedRemaining,
       bleedTickAccumulator: bleedAcc,
+      bluefireCurse: nextBluefireCurse,
       bossActivated:
         enemy.isBoss && enemy.bossZoneRadius ? true : enemy.bossActivated,
       bossRevealSeconds,
       bossRuntime: nextBossRuntime,
       burnDamagePerSecond: burnDps,
       burnRemainingSeconds: burnRemaining,
+      burnStacks,
       burnTickAccumulator: burnAcc,
       chillRemainingSeconds: chillRemaining,
       confusionBuildup,
@@ -9545,7 +9662,9 @@ export function stepGameplayLoop(
   const pausedChargeAbilityIds = new Set<string>();
   for (const fx of gameplay.powerLab?.activeMovementEffects ?? []) {
     if (
-      (fx.kind === "bull-rush" || fx.kind === "ramming-roll") &&
+      (fx.kind === "bull-rush" ||
+        fx.kind === "ramming-roll" ||
+        fx.kind === "cyclone") &&
       fx.deferredCooldownAbilityId
     ) {
       pausedChargeAbilityIds.add(fx.deferredCooldownAbilityId);
@@ -10016,6 +10135,165 @@ export function stepGameplayLoop(
     events.push(...moveEventResult.events);
   }
 
+  // Contact burn while phasing through enemies in Wisp Walk form
+  const wispForm = nextGameplay.powerLab?.movementForm;
+  if (
+    wispForm &&
+    wispForm.transformRemainingSeconds > 0 &&
+    wispForm.transformContactBurn &&
+    nextGameplay.runStatus !== "dead"
+  ) {
+    const contactCfg = wispForm.transformContactBurn;
+    const hitCooldowns = { ...contactCfg.hitCooldowns };
+    const touchPos = playerPositionOverride ?? playerPos;
+    const wispEnemies = [...nextGameplay.enemies];
+    const wispFloating = [...nextGameplay.floatingTexts];
+    const wispEffects = [...nextGameplay.activeEffects];
+    const wispDying = [...nextGameplay.dyingEnemies];
+    const wispIdRef = { value: nextGameplay.nextEffectId };
+    const wispDefeated = [...(nextGameplay.defeatedEncounterIds ?? [])];
+    let wispBossDefeated = nextGameplay.runStats.bossDefeated;
+    let wispToast = nextGameplay.toast;
+    let wispKills = 0;
+    let wispXp = 0;
+    let wispAlphaPts = 0;
+    let touchedAny = false;
+    const burnDps = Math.max(
+      2,
+      Math.round(
+        nextGameplay.stats.attackDamage * contactCfg.damagePerSecondRatio,
+      ),
+    );
+    const touchDmg = Math.max(
+      1,
+      Math.round(nextGameplay.stats.attackDamage * 0.14),
+    );
+    for (let i = wispEnemies.length - 1; i >= 0; i -= 1) {
+      const target = wispEnemies[i];
+      if (!target || isBossDormant(target)) continue;
+      if ((hitCooldowns[target.id] ?? 0) > 0) continue;
+      const arch = ENEMY_ARCHETYPES[target.kind];
+      const eRadius = arch.radius * (target.isAlpha ? 1.28 : 1);
+      if (
+        Math.hypot(
+          target.position.x - touchPos.x,
+          target.position.y - touchPos.y,
+        ) >
+        eRadius + 0.95
+      ) {
+        continue;
+      }
+      touchedAny = true;
+      hitCooldowns[target.id] = contactCfg.cooldownSeconds;
+      const dmgRes = damageEnemy(
+        target,
+        touchDmg,
+        "ember",
+        nextGameplay.stats,
+        normalizeDir({
+          x: target.position.x - touchPos.x,
+          y: target.position.y - touchPos.y,
+        }),
+        0.15,
+        resolveCollision,
+        wispFloating,
+        wispIdRef,
+        events,
+        {
+          extraStatuses: [
+            {
+              durationSeconds: contactCfg.durationSeconds,
+              kind: "burn",
+              magnitude: burnDps,
+            },
+          ],
+        },
+      );
+      wispEffects.push({
+        affinity: "ember",
+        angle: 0,
+        color: "#38bdf8",
+        durationSeconds: 0.36,
+        id: `wisp-burn-${wispIdRef.value}`,
+        kind: "hit-spark",
+        origin: { ...target.position },
+        radius: Math.max(0.85, eRadius * 1.4),
+        remainingSeconds: 0.36,
+        visualParticleSlot: "evo-bluefire",
+        visualSourceKey: "player-ability",
+      });
+      wispIdRef.value += 1;
+      if (dmgRes.enemy) {
+        wispEnemies[i] = dmgRes.enemy;
+      } else {
+        maybeQueueBluefireDeath(target, undefined, bluefireDeaths);
+        recordEnemyDeath(
+          target,
+          normalizeDir({
+            x: target.position.x - touchPos.x,
+            y: target.position.y - touchPos.y,
+          }),
+          wispDying,
+          wispEffects,
+          wispIdRef,
+        );
+        const outcome = recordDefeatedBossOutcome(
+          target,
+          wispDefeated,
+          wispBossDefeated,
+        );
+        wispBossDefeated = outcome.bossDefeated;
+        if (outcome.toast) wispToast = outcome.toast;
+        if (!outcome.alreadyAwardedEncounter) {
+          wispXp += dmgRes.xpAwarded;
+          wispAlphaPts += dmgRes.alphaBonusPoints;
+        }
+        wispKills += 1;
+        wispEnemies.splice(i, 1);
+      }
+    }
+    if (touchedAny) {
+      const nextLab = nextGameplay.powerLab;
+      nextGameplay = {
+        ...nextGameplay,
+        activeEffects: wispEffects,
+        defeatedEncounterIds: wispDefeated,
+        dyingEnemies: wispDying,
+        enemies: wispEnemies,
+        floatingTexts: wispFloating,
+        nextEffectId: wispIdRef.value,
+        powerLab: nextLab
+          ? {
+              ...nextLab,
+              movementForm: {
+                ...wispForm,
+                transformContactBurn: { ...contactCfg, hitCooldowns },
+              },
+            }
+          : undefined,
+        runStats: {
+          ...nextGameplay.runStats,
+          bossDefeated: wispBossDefeated,
+          enemiesDefeated: nextGameplay.runStats.enemiesDefeated + wispKills,
+        },
+        runStatus: wispBossDefeated ? "victory" : nextGameplay.runStatus,
+        toast: wispToast,
+        unspentStatPoints: nextGameplay.unspentStatPoints + wispAlphaPts,
+        xp: nextGameplay.xp + wispXp,
+      };
+    }
+  }
+
+  // Spread Bluefire Curse infection and raise Burning Skull companions for cursed deaths
+  if (bluefireDeaths.length > 0) {
+    nextGameplay = resolveBluefireCurseDeaths(
+      nextGameplay,
+      bluefireDeaths,
+      resolveCollision,
+      events,
+    );
+  }
+
   // Land queued corpse-explosion Royal Mycelium cascades (capped per tick)
   for (const cascade of myceliumCorpseCascades.slice(
     0,
@@ -10061,6 +10339,9 @@ export function stepGameplayLoop(
     nextGameplay = evolutionStep.gameplay;
     playerHealAmount += evolutionStep.heal;
     events.push(...evolutionStep.events);
+    if (evolutionStep.playerPositionOverride && !playerPositionOverride) {
+      playerPositionOverride = evolutionStep.playerPositionOverride;
+    }
     if (evolutionStep.resetDodgeCooldown) {
       resetDodgeCooldown = true;
     }
@@ -10345,9 +10626,11 @@ function moveGroundHazard(
 ): GroundHazard {
   const duration = Math.max(0.001, hazard.durationSeconds);
   const progress = Math.max(0, Math.min(1, 1 - remainingSeconds / duration));
+  const radiusT =
+    hazard.radiusEase === "rapid-grow" ? 1 - (1 - progress) ** 3 : progress;
   const nextRadius =
     hazard.endRadiusRatio !== undefined && hazard.startRadius !== undefined
-      ? hazard.startRadius * (1 + (hazard.endRadiusRatio - 1) * progress)
+      ? hazard.startRadius * (1 + (hazard.endRadiusRatio - 1) * radiusT)
       : hazard.radius;
   if (hazard.followPlayer) {
     return { ...hazard, position: { ...playerPos }, radius: nextRadius };
@@ -10375,6 +10658,254 @@ const WOUNDED_HEALTH_RATIO = 1 / 3;
 const MYCELIUM_TICK_INTERVAL_SECONDS = 0.5;
 /** Seconds between attempts by an infected host to spread to a nearby neighbor. */
 const MYCELIUM_SPREAD_INTERVAL_SECONDS = 0.85;
+/** Maximum neighboring enemies infected by a single Bluefire Curse death. */
+const BLUEFIRE_DEATH_SPREAD_TARGETS = 3;
+
+interface BluefireDeathEvent {
+  curse: BluefireCurseConfig | BluefireCurseState;
+  position: GridPoint;
+  sourceId: string;
+}
+
+/**
+ * Records a cursed enemy death so Bluefire Curse spreads to nearby enemies and
+ * raises a temporary burning skull companion.
+ */
+function maybeQueueBluefireDeath(
+  enemy: EnemyInstance,
+  fallbackCurse: BluefireCurseConfig | undefined,
+  queue: BluefireDeathEvent[],
+): void {
+  const curse = enemy.bluefireCurse ?? fallbackCurse;
+  if (!curse) return;
+  queue.push({
+    curse,
+    position: { ...enemy.position },
+    sourceId: enemy.id,
+  });
+}
+
+/**
+ * Applies or refreshes a contagious Bluefire Curse on an enemy without
+ * weakening an existing stronger curse, and ensures the enemy is burning.
+ * @param enemy - Target enemy
+ * @param config - Bluefire Curse configuration
+ * @returns Enemy with updated `bluefireCurse` and `burn` timers
+ */
+function applyBluefireCurse(
+  enemy: EnemyInstance,
+  config: BluefireCurseConfig | BluefireCurseState,
+): EnemyInstance {
+  const prev = enemy.bluefireCurse;
+  const incomingGen =
+    "generationsRemaining" in config
+      ? config.generationsRemaining
+      : config.generations;
+  const incomingSeconds =
+    "remainingSeconds" in config ? config.remainingSeconds : config.seconds;
+  return {
+    ...enemy,
+    bluefireCurse: {
+      damagePerSecond: Math.max(
+        prev?.damagePerSecond ?? 0,
+        config.damagePerSecond,
+      ),
+      generationsRemaining: Math.max(
+        prev?.generationsRemaining ?? 0,
+        incomingGen,
+      ),
+      maxSkulls: Math.max(prev?.maxSkulls ?? 0, config.maxSkulls),
+      remainingSeconds: Math.max(prev?.remainingSeconds ?? 0, incomingSeconds),
+      skullBoltDamage: Math.max(
+        prev?.skullBoltDamage ?? 0,
+        config.skullBoltDamage,
+      ),
+      skullLifetimeSeconds: Math.max(
+        prev?.skullLifetimeSeconds ?? 0,
+        config.skullLifetimeSeconds,
+      ),
+      spreadRadius: Math.max(prev?.spreadRadius ?? 0, config.spreadRadius),
+      tickAccumulator: prev?.tickAccumulator ?? 0,
+    },
+    burnDamagePerSecond: Math.max(
+      enemy.burnDamagePerSecond,
+      config.damagePerSecond,
+    ),
+    burnRemainingSeconds: Math.max(enemy.burnRemainingSeconds, incomingSeconds),
+  };
+}
+
+/**
+ * Resolves all cursed deaths for this tick: spreads the Bluefire Curse like an
+ * infection to nearby living enemies and raises floating burning skull companions
+ * that follow the Cinder Witchking and fire blue fire bolts.
+ * @param state - Current gameplay state
+ * @param deaths - Collected cursed enemy deaths
+ * @param resolveCollision - World collision clamp for spawned skulls
+ * @param events - Sound event sink
+ * @returns Updated gameplay state with spread curses and raised burning skulls
+ */
+function resolveBluefireCurseDeaths(
+  state: GameplayState,
+  deaths: readonly BluefireDeathEvent[],
+  resolveCollision: (point: GridPoint) => GridPoint,
+  events: GameplayEvent[],
+): GameplayState {
+  if (deaths.length === 0) return state;
+  const nextEnemies = [...state.enemies];
+  const nextEffects = [...state.activeEffects];
+  let nextEffectId = state.nextEffectId;
+  const existingOthers = state.companions.filter(
+    (c) => c.archetypeId !== "bluefire-skull",
+  );
+  const existingSkulls = state.companions.filter(
+    (c) => c.archetypeId === "bluefire-skull",
+  );
+  const spawnedSkulls: CompanionInstance[] = [];
+  const skullVisualSet = getEvolutionCompanionVisualSet("bluefire-skull");
+  let maxSkullsCap = 6;
+
+  for (const death of deaths) {
+    const curse = death.curse;
+    maxSkullsCap = Math.max(maxSkullsCap, curse.maxSkulls);
+    const gen =
+      "generationsRemaining" in curse
+        ? curse.generationsRemaining
+        : curse.generations;
+
+    // 1. Spread Bluefire Curse infection to nearest living neighbors on kill
+    if (gen > 0) {
+      const candidates: Array<{ dist: number; index: number }> = [];
+      for (let i = 0; i < nextEnemies.length; i += 1) {
+        const target = nextEnemies[i];
+        if (!target || target.id === death.sourceId || target.health <= 0) {
+          continue;
+        }
+        if (target.bluefireCurse && target.bluefireCurse.remainingSeconds > 2) {
+          continue;
+        }
+        const dist = Math.hypot(
+          target.position.x - death.position.x,
+          target.position.y - death.position.y,
+        );
+        if (dist <= curse.spreadRadius) {
+          candidates.push({ dist, index: i });
+        }
+      }
+      candidates.sort((a, b) => a.dist - b.dist);
+      for (const pick of candidates.slice(0, BLUEFIRE_DEATH_SPREAD_TARGETS)) {
+        const target = nextEnemies[pick.index];
+        if (!target) continue;
+        nextEnemies[pick.index] = applyBluefireCurse(target, {
+          damagePerSecond: curse.damagePerSecond,
+          generations: gen - 1,
+          maxSkulls: curse.maxSkulls,
+          seconds: 5,
+          skullBoltDamage: curse.skullBoltDamage,
+          skullLifetimeSeconds: curse.skullLifetimeSeconds,
+          spreadRadius: curse.spreadRadius,
+        });
+        nextEffects.push({
+          affinity: "ember",
+          angle: Math.atan2(
+            target.position.y - death.position.y,
+            target.position.x - death.position.x,
+          ),
+          color: "#38bdf8",
+          durationSeconds: 0.56,
+          id: `bluefire-spread-${nextEffectId}`,
+          kind: "nova",
+          origin: { ...target.position },
+          radius: 1.25,
+          remainingSeconds: 0.56,
+          visualParticleSlot: "evo-bluefire",
+          visualSourceKey: "player-ability",
+        });
+        nextEffectId += 1;
+      }
+    }
+
+    // 2. Raise a floating burning skull companion at the fallen enemy's spot
+    const spawnPos = resolveCollision({ ...death.position });
+    const skullHealth = Math.max(30, Math.round(state.stats.maxHealth * 0.28));
+    const burnMagnitude = Math.max(2, Math.round(curse.skullBoltDamage * 0.45));
+    spawnedSkulls.push({
+      accentColor: "#0ea5e9",
+      affinity: "ember",
+      archetypeId: "bluefire-skull",
+      attackCooldownRemaining: 0.25,
+      attackFlashSeconds: 0,
+      attackStyle: "ranged-bolt",
+      bodyColor: "#38bdf8",
+      buffs: [],
+      combatRole: "ranged",
+      dismissOnDeath: true,
+      facing: 1,
+      health: skullHealth,
+      id: `comp-bluefire-skull-${nextEffectId}`,
+      isTemporary: true,
+      maxLifetimeSeconds: curse.skullLifetimeSeconds,
+      name: "Bluefire Skull",
+      ownerPlayerId: "player",
+      position: spawnPos,
+      radius: 0.44,
+      rangedModifiers: [],
+      remainingLifetimeSeconds: curse.skullLifetimeSeconds,
+      reviveRemainingSeconds: 0,
+      slotIndex: existingSkulls.length + spawnedSkulls.length,
+      stats: {
+        aggroRadius: 11,
+        attackCooldownSeconds: 0.95,
+        attackDamage: curse.skullBoltDamage,
+        attackRange: 8.5,
+        critChance: 0.08,
+        critMultiplier: 1.5,
+        knockbackDistance: 0.2,
+        maxHealth: skullHealth,
+        moveSpeed: 6.4,
+        reviveSeconds: 0,
+      },
+      statusEffects: [
+        {
+          durationSeconds: 3,
+          kind: "burn",
+          magnitude: burnMagnitude,
+        },
+      ],
+      ...(skullVisualSet ? { visualSet: skullVisualSet } : {}),
+    });
+    nextEffectId += 1;
+    nextEffects.push({
+      affinity: "ember",
+      angle: 0,
+      color: "#38bdf8",
+      durationSeconds: 0.52,
+      id: `bluefire-skull-rise-${nextEffectId}`,
+      kind: "nova",
+      origin: { ...spawnPos },
+      radius: 1.35,
+      remainingSeconds: 0.52,
+      visualParticleSlot: "evo-bluefire",
+      visualSourceKey: "player-ability",
+    });
+    nextEffectId += 1;
+    events.push("evo-curse");
+  }
+
+  const cappedSkulls = [...existingSkulls, ...spawnedSkulls].slice(
+    -maxSkullsCap,
+  );
+  const reindexedCompanions = [...existingOthers, ...cappedSkulls].map(
+    (comp, idx) => ({ ...comp, slotIndex: idx }),
+  );
+  return {
+    ...state,
+    activeEffects: nextEffects,
+    companions: reindexedCompanions,
+    enemies: nextEnemies,
+    nextEffectId,
+  };
+}
 
 /**
  * Applies or refreshes a contagious mycelium infection on an enemy without
@@ -10452,6 +10983,55 @@ function applyBurstVersus(
 /**
  * Executes a single `AbilityEffect` payload (shared by slotted active abilities
  * and passive event triggers).
+/**
+ * Applies a single targeted ability burst onto one specific enemy (reusing full
+ * XP, death, floating-text, and status handling from `executeAbilityEffect`).
+ * @param gameplay - Current gameplay state
+ * @param targetEnemyId - Locked enemy ID to strike
+ * @param origin - Attack origin position
+ * @param damageScale - Attack damage multiplier
+ * @param color - Burst accent color
+ * @param resolveCollision - World collision clamp
+ * @param options - Optional knockback, visual slot, and status effect
+ * @returns Updated gameplay state, events, and heal delta
+ */
+export function executeTargetedAbilityStrike(
+  gameplay: GameplayState,
+  targetEnemyId: string,
+  origin: GridPoint,
+  damageScale: number,
+  color: string,
+  resolveCollision: (point: GridPoint) => GridPoint,
+  options?: {
+    knockbackDist?: number;
+    statusEffect?: MeleeStatusApplication;
+    visualSlot?: string;
+  },
+): {
+  events: GameplayEvent[];
+  gameplay: GameplayState;
+  playerHealAmount: number;
+} {
+  return executeAbilityEffect(
+    gameplay,
+    {
+      color,
+      damageScale,
+      kind: "aoe-burst",
+      knockbackDist: options?.knockbackDist ?? 0.25,
+      radius: 1.15,
+      statusEffect: options?.statusEffect,
+      targetEnemyId,
+      visualSlot: options?.visualSlot,
+    },
+    origin,
+    { x: 1, y: 0 },
+    resolveCollision,
+  );
+}
+
+/**
+ * Resolves a single `AbilityEffect` against the live gameplay state.
  */
 function executeAbilityEffect(
   gameplay: GameplayState,
@@ -10502,6 +11082,9 @@ function executeAbilityEffect(
       }
       if (effect.visualSlot) zoneParticleSlot = effect.visualSlot;
       const hazard: GroundHazard = {
+        ...(effect.burnRadiusMultiplier !== undefined
+          ? { burnRadiusMultiplier: effect.burnRadiusMultiplier }
+          : {}),
         color: effect.color,
         damagePerTick: effect.damagePerTick,
         driftDecelerates: effect.driftDecelerates,
@@ -10513,10 +11096,16 @@ function executeAbilityEffect(
         ...(effect.myceliumInfect
           ? { myceliumInfect: effect.myceliumInfect }
           : {}),
+        originPosition: { ...playerPos },
         position: { ...playerPos },
         pullPerTick: effect.pullPerTick,
         radius: effect.radius,
+        ...(effect.radiusEase ? { radiusEase: effect.radiusEase } : {}),
         remainingSeconds: effect.durationSeconds,
+        ...(effect.ringEchoCount !== undefined
+          ? { ringEchoCount: effect.ringEchoCount }
+          : {}),
+        ...(effect.scorchTrail ? { scorchTrail: effect.scorchTrail } : {}),
         startRadius:
           effect.endRadiusRatio !== undefined ? effect.radius : undefined,
         statusEffect: effect.statusEffect,
@@ -11558,10 +12147,14 @@ function executeAbilityEffect(
         .sort((a, b) => a.dist - b.dist);
 
       const selectedIds = new Set(
-        (effect.kind === "lightning-zap"
-          ? candidates.slice(0, effect.maxTargets)
-          : candidates
-        ).map((item) => item.enemy.id),
+        effect.kind === "aoe-burst" && effect.targetEnemyId
+          ? gameplay.enemies
+              .filter((enemy) => enemy.id === effect.targetEnemyId)
+              .map((enemy) => enemy.id)
+          : (effect.kind === "lightning-zap"
+              ? candidates.slice(0, effect.maxTargets)
+              : candidates
+            ).map((item) => item.enemy.id),
       );
 
       let quakeSlamShake = false;
@@ -11664,6 +12257,7 @@ function executeAbilityEffect(
         powerMultiplier: number;
         spreadRadius: number;
       }> = [];
+      const burstBluefireDeaths: BluefireDeathEvent[] = [];
 
       for (const enemy of gameplay.enemies) {
         if (!selectedIds.has(enemy.id)) {
@@ -11727,12 +12321,26 @@ function executeAbilityEffect(
             : undefined,
         );
         if (hit.enemy) {
-          remainingEnemies.push(
-            effect.kind === "aoe-burst" && effect.myceliumInfect
-              ? applyMyceliumInfection(hit.enemy, effect.myceliumInfect)
-              : hit.enemy,
-          );
+          let nextHitEnemy = hit.enemy;
+          if (effect.kind === "aoe-burst" && effect.myceliumInfect) {
+            nextHitEnemy = applyMyceliumInfection(
+              nextHitEnemy,
+              effect.myceliumInfect,
+            );
+          }
+          if (effect.kind === "aoe-burst" && effect.bluefireCurse) {
+            nextHitEnemy = applyBluefireCurse(
+              nextHitEnemy,
+              effect.bluefireCurse,
+            );
+          }
+          remainingEnemies.push(nextHitEnemy);
         } else {
+          maybeQueueBluefireDeath(
+            enemy,
+            effect.kind === "aoe-burst" ? effect.bluefireCurse : undefined,
+            burstBluefireDeaths,
+          );
           recordEnemyDeath(
             enemy,
             dir,
@@ -11856,6 +12464,14 @@ function executeAbilityEffect(
           cascade.generations,
           cascade.spreadRadius,
           cascade.powerMultiplier,
+        );
+      }
+      if (burstBluefireDeaths.length > 0) {
+        nextBurstGameplay = resolveBluefireCurseDeaths(
+          nextBurstGameplay,
+          burstBluefireDeaths,
+          resolveCollision,
+          events,
         );
       }
       return {

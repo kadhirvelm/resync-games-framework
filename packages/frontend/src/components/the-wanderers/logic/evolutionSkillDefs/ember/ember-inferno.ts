@@ -1,0 +1,105 @@
+import { burn } from "../shared";
+import type { EvolutionSkillPair } from "../types";
+
+/** Fire evolution skill pair for `ember-inferno`. */
+export const emberInfernoSkills = {
+  ability: {
+    charge: {
+      absorbCue: "evo-cinder-pop",
+      absorbEchoes: true,
+      baseDamageScale: 1.05,
+      baseExplosionRadius: 2.9,
+      baseRadius: 2.9,
+      color: "#f97316",
+      cue: "evo-cataclysm-burst",
+      damageScalePerEcho: 0.28,
+      echoAbsorbIntervalSeconds: 0.22,
+      explosionVfx: "evo-meteor",
+      inhaleCue: "evo-cataclysm-inhale",
+      inhalePullIntervalSeconds: 0.22,
+      inhalePullPush: -1.1,
+      inhalePullRadius: 7.4,
+      inhalePullScale: 0.05,
+      knockbackBase: 1.5,
+      knockbackMax: 3.1,
+      maxChargeSeconds: 1.35,
+      maxDamageScale: 2.45,
+      maxExplosionRadius: 7,
+      maxRadius: 7,
+      maxRange: 7,
+      mode: "inhale-burst",
+      projectileSpeed: 0,
+      radiusPerEcho: 0.55,
+      scorchSecondsBase: 1,
+      scorchSecondsMax: 2.2,
+      scorchSecondsPerEcho: 0.2,
+      scorchTickScale: 0.14,
+      scorchVfx: "evo-cataclysm-scorch",
+      status: burn(0.18),
+      visualSlot: "evo-sun",
+    },
+    combo:
+      "Holding inhales orbiting Wisps into your mouth; each Wisp widens the blast and extends the scorched ground.",
+    cooldownSeconds: 5,
+    description:
+      "Hold to inhale enemies and Wisps into your furnace mouth, growing the blast ring around you. Release to unleash a colossal burning explosion that leaves scorched ground for 1–2s.",
+    manaCost: 20,
+    name: "Cataclysm",
+    steps: [
+      {
+        at: "self",
+        cue: "evo-freeze",
+        repeat: { count: 3, every: 0.22 },
+        strike: { kind: "burst", push: -1.3, radius: 5.6, scale: 0.12 },
+        vfx: "evo-sun",
+      },
+      {
+        at: "self",
+        cue: "evo-meteor",
+        delay: 0.8,
+        strike: {
+          kind: "burst",
+          push: 2.4,
+          radius: 4.6,
+          scale: 2.1,
+          status: burn(0.16),
+        },
+        vfx: "evo-meteor",
+      },
+      {
+        at: "echoes",
+        strike: { kind: "burst", push: -1.4, radius: 3.6, scale: 0.15 },
+      },
+      {
+        at: "echoes",
+        cue: "evo-cinder-pop",
+        delay: 0.8,
+        strike: { kind: "burst", push: 1, radius: 2.6, scale: 0.8 },
+        vfx: "evo-meteor",
+      },
+    ],
+  },
+  movement: {
+    combo: "Ignites three orbiting Wisps on landing.",
+    cooldownSeconds: 2.8,
+    description: "Leap over danger and crash down with a fiery slam.",
+    mechanic: "leap",
+    name: "Inferno Leap",
+    params: {
+      distance: 4.6,
+      durationSeconds: 0.45,
+      slamDamageRatio: 0.7,
+      slamRadius: 2.4,
+    },
+    range: 4.6,
+    steps: [
+      {
+        at: "self",
+        cue: "evo-erupt",
+        delay: 0.48,
+        pattern: { count: 3, kind: "ring", radius: 1.8 },
+        strike: { kind: "plant" },
+      },
+    ],
+  },
+} satisfies EvolutionSkillPair;
