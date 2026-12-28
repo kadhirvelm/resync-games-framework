@@ -10,36 +10,84 @@ import type { EvolutionSkillPair } from "./types";
 export const emberSkills = {
   "ember-1": {
     ability: {
-      combo: "Every Cinder erupts too.",
+      combo:
+        "Every orbiting Wisp seeks the nearest enemy and detonates in a burning blast.",
       cooldownSeconds: 4,
-      description: "Erupt around you, knocking enemies back and burning them.",
+      description:
+        "Launch a seeking fire wisp that hunts the nearest enemy and detonates on impact, burning nearby foes.",
       manaCost: 18,
-      name: "Cinder Eruption",
+      name: "Wisp Detonation",
       steps: [
         {
           at: "cast",
           cue: "evo-erupt",
           strike: {
-            kind: "burst",
-            push: 1,
-            radius: 3.2,
-            scale: 1.7,
-            status: burn(0.12),
+            explosionVfx: "evo-meteor",
+            extendedBehaviors: [
+              {
+                damageMultiplier: 1.65,
+                delaySeconds: 0.06,
+                kind: "delayed-explosion",
+                knockbackDist: 0.9,
+                radius: 2.5,
+              },
+            ],
+            kind: "volley",
+            modifiers: volley(
+              1,
+              0,
+              {
+                acquireRadius: 13,
+                kind: "homing",
+                turnRateRadPerSec: 12,
+              },
+              { kind: "speed", multiplier: 1.2 },
+              { effect: statusSeed("burn", 3), kind: "status" },
+            ),
+            projectileRadius: 0.42,
+            scale: 0.72,
+            visualSlot: "evo-cinder",
           },
         },
         {
           at: "echoes",
           cue: "evo-cinder-pop",
-          delay: 0.12,
-          strike: { kind: "burst", push: 0.6, radius: 2.3, scale: 0.8 },
-          vfx: "evo-meteor",
+          delay: 0.08,
+          strike: {
+            explosionVfx: "evo-meteor",
+            extendedBehaviors: [
+              {
+                damageMultiplier: 1.55,
+                delaySeconds: 0.06,
+                kind: "delayed-explosion",
+                knockbackDist: 0.7,
+                radius: 2.2,
+              },
+            ],
+            kind: "volley",
+            modifiers: volley(
+              1,
+              0,
+              {
+                acquireRadius: 14,
+                kind: "homing",
+                turnRateRadPerSec: 13,
+              },
+              { kind: "speed", multiplier: 1.25 },
+              { effect: statusSeed("burn", 3), kind: "status" },
+            ),
+            projectileRadius: 0.38,
+            scale: 0.48,
+            visualSlot: "evo-cinder",
+          },
         },
       ],
     },
     movement: {
-      combo: "Leaves a Cinder where you started.",
+      combo: "Ignites an orbiting Wisp.",
       cooldownSeconds: 2.2,
-      description: "Dash forward and leave a burning trail.",
+      description:
+        "Dash forward, leaving a burning trail and igniting an orbiting Wisp.",
       mechanic: "dash-trail",
       name: "Blaze Trail",
       params: {
@@ -56,7 +104,7 @@ export const emberSkills = {
   "ember-archmage": {
     ability: {
       combo:
-        "Each Cinder launches a homing orb of its own and shaves 0.3s off the cooldown.",
+        "Each orbiting Wisp joins the swarm as a burning homing orb and shaves 0.3s off the cooldown.",
       cooldownPerEcho: 0.3,
       cooldownSeconds: 4,
       description:
@@ -96,18 +144,24 @@ export const emberSkills = {
           delay: 0.2,
           strike: {
             kind: "volley",
-            modifiers: volley(1, 0.1, {
-              acquireRadius: 9,
-              kind: "homing",
-              turnRateRadPerSec: 8,
-            }),
+            modifiers: volley(
+              1,
+              0.1,
+              {
+                acquireRadius: 11,
+                kind: "homing",
+                turnRateRadPerSec: 10,
+              },
+              { effect: statusSeed("burn", 3), kind: "status" },
+            ),
             scale: 0.7,
+            visualSlot: "evo-cinder",
           },
         },
       ],
     },
     movement: {
-      combo: "Leaves a Cinder at both ends.",
+      combo: "Ignites two orbiting Wisps.",
       cooldownSeconds: 2.4,
       description:
         "Blink through flame. A burst goes off where you left and where you land.",
@@ -133,7 +187,7 @@ export const emberSkills = {
   "ember-blitz": {
     ability: {
       combo:
-        "Each Cinder starts a burning chain that also resets movement on kill.",
+        "Each orbiting Wisp arcs a burning chain onto nearby foes and resets movement on kill.",
       cooldownSeconds: 3.4,
       description:
         "Wildfire strikes three times, leaping between up to six enemies and burning them. Any kill makes your movement skill ready again.",
@@ -170,7 +224,7 @@ export const emberSkills = {
       ],
     },
     movement: {
-      combo: "Leaves a Cinder at both ends.",
+      combo: "Ignites two orbiting Wisps.",
       cooldownSeconds: 2.6,
       description: "Flash between up to three enemies, striking each one.",
       mechanic: "flicker-strike",
@@ -182,7 +236,8 @@ export const emberSkills = {
   },
   "ember-caldera": {
     ability: {
-      combo: "Cinders melt into 3s lava pools that drag enemies in.",
+      combo:
+        "Orbiting Wisps detach into drifting 3s lava pools that drag enemies in.",
       cooldownSeconds: 5,
       description:
         "Become a walking volcano for 4s. Lava follows you and spits at nearby enemies.",
@@ -214,9 +269,10 @@ export const emberSkills = {
         {
           at: "echoes",
           strike: {
+            drift: 1.2,
             every: 0.5,
             kind: "zone",
-            pull: 0.35,
+            pull: 0.45,
             radius: 2.2,
             seconds: 3,
             status: burn(0.1),
@@ -228,7 +284,7 @@ export const emberSkills = {
       ],
     },
     movement: {
-      combo: "Leaves a Cinder where you stop.",
+      combo: "Ignites an orbiting Wisp when the roll ends.",
       cooldownSeconds: 2.6,
       description:
         "Roll forward as a ball of magma, scattering enemies and ending in a 2.5s lava pool.",
@@ -258,10 +314,11 @@ export const emberSkills = {
   },
   "ember-comet": {
     ability: {
-      combo: "Cinders explode and burn enemies to set up the next flare.",
+      combo:
+        "Orbiting Wisps streak out as piercing comets that burn enemies for your next flare.",
       cooldownSeconds: 3.5,
       description:
-        "Detonate the burn on nearby enemies for heavy damage. Kills drop fresh Cinders.",
+        "Detonate the burn on nearby enemies for heavy damage. Kills ignite fresh orbiting Wisps.",
       manaCost: 16,
       name: "Comet Flare",
       steps: [
@@ -283,17 +340,22 @@ export const emberSkills = {
           cue: "evo-cinder-pop",
           delay: 0.1,
           strike: {
-            kind: "burst",
-            radius: 2.2,
-            scale: 0.5,
-            status: burn(0.2, 4),
+            kind: "volley",
+            modifiers: volley(
+              1,
+              0,
+              { bonusTargets: 2, kind: "pierce" },
+              { kind: "speed", multiplier: 1.4 },
+              { effect: statusSeed("burn", 4), kind: "status" },
+            ),
+            scale: 0.55,
+            visualSlot: "evo-cinder",
           },
-          vfx: "evo-meteor",
         },
       ],
     },
     movement: {
-      combo: "Leaves a Cinder where you started.",
+      combo: "Ignites an orbiting Wisp.",
       cooldownSeconds: 2.4,
       description:
         "Slash through enemies. A hit returns part of the cooldown and a kill returns all of it.",
@@ -306,10 +368,11 @@ export const emberSkills = {
   },
   "ember-hellfire": {
     ability: {
-      combo: "Cinders spread the curse from where they lie.",
+      combo:
+        "Orbiting Wisps seek out nearby enemies to spread the bluefire curse before it ruptures.",
       cooldownSeconds: 4.6,
       description:
-        "Curse nearby enemies with blue fire. After two seconds the curse ruptures anyone still burning, and kills drop Cinders.",
+        "Curse nearby enemies with blue fire. After two seconds the curse ruptures anyone still burning, and kills ignite orbiting Wisps.",
       manaCost: 20,
       name: "Bluefire Curse",
       steps: [
@@ -327,12 +390,20 @@ export const emberSkills = {
         {
           at: "echoes",
           strike: {
-            kind: "burst",
-            radius: 2.8,
-            scale: 0.4,
-            status: burn(0.2, 4),
+            kind: "volley",
+            modifiers: volley(
+              1,
+              0,
+              {
+                acquireRadius: 12,
+                kind: "homing",
+                turnRateRadPerSec: 11,
+              },
+              { effect: statusSeed("burn", 4), kind: "status" },
+            ),
+            scale: 0.42,
+            visualSlot: "evo-bluefire",
           },
-          vfx: "evo-bluefire",
         },
         {
           at: "self",
@@ -350,7 +421,7 @@ export const emberSkills = {
       ],
     },
     movement: {
-      combo: "Drops three Cinders along the way.",
+      combo: "Ignites three orbiting Wisps along the way.",
       cooldownSeconds: 3,
       description:
         "Turn into a wisp for a moment, moving fast and passing through enemies and walls.",
@@ -371,7 +442,8 @@ export const emberSkills = {
   },
   "ember-inferno": {
     ability: {
-      combo: "Cinders drag enemies in, then explode with you.",
+      combo:
+        "Orbiting Wisps amplify the inhale, then detonate outward with you.",
       cooldownSeconds: 5,
       description:
         "Inhale, dragging everything toward you, then release it all in one enormous burning blast.",
@@ -412,7 +484,7 @@ export const emberSkills = {
       ],
     },
     movement: {
-      combo: "Lands in a ring of three Cinders.",
+      combo: "Ignites three orbiting Wisps on landing.",
       cooldownSeconds: 2.8,
       description: "Leap over danger and crash down with a fiery slam.",
       mechanic: "leap",
@@ -438,7 +510,7 @@ export const emberSkills = {
   "ember-meteor": {
     ability: {
       combo:
-        "Each Cinder calls down another star and shaves 0.25s off the cooldown.",
+        "Each orbiting Wisp rockets into a homing star blast and shaves 0.25s off the cooldown.",
       cooldownPerEcho: 0.25,
       cooldownSeconds: 4.4,
       description:
@@ -463,14 +535,38 @@ export const emberSkills = {
         {
           at: "echoes",
           cue: "evo-cinder-pop",
-          delay: 0.5,
-          strike: { kind: "burst", push: 0.4, radius: 2.4, scale: 0.9 },
-          vfx: "evo-meteor",
+          delay: 0.35,
+          strike: {
+            explosionVfx: "evo-meteor",
+            extendedBehaviors: [
+              {
+                damageMultiplier: 1.5,
+                delaySeconds: 0.06,
+                kind: "delayed-explosion",
+                knockbackDist: 0.4,
+                radius: 2.3,
+              },
+            ],
+            kind: "volley",
+            modifiers: volley(
+              1,
+              0,
+              {
+                acquireRadius: 13,
+                kind: "homing",
+                turnRateRadPerSec: 12,
+              },
+              { kind: "speed", multiplier: 1.35 },
+              { effect: statusSeed("burn", 3), kind: "status" },
+            ),
+            scale: 0.45,
+            visualSlot: "evo-cinder",
+          },
         },
       ],
     },
     movement: {
-      combo: "Leaves a Cinder at both ends.",
+      combo: "Ignites two orbiting Wisps.",
       cooldownSeconds: 2.6,
       description:
         "Send a star ahead, then warp to it. Both ends explode when you arrive.",
@@ -483,7 +579,8 @@ export const emberSkills = {
   },
   "ember-obsidian": {
     ability: {
-      combo: "Each Cinder raises a pillar and thickens your 4s barrier.",
+      combo:
+        "Each orbiting Wisp slams down a basalt pillar around you and thickens your 4s barrier.",
       cooldownSeconds: 4.8,
       description:
         "Raise a crown of six basalt pillars that throws enemies out, and gain a 4s barrier.",
@@ -522,7 +619,7 @@ export const emberSkills = {
       ],
     },
     movement: {
-      combo: "Leaves a Cinder where the charge ends.",
+      combo: "Ignites an orbiting Wisp when the charge ends.",
       cooldownSeconds: 2.8,
       description:
         "Charge ahead, carrying enemies with you, while basalt erupts along your path. Hold Space (up to 2.4s) to accelerate; release to slam.",
@@ -554,7 +651,8 @@ export const emberSkills = {
   },
   "ember-phoenix": {
     ability: {
-      combo: "Each Cinder bursts and heals you.",
+      combo:
+        "Each orbiting Wisp launches as a returning phoenix feather and heals you.",
       cooldownSeconds: 4,
       description:
         "Throw five burning feathers that pierce, then fly back to you and hit again.",
@@ -580,14 +678,25 @@ export const emberSkills = {
         {
           at: "echoes",
           cue: "evo-cinder-pop",
-          strike: { kind: "burst", radius: 2.2, scale: 0.6 },
-          vfx: "evo-phoenix",
+          strike: {
+            kind: "volley",
+            modifiers: volley(
+              1,
+              0,
+              { bonusTargets: 3, kind: "pierce" },
+              { kind: "boomerang", resetHitsOnReturn: true },
+              { kind: "speed", multiplier: 1.35 },
+              { effect: statusSeed("burn", 3), kind: "status" },
+            ),
+            scale: 0.38,
+            visualSlot: "evo-phoenix",
+          },
         },
         { at: "echoes", strike: { healthRatio: 0.03, kind: "mend" } },
       ],
     },
     movement: {
-      combo: "Leaves a Cinder at takeoff and landing.",
+      combo: "Ignites an orbiting Wisp at takeoff and landing.",
       cooldownSeconds: 3,
       description:
         "Take wing for a moment, flying fast over hazards and landing in a burning burst.",
@@ -619,7 +728,8 @@ export const emberSkills = {
   },
   "ember-pyro": {
     ability: {
-      combo: "Cinders become turrets that fire on the nearest enemy.",
+      combo:
+        "Orbiting Wisps lock on and fire three homing firebolts at the nearest enemy.",
       cooldownSeconds: 4.2,
       description:
         "Lob three fireballs onto the enemy you are aiming at, leaving 2.5s burning ground where they land.",
@@ -652,13 +762,27 @@ export const emberSkills = {
           at: "echoes",
           cue: "evo-cinder-pop",
           delay: 0.2,
-          repeat: { count: 3, every: 0.3 },
-          strike: { kind: "volley", modifiers: volley(1, 0.1), scale: 0.3 },
+          repeat: { count: 3, every: 0.25 },
+          strike: {
+            kind: "volley",
+            modifiers: volley(
+              1,
+              0.08,
+              {
+                acquireRadius: 11,
+                kind: "homing",
+                turnRateRadPerSec: 9,
+              },
+              { kind: "speed", multiplier: 1.25 },
+            ),
+            scale: 0.3,
+            visualSlot: "evo-cinder",
+          },
         },
       ],
     },
     movement: {
-      combo: "Leaves a Cinder where you stood.",
+      combo: "Ignites an orbiting Wisp.",
       cooldownSeconds: 2.4,
       description: "Leap away and drop bombs where you were standing.",
       mechanic: "backstep",
@@ -670,7 +794,8 @@ export const emberSkills = {
   },
   "ember-sovereign": {
     ability: {
-      combo: "Cinders flare and burn enemies as the sun forms.",
+      combo:
+        "Orbiting Wisps unleash piercing homing solar flares that burn enemies as the sun forms.",
       cooldownSeconds: 5,
       description:
         "Launch a small sun that drifts forward for 2.1s, dragging enemies in before it goes nova.",
@@ -706,17 +831,26 @@ export const emberSkills = {
           at: "echoes",
           cue: "evo-cinder-pop",
           strike: {
-            kind: "burst",
-            radius: 2.4,
-            scale: 0.7,
-            status: burn(0.14),
+            kind: "volley",
+            modifiers: volley(
+              1,
+              0,
+              {
+                acquireRadius: 12,
+                kind: "homing",
+                turnRateRadPerSec: 10,
+              },
+              { bonusTargets: 2, kind: "pierce" },
+              { effect: statusSeed("burn", 3), kind: "status" },
+            ),
+            scale: 0.65,
+            visualSlot: "evo-sun",
           },
-          vfx: "evo-sun",
         },
       ],
     },
     movement: {
-      combo: "Leaves a Cinder in the middle of the spin.",
+      combo: "Ignites an orbiting Wisp mid-spin.",
       cooldownSeconds: 2.8,
       description: "Spin forward in a wheel of fire, hitting everything close.",
       mechanic: "cyclone",
@@ -735,7 +869,7 @@ export const emberSkills = {
   },
   "ember-titan": {
     ability: {
-      combo: "Cinders leave 3s lava pools behind.",
+      combo: "Orbiting Wisps slam straight down into 3s lava pools.",
       cooldownSeconds: 4.4,
       description:
         "Slam the ground and send three burning molten slabs marching toward your aim.",
@@ -747,6 +881,7 @@ export const emberSkills = {
           cue: "evo-magma",
           distance: 1.6,
           pattern: { count: 3, kind: "line", radius: 2, stagger: 0.16 },
+          shake: { intensity: 7.5, seconds: 0.22 },
           strike: {
             kind: "burst",
             push: 0.7,
@@ -758,12 +893,12 @@ export const emberSkills = {
         },
         {
           at: "echoes",
-          cue: "evo-cinder-pop",
-          delay: 0.2,
+          cue: "evo-erupt",
+          shake: { intensity: 4.5, seconds: 0.16 },
           strike: {
             every: 0.5,
             kind: "zone",
-            radius: 2,
+            radius: 1.9,
             seconds: 3,
             status: burn(0.1),
             tick: 0.14,
@@ -774,7 +909,7 @@ export const emberSkills = {
       ],
     },
     movement: {
-      combo: "Leaves a Cinder where the charge ends.",
+      combo: "Ignites an orbiting Wisp when the charge ends.",
       cooldownSeconds: 2.6,
       description:
         "Charge and carry enemies with you. Hold Space (up to 2.2s) to accelerate; release for a slam and 2.5s barrier.",

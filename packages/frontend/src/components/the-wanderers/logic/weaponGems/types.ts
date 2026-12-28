@@ -36,6 +36,7 @@ export type WeaponGemKind =
   | "beam-preset"
   | "melee-behavior"
   | "melee-preset"
+  | "passive"
   | "proj-behavior"
   | "ranged-preset"
   | "status";

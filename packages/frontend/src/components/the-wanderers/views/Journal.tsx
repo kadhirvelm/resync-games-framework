@@ -2,6 +2,7 @@
 import {
   ArrowRight,
   Backpack,
+  Ban,
   Gem,
   Sparkles,
   Swords,
@@ -36,6 +37,7 @@ import {
 } from "../logic/statusReactions";
 import type { GridPoint } from "../logic/wandererSimulation";
 import {
+  checkGemUnslotSafety,
   compileWeaponToAbility,
   computeAbilityStatBreakdowns,
   computeScaledCooldownSeconds,
@@ -45,7 +47,9 @@ import {
   getWeaponGemById,
   type StatBreakdown,
   WEAPON_GEM_SOCKET_INDICES,
+  type WeaponGemDefinition,
   type WeaponGemSocketIndex,
+  type WeaponGemSockets,
   type WeaponInstance,
 } from "../logic/weaponGems";
 import {
@@ -57,6 +61,7 @@ import {
 import sheet from "../TheWanderersExperience.module.scss";
 import s from "./Journal.module.scss";
 import { FacetedGemIcon, WeaponStageIllustration } from "./WeaponForgeModal";
+import { formatBlockedDropLabel } from "./weaponForgeDrag";
 
 const pages = [
   ["Character", "C", UserRound],
@@ -73,10 +78,20 @@ export interface FindTarget {
   weaponId: string;
 }
 
+/** Optional drop target metadata allowing a staged gem to be dragged into the Pack. */
+export interface PackDropTarget {
+  action: LootAction;
+  blocked?: string;
+  highlight?: boolean;
+  id: string;
+  isHovered?: boolean;
+  label: string;
+}
+
 /**
  * Unified sketchbook Journal modal hosting Character, Weapons, and Pack tabs,
  * with an optional docked left-hand New Find card displayed side by side.
- * @param props - Active page, tab change/close handlers, optional docked `sidePanel`, and tab body
+ * @param props - Active page, tab change/close handlers, optional docked `sidePanel`, optional `packDrop`, and tab body
  * @returns Accessible modal dialog
  */
 export function Journal({
@@ -84,12 +99,14 @@ export function Journal({
   change,
   close,
   children,
+  packDrop,
   sidePanel,
 }: {
   page: Page;
   change: (page: Page) => void;
   close: () => void;
   children: ReactNode;
+  packDrop?: PackDropTarget;
   sidePanel?: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -127,44 +144,69 @@ export function Journal({
             className={s.tabs}
             role="tablist"
           >
-            {pages.map(([label, key, Icon], i) => (
-              <button
-                aria-controls="journal-panel"
-                aria-selected={page === label}
-                key={label}
-                onClick={() => change(label)}
-                onKeyDown={(e) => {
-                  if (
-                    ![
-                      "ArrowDown",
-                      "ArrowLeft",
-                      "ArrowRight",
-                      "ArrowUp",
-                    ].includes(e.key)
-                  ) {
-                    return;
+            {pages.map(([label, key, Icon], i) => {
+              const isPackDrop = label === "Pack" && Boolean(packDrop);
+              return (
+                <button
+                  aria-controls="journal-panel"
+                  aria-selected={page === label}
+                  data-drop-blocked={
+                    isPackDrop && packDrop?.blocked ? "true" : undefined
                   }
-                  e.preventDefault();
-                  const step =
-                    e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : -1;
-                  const next = (i + step + pages.length) % pages.length;
-                  const tab = pages[next];
-                  if (tab) {
-                    change(tab[0]);
-                    e.currentTarget.parentElement
-                      ?.querySelectorAll("button")
-                      [next]?.focus();
+                  data-drop-hover={
+                    isPackDrop && packDrop?.isHovered && !packDrop.blocked
+                      ? "true"
+                      : undefined
                   }
-                }}
-                role="tab"
-                tabIndex={page === label ? 0 : -1}
-                type="button"
-              >
-                <Icon size={16} />
-                <span>{label}</span>
-                <kbd>{key}</kbd>
-              </button>
-            ))}
+                  data-drop-ready={
+                    isPackDrop && !packDrop?.blocked ? "true" : undefined
+                  }
+                  data-pack-highlight={
+                    isPackDrop && packDrop?.highlight && !packDrop.blocked
+                      ? "true"
+                      : undefined
+                  }
+                  data-placement={isPackDrop ? packDrop?.id : undefined}
+                  key={label}
+                  onClick={() => change(label)}
+                  onKeyDown={(e) => {
+                    if (
+                      ![
+                        "ArrowDown",
+                        "ArrowLeft",
+                        "ArrowRight",
+                        "ArrowUp",
+                      ].includes(e.key)
+                    ) {
+                      return;
+                    }
+                    e.preventDefault();
+                    const step =
+                      e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : -1;
+                    const next = (i + step + pages.length) % pages.length;
+                    const tab = pages[next];
+                    if (tab) {
+                      change(tab[0]);
+                      e.currentTarget.parentElement
+                        ?.querySelectorAll("button")
+                        [next]?.focus();
+                    }
+                  }}
+                  role="tab"
+                  tabIndex={page === label ? 0 : -1}
+                  title={
+                    isPackDrop
+                      ? (packDrop?.blocked ?? "Drop gem here to store in Pack")
+                      : undefined
+                  }
+                  type="button"
+                >
+                  <Icon size={16} />
+                  <span>{label}</span>
+                  <kbd>{key}</kbd>
+                </button>
+              );
+            })}
           </div>
           {children}
         </div>
@@ -173,29 +215,340 @@ export function Journal({
   );
 }
 
-/** Shows the 3 gem sockets of a found weapon in compact badge form. */
-function Sockets({ weapon }: { weapon: WeaponInstance }) {
+/** Builds concise status stat chips (DoT, slow, duration, stacks) for a status gem. */
+function buildStatusGemChips(gemDef: WeaponGemDefinition): string[] {
+  const chips: string[] = [];
+  if (gemDef.kind !== "status") return chips;
+  const spec = STATUS_CATALOG[gemDef.key as ExtendedStatusId];
+  if (!spec) return chips;
+  if (spec.tickIntervalSeconds > 0 && spec.defaultMagnitude > 0) {
+    chips.push(`${spec.defaultMagnitude} dmg / ${spec.tickIntervalSeconds}s`);
+  } else if (spec.defaultMagnitude > 0 && spec.defaultMagnitude < 1) {
+    chips.push(`${Math.round(spec.defaultMagnitude * 100)}% slow`);
+  }
+  if (spec.defaultDurationSeconds > 0) {
+    chips.push(`${spec.defaultDurationSeconds}s`);
+  }
+  if (spec.maxStacks > 1) {
+    chips.push(`Up to ${spec.maxStacks}×`);
+  }
+  return chips;
+}
+
+/**
+ * Single draggable gem chip seated on a ground weapon drop. Hovering or focusing
+ * reveals its tooltip; dragging onto any compatible weapon or Movement socket
+ * on the right extracts and installs it directly.
+ */
+function DraggableDropGem({
+  canDrag,
+  dropGemPlacements,
+  gem,
+  gemIndex,
+  lockedReason,
+  onDragEnd,
+  onDragStart,
+  onDragTarget,
+  onHover,
+  onInstall,
+}: {
+  canDrag: boolean;
+  dropGemPlacements: Placement[];
+  gem: WeaponGemDefinition;
+  gemIndex: WeaponGemSocketIndex;
+  lockedReason?: string;
+  onDragEnd: () => void;
+  onDragStart: (gemIndex: WeaponGemSocketIndex) => void;
+  onDragTarget: (id: string | null) => void;
+  onHover: (gemIndex: WeaponGemSocketIndex | null) => void;
+  onInstall: (
+    gemIndex: WeaponGemSocketIndex,
+    weaponId: string,
+    socket: WeaponGemSocketIndex,
+  ) => void;
+}) {
+  const ghost = useRef<HTMLDivElement>(null);
+  const placementsRef = useRef<Placement[]>(dropGemPlacements);
+  placementsRef.current = dropGemPlacements;
+  const gesture = useRef<{
+    moving: boolean;
+    over?: string;
+    pointer: number;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  const reset = useCallback(() => {
+    const g = gesture.current;
+    if (!g) return;
+    gesture.current = null;
+    if (ghost.current) {
+      ghost.current.hidden = true;
+      ghost.current.dataset.blocked = "false";
+    }
+    onDragTarget(null);
+    if (g.moving) onDragEnd();
+  }, [onDragEnd, onDragTarget]);
+
+  useEffect(() => {
+    window.addEventListener("blur", reset);
+    return () => window.removeEventListener("blur", reset);
+  }, [reset]);
+
+  const hit = (e: ReactPointerEvent) => {
+    const element = document
+      .elementFromPoint(e.clientX, e.clientY)
+      ?.closest<HTMLElement>("[data-placement]");
+    if (!element || !e.currentTarget.closest("dialog")?.contains(element)) {
+      return undefined;
+    }
+    return placementsRef.current.find(
+      (p) => p.id === element.dataset.placement,
+    );
+  };
+
   return (
-    <div className={s.chips}>
-      {WEAPON_GEM_SOCKET_INDICES.map((i) => {
-        const socket = weapon.sockets[i];
-        const gem = socket && getWeaponGemById(socket.gemId);
-        return (
-          <span key={i}>
-            {gem ? (
-              <>
-                <FacetedGemIcon color={gem.color} cut={gem.cut} size={16} />
-                {gem.name}
-              </>
-            ) : (
-              <>
+    <>
+      <button
+        aria-label={
+          canDrag
+            ? `${gem.name}: ${gem.description}. Drag onto a weapon socket to install.`
+            : `${gem.name}: ${lockedReason ?? gem.description}`
+        }
+        className={s.dropGemChip}
+        data-draggable={canDrag ? "true" : "false"}
+        onBlur={() => onHover(null)}
+        onFocus={() => onHover(gemIndex)}
+        onLostPointerCapture={reset}
+        onMouseEnter={() => {
+          if (!gesture.current?.moving) onHover(gemIndex);
+        }}
+        onMouseLeave={() => onHover(null)}
+        onPointerCancel={reset}
+        onPointerDown={(e) => {
+          if (!canDrag || !e.isPrimary || e.button !== 0) return;
+          e.preventDefault();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          gesture.current = {
+            moving: false,
+            pointer: e.pointerId,
+            x: e.clientX,
+            y: e.clientY,
+          };
+        }}
+        onPointerMove={(e) => {
+          const g = gesture.current;
+          const node = ghost.current;
+          if (!g || g.pointer !== e.pointerId || !node) return;
+          if (!g.moving && Math.hypot(e.clientX - g.x, e.clientY - g.y) < 6) {
+            return;
+          }
+          if (!g.moving) {
+            g.moving = true;
+            onHover(null);
+            onDragStart(gemIndex);
+          }
+          node.hidden = false;
+          const x = Math.min(window.innerWidth - 106, Math.max(106, e.clientX));
+          const y = e.clientY < 116 ? e.clientY + 24 : e.clientY - 78;
+          node.style.transform = `translate3d(${x - 32}px,${y}px,0)`;
+          const dest = hit(e);
+          if (dest?.id !== g.over) {
+            g.over = dest?.id;
+            onDragTarget(g.over ?? null);
+          }
+          node.dataset.ready = String(Boolean(dest && !dest.blocked));
+          node.dataset.blocked = String(Boolean(dest?.blocked));
+          const caption = node.querySelector("span");
+          if (caption) {
+            if (!dest) {
+              caption.textContent = "Drag to a weapon socket";
+            } else if (dest.blocked) {
+              caption.textContent = `Not allowed · ${formatBlockedDropLabel(dest.blocked)}`;
+            } else if (dest.occupant) {
+              caption.textContent = `Release · Swap ${dest.occupant}`;
+            } else {
+              caption.textContent = `Release · ${dest.label}`;
+            }
+          }
+        }}
+        onPointerUp={(e) => {
+          const g = gesture.current;
+          if (!g || g.pointer !== e.pointerId) return;
+          const dest = g.moving ? hit(e) : undefined;
+          reset();
+          if (dest && !dest.blocked && dest.action.kind === "install") {
+            onInstall(gemIndex, dest.action.weaponId, dest.action.socket);
+          }
+        }}
+        type="button"
+      >
+        <FacetedGemIcon color={gem.color} cut={gem.cut} size={16} />
+        <span>{gem.name}</span>
+      </button>
+      <div aria-hidden="true" className={s.ghost} hidden={true} ref={ghost}>
+        <div className={s.ghostGem}>
+          <FacetedGemIcon color={gem.color} cut={gem.cut} size={40} />
+        </div>
+        <Ban
+          aria-hidden="true"
+          className={s.ghostBlockedBadge}
+          size={22}
+          strokeWidth={2.75}
+        />
+        <span />
+      </div>
+    </>
+  );
+}
+
+/**
+ * Shows the exact 3 sockets actually seated on a ground weapon drop (not merged
+ * carryover gems from the equipped weapon). Hovering or focusing any gem opens
+ * a tooltip explaining what it does, and dragging any gem onto a socket on the
+ * right extracts and installs it directly.
+ * @param props - Ground weapon find, active drop-gem placements, and drag/install callbacks
+ * @returns Interactive gem socket list for the drop card
+ */
+function DropSockets({
+  dropGemPlacements,
+  find,
+  onDragTarget,
+  onDropGemDragEnd,
+  onDropGemDragStart,
+  onInstallDropGem,
+  weaponsOpen,
+}: {
+  dropGemPlacements: Placement[];
+  find: Extract<Find, { kind: "weapon" }>;
+  onDragTarget: (id: string | null) => void;
+  onDropGemDragEnd?: () => void;
+  onDropGemDragStart?: (gemIndex: WeaponGemSocketIndex) => void;
+  onInstallDropGem?: (
+    gemIndex: WeaponGemSocketIndex,
+    weaponId: string,
+    socket: WeaponGemSocketIndex,
+  ) => void;
+  weaponsOpen: boolean;
+}) {
+  const [hoveredIdx, setHoveredIdx] = useState<WeaponGemSocketIndex | null>(
+    null,
+  );
+  const dropGemIds = find.gems ?? [];
+  const sockets: WeaponGemSockets = [null, null, null];
+  for (const i of WEAPON_GEM_SOCKET_INDICES) {
+    const gemId = dropGemIds[i];
+    if (gemId && getWeaponGemById(gemId)) {
+      sockets[i] = { gemId, instanceId: `drop-gem-${i}` };
+    }
+  }
+  const syntheticWeapon: WeaponInstance = {
+    baseId: find.def.id,
+    color: find.def.color,
+    equippedSlot: null,
+    family: find.def.family,
+    instanceId: "drop-preview",
+    name: find.def.name,
+    sockets,
+    weaponKey: find.def.weaponKey,
+  };
+  const hoveredSocket = hoveredIdx !== null ? sockets[hoveredIdx] : null;
+  const hoveredGem = hoveredSocket
+    ? getWeaponGemById(hoveredSocket.gemId)
+    : undefined;
+  const hoveredSafety =
+    hoveredIdx !== null && hoveredGem
+      ? checkGemUnslotSafety(syntheticWeapon, hoveredIdx)
+      : undefined;
+  const hoveredEffectChips = hoveredGem ? buildStatusGemChips(hoveredGem) : [];
+  const hasAnyGem = sockets.some(Boolean);
+
+  return (
+    <div className={s.dropSocketsWrap}>
+      {hoveredGem ? (
+        <div className={s.dropGemTooltip} role="tooltip">
+          <div className={s.dropGemTooltipHead}>
+            <FacetedGemIcon
+              color={hoveredGem.color}
+              cut={hoveredGem.cut}
+              size={20}
+            />
+            <div className={s.dropGemTooltipTitles}>
+              <strong>{hoveredGem.name}</strong>
+              <small>
+                {hoveredGem.tagline} ·{" "}
+                {hoveredGem.compatibleFamilies.join(" / ")}
+              </small>
+            </div>
+          </div>
+          <p className={s.dropGemTooltipDesc}>{hoveredGem.description}</p>
+          {hoveredEffectChips.length > 0 ? (
+            <div className={s.dropGemTooltipChips}>
+              {hoveredEffectChips.map((chip) => (
+                <span className={s.gemEffectChip} key={chip}>
+                  {chip}
+                </span>
+              ))}
+            </div>
+          ) : null}
+          <span
+            className={s.dropGemTooltipHint}
+            data-locked={
+              hoveredSafety && !hoveredSafety.allowed ? "true" : undefined
+            }
+          >
+            {hoveredSafety && !hoveredSafety.allowed
+              ? hoveredSafety.reason
+              : weaponsOpen
+                ? "Drag onto a weapon socket to install"
+                : "Switch to Weapons tab to drag"}
+          </span>
+        </div>
+      ) : null}
+      <span className={s.dropSocketsLabel}>
+        {hasAnyGem
+          ? "Gems on this drop · drag to socket"
+          : "No gems on this drop"}
+      </span>
+      <div className={s.chips}>
+        {WEAPON_GEM_SOCKET_INDICES.map((i) => {
+          const socket = sockets[i];
+          const gem = socket && getWeaponGemById(socket.gemId);
+          if (!gem) {
+            return (
+              <span className={s.openGemChip} key={i}>
                 <Gem size={13} />
                 Open
-              </>
-            )}
-          </span>
-        );
-      })}
+              </span>
+            );
+          }
+          const safety = checkGemUnslotSafety(syntheticWeapon, i);
+          const canDrag = Boolean(
+            weaponsOpen &&
+              safety.allowed &&
+              onDropGemDragStart &&
+              onDropGemDragEnd &&
+              onInstallDropGem,
+          );
+          return (
+            <DraggableDropGem
+              canDrag={canDrag}
+              dropGemPlacements={dropGemPlacements}
+              gem={gem}
+              gemIndex={i}
+              key={`${find.id}-${i}-${gem.id}`}
+              lockedReason={safety.allowed ? undefined : safety.reason}
+              onDragEnd={() => onDropGemDragEnd?.()}
+              onDragStart={(idx) => onDropGemDragStart?.(idx)}
+              onDragTarget={onDragTarget}
+              onHover={setHoveredIdx}
+              onInstall={(idx, weaponId, targetSocket) =>
+                onInstallDropGem?.(idx, weaponId, targetSocket)
+              }
+            />
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -237,25 +590,7 @@ function buildGemEffectChips(
   find: Extract<Find, { kind: "gem" }>,
   reactions: ReadonlyArray<{ label: string }>,
 ): string[] {
-  const chips: string[] = [];
-  if (find.def.kind === "status") {
-    const spec = STATUS_CATALOG[find.def.key as ExtendedStatusId];
-    if (spec) {
-      if (spec.tickIntervalSeconds > 0 && spec.defaultMagnitude > 0) {
-        chips.push(
-          `${spec.defaultMagnitude} dmg / ${spec.tickIntervalSeconds}s`,
-        );
-      } else if (spec.defaultMagnitude > 0 && spec.defaultMagnitude < 1) {
-        chips.push(`${Math.round(spec.defaultMagnitude * 100)}% slow`);
-      }
-      if (spec.defaultDurationSeconds > 0) {
-        chips.push(`${spec.defaultDurationSeconds}s`);
-      }
-      if (spec.maxStacks > 1) {
-        chips.push(`Up to ${spec.maxStacks}×`);
-      }
-    }
-  }
+  const chips = buildStatusGemChips(find.def);
   for (const rx of reactions) {
     chips.push(`Reaction: ${rx.label}`);
   }
@@ -265,6 +600,7 @@ function buildGemEffectChips(
 export function CompareFind({
   actionKeybinds = DEFAULT_ACTION_KEYBINDS,
   actionSlotOrder = DEFAULT_ACTION_SLOT_ORDER,
+  dropGemPlacements = [],
   game,
   find,
   position,
@@ -273,6 +609,11 @@ export function CompareFind({
   placements,
   onPreview,
   onDragTarget,
+  onDropGemDragEnd,
+  onDropGemDragStart,
+  onInstallDropGem,
+  packDrop,
+  packOpen = false,
   showWeapons,
   weaponsOpen,
   accept,
@@ -281,6 +622,7 @@ export function CompareFind({
 }: {
   actionKeybinds?: ActionKeybindTuple;
   actionSlotOrder?: ActionSlotOrder;
+  dropGemPlacements?: Placement[];
   game: GameplayState;
   find: Find;
   position: GridPoint;
@@ -289,6 +631,15 @@ export function CompareFind({
   placements: Placement[];
   onPreview: (id: string) => void;
   onDragTarget: (id: string | null) => void;
+  onDropGemDragEnd?: () => void;
+  onDropGemDragStart?: (gemIndex: WeaponGemSocketIndex) => void;
+  onInstallDropGem?: (
+    gemIndex: WeaponGemSocketIndex,
+    weaponId: string,
+    socket: WeaponGemSocketIndex,
+  ) => void;
+  packDrop?: PackDropTarget;
+  packOpen?: boolean;
   weaponsOpen: boolean;
   showWeapons: () => void;
   accept: (action: LootAction) => void;
@@ -301,7 +652,6 @@ export function CompareFind({
     equippedWeapons.find((w) => w.instanceId === target.weaponId) ??
     equippedWeapons[0];
   const bound = equippedWeapons.find((w) => w.equippedSlot === target.slot);
-  const current = find.kind === "gem" ? weapon : bound;
 
   let old = getEquippedAbilityInSlot(game, target.slot);
   if (find.kind === "gem" && weapon) {
@@ -414,6 +764,9 @@ export function CompareFind({
       unit: "m",
     },
   ];
+  const changedStats = comparison.filter(
+    (row) => getDeltaTone(row.key, row.before, row.after) !== "same",
+  );
   const hoveredCompareBreakdown = hoveredCompareKey
     ? comparison.find((row) => row.key === hoveredCompareKey)?.breakdown
     : undefined;
@@ -461,13 +814,19 @@ export function CompareFind({
 
   let metaLabel = "Ability";
   if (find.kind === "gem") {
-    metaLabel = find.def.compatibleFamilies.join(" / ");
+    metaLabel =
+      find.def.compatibleFamilies.length === 3
+        ? "Gem"
+        : `${find.def.compatibleFamilies.join(" / ")} gem`;
   } else if (find.kind === "weapon") {
     metaLabel = `${find.def.family} weapon`;
   }
 
   const isGem = find.kind === "gem";
   const gemEffectChips = isGem ? buildGemEffectChips(find, reactions) : [];
+  const allPlacementsBlocked =
+    isGem && placements.every((placement) => Boolean(placement.blocked));
+  const canDragPiece = weaponsOpen || (packOpen && isGem && Boolean(packDrop));
   const showFindBody = !isGem || others.length > 1;
 
   return (
@@ -478,23 +837,16 @@ export function CompareFind({
       data-has-body={showFindBody ? "true" : "false"}
     >
       <section className={s.findHero}>
-        {isGem ? (
-          <div className={s.findTagRow}>
-            <span className={sheet.inspectLevelPill}>{find.kind}</span>
-            <b className={s.findMetaBadge}>{metaLabel}</b>
-          </div>
-        ) : (
-          <span className={sheet.inspectLevelPill}>{find.kind}</span>
-        )}
+        <span className={sheet.inspectLevelPill}>{metaLabel}</span>
         <h2 className={s.findName}>{def.name}</h2>
-        {!isGem ? <b className={s.findMeta}>{metaLabel}</b> : null}
 
-        {weaponsOpen ? (
+        {canDragPiece ? (
           <DragPiece
             accept={accept}
             highlight={onDragTarget}
             key={find.id}
             name={def.name}
+            packDrop={isGem ? packDrop : undefined}
             placements={placements}
             preview={onPreview}
           >
@@ -507,6 +859,25 @@ export function CompareFind({
         )}
         <p className={s.findDesc}>{def.description}</p>
 
+        {isGem && packDrop ? (
+          <div
+            className={s.packCallout}
+            data-blocked={packDrop.blocked ? "true" : undefined}
+            data-urgent={
+              allPlacementsBlocked && !packDrop.blocked ? "true" : undefined
+            }
+          >
+            <Backpack aria-hidden="true" size={13} />
+            <span>
+              {packDrop.blocked
+                ? packDrop.blocked
+                : allPlacementsBlocked
+                  ? "Can’t equip · Drag to Pack to store"
+                  : "Or drag to Pack to store"}
+            </span>
+          </div>
+        ) : null}
+
         {gemEffectChips.length > 0 ? (
           <div className={s.gemEffectRow}>
             {gemEffectChips.map((chip) => (
@@ -517,8 +888,16 @@ export function CompareFind({
           </div>
         ) : null}
 
-        {find.kind === "weapon" && candidate ? (
-          <Sockets weapon={candidate} />
+        {find.kind === "weapon" ? (
+          <DropSockets
+            dropGemPlacements={dropGemPlacements}
+            find={find}
+            onDragTarget={onDragTarget}
+            onDropGemDragEnd={onDropGemDragEnd}
+            onDropGemDragStart={onDropGemDragStart}
+            onInstallDropGem={onInstallDropGem}
+            weaponsOpen={weaponsOpen}
+          />
         ) : null}
       </section>
 
@@ -570,7 +949,7 @@ export function CompareFind({
                       </div>
                     ) : null}
                     <div className={s.stats}>
-                      {comparison.map(
+                      {changedStats.map(
                         ({
                           after: value,
                           before,
@@ -637,9 +1016,6 @@ export function CompareFind({
                 {!preview.ok ? (
                   <strong className={s.error}>{preview.message}</strong>
                 ) : null}
-
-                {old && !current && <small>Replaces {old.name}</small>}
-                {current ? <small>Replaces {current.name}</small> : null}
               </div>
 
               {hasSelectedTarget ? (
@@ -678,6 +1054,7 @@ export function CompareFind({
 /** Carry a small copy above the dialog. Only a deliberate release over a live target commits. */
 function DragPiece({
   children,
+  packDrop,
   placements,
   preview,
   highlight,
@@ -685,6 +1062,7 @@ function DragPiece({
   name,
 }: {
   children: ReactNode;
+  packDrop?: PackDropTarget;
   placements: Placement[];
   preview: (id: string) => void;
   highlight: (id: string | null) => void;
@@ -703,21 +1081,38 @@ function DragPiece({
   const reset = useCallback(() => {
     if (!gesture.current) return;
     gesture.current = null;
-    if (ghost.current) ghost.current.hidden = true;
+    if (ghost.current) {
+      ghost.current.hidden = true;
+      ghost.current.dataset.blocked = "false";
+    }
     highlight(null);
   }, [highlight]);
   useEffect(() => {
     window.addEventListener("blur", reset);
     return () => window.removeEventListener("blur", reset);
   }, [reset]);
-  /** Hit test the exact underlying socket rather than the last hovered destination. */
-  const hit = (e: ReactPointerEvent) => {
+  /** Hit test the exact underlying socket or Pack drop zone rather than the last hovered destination. */
+  const hit = (
+    e: ReactPointerEvent,
+  ):
+    | {
+        action: LootAction;
+        blocked?: string;
+        id: string;
+        isPack?: boolean;
+        label: string;
+      }
+    | undefined => {
     const element = document
       .elementFromPoint(e.clientX, e.clientY)
       ?.closest<HTMLElement>("[data-placement]");
     if (!element || !e.currentTarget.closest("dialog")?.contains(element))
       return;
-    return placements.find((p) => p.id === element.dataset.placement);
+    const pid = element.dataset.placement;
+    if (packDrop && pid === packDrop.id) {
+      return { ...packDrop, isPack: true };
+    }
+    return placements.find((p) => p.id === pid);
   };
   return (
     <>
@@ -752,15 +1147,24 @@ function DragPiece({
           if (dest?.id !== g.over) {
             g.over = dest?.id;
             highlight(g.over ?? null);
-            if (dest) preview(dest.id);
+            if (dest && !dest.isPack) preview(dest.id);
           }
           node.dataset.ready = String(!!dest && !dest.blocked);
+          node.dataset.blocked = String(Boolean(dest?.blocked));
           const caption = node.querySelector("span");
-          if (caption)
-            caption.textContent = dest
-              ? `Release · ${dest.label}`
-              : "Move to a slot";
-          if (caption && dest?.blocked) caption.textContent = "Doesn’t fit";
+          if (caption) {
+            if (!dest) {
+              caption.textContent = packDrop
+                ? "Drag to socket or Pack"
+                : "Move to a slot";
+            } else if (dest.blocked) {
+              caption.textContent = dest.isPack
+                ? dest.blocked
+                : `Not allowed · ${formatBlockedDropLabel(dest.blocked)}`;
+            } else {
+              caption.textContent = `Release · ${dest.label}`;
+            }
+          }
         }}
         onPointerUp={(e) => {
           const g = gesture.current;
@@ -774,6 +1178,12 @@ function DragPiece({
       </section>
       <div aria-hidden="true" className={s.ghost} hidden={true} ref={ghost}>
         {children}
+        <Ban
+          aria-hidden="true"
+          className={s.ghostBlockedBadge}
+          size={22}
+          strokeWidth={2.75}
+        />
         <span />
       </div>
     </>

@@ -47,7 +47,9 @@ test("live numbered slot spends once and rejects a second cast on cooldown", () 
   );
   expect(second.wanderer.mana).toBe(first.wanderer.mana);
   expect(second.gameplay.playerProjectiles).toHaveLength(3);
-  expect(liveCollision(world).isWalkable({ x: 200, y: 0 })).toBe(false);
+  expect(
+    liveCollision(world).isWalkable({ x: world.bounds.maxX + 50, y: 0 }),
+  ).toBe(false);
 });
 
 test("authoritative projection keeps solo loot out of the room and mirrors downed and wipe state", () => {

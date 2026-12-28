@@ -1,4 +1,5 @@
 import { getAbilityVisualImage } from "../../data/abilityVisualSet";
+import { getMaterialIconImage } from "../../data/materialVisualSet";
 import {
   getEvolutionOrbVisualKey,
   getPickupVisualImage,
@@ -72,86 +73,6 @@ function drawPickupSelectionRing(
   ctx.beginPath();
   ctx.ellipse(centerX, centerY, rx, ry, 0, 0, Math.PI * 2);
   ctx.stroke();
-  ctx.restore();
-}
-
-/**
- * Draws a single recessed stone-engraved keycap on the Origin Clearing plaza.
- */
-function drawCarvedKeycap(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  label: string,
-): void {
-  // Subtle light lower bevel to give an etched-into-stone feel
-  ctx.fillStyle = "rgba(255, 250, 240, 0.55)";
-  ctx.beginPath();
-  ctx.roundRect(x - w / 2, y - h / 2 + 1.5, w, h, 5);
-  ctx.fill();
-
-  ctx.fillStyle = "rgba(196, 186, 166, 0.65)";
-  ctx.strokeStyle = "rgba(92, 82, 66, 0.52)";
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.roundRect(x - w / 2, y - h / 2, w, h, 5);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = "rgba(74, 65, 52, 0.78)";
-  ctx.font = `800 ${Math.max(9, Math.round(h * 0.5))}px var(--font-inter), system-ui, sans-serif`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(label, x, y + 0.5);
-}
-
-/**
- * Engraves core movement, dodge, attack, and inspect controls directly into
- * the Origin Clearing stone plaza so players can learn by looking at spawn.
- */
-export function drawEngravedOriginControls(
-  ctx: CanvasRenderingContext2D,
-  camera: WorldCamera,
-  width: number,
-  height: number,
-): void {
-  const origin = worldToScreen({ x: 0, y: 0 }, camera, width, height);
-  const ppu = camera.pixelsPerUnit * camera.zoom;
-  const keySize = Math.max(18, Math.round(ppu * 0.34));
-  const gap = Math.max(3, Math.round(keySize * 0.16));
-
-  ctx.save();
-  // Left cluster: W A S D engraved into the west side of the stone plaza
-  const wasdX = origin.x - ppu * 1.15;
-  const wasdY = origin.y + ppu * 0.62;
-  drawCarvedKeycap(ctx, wasdX, wasdY - keySize - gap, keySize, keySize, "W");
-  drawCarvedKeycap(ctx, wasdX - keySize - gap, wasdY, keySize, keySize, "A");
-  drawCarvedKeycap(ctx, wasdX, wasdY, keySize, keySize, "S");
-  drawCarvedKeycap(ctx, wasdX + keySize + gap, wasdY, keySize, keySize, "D");
-
-  ctx.fillStyle = "rgba(88, 78, 62, 0.65)";
-  ctx.font = `700 ${Math.max(8, Math.round(ppu * 0.14))}px var(--font-inter), system-ui, sans-serif`;
-  ctx.textAlign = "center";
-  ctx.fillText("MOVE", wasdX, wasdY + keySize * 0.85);
-
-  // Right cluster: SPACE bar engraved into the east side of the stone plaza
-  const spaceX = origin.x + ppu * 1.15;
-  const spaceY = origin.y + ppu * 0.62;
-  const spaceW = Math.round(keySize * 2.9);
-  drawCarvedKeycap(ctx, spaceX, spaceY, spaceW, keySize, "SPACE");
-  ctx.fillStyle = "rgba(88, 78, 62, 0.65)";
-  ctx.fillText("DODGE", spaceX, spaceY + keySize * 0.85);
-
-  // Subtle bottom etching for Attack & Character Sheet
-  ctx.fillStyle = "rgba(88, 78, 62, 0.56)";
-  ctx.font = `700 ${Math.max(8, Math.round(ppu * 0.135))}px var(--font-inter), system-ui, sans-serif`;
-  ctx.fillText(
-    "LMB · RMB · Q · E · ABILITIES     ·     C · INSPECT",
-    origin.x,
-    origin.y + ppu * 1.48,
-  );
   ctx.restore();
 }
 
@@ -2070,14 +1991,21 @@ export function drawLootPickup(
   } else if (category === "consumable") {
     lootVisualKey = "consumablePotion";
   }
-  const lootImg = getLoadedPickupImage(lootVisualKey);
+  const itemImg = getMaterialIconImage(
+    pickup.definition.id,
+  ) as HTMLImageElement | null;
+  const lootImg =
+    itemImg && itemImg.naturalWidth > 0 && itemImg.naturalHeight > 0
+      ? itemImg
+      : getLoadedPickupImage(lootVisualKey);
   if (lootImg) {
     const drawW = s * 1.48;
     const drawH = drawW * (lootImg.naturalHeight / lootImg.naturalWidth);
-    const sprite =
-      category === "consumable"
-        ? getTintedPickupCanvas(lootImg, lootVisualKey, accent)
-        : null;
+    const isGenericConsumable =
+      lootImg !== itemImg && category === "consumable";
+    const sprite = isGenericConsumable
+      ? getTintedPickupCanvas(lootImg, lootVisualKey, accent)
+      : null;
     ctx.drawImage(sprite ?? lootImg, -drawW / 2, -drawH / 2, drawW, drawH);
   } else if (category === "valuable") {
     // Mini treasure chest & coin stack emblem (distinct from pentagon weapon gems)

@@ -456,32 +456,48 @@ export interface WanderersCoopPlayerState {
 
 /** Compact live state for one enemy or multi-phase boss in the Wilds. */
 export interface WanderersCoopEnemyState {
+  /** Non-default construct locomotion/defense state so mimics, burrowers, and leapers match on guests. */
+  behavior?: {
+    enraged?: boolean;
+    phase?: string;
+    phaseDuration?: number;
+    phaseRemaining?: number;
+    phaseTarget?: WanderersPoint;
+    shell?: boolean;
+    shieldAngle?: number;
+    slot?: number;
+    untargetable?: boolean;
+  };
   bossActivated?: boolean;
   bossPhaseIndex?: number;
-  /** Host-owned defenses and attack rotation needed to predict forged hits. */
+  /** Host-owned defenses, active signature mechanic, and attack rotation. */
   bossGuard?: {
     chargingRoar?: boolean;
+    elapsed: number;
+    mechanic?: Record<string, unknown> | null;
+    posture: number;
     pylons: string[];
+    slot: number;
     transition: number;
     vulnerable: number;
-    posture: number;
-    elapsed: number;
-    slot: number;
   };
   bossRebirthTriggered?: boolean;
   bossRevealSeconds?: number;
-  burnRemainingSeconds: number;
-  chillRemainingSeconds: number;
+  burnRemainingSeconds?: number;
+  chillRemainingSeconds?: number;
   facing: -1 | 1;
   health: number;
   id: string;
   maxHealth: number;
-  poisonStacks: number;
+  poisonStacks?: number;
   position: WanderersPoint;
-  stunRemainingSeconds: number;
-  telegraphRemainingSeconds: number;
-  telegraphTarget: WanderersPoint | null;
-  velocity: WanderersPoint;
+  stunRemainingSeconds?: number;
+  telegraphDuration?: number;
+  telegraphKind?: string;
+  telegraphRadius?: number;
+  telegraphRemainingSeconds?: number;
+  telegraphTarget?: WanderersPoint | null;
+  velocity?: WanderersPoint;
 }
 
 /** Compact live state for one enemy projectile in flight. */
@@ -695,6 +711,8 @@ export interface WanderersCoopWorldCheckpoint {
   enemyHazards?: WanderersCoopEnemyHazard[];
   enemyProjectiles: WanderersCoopEnemyProjectile[];
   hostId: string;
+  /** Opened Tower room doorway IDs so late joiners and off-screen peers stay in parity. */
+  openedDoorIds?: string[];
   /**
    * When `true`, `enemies` lists only enemies that changed near the party and the
    * ID/drop lists are omitted (empty). Receivers must keep everything not listed.
@@ -719,6 +737,8 @@ export interface WanderersServerRoomState {
   enemies: WanderersEnemySummary[];
   members: Record<string, WanderersActorSummary>;
   mode?: WanderersRunMode;
+  /** Party size every peer must use to seed the same Tower enemies (`coop-wilds`). */
+  partySize?: number;
   phase: "lobby" | "playing" | "victory" | "wiped";
   runId: string | null;
   runNonce: number;

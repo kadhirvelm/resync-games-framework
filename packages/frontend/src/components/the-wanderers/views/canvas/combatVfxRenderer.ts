@@ -20,6 +20,7 @@ import type { AuraInstance } from "../../logic/auras";
 import {
   ECHO_LIFETIME_SECONDS,
   type EvolutionEcho,
+  FROST_PYLON_MAX_LIFETIME_SECONDS,
 } from "../../logic/evolutionRuntime";
 import {
   type ActiveAttackEffect,
@@ -4157,8 +4158,90 @@ const ECHO_GLOW: Record<EvolutionEcho["affinity"], string> = {
 };
 
 /**
- * Draws resting Cinders, Crystals and Seeds. They bob over a soft glow and blink
- * shortly before they burst on their own.
+ * Draws a single floating Ember Fire Wisp with an airborne glow and trailing
+ * spark tail curving behind its circular orbit.
+ * @param ctx - Canvas 2D context
+ * @param sp - Screen position of the wisp
+ * @param echo - Live Ember Echo
+ * @param size - Sprite size in CSS pixels
+ * @param blink - Expiry blink alpha multiplier
+ * @param timeSeconds - Animation clock
+ */
+function drawOrbitingEmberWisp(
+  ctx: CanvasRenderingContext2D,
+  sp: GridPoint,
+  echo: EvolutionEcho,
+  size: number,
+  blink: number,
+  timeSeconds: number,
+): void {
+  const angle = echo.orbitAngle ?? 0;
+  const hoverY =
+    sp.y - size * 0.55 + Math.sin(timeSeconds * 5.2 + angle * 2) * 3.5;
+  // Tangent direction behind the counter-clockwise orbit
+  const trailDirX = Math.sin(angle);
+  const trailDirY = -Math.cos(angle);
+
+  ctx.save();
+  ctx.globalAlpha = blink;
+
+  // Soft floating ember halo
+  const halo = ctx.createRadialGradient(
+    sp.x,
+    hoverY,
+    size * 0.08,
+    sp.x,
+    hoverY,
+    size * 0.72,
+  );
+  halo.addColorStop(0, "rgba(255, 237, 213, 0.78)");
+  halo.addColorStop(0.45, "rgba(249, 115, 22, 0.42)");
+  halo.addColorStop(1, "rgba(249, 115, 22, 0)");
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(sp.x, hoverY, size * 0.72, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Tapering flame trail streaming behind the wisp's orbit
+  for (let i = 1; i <= 3; i += 1) {
+    const step = i * size * 0.22;
+    const tx = sp.x + trailDirX * step;
+    const ty = hoverY + trailDirY * step + i * 1.1;
+    const r = Math.max(2, size * (0.2 - i * 0.045));
+    ctx.fillStyle =
+      i === 1
+        ? "rgba(253, 186, 116, 0.75)"
+        : i === 2
+          ? "rgba(249, 115, 22, 0.52)"
+          : "rgba(234, 88, 12, 0.28)";
+    ctx.beginPath();
+    ctx.arc(tx, ty, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const sprite = getEvolutionVfxImage(ECHO_SPRITE_SLOT.ember);
+  if (sprite) {
+    ctx.drawImage(sprite, sp.x - size / 2, hoverY - size / 2, size, size);
+  } else {
+    ctx.fillStyle = "#f97316";
+    ctx.strokeStyle = "#263349";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(sp.x, hoverY, size * 0.24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#ffedd5";
+    ctx.beginPath();
+    ctx.arc(sp.x, hoverY, size * 0.11, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws orbiting Ember Wisps and resting Frost Crystals and Earth Seeds.
+ * They bob over a soft glow and blink shortly before they burst on their own.
  * @param ctx - Canvas 2D context
  * @param echoes - Live Echoes
  * @param camera - Active follow camera
@@ -4180,42 +4263,164 @@ export function drawEvolutionEchoes(
     if (sp.x < -60 || sp.x > width + 60 || sp.y < -60 || sp.y > height + 60) {
       continue;
     }
-    const age = ECHO_LIFETIME_SECONDS - echo.remainingSeconds;
-    const pop = Math.min(1, age / 0.18);
+    const isFrostPylon = echo.affinity === "frost";
+    const totalLifetime =
+      echo.maxLifetimeSeconds ??
+      (isFrostPylon ? FROST_PYLON_MAX_LIFETIME_SECONDS : ECHO_LIFETIME_SECONDS);
+    const age = totalLifetime - echo.remainingSeconds;
+    const pop = Math.min(1, Math.max(0, age / 0.18));
     const expiring = echo.remainingSeconds < 1.6;
     const blink = expiring ? 0.62 + Math.sin(timeSeconds * 18) * 0.38 : 1;
-    const bob = Math.sin(timeSeconds * 3.2 + echo.position.x * 1.7) * 3;
     const size = Math.max(26, ppu * 0.72) * pop;
+    if (echo.affinity === "ember") {
+      drawOrbitingEmberWisp(ctx, sp, echo, size, blink, timeSeconds);
+      continue;
+    }
+    const pylonHpRatio =
+      isFrostPylon && echo.maxHealth && echo.maxHealth > 0
+        ? Math.max(
+            0,
+            Math.min(1, (echo.health ?? echo.maxHealth) / echo.maxHealth),
+          )
+        : 1;
+    const lowPylonHp = isFrostPylon && pylonHpRatio <= 0.25;
+    const drawBlink =
+      expiring || lowPylonHp ? 0.62 + Math.sin(timeSeconds * 18) * 0.38 : 1;
+    const drawSize = isFrostPylon ? size * 1.18 : size;
+    const bob =
+      Math.sin(
+        timeSeconds * (isFrostPylon ? 4.2 : 3.2) + echo.position.x * 1.7,
+      ) *
+        (isFrostPylon ? 4.5 : 3) -
+      (isFrostPylon ? 7 : 0);
     drawGroundGlow(
       ctx,
       sp.x,
       sp.y,
-      size * 0.85,
-      size * 0.5,
+      drawSize * 0.85,
+      drawSize * 0.5,
       ECHO_GLOW[echo.affinity],
-      0.42 * blink,
+      0.42 * drawBlink,
     );
+    if (isFrostPylon) {
+      // Geo Behemoth-style dotted countdown ring sweeping clockwise as the 30s timer drains
+      const countdownFrac = Math.min(
+        1,
+        Math.max(0, echo.remainingSeconds / Math.max(0.01, totalLifetime)),
+      );
+      const ringCenterY = sp.y + ppu * 0.04;
+      const ringRx = ppu * 0.92 * pop;
+      const ringRy = ppu * 0.52 * pop;
+      let arcColor = "#38bdf8";
+      if (countdownFrac < 0.2) arcColor = "#ef4444";
+      else if (countdownFrac < 0.35) arcColor = "#fbbf24";
+
+      ctx.save();
+      ctx.setLineDash([6, 7]);
+      ctx.lineCap = "round";
+      ctx.strokeStyle = "rgba(28, 25, 23, 0.65)";
+      ctx.lineWidth = 4.6;
+      ctx.globalAlpha = 0.65 * drawBlink * pop;
+      ctx.beginPath();
+      ctx.ellipse(sp.x, ringCenterY, ringRx, ringRy, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (countdownFrac > 0.01) {
+        const startAngle = -Math.PI / 2;
+        const endAngle = startAngle + Math.PI * 2 * countdownFrac;
+        ctx.strokeStyle = "rgba(28, 25, 23, 0.8)";
+        ctx.lineWidth = 6.2;
+        ctx.globalAlpha = 0.8 * drawBlink * pop;
+        ctx.beginPath();
+        ctx.ellipse(sp.x, ringCenterY, ringRx, ringRy, 0, startAngle, endAngle);
+        ctx.stroke();
+
+        ctx.strokeStyle = arcColor;
+        ctx.lineWidth = 3.8;
+        ctx.globalAlpha = 0.95 * drawBlink * pop;
+        ctx.beginPath();
+        ctx.ellipse(sp.x, ringCenterY, ringRx, ringRy, 0, startAngle, endAngle);
+        ctx.stroke();
+
+        // Glowing pip at the leading edge of the countdown sweep
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#e0f2fe";
+        ctx.strokeStyle = "#1c1917";
+        ctx.lineWidth = 1.6;
+        ctx.globalAlpha = drawBlink * pop;
+        ctx.beginPath();
+        ctx.arc(
+          sp.x + Math.cos(endAngle) * ringRx,
+          ringCenterY + Math.sin(endAngle) * ringRy,
+          4.2,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
     ctx.save();
-    ctx.globalAlpha = blink;
+    ctx.globalAlpha = drawBlink;
     const sprite = getEvolutionVfxImage(ECHO_SPRITE_SLOT[echo.affinity]);
     if (sprite) {
       ctx.drawImage(
         sprite,
-        sp.x - size / 2,
-        sp.y - size * 0.85 + bob,
-        size,
-        size,
+        sp.x - drawSize / 2,
+        sp.y - drawSize * 0.85 + bob,
+        drawSize,
+        drawSize,
       );
     } else {
       ctx.fillStyle = `rgb(${ECHO_GLOW[echo.affinity]})`;
       ctx.strokeStyle = "#263349";
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(sp.x, sp.y - size * 0.35 + bob, size * 0.24, 0, Math.PI * 2);
+      ctx.arc(
+        sp.x,
+        sp.y - drawSize * 0.35 + bob,
+        drawSize * 0.24,
+        0,
+        Math.PI * 2,
+      );
       ctx.fill();
       ctx.stroke();
     }
     ctx.restore();
+    if (isFrostPylon && echo.maxHealth && echo.maxHealth > 0 && pop > 0.4) {
+      const barW = Math.max(28, drawSize * 0.78);
+      const barH = 5.5;
+      const barX = sp.x - barW / 2;
+      const barY = sp.y - drawSize * 0.92 + bob - 8;
+      let fillColor = "#38bdf8";
+      if (pylonHpRatio <= 0.25) fillColor = "#f87171";
+      else if (pylonHpRatio <= 0.5) fillColor = "#fbbf24";
+      ctx.save();
+      ctx.fillStyle = "rgba(30, 41, 59, 0.85)";
+      ctx.beginPath();
+      ctx.roundRect(barX, barY, barW, barH, 3);
+      ctx.fill();
+      if (pylonHpRatio > 0) {
+        ctx.fillStyle = fillColor;
+        ctx.beginPath();
+        ctx.roundRect(
+          barX + 1,
+          barY + 1,
+          Math.max(2, (barW - 2) * pylonHpRatio),
+          barH - 2,
+          2,
+        );
+        ctx.fill();
+      }
+      ctx.strokeStyle = "#263349";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(barX, barY, barW, barH, 3);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 }
 

@@ -373,7 +373,19 @@ export interface EnemyInstance {
   /** Total duration of the current telegraph wind-up (for smooth progress UI). */
   telegraphDurationSeconds?: number;
   /** Active multi-pattern Alpha guardian attack kind being telegraphed. */
-  telegraphKind?: "ember-volley" | "bramble-snare" | "thorn-lunge";
+  telegraphKind?:
+    | "ember-volley"
+    | "bramble-snare"
+    | "thorn-lunge"
+    | "glacier-cleave"
+    | "frost-nova"
+    | "ice-charge"
+    | "magma-slam"
+    | "cinder-fissure"
+    | "ember-charge"
+    | "solar-feather-fan"
+    | "phoenix-dive"
+    | "supernova-ring";
   /** Radius of a telegraphed AoE ring attack (e.g. Bramble Snare). */
   telegraphRadius?: number;
   telegraphRemainingSeconds: number;
@@ -1048,6 +1060,8 @@ export interface GameplayStepResult {
   playerManaRefund?: number;
   playerPositionOverride?: GridPoint;
   playerPositionOverrideIgnoresInterior?: boolean;
+  /** True when dashing into a Frost Crystal Pylon reset the player's dodge cooldown. */
+  resetDodgeCooldown?: boolean;
 }
 
 // Hades-inspired deliberate starting cadence (Jab 0.40s -> Cross 0.38s -> Haymaker 0.62s)

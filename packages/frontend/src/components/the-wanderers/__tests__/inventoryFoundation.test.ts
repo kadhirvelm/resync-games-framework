@@ -17,6 +17,7 @@ import {
   getItemMaxStack,
   getItemSellPrice,
   giveBackpackItem,
+  groupBackpackIntoSections,
   hasBackpackItems,
   isItemDroppable,
   isItemSellable,
@@ -369,5 +370,55 @@ describe("Inventory Foundation — NPC & shop integration", () => {
       countBackpackByRequirement(bought.gameplay.backpack, { tag: "herb" }),
     ).toBe(0);
     expect(countBackpackItem(bought.gameplay.backpack, "healing-brew")).toBe(1);
+  });
+
+  it("separates the Pack into four distinct sections: Consumables, Materials, Treasures, and Gems", () => {
+    const weaponGem: BackpackItemDefinition = {
+      baseValue: 55,
+      category: "gem",
+      description: "Faceted socketable gem.",
+      id: "gem:status:burn",
+      maxStack: 10,
+      metadata: { gemId: "gem:status:burn" },
+      name: "Burn Gem",
+      rarity: "rare",
+    };
+
+    let bag = createEmptyBackpack(12);
+    bag = addItemToBackpack(bag, HEALING_BREW, 1).backpack;
+    bag = addItemToBackpack(bag, MEADOW_HERB, 3).backpack;
+    bag = addItemToBackpack(bag, AMBER_GEM, 2).backpack;
+    bag = addItemToBackpack(bag, weaponGem, 1).backpack;
+
+    const sections = groupBackpackIntoSections(bag);
+    expect(sections.map((s) => s.label)).toEqual([
+      "Consumables",
+      "Materials",
+      "Treasures",
+      "Gems",
+    ]);
+    expect(sections[0]?.entries.map((e) => e.stack.itemId)).toEqual([
+      "healing-brew",
+    ]);
+    expect(sections[1]?.entries.map((e) => e.stack.itemId)).toEqual([
+      "meadow-herb",
+    ]);
+    expect(sections[2]?.entries.map((e) => e.stack.itemId)).toEqual([
+      "amber-gem",
+    ]);
+    expect(sections[3]?.entries.map((e) => e.stack.itemId)).toEqual([
+      "gem:status:burn",
+    ]);
+
+    // Optional Other group appears only when quest/key/misc items are carried
+    const withKey = addItemToBackpack(bag, IRON_KEY, 1).backpack;
+    const sectionsWithKey = groupBackpackIntoSections(withKey);
+    expect(sectionsWithKey.map((s) => s.label)).toEqual([
+      "Consumables",
+      "Materials",
+      "Treasures",
+      "Gems",
+      "Other",
+    ]);
   });
 });

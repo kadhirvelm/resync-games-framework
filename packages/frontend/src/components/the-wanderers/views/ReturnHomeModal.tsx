@@ -5,6 +5,7 @@
 import {
   Backpack,
   Coins,
+  Crown,
   FlaskConical,
   Gem,
   Home,
@@ -17,17 +18,23 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { getMaterialIconUrl } from "../data/materialVisualSet";
 import type { GameplayState } from "../logic/gameplayTypes";
 import {
   type BackpackItemCategory,
   getItemSellPrice,
   ITEM_RARITY_COLORS,
 } from "../logic/inventory";
+import { getWeaponGemById } from "../logic/weaponGems";
+import { getGemIdFromBackpackStack } from "../logic/weaponGems/loot";
 import { summarizeBackpackHaul } from "../logic/wildsLoot";
 import styles from "./ReturnHomeModal.module.scss";
+import { FacetedGemIcon } from "./WeaponForgeModal";
 
 interface ReturnHomeModalProps {
   characterSrc: string;
+  /** True when returning after conquering the Tower Summit (teases the distant towers & open East Gate). */
+  completed?: boolean;
   gameplay: GameplayState;
   mode: "confirm" | "transition";
   onCancel: () => void;
@@ -65,6 +72,8 @@ function HaulCategoryIcon({
 }) {
   switch (category) {
     case "valuable":
+      return <Crown aria-hidden="true" size={size} />;
+    case "gem":
       return <Gem aria-hidden="true" size={size} />;
     case "ingredient":
       return <Leaf aria-hidden="true" size={size} />;
@@ -92,6 +101,7 @@ function HaulCategoryIcon({
  */
 export function ReturnHomeModal({
   characterSrc,
+  completed = false,
   gameplay,
   mode,
   onCancel,
@@ -133,10 +143,13 @@ export function ReturnHomeModal({
   }, [mode]);
 
   if (mode === "transition") {
-    const haulCaption =
-      haul.itemCount > 0
-        ? `${haul.itemCount} ${haul.itemCount === 1 ? "item" : "items"} (~${haul.totalValue}g) safe in your Pack`
-        : "Your Pack arrived safely.";
+    let haulCaption = "Your Pack arrived safely.";
+    if (completed) {
+      haulCaption =
+        "Distant towers pierce the mist — Haven Town's East Gate is now open!";
+    } else if (haul.itemCount > 0) {
+      haulCaption = `${haul.itemCount} ${haul.itemCount === 1 ? "item" : "items"} (~${haul.totalValue}g) safe in your Pack`;
+    }
     return (
       <div aria-live="polite" className={styles.portalOverlay} role="status">
         <div className={styles.portalStage}>
@@ -256,10 +269,44 @@ export function ReturnHomeModal({
                       style={{ "--slot-accent": accent } as CSSProperties}
                     >
                       <span className={styles.slotIcon}>
-                        <HaulCategoryIcon
-                          category={stack.definition.category}
-                          size={18}
-                        />
+                        {(() => {
+                          const gemId = getGemIdFromBackpackStack(stack);
+                          const gemDef = gemId
+                            ? getWeaponGemById(gemId)
+                            : undefined;
+                          if (gemDef) {
+                            return (
+                              <FacetedGemIcon
+                                color={gemDef.color}
+                                cut={gemDef.cut}
+                                size={24}
+                              />
+                            );
+                          }
+                          const iconUrl = getMaterialIconUrl(stack.itemId);
+                          if (iconUrl) {
+                            return (
+                              // biome-ignore lint/performance/noImgElement: lightweight static hand-drawn item icon
+                              <img
+                                alt={stack.definition.name}
+                                height={26}
+                                src={iconUrl}
+                                style={{
+                                  height: 26,
+                                  objectFit: "contain",
+                                  width: 26,
+                                }}
+                                width={26}
+                              />
+                            );
+                          }
+                          return (
+                            <HaulCategoryIcon
+                              category={stack.definition.category}
+                              size={18}
+                            />
+                          );
+                        })()}
                       </span>
                       <span className={styles.slotName}>
                         {stack.definition.name}

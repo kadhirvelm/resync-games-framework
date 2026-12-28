@@ -11,7 +11,7 @@ The goal of an evolution tree is not to hand the player three isolated buttons w
 ### A. Legible Setup → Payoff Loops (Player Cleverness Over Stat Sticks)
 
 - Great action-roguelike kits turn a sequence of inputs into a **readable mini-plan**: create a condition, spot the opening, and cash it in. The payoff feels earned because it depends on timing, positioning, and combination rather than raw damage inflation.
-- **`Space` is tactical setup, not just an escape**: Every movement skill plants the element's **Echo** (`Cinders` for Fire, `Crystals` for Frost, `Seeds` for Earth) in the arena. Where you dash, burrow, leap, or warp actively shapes the battlefield for your next cast (mirroring deployable/surface setups in _Dead Cells_).
+- **`Space` is tactical setup, not just an escape**: Every movement skill creates the element's **Echo** (orbiting `Wisps` for Fire, resting `Crystals` for Frost, planted `Seeds` for Earth). Where you dash, burrow, leap, or warp actively shapes the battlefield for your next cast (mirroring deployable/surface setups in _Dead Cells_).
 - **Class abilities are explicit payoffs—and loop feeders**: Every class ability detonates, sprouts, or transforms live Echoes. The most satisfying high-tier abilities **feed back into the loop** via `onKill: "plant"`, `onKill: "reset-movement"`, or impact Echo planting so crisp execution chains straight into the next setup.
 
 ### B. Additive Kit Layering (`LMB + Space` → `+RMB` → `+Q` → `+E`)
@@ -24,7 +24,7 @@ Because The Wanderers **unlocks a new hotbar slot at each evolution milestone** 
 | **Lv. 20 (Tier 2)** | `Q` (+ upgraded `Space`) | **Amplifier / Controller**: Adds positioning, crowd control, zone shaping, or Echo empowerment (`sprout`) that supercharges `RMB` and `Space`.    | `Gathering Roots` drags enemies onto a Seed → `Bramble Heart` pulls them in and heals while `Bramble Surge` stacks poison.                                                                                             |
 | **Lv. 30 (Tier 3)** | `E` (+ apex `Space`)     | **Climactic Centerpiece**: Adds interactive agency, multi-beat choreography, or arena-transforming physics that cashes in the entire kit's setup. | `Fungal Passage` sows 4 Seeds → `Spore Contagion` + `Royal Mycelium` turns the room into halving corpse-explosion cascades; or `Crag Cataclysm` parks solid boulder walls → `Crag Roll` rams them like billiard balls. |
 
-**Authoring rule for Fire & Frost**: Never give a Tier 2 or Tier 3 form the same job as its parent. If Tier 1 is a close-range detonator (`Cinder Eruption`), Tier 2 should introduce a new axis (e.g., line faultline, mortar zone, or burn-consuming burst), and each Tier 3 sibling should transform how the player orchestrates Cinders, burns, and arena space.
+**Authoring rule for Fire & Frost**: Never give a Tier 2 or Tier 3 form the same job as its parent. If Tier 1 is a seeking-wisp detonator (`Wisp Detonation`), Tier 2 should introduce a new axis (e.g., line faultline, mortar zone, or burn-consuming burst), and each Tier 3 sibling should transform how the player orchestrates orbiting Wisps, burns, and arena space.
 
 ### C. Emergent Chain Reactions with Balance Guardrails
 
@@ -96,7 +96,7 @@ Use the completed Earth tree as the bar for mechanical variety, Echo interaction
 Every new or upgraded skill is verified by `__tests__/evolutionSkills.test.ts` and the cross-character reliability tests:
 
 1. **Echo Compatibility Across Tiers**:
-   - Movement plants the element's Echo (`Cinders` for Fire, `Crystals` for Frost, `Seeds` for Earth).
+   - Movement creates the element's Echo (orbiting `Wisps` for Fire, `Crystals` for Frost, `Seeds` for Earth).
    - Class ability consumes Echoes via `at: "echoes"` (and optionally empowers the main cast via `sprout`).
    - Any Lv. 10 / 20 / 30 movement of an element must feed any Lv. 10 / 20 / 30 class ability of that same element.
    - Unused Echoes auto-burst after `ECHO_LIFETIME_SECONDS` (`9s`), capped at `MAX_ECHOES` (`5`).
@@ -164,7 +164,7 @@ Follow `APEX_EVOLUTION_JUICE_GUIDE.md` §3 for the full Workshop generation work
 
 When starting the Fire path pass, split `logic/evolutionSkillDefs/ember.ts` into `logic/evolutionSkillDefs/ember/ember-*.ts` + `index.ts` (matching `verdant/`). Keep the exact 1 → 3 → 9 lineage defined in `logic/evolutions.ts` (`EVOLUTION_TIER3_BY_PARENT`):
 
-- **Tier 1 (Lv. 10)**: `ember-1` (**Ember Giant**) — `Cinder Eruption` / `Blaze Trail` (Cinder Echo foundation).
+- **Tier 1 (Lv. 10)**: `ember-1` (**Ember Wisp**) — `Wisp Detonation` / `Blaze Trail` (orbiting Fire Wisp foundation; seeking burn detonation).
 - **Branch A — Juggernaut (`ember-titan`, Cinder Titan)** → `Molten Faultline` / `Magma Charge` (`bull-rush`):
   - `ember-inferno` (**Inferno Behemoth**) — `Cataclysm` / `Inferno Leap` (prime candidate for `holdToCharge` meteor sky-crash + gravity inhale).
   - `ember-obsidian` (**Obsidian Warlord**) — `Basalt Crown` / `Warlord Stampede` (prime candidate for basalt barrier/fortress or eruption stampede).

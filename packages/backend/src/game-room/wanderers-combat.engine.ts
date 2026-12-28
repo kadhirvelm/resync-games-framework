@@ -719,6 +719,7 @@ export function createWanderersRunState(options: {
     tick: 0,
     ...(mode === "coop-wilds"
       ? {
+          partySize: Object.keys(members).length,
           towerVotePlayerIds: [],
           zone: options.initialZone ?? "home",
         }

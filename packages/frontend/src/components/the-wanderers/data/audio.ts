@@ -187,7 +187,7 @@ const combatSpecs = [
     design:
       "Volcanic ground eruption, deep whump and roaring flame plume, 0.9s",
     id: THE_WANDERERS_AUDIO_IDS.evoErupt,
-    volume: 0.46,
+    volume: 0.68,
   },
   {
     cue: "attack",
@@ -201,7 +201,7 @@ const combatSpecs = [
     design:
       "Heavy stone slab cracking up through the ground with wet lava spatter, 0.8s",
     id: THE_WANDERERS_AUDIO_IDS.evoMagma,
-    volume: 0.46,
+    volume: 0.78,
   },
   {
     cue: "attack",
@@ -278,9 +278,10 @@ const combatSpecs = [
   },
   {
     cue: "attack",
-    design: "Seed pushed into soft soil with a tiny sprout pop, 0.3s",
+    design:
+      "Loud close-up wooden tap as a small acorn hits packed soil, single crisp warm knock, 0.2s",
     id: THE_WANDERERS_AUDIO_IDS.evoSeedPlant,
-    volume: 0.48,
+    volume: 0.42,
   },
   {
     cue: "attack",
@@ -444,9 +445,9 @@ const combatSpecs = [
   },
   {
     cue: "attack",
-    design: "Fast fiery dash, flame whoosh with trailing crackle, 0.4s",
+    design: "Soft breezy flame whoosh for a quick dodge dash, 0.3s",
     id: THE_WANDERERS_AUDIO_IDS.evoMoveEmber,
-    volume: 0.32,
+    volume: 0.24,
   },
   {
     cue: "attack",
@@ -463,7 +464,7 @@ const combatSpecs = [
   {
     cue: "impact",
     design:
-      "Sharp flint chip over a solid boulder thud, short gritty crunch. Loud, dry, one tight contact at time zero, 0.15s decay",
+      "Solid dry granite thud with a crisp short pebble knock, balanced low-mid punch, no metallic hiss or sizzle. Loud, dry, one tight contact at time zero, 0.15s decay",
     id: THE_WANDERERS_AUDIO_IDS.stoneAlt,
     volume: 0.55,
   },
@@ -477,28 +478,28 @@ const combatSpecs = [
   {
     cue: "impact",
     design:
-      "Full hollow knock into a tree trunk, bark crunch and quick twig snap. Loud, dry, one tight contact at time zero, 0.15s decay",
+      "One loud dry hardwood knock on solid oak timber, punchy clean midrange tap, immediate impact then total silence",
     id: THE_WANDERERS_AUDIO_IDS.woodAlt,
     volume: 0.55,
   },
   {
     cue: "impact",
     design:
-      "Hard woody whack splitting a dry branch with a crisp splinter crack. Loud, dry, one tight contact at time zero, 0.15s decay",
+      "One loud crisp wooden block hit, tight hollow oak whack, immediate impact then total silence",
     id: THE_WANDERERS_AUDIO_IDS.wood,
     volume: 0.55,
   },
   {
     cue: "impact",
     design:
-      "Strong springy squelch, bursting water balloon over a tight punchy smack. Loud, dry, one tight contact at time zero, 0.15s decay",
+      "Tight padded grassy puff impact with a soft woody pop and gentle dry bounce, no wet squelch, no balloon sound. Loud, dry, one tight contact at time zero, 0.15s decay",
     id: THE_WANDERERS_AUDIO_IDS.gelAlt,
     volume: 0.55,
   },
   {
     cue: "impact",
     design:
-      "Punchy rubbery slap into a dense gelatinous slime, wet pop with a tight bass thump. Loud, dry, one tight contact at time zero, 0.15s decay",
+      "Crisp dry muffled moss-leaf thud with a soft springy low-mid bounce, no wet squelch, no sloshing. Loud, dry, one tight contact at time zero, 0.15s decay",
     id: THE_WANDERERS_AUDIO_IDS.gel,
     volume: 0.55,
   },
@@ -540,9 +541,9 @@ const combatSpecs = [
   {
     cue: "attack",
     design:
-      "Fast polearm sweep with a wooden whirl and metallic cutting edge. Full volume, punchy from the first millisecond, 0.25s",
+      "Single crisp heavy halberd polearm air slash whoosh, clean deep wind swoosh with a tight subtle steel slice edge, immediate transient from the first millisecond, 0.25s then silence",
     id: THE_WANDERERS_AUDIO_IDS.polearm,
-    volume: 0.55,
+    volume: 0.62,
   },
   {
     cue: "attack",
@@ -582,7 +583,7 @@ const combatSpecs = [
   {
     cue: "attack",
     design:
-      "Powerful uppercut, fast rising whoosh into bassy padded wallop, 0.32s",
+      "Punchy heavyweight uppercut impact, tight rising air swoosh into a firm padded mid-bass thump, crisp and clean without distortion, 0.28s",
     id: THE_WANDERERS_AUDIO_IDS.finisher,
     volume: 0.65,
   },
@@ -675,14 +676,14 @@ const combatSpecs = [
   {
     cue: "attack",
     design:
-      "Ink magic bursting outward in a wide splash with a warm bass wave, 0.45s",
+      "Clean single magic ink burst, warm airy whoosh expanding from a tight soft bass pop, immediate onset at time zero, single continuous decay, no second burst, no static sizzle, 0.4s",
     id: THE_WANDERERS_AUDIO_IDS.nova,
     volume: 0.39,
   },
   {
     cue: "impact",
     design:
-      "Critical hit accent, sharp split wood crack with bright flecks of crystal, 0.2s",
+      "Crisp short critical-hit accent, bright clean wooden crack with a delicate subtle chime sparkle, immediate onset at time zero, no harsh sizzle, 0.18s",
     id: THE_WANDERERS_AUDIO_IDS.crit,
     volume: 0.37,
   },
@@ -696,7 +697,7 @@ const combatSpecs = [
   {
     cue: "attack",
     design:
-      "Bouncy moss slime belly flop, rubbery plop and wet leafy splat, 0.26s",
+      "Playful compact moss-creature hop thump with a soft dry grassy puff and tiny leaf rustle, single clean gesture, no wet splat, no squelch, no rubbery flop, 0.25s",
     id: THE_WANDERERS_AUDIO_IDS.slime,
     volume: 0.44,
   },
@@ -710,28 +711,28 @@ const combatSpecs = [
   {
     cue: "attack",
     design:
-      "Mole erupts through loose soil with gravel crunch and low earthy thud, 0.4s",
+      "Loud close-up dry dirt eruption, single punchy earthy thud and brief gravel pop, 0.35s",
     id: THE_WANDERERS_AUDIO_IDS.burrow,
     volume: 0.48,
   },
   {
     cue: "attack",
     design:
-      "Stone chest monster bites shut, creaky hinge into chunky rock jaw clack, 0.3s",
+      "Heavy wooden treasure chest lid snapping shut with a crisp dry timber clack and short brass latch knock, strong mid-range body, immediate onset, no sub boom, 0.25s",
     id: THE_WANDERERS_AUDIO_IDS.mimic,
     volume: 0.48,
   },
   {
     cue: "attack",
     design:
-      "Forest summoning spell, twisted roots sprout rapidly with woody creaks and magical pollen fizz, 0.46s",
+      "Clean medium-loud dry wooden branch creak with a brief crisp leaf snap, single forest spell cast, 0.35s",
     id: THE_WANDERERS_AUDIO_IDS.root,
     volume: 0.44,
   },
   {
     cue: "attack",
     design:
-      "Briar sniper fires a single high velocity barb, taut vine snap and narrow whistling hiss, 0.33s",
+      "One tight wooden bowstring twang firing a small dart arrow, clean woody pluck then pure silence",
     id: THE_WANDERERS_AUDIO_IDS.briar,
     volume: 0.46,
   },
@@ -745,14 +746,14 @@ const combatSpecs = [
   {
     cue: "attack",
     design:
-      "Thorny roots snap upward and constrict, crunchy vines and leaf rustle, 0.35s",
+      "Loud close-up dry twig snap and taut rope whip crack, single crisp woody clamp, 0.28s",
     id: THE_WANDERERS_AUDIO_IDS.snare,
     volume: 0.46,
   },
   {
     cue: "attack",
     design:
-      "Bramble beast lunges, rushing foliage into a woody shoulder check, 0.3s",
+      "One quick low cloth whoosh into a soft padded shoulder thump, punchy melee dash then pure silence",
     id: THE_WANDERERS_AUDIO_IDS.lunge,
     volume: 0.46,
   },
@@ -837,7 +838,7 @@ export const THE_WANDERERS_AUDIO_SPECS: readonly TheWanderersAudioSpec[] = [
     cue: "impact",
     id: THE_WANDERERS_AUDIO_IDS.enemyHit,
     loop: false,
-    prompt: `${theWanderersAudioTag(THE_WANDERERS_AUDIO_IDS.enemyHit)} Crisp punchy cartoon melee impact smack with a bright woody snap and soft squishy thump, 0.2s gesture followed by silence, hand-drawn 2D action game hit SFX.`,
+    prompt: `${theWanderersAudioTag(THE_WANDERERS_AUDIO_IDS.enemyHit)} Crisp punchy melee impact thwack with a clean woody snap and warm tight thump, no squishing or wet sounds, 0.18s gesture followed by silence, hand-drawn 2D action game hit SFX.`,
     role: "effect",
     volume: 0.4,
   },

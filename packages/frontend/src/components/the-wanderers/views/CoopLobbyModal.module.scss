@@ -622,3 +622,26 @@
     width: 120px;
   }
 }
+
+/* Panes scroll on their own; on phones the whole modal scrolls as one page. */
+.modal {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.coopLeft {
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+@media (width <= 680px) {
+  .modal {
+    grid-template-rows: auto;
+    max-height: calc(100dvh - 24px);
+    overflow: hidden auto;
+  }
+
+  .coopLeft {
+    overflow: visible;
+  }
+}

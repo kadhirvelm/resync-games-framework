@@ -17,6 +17,7 @@ import {
   detectDashLifecycleTransition,
   isNumberedAbilitySlot,
   pickNextWanderTarget,
+  projectHoverPoint,
   requestDodge,
   screenToWorld,
   setWandererTarget,
@@ -138,6 +139,22 @@ describe("wandererSimulation", () => {
     expect(coastSpeed).toBeLessThan(
       DEFAULT_WANDERER_CONFIG.walkSpeedCellsPerSecond,
     );
+  });
+
+  test("a buffered dodge keeps its aim instead of following an old navigation target", () => {
+    const actor = {
+      ...createInitialWandererState(DEFAULT_GRID_BOUNDS),
+      dodgeCooldownRemainingSeconds: 0.04,
+      target: { x: -5, y: 0 },
+    };
+    const buffered = requestDodge(actor, { x: 0, y: 1 });
+    expect(stepWanderer(buffered, 0.06).dodgeDirection).toEqual({ x: 0, y: 1 });
+    expect(
+      stepWanderer(buffered, 0.06, DEFAULT_WANDERER_CONFIG, Math.random, {
+        x: 1,
+        y: 0,
+      }).dodgeDirection,
+    ).toEqual({ x: 1, y: 0 });
   });
 
   test("buffers Spacebar dodge pressed just before cooldown finishes", () => {
@@ -286,7 +303,7 @@ describe("wandererSimulation", () => {
 
   test("generates the expanded winding gauntlet with walkable bridge, blocked pond, and safe Sanctum", () => {
     const world = generateSketchWorld();
-    expect(world.landmarks.length).toBe(6);
+    expect(world.landmarks.length).toBe(9);
     expect(world.props.length).toBeGreaterThan(20);
     expect(getRegionName({ x: -236, y: 0 }, world)).toBe("Origin Clearing");
     expect(getRegionName({ x: -150, y: 0 }, world)).toBe("Mossroot Hollow");
@@ -294,6 +311,9 @@ describe("wandererSimulation", () => {
     expect(getRegionName({ x: 150, y: 0 }, world)).toBe("Ember Caldera");
     expect(getRegionName({ x: 252, y: 0 }, world)).toBe("Astral Threshold");
     expect(getRegionName({ x: 277.5, y: 0 }, world)).toBe("Haven Return Gate");
+    expect(getRegionName({ x: 300, y: 0 }, world)).toBe("Moss-Frost Landing");
+    expect(getRegionName({ x: 324, y: 0 }, world)).toBe("Frost-Ember Landing");
+    expect(getRegionName({ x: 348, y: 0 }, world)).toBe("Threshold Landing");
     expect(isPointOnBridge(world.bridge, world.bridge)).toBe(true);
     expect(isPointInPond(world.pond.center, world.pond, world.bridge)).toBe(
       false,
@@ -430,5 +450,37 @@ describe("wandererSimulation", () => {
     expect(detectDashLifecycleTransition(dash2, cancelled)).toEqual([
       "on-dash-end",
     ]);
+  });
+
+  test("a still cursor keeps its on-screen aim as the camera follows the player", () => {
+    const baseCamera = {
+      deadzoneHeight: 0,
+      deadzoneWidth: 0,
+      lerpX: 1,
+      lerpY: 1,
+      pixelsPerUnit: 40,
+      roundPixels: false,
+      x: 0,
+      y: 0,
+      zoom: 1,
+    };
+    const cursor = { x: 600, y: 300 };
+    const aimAt = (playerX: number) => {
+      const camera = { ...baseCamera, x: playerX };
+      const hover = projectHoverPoint(
+        cursor,
+        camera,
+        800,
+        600,
+        DEFAULT_GRID_BOUNDS,
+      );
+      return (hover?.x ?? 0) - playerX;
+    };
+    // Dashing past the old hover point must not turn the next dash around.
+    expect(aimAt(0)).toBeGreaterThan(0);
+    expect(aimAt(4)).toBeCloseTo(aimAt(0), 5);
+    expect(
+      projectHoverPoint(null, baseCamera, 800, 600, DEFAULT_GRID_BOUNDS),
+    ).toBeNull();
   });
 });

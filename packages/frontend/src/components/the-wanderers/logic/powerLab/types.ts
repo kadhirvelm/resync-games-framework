@@ -386,6 +386,8 @@ export interface WorldCollisionAdapter {
   resolveCollision: (point: GridPoint) => GridPoint;
   /** Enforces outer corridor bounds and sealed boss gates even during `phaseActive: true`. */
   resolveHardBoundary?: (from: GridPoint, to: GridPoint) => GridPoint;
+  /** Solid wall segments for exact projectile and beam reflections. */
+  walls?: ReadonlyArray<{ a: GridPoint; b: GridPoint; id?: string }>;
 }
 
 /** Per-enemy extended Power Lab state (statuses, airborne arc, landing payload). */

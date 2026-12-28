@@ -43,7 +43,10 @@ export function GameCard({ canResume, experience, index }: GameCardProps) {
           <span
             aria-hidden="true"
             className={styles.artImage}
-            style={{ backgroundImage: `url("${experience.artwork.image}")` }}
+            style={{
+              backgroundImage: `url("${experience.artwork.image}")`,
+              backgroundPosition: experience.artwork.imagePosition,
+            }}
           />
         ) : null}
         {experience.artwork.image ? null : (

@@ -105,7 +105,7 @@ describe("Weapon & Character Stat Scaling", () => {
   test("every weapon scales Defense with Character Defense and contributes to equipped loadout", () => {
     const baseGame = withAllocatedStat("defense", 0);
     const highDefGame = withAllocatedStat("defense", 5);
-    expect(highDefGame.stats.defense).toBe(15);
+    expect(highDefGame.stats.defense).toBe(10);
 
     for (const def of WEAPON_BASE_LIST) {
       const inst = makeWeapon(def, `def-${def.id}`);

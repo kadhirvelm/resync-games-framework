@@ -34,7 +34,14 @@ import {
   grantWeaponToArsenal,
   installGemIntoWeapon,
 } from "../logic/weaponGems";
-import { generateSketchWorld, isPointInPond } from "../logic/worldMap";
+import { WILDS_LOOT_CATALOG } from "../logic/wildsLoot";
+
+import {
+  generateSketchWorld,
+  isPointInPond,
+  isPointOnBridge,
+} from "../logic/worldMap";
+import { drawWorldPondAndBridge } from "../views/canvas/terrainChunkCache";
 
 describe("Home Town & Moonlighter Loop", () => {
   test("generates Haven Town with safe spawn point and landmarks", () => {
@@ -45,7 +52,121 @@ describe("Home Town & Moonlighter Loop", () => {
     expect(town.bounds.maxY).toBeGreaterThan(HOME_TOWN_SPAWN.y);
     expect(isPointInPond(HOME_TOWN_SPAWN, town.pond, town.bridge)).toBe(false);
     expect(town.landmarks.some((l) => l.id === "haven-square")).toBe(true);
+    expect(town.landmarks.some((l) => l.id === "market-row")).toBe(true);
     expect(town.landmarks.some((l) => l.id === "wilds-gate")).toBe(true);
+  });
+
+  test("groups Merchant, Blacksmith, and Gemologist side-by-side along Market Row off the East Road", () => {
+    const town = generateHomeTownWorld();
+    const townState = createHomeTownGameplayState();
+    const merchant = townState.npcs?.find((n) => n.id === "npc-merchant");
+    const blacksmith = townState.npcs?.find((n) => n.id === "npc-blacksmith");
+    const gemologist = townState.npcs?.find((n) => n.id === "npc-gemologist");
+    expect(merchant).toBeDefined();
+    expect(blacksmith).toBeDefined();
+    expect(gemologist).toBeDefined();
+    if (!merchant || !blacksmith || !gemologist) return;
+
+    // Aligned horizontally on the same north-facing row just off the East Road
+    expect(merchant.position.y).toBe(blacksmith.position.y);
+    expect(blacksmith.position.y).toBe(gemologist.position.y);
+    expect(merchant.position.x).toBeLessThan(blacksmith.position.x);
+    expect(blacksmith.position.x).toBeLessThan(gemologist.position.x);
+
+    // Adjacent tents stay cleanly separated (no overlapping collision footprints)
+    const minSpacing = 2.0;
+    const maxSpacing = 3.2;
+    const gap1 = blacksmith.position.x - merchant.position.x;
+    const gap2 = gemologist.position.x - blacksmith.position.x;
+    expect(gap1).toBeGreaterThanOrEqual(minSpacing);
+    expect(gap1).toBeLessThanOrEqual(maxSpacing);
+    expect(gap2).toBeGreaterThanOrEqual(minSpacing);
+    expect(gap2).toBeLessThanOrEqual(maxSpacing);
+
+    // Every stall sits clear of the pond and directly reachable from the East Road (y = 0)
+    for (const stall of [merchant, blacksmith, gemologist]) {
+      expect(isPointInPond(stall.position, town.pond, town.bridge)).toBe(false);
+      const interaction = interactWithNearestNpc(townState, {
+        x: stall.position.x,
+        y: 0,
+      });
+      expect(interaction.opened).toBe(true);
+      expect(interaction.npc?.id).toBe(stall.id);
+    }
+  });
+
+  test("Haven Town cross lane terminates cleanly on the wooden pond bridge and drawWorldPondAndBridge paints both", () => {
+    const town = generateHomeTownWorld();
+    const crossLane = town.paths[1];
+    expect(crossLane).toBeDefined();
+    const lastPt = crossLane?.points[crossLane.points.length - 1];
+    expect(lastPt).toBeDefined();
+    if (!lastPt) return;
+    expect(isPointOnBridge(lastPt, town.bridge)).toBe(true);
+
+    const calls: string[] = [];
+    const mockCtx = {
+      beginPath: () => calls.push("beginPath"),
+      drawImage: () => calls.push("drawImage"),
+      ellipse: () => calls.push("ellipse"),
+      fill: () => calls.push("fill"),
+      fillRect: () => calls.push("fillRect"),
+      fillStyle: "",
+      lineTo: () => calls.push("lineTo"),
+      lineWidth: 0,
+      moveTo: () => calls.push("moveTo"),
+      restore: () => calls.push("restore"),
+      roundRect: () => calls.push("roundRect"),
+      save: () => calls.push("save"),
+      stroke: () => calls.push("stroke"),
+      strokeStyle: "",
+    } as unknown as CanvasRenderingContext2D;
+    const emptyArt = {
+      awakeningCave: null,
+      gatePillar: null,
+      groundTile: null,
+      npcMayorRowan: null,
+      pathTile: null,
+      plazaMedallion: null,
+      pond: null,
+      propBush: null,
+      propChest: null,
+      propRock: null,
+      propSignpost: null,
+      propTree: null,
+      scatterDecals: [],
+      wallTileHorizontal: null,
+      wallTileVertical: null,
+    };
+
+    // Fallback ellipse pond + wooden footbridge
+    drawWorldPondAndBridge(mockCtx, town, (p) => p, 32, emptyArt);
+    expect(calls.filter((c) => c === "ellipse").length).toBe(3);
+    expect(calls).toContain("roundRect");
+
+    // With Sanctum pond image loaded, paints image + footbridge
+    calls.length = 0;
+    drawWorldPondAndBridge(mockCtx, town, (p) => p, 32, {
+      ...emptyArt,
+      pond: {} as HTMLImageElement,
+    });
+    expect(calls).toContain("drawImage");
+    expect(calls).toContain("roundRect");
+
+    // Maps without a pond or bridge emit zero draw calls
+    calls.length = 0;
+    drawWorldPondAndBridge(
+      mockCtx,
+      {
+        ...town,
+        bridge: { height: 0, width: 0, x: 0, y: 0 },
+        pond: { center: { x: 0, y: 0 }, radiusX: 0, radiusY: 0 },
+      },
+      (p) => p,
+      32,
+      emptyArt,
+    );
+    expect(calls).toEqual([]);
   });
 
   test("Mayor Rowan greets the player with hello and sets met_mayor flag", () => {
@@ -53,7 +174,7 @@ describe("Home Town & Moonlighter Loop", () => {
     const mayor = townState.npcs?.find((n) => n.id === "npc-mayor-rowan");
     expect(mayor).toBeDefined();
 
-    const opened = interactWithNearestNpc(townState, { x: 2.2, y: 0.6 });
+    const opened = interactWithNearestNpc(townState, { x: 0.8, y: 0.3 });
     expect(opened.opened).toBe(true);
     expect(opened.npc?.id).toBe("npc-mayor-rowan");
     expect(opened.interaction?.kind).toBe("dialogue");
@@ -115,8 +236,8 @@ describe("Home Town & Moonlighter Loop", () => {
     expect(insideButtress.y < 5.0 || insideButtress.x < -2.6).toBe(true);
 
     const chestInteract = interactWithNearestNpc(townState, {
-      x: -2.4,
-      y: -0.6,
+      x: 1.8,
+      y: 1.1,
     });
     expect(chestInteract.opened).toBe(true);
     expect(chestInteract.npc?.id).toBe("npc-home-chest");
@@ -461,5 +582,109 @@ describe("Home Town & Moonlighter Loop", () => {
     expect(restored.gameplay.equippedMovementAbility?.id).toBe(
       "evo-move-verdant-worldtree",
     );
+  });
+
+  test("persists dynamic ground weapons, gems, extracted gems, and loot across refresh snapshots", () => {
+    const wildsWorld = generateSketchWorld();
+    const baseWanderer = createInitialWandererState(
+      wildsWorld.bounds,
+      DEFAULT_WANDERER_CONFIG,
+    );
+    const fog = createFogOfWar(wildsWorld.bounds, baseWanderer.position);
+    const sampleLootDef = WILDS_LOOT_CATALOG[0];
+    if (!sampleLootDef) throw new Error("Missing sample loot definition");
+
+    const base = createWildsGameplayState();
+    const withDrops = {
+      ...base,
+      gemPickups: [
+        {
+          gemId: "gem:status:chill",
+          id: "boss-gem-extracted-boss-wpn-frost-42",
+          point: { x: 1.5, y: -2.25 },
+        },
+        {
+          gemId: "gem:status:burn",
+          id: "world-gem-55",
+          point: { x: 2.1, y: 0.4 },
+        },
+      ],
+      lootPickups: [
+        {
+          definition: sampleLootDef,
+          id: "enemy-loot-61",
+          point: { x: -1.25, y: 3.75 },
+          quantity: 3,
+        },
+      ],
+      weaponPickups: [
+        {
+          baseId: "ranged:chakram",
+          id: "boss-wpn-zone-boss-frost-colossus",
+          point: { x: 3.4, y: -1.1 },
+          preInstalledGemIds: [
+            "gem:ranged-preset:fastBolt",
+            "gem:ranged-preset:staggeredBurst",
+          ],
+        },
+        {
+          baseId: "ranged:chakram",
+          id: "wpn-drop-48",
+          point: { x: 4.0, y: 0.5 },
+        },
+      ],
+    };
+
+    const snapshot = serializeActiveRunSnapshot(withDrops, baseWanderer, fog);
+    const fresh = createWildsGameplayState();
+    const restored = hydrateActiveRunSnapshot(
+      snapshot,
+      fresh,
+      createInitialWandererState(wildsWorld.bounds, DEFAULT_WANDERER_CONFIG),
+      wildsWorld.bounds,
+    ).gameplay;
+
+    expect(restored.weaponPickups).toEqual(withDrops.weaponPickups);
+    expect(restored.gemPickups).toEqual(withDrops.gemPickups);
+    expect(restored.lootPickups).toEqual(withDrops.lootPickups);
+    expect(restored.nextEffectId).toBeGreaterThan(61);
+
+    // Explicitly empty arrays stay empty (picked-up items do not respawn).
+    const emptySnapshot = serializeActiveRunSnapshot(
+      { ...base, gemPickups: [], lootPickups: [], weaponPickups: [] },
+      baseWanderer,
+      fog,
+    );
+    const restoredEmpty = hydrateActiveRunSnapshot(
+      emptySnapshot,
+      fresh,
+      createInitialWandererState(wildsWorld.bounds, DEFAULT_WANDERER_CONFIG),
+      wildsWorld.bounds,
+    ).gameplay;
+    expect(restoredEmpty.weaponPickups).toEqual([]);
+    expect(restoredEmpty.gemPickups).toEqual([]);
+    expect(restoredEmpty.lootPickups).toEqual([]);
+
+    // Legacy snapshot without full pickup arrays falls back to remainingWildsPickupIds.
+    const legacySnapshot = {
+      ...snapshot,
+      gemPickups: undefined,
+      lootPickups: undefined,
+      remainingWildsPickupIds: fresh.weaponPickups
+        ?.slice(0, 1)
+        .map((p) => p.id),
+      weaponPickups: undefined,
+    };
+    const restoredLegacy = hydrateActiveRunSnapshot(
+      legacySnapshot,
+      fresh,
+      createInitialWandererState(wildsWorld.bounds, DEFAULT_WANDERER_CONFIG),
+      wildsWorld.bounds,
+    ).gameplay;
+    expect(restoredLegacy.weaponPickups).toEqual(
+      fresh.weaponPickups?.slice(0, 1),
+    );
+    expect(restoredLegacy.gemPickups).toEqual([]);
+    expect(restoredLegacy.lootPickups).toEqual([]);
   });
 });

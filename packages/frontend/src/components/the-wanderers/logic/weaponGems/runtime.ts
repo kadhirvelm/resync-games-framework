@@ -292,11 +292,27 @@ export function compileWeaponToRecipe(weapon: WeaponInstance): PowerRecipe {
       ? `${weapon.name} forged with ${gemShortNames.join(", ")}.`
       : (getWeaponBaseById(weapon.baseId)?.description ?? recipe.description);
   const accentColor = installed[0]?.color ?? weapon.color;
+  const passiveGemNodes = installed
+    .filter((gem) => gem.kind === "passive")
+    .map((gem, idx) => ({
+      category: "passive" as const,
+      featureId: gem.featureId,
+      nodeId: `weapon-${weapon.instanceId}-passive-${idx}`,
+      originMode: "impact-point" as const,
+      params: {},
+      stackingMode: "refresh-duration" as const,
+      targetMode: "self" as const,
+      timing: "on-hit" as const,
+    }));
 
   return {
     ...recipe,
     description: displayDesc,
     name: displayName,
+    nodes:
+      passiveGemNodes.length > 0
+        ? [...recipe.nodes, ...passiveGemNodes]
+        : recipe.nodes,
     presentation: {
       ...recipe.presentation,
       accentColor,
@@ -1108,6 +1124,50 @@ export function dropWeaponFromLoadout(
       ? unequipWeaponFromSlot(gameplay, weaponInstanceId)
       : gameplay;
   const afterUnequip = getWeaponArsenal(nextGameplay);
+  let remainingWeapons = afterUnequip.weapons.filter(
+    (w) => w.instanceId !== weaponInstanceId,
+  );
+  let nextInstanceId = afterUnequip.nextInstanceId;
+  // Keep starter Punch represented in weaponArsenal whenever dropping a non-starter
+  // weapon from LMB (slot 0) restores DEFAULT_PUNCH_ABILITY.
+  if (
+    weapon.equippedSlot === 0 &&
+    weapon.baseId !== STARTER_WEAPON_BASE_ID &&
+    !remainingWeapons.some((w) => w.equippedSlot === 0)
+  ) {
+    const existingStarterIdx = remainingWeapons.findIndex(
+      (w) =>
+        w.baseId === STARTER_WEAPON_BASE_ID &&
+        w.sockets.every((s) => s === null),
+    );
+    if (existingStarterIdx >= 0) {
+      remainingWeapons = remainingWeapons.map((w, idx) =>
+        idx === existingStarterIdx ? { ...w, equippedSlot: 0 } : w,
+      );
+    } else {
+      const starterBase = getWeaponBaseById(STARTER_WEAPON_BASE_ID);
+      const hasWpn1 = remainingWeapons.some((w) => w.instanceId === "wpn-1");
+      const starterId = hasWpn1 ? `wpn-${nextInstanceId}` : "wpn-1";
+      if (hasWpn1) {
+        nextInstanceId += 1;
+      } else {
+        nextInstanceId = Math.max(nextInstanceId, 2);
+      }
+      remainingWeapons = [
+        {
+          baseId: STARTER_WEAPON_BASE_ID,
+          color: starterBase?.color ?? "#ea580c",
+          equippedSlot: 0,
+          family: starterBase?.family ?? "melee",
+          instanceId: starterId,
+          name: starterBase?.name ?? "Punch",
+          sockets: [null, null, null],
+          weaponKey: starterBase?.weaponKey ?? "punch",
+        },
+        ...remainingWeapons,
+      ];
+    }
+  }
   const droppedPickup: WorldWeaponPickup = {
     baseId: weapon.baseId,
     id: `wpn-drop-${nextGameplay.nextEffectId}`,
@@ -1120,9 +1180,8 @@ export function dropWeaponFromLoadout(
     nextEffectId: nextGameplay.nextEffectId + 1,
     weaponArsenal: {
       ...afterUnequip,
-      weapons: afterUnequip.weapons.filter(
-        (w) => w.instanceId !== weaponInstanceId,
-      ),
+      nextInstanceId,
+      weapons: remainingWeapons,
     },
     weaponPickups: [...(nextGameplay.weaponPickups ?? []), droppedPickup],
   };

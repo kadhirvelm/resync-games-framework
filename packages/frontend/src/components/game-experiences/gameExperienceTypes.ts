@@ -16,6 +16,8 @@ export interface GameExperienceArtwork {
   glow: string;
   /** Optional public painting that replaces the monogram tile. */
   image?: string;
+  /** Optional CSS `background-position` override for wide banner cropping. */
+  imagePosition?: string;
   label: string;
   monogram: string;
 }

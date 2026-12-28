@@ -1,41 +1,34 @@
 .forgeModal {
-  max-height: min(88vh, 720px);
+  grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
-  width: min(920px, 96vw);
+
+  &[data-comparing="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .forgeLeft {
   background: #fbf4e6;
   display: flex;
   flex-direction: column;
-  max-height: min(88vh, 720px);
+  min-height: 0;
   min-width: 0;
   overflow: hidden auto;
+  overscroll-behavior: contain;
 }
 
 .forgeRight {
-  max-height: min(88vh, 720px);
+  min-height: 0;
   min-width: 0;
   overflow: hidden auto;
+  overscroll-behavior: contain;
 }
 
-.leftTitleRow {
-  align-items: center;
-  display: inline-flex;
-  gap: 8px;
-  justify-content: center;
-}
-
-.leftTitleIcon {
-  align-items: center;
-  background: #fffdf8;
-  border: 2px solid #263349;
-  border-radius: 10px;
-  box-shadow: 0 2px #263349;
-  display: inline-flex;
-  height: 32px;
-  justify-content: center;
-  width: 32px;
+.paneTitle {
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: -0.03em;
+  margin: 0 auto 0 0;
 }
 
 .forgeStageBackdrop {
@@ -44,7 +37,7 @@
       no-repeat,
     #fbf4e6;
   display: flex;
-  flex: 1;
+  flex: 1 0 auto;
   flex-direction: column;
   min-height: 220px;
 }
@@ -52,7 +45,7 @@
 .weaponStage {
   align-items: center;
   display: flex;
-  flex: 1;
+  flex: 1 0 auto;
   flex-direction: column;
   justify-content: center;
   min-height: 186px;
@@ -153,6 +146,20 @@
     --caret-left: calc(50% + 64px);
   }
 
+  &[data-blocked="true"] {
+    background: #fef2f2;
+    border-color: #b91c1c;
+
+    &::after {
+      background: #fef2f2;
+      border-color: #b91c1c;
+    }
+
+    p {
+      color: #7f1d1d;
+    }
+  }
+
   p {
     color: #4b586d;
     font-size: 11px;
@@ -162,15 +169,8 @@
   }
 }
 
-.socketPopoverHead {
-  align-items: center;
-  display: flex;
-  gap: 6px;
-
-  strong {
-    font-size: 12px;
-    font-weight: 900;
-  }
+.blockedPopoverTitle {
+  color: #b91c1c;
 }
 
 .socketOrb {
@@ -247,6 +247,26 @@
       0 4px 0 #263349;
     transform: translateY(-3px) scale(1.1);
   }
+
+  &[data-drop-blocked="true"] {
+    background: #fef2f2;
+    border: 2.5px dashed #dc2626;
+    color: #b91c1c;
+    cursor: not-allowed;
+    opacity: 0.92;
+  }
+
+  &[data-drop-blocked-hover="true"] {
+    background: #fee2e2;
+    border: 3px solid #b91c1c;
+    box-shadow:
+      0 0 0 4px rgb(220 38 38 / 38%),
+      0 4px 0 #7f1d1d;
+    color: #991b1b;
+    cursor: not-allowed;
+    opacity: 1;
+    transform: translateY(-2px) scale(1.06);
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -272,18 +292,6 @@
   }
 }
 
-.socketIndex {
-  background: #263349;
-  border-radius: 999px;
-  bottom: -6px;
-  color: #fffaf0;
-  font-size: 10px;
-  font-weight: 900;
-  line-height: 1;
-  padding: 2px 5px;
-  position: absolute;
-}
-
 .reactionBanner {
   align-items: center;
   background: #fef3c7;
@@ -298,46 +306,6 @@
   padding: 3px 10px;
   position: relative;
   z-index: 3;
-}
-
-.stageSocketHint {
-  background: rgb(38 51 73 / 88%);
-  border-radius: 999px;
-  color: #fffaf0;
-  font-size: 11px;
-  font-weight: 750;
-  margin: 0;
-  padding: 3px 10px;
-  position: relative;
-  z-index: 3;
-
-  strong {
-    color: #ffe494;
-  }
-}
-
-.inlineGemReplace {
-  background: #fef3c7;
-  border: 2px solid #263349;
-  border-radius: 12px;
-  box-shadow: 0 2px 0 #263349;
-  color: #263349;
-  display: grid;
-  gap: 8px;
-  padding: 9px 10px;
-
-  strong {
-    font-size: 12.5px;
-    font-weight: 900;
-  }
-
-  p {
-    color: #4b586d;
-    font-size: 11.5px;
-    font-weight: 650;
-    line-height: 1.35;
-    margin: 2px 0 0;
-  }
 }
 
 .inspectorCard {
@@ -564,31 +532,6 @@
   gap: 5px;
 }
 
-.tinyDropBtn {
-  background: transparent;
-  border: 1px solid #d6c8b0;
-  border-radius: 6px;
-  color: #8c6d53;
-  cursor: pointer;
-  flex-shrink: 0;
-  font: inherit;
-  font-size: 10px;
-  font-weight: 800;
-  line-height: 1.2;
-  margin-left: auto;
-  padding: 2px 6px;
-  transition:
-    background 120ms ease,
-    border-color 120ms ease,
-    color 120ms ease;
-
-  &:hover {
-    background: #fee2e2;
-    border-color: #c2410c;
-    color: #991b1b;
-  }
-}
-
 .inspectorTag {
   background: #efe6d0;
   border-radius: 7px;
@@ -599,84 +542,48 @@
   text-transform: capitalize;
 }
 
-.inspectorGemPill {
-  background: #fff0b8;
-  border: 1.5px solid #263349;
-  border-radius: 7px;
-  color: #263349;
-  font-size: 10.5px;
-  font-weight: 850;
-  padding: 1px 7px;
-}
-
 .weaponStatBar {
   position: relative;
 }
 
 .weaponStatGrid {
-  display: grid;
+  display: flex;
   gap: 6px;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-
-  &[data-cols="5"] {
-    gap: 5px;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-
-    .weaponStatCell {
-      padding: 6px 2px;
-
-      span {
-        font-size: 7.8px;
-      }
-
-      strong {
-        font-size: 12.5px;
-      }
-    }
-  }
+  justify-content: space-around;
 }
 
 .weaponStatCell {
   appearance: none;
-  background: rgb(255 250 240 / 10%);
-  border: 1.5px solid rgb(255 250 240 / 22%);
-  border-radius: 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
   display: grid;
   font: inherit;
   gap: 2px;
-  min-width: 0;
-  padding: 6px 3px;
+  padding: 2px 6px;
   text-align: center;
-  transition:
-    background 120ms ease,
-    border-color 120ms ease,
-    transform 120ms ease;
 
   &[data-interactive="true"] {
     cursor: help;
   }
 
-  &[data-interactive="true"]:hover,
-  &[data-interactive="true"]:focus-visible,
   &[data-active="true"] {
-    background: rgb(255 228 148 / 22%);
-    border-color: #ffe494;
-    outline: none;
-    transform: translateY(-1px);
+    background: rgb(255 228 148 / 18%);
+  }
+
+  &:focus-visible {
+    outline: 2px solid #ffe494;
   }
 
   span {
     color: #cbd5e1;
-    font-size: 8.5px;
-    font-weight: 800;
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
-    white-space: nowrap;
+    font-size: 11px;
+    font-weight: 700;
   }
 
   strong {
-    color: #fffaf0;
-    font-size: 13.5px;
+    color: #ffe494;
+    font-size: 15px;
     font-variant-numeric: tabular-nums;
     font-weight: 900;
     white-space: nowrap;
@@ -778,73 +685,6 @@
   margin: 0;
 }
 
-.slotEquipRow {
-  display: grid;
-  gap: 6px;
-  margin-top: 2px;
-}
-
-.slotEquipLabel {
-  color: #ffe494;
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.slotEquipButtons {
-  display: grid;
-  gap: 6px;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-.slotEquipBtn {
-  background: rgb(255 250 240 / 12%);
-  border: 2px solid rgb(255 250 240 / 30%);
-  border-radius: 10px;
-  color: #fffaf0;
-  cursor: pointer;
-  font-size: 12px;
-  font-weight: 900;
-  padding: 6px 4px;
-  transition:
-    transform 120ms ease,
-    background 120ms ease,
-    border-color 120ms ease;
-
-  &:hover {
-    background: rgb(255 250 240 / 24%);
-    transform: translateY(-1px);
-  }
-
-  &[data-active="true"] {
-    background: #ffe494;
-    border-color: #ffe494;
-    box-shadow: 0 2px 0 #111827;
-    color: #263349;
-  }
-
-  &[data-drop-ready="true"] {
-    background: rgb(142 224 182 / 22%);
-    border: 2px dashed #6ee7b7;
-    color: #ecfdf5;
-  }
-
-  &[data-drop-hover="true"] {
-    background: #8ee0b6;
-    border-color: #8ee0b6;
-    border-style: solid;
-    color: #263349;
-    transform: translateY(-2px) scale(1.05);
-  }
-}
-
-.hotbarHint {
-  color: #64748b;
-  font-size: 11.5px;
-  font-weight: 700;
-}
-
 .hotbarRow {
   align-content: start;
   display: grid;
@@ -863,11 +703,11 @@
 }
 
 .cardGemRow {
-  bottom: 10px;
   display: inline-flex;
   gap: 6px;
-  left: 12px;
   position: absolute;
+  right: 12px;
+  top: 12px;
   z-index: 5;
 
   &[data-passthrough="true"] {
@@ -879,19 +719,19 @@
   background: #1e293b;
   border: 1.5px solid #ffe494;
   border-radius: 10px;
-  bottom: calc(100% + 8px);
   box-shadow: 0 8px 22px rgb(24 33 50 / 38%);
   color: #fffaf0;
   display: grid;
   gap: 2px;
-  left: 0;
   max-width: 220px;
   opacity: 0;
   padding: 8px 10px;
   pointer-events: none;
   position: absolute;
+  right: 0;
   text-align: left;
-  transform: translate(0, 4px);
+  top: calc(100% + 8px);
+  transform: translate(0, -4px);
   transition:
     opacity 140ms ease,
     transform 140ms ease;
@@ -953,6 +793,28 @@
     box-shadow: 0 0 0 2px rgb(16 185 129 / 45%);
   }
 
+  &[data-drop-blocked="true"] {
+    background: #fef2f2;
+    border: 2px dashed #dc2626;
+    cursor: not-allowed;
+  }
+
+  &[data-drop-blocked-hover="true"] {
+    background: #fee2e2;
+    border: 2px solid #b91c1c;
+    box-shadow:
+      0 0 0 3px rgb(220 38 38 / 45%),
+      0 2px 0 #7f1d1d;
+    cursor: not-allowed;
+    transform: translateY(-2px) scale(1.16);
+    z-index: 35;
+  }
+
+  &[data-drop-blocked-hover="true"] .cardGemPopover {
+    opacity: 1;
+    transform: translate(0, 0);
+  }
+
   &[data-drag-over="true"] {
     border-color: #d97706;
     border-style: solid;
@@ -974,15 +836,39 @@
   }
 }
 
-.hotbarCardDrop {
-  bottom: 10px;
+.cardOrbNotAllowed {
+  align-items: center;
+  background: rgb(254 226 226 / 88%);
+  border-radius: 50%;
+  color: #b91c1c;
+  display: inline-flex;
+  inset: 0;
+  justify-content: center;
+  pointer-events: none;
+  position: absolute;
+}
+
+.cardNotAllowedBadge {
+  align-items: center;
+  background: #b91c1c;
+  border: 2px solid #fffaf0;
+  border-radius: 999px;
+  box-shadow: 0 3px 0 #7f1d1d;
+  color: #fffaf0;
+  display: inline-flex;
+  font-size: 11px;
+  font-weight: 900;
+  gap: 4px;
+  padding: 3px 9px;
+  pointer-events: none;
   position: absolute;
   right: 10px;
-  z-index: 4;
+  top: 10px;
+  z-index: 12;
 }
 
 .hotbarCard {
-  align-items: start;
+  align-items: center;
   background: #f7efe0;
   border: 2px dashed #b9ab92;
   border-radius: 16px;
@@ -991,9 +877,8 @@
   display: grid;
   font: inherit;
   gap: 12px;
-  grid-template-columns: 60px minmax(0, 1fr);
-  min-height: 142px;
-  padding: 14px 14px 44px;
+  grid-template-columns: 52px minmax(0, 1fr);
+  padding: 12px;
   position: relative;
   text-align: left;
   transition:
@@ -1085,6 +970,22 @@
     box-shadow: 0 0 0 3px rgb(16 185 129 / 40%);
     transform: translateY(-2px);
   }
+
+  &[data-gem-blocked="true"] {
+    cursor: not-allowed;
+    opacity: 0.78;
+  }
+
+  &[data-drop-blocked-hover="true"] {
+    background: #fef2f2;
+    border-color: #b91c1c;
+    border-style: dashed;
+    box-shadow:
+      0 0 0 3px rgb(220 38 38 / 32%),
+      0 3px 0 #7f1d1d;
+    cursor: not-allowed;
+    opacity: 1;
+  }
 }
 
 .hotbarCardArt {
@@ -1092,17 +993,17 @@
   border: 2px solid rgb(38 51 73 / 16%);
   border-radius: 14px;
   display: grid;
-  height: 60px;
+  height: 52px;
   overflow: hidden;
   place-items: center;
-  width: 60px;
+  width: 52px;
 
   img,
   svg,
   .weaponIllustration {
-    height: 48px;
+    height: 42px;
     object-fit: contain;
-    width: 48px;
+    width: 42px;
   }
 }
 
@@ -1128,158 +1029,6 @@
   white-space: nowrap;
 }
 
-.hotbarTypeTag {
-  background: rgb(38 51 73 / 8%);
-  border-radius: 999px;
-  color: #4b586d;
-  font-size: 9.5px;
-  font-weight: 850;
-  letter-spacing: 0.04em;
-  padding: 2px 7px;
-  text-transform: uppercase;
-}
-
-.requiredLockBadge {
-  align-items: center;
-  background: rgb(38 51 73 / 10%);
-  border-radius: 999px;
-  color: #4b586d;
-  display: inline-flex;
-  height: 18px;
-  justify-content: center;
-  position: relative;
-  width: 18px;
-
-  &::after {
-    background: #1e293b;
-    border: 1.5px solid #ffe494;
-    border-radius: 10px;
-    bottom: calc(100% + 7px);
-    box-shadow: 0 6px 18px rgb(24 33 50 / 35%);
-    color: #fffaf0;
-    content: attr(data-tooltip);
-    font-size: 11px;
-    font-weight: 700;
-    left: 50%;
-    letter-spacing: 0;
-    line-height: 1.3;
-    max-width: 220px;
-    opacity: 0;
-    padding: 7px 10px;
-    pointer-events: none;
-    position: absolute;
-    text-align: left;
-    text-transform: none;
-    transform: translate(-50%, 4px);
-    transition:
-      opacity 150ms ease 0ms,
-      transform 150ms ease 0ms;
-    white-space: normal;
-    width: max-content;
-    z-index: 40;
-  }
-
-  &:hover::after {
-    opacity: 1;
-    transform: translate(-50%, 0);
-    transition-delay: 420ms;
-  }
-}
-
-.rebindRow {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 4px;
-}
-
-.rebindBtn {
-  background: #fffaf0;
-  border: 2px solid #263349;
-  border-radius: 999px;
-  box-shadow: 0 2px #263349;
-  color: #263349;
-  cursor: pointer;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 850;
-  padding: 4px 11px;
-
-  &:hover {
-    background: #fff0b8;
-  }
-
-  &[data-listening="true"] {
-    background: #ffdb57;
-  }
-}
-
-.rebindResetBtn {
-  background: transparent;
-  border: 2px solid #263349;
-  border-radius: 999px;
-  color: #4b586d;
-  cursor: pointer;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 850;
-  padding: 4px 11px;
-
-  &:hover {
-    background: #fff0b8;
-  }
-}
-
-.hotbarCardRebind {
-  background: #fffaf0;
-  border: 2px solid #263349;
-  border-radius: 999px;
-  box-shadow: 0 2px #263349;
-  color: #263349;
-  cursor: pointer;
-  font: inherit;
-  font-size: 10.5px;
-  font-weight: 850;
-  padding: 3px 10px;
-  position: absolute;
-  right: 10px;
-  top: 10px;
-  z-index: 3;
-
-  &:hover {
-    background: #fff0b8;
-  }
-
-  &[data-listening="true"] {
-    background: #ffdb57;
-  }
-}
-
-.hotbarCardBottom {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: space-between;
-}
-
-.hotbarCardStats {
-  color: #4b586d;
-  display: flex;
-  flex-wrap: wrap;
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-  font-weight: 750;
-  gap: 8px;
-}
-
-.hotbarActionVerb {
-  color: #086244;
-  font-size: 11px;
-  font-weight: 850;
-}
-
 .hotbarKey {
   background: #263349;
   border-radius: 6px;
@@ -1288,156 +1037,6 @@
   font-size: 10.5px;
   font-weight: 900;
   padding: 2px 7px;
-}
-
-.hotbarEmpty {
-  color: #7c7262;
-  display: grid;
-  font-size: 11.5px;
-  font-weight: 750;
-  gap: 3px;
-  margin: auto 0;
-  place-items: center;
-
-  svg {
-    height: 18px;
-    width: 18px;
-  }
-}
-
-.arsenalStrip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.weaponTab {
-  align-items: center;
-  background: #f5edd8;
-  border: 2px solid #263349;
-  border-radius: 12px;
-  box-shadow: 0 2px 0 #263349;
-  color: #263349;
-  cursor: pointer;
-  display: inline-flex;
-  font-size: 13px;
-  font-weight: 800;
-  gap: 7px;
-  padding: 6px 11px;
-  transition:
-    transform 120ms ease,
-    background 120ms ease;
-
-  &:hover {
-    background: #fff4ce;
-    transform: translateY(-1px);
-  }
-
-  &[data-selected="true"] {
-    background: #263349;
-    color: #fffaf0;
-  }
-}
-
-.weaponTabSlot {
-  background: #ffe494;
-  border-radius: 5px;
-  color: #263349;
-  font-size: 10px;
-  font-weight: 900;
-  padding: 1px 5px;
-}
-
-.weaponTabPips {
-  display: inline-flex;
-  gap: 3px;
-}
-
-.weaponTabPip {
-  border: 1.5px solid currentcolor;
-  border-radius: 50%;
-  height: 7px;
-  width: 7px;
-}
-
-.sectionHead {
-  align-items: center;
-  display: flex;
-  gap: 8px;
-  justify-content: space-between;
-
-  h4 {
-    color: #263349;
-    font-size: 13px;
-    font-weight: 900;
-    letter-spacing: 0.06em;
-    margin: 0;
-    text-transform: uppercase;
-  }
-}
-
-.socketCards {
-  display: grid;
-  gap: 8px;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.socketCard {
-  background: #f7efe0;
-  border: 2px dashed #b9ab92;
-  border-radius: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  justify-content: space-between;
-  min-height: 92px;
-  padding: 10px;
-  transition:
-    background 120ms ease,
-    border-color 120ms ease,
-    transform 120ms ease;
-
-  &[data-filled="true"] {
-    background: #fffdf7;
-    border-color: #263349;
-    border-style: solid;
-    box-shadow: 0 3px 0 #263349;
-
-    &[draggable="true"] {
-      cursor: grab;
-
-      &:active {
-        cursor: grabbing;
-      }
-    }
-  }
-
-  &[data-selected="true"] {
-    border-color: #d97706;
-    box-shadow:
-      0 0 0 2px #fde68a,
-      0 3px 0 #263349;
-  }
-
-  &[data-dragging="true"] {
-    opacity: 0.45;
-  }
-
-  &[data-drag-over="true"] {
-    background: #d1fae5;
-    border-color: #087958;
-    border-style: solid;
-    transform: translateY(-1px);
-  }
-}
-
-.socketCardActions {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  justify-content: flex-end;
-  margin-top: auto;
 }
 
 .moveGemBtn {
@@ -1460,165 +1059,6 @@
   }
 }
 
-.socketCardSelectBtn {
-  background: transparent;
-  border: 0;
-  color: inherit;
-  cursor: pointer;
-  display: grid;
-  font: inherit;
-  gap: 5px;
-  padding: 0;
-  text-align: left;
-  width: 100%;
-
-  &[draggable="true"] {
-    cursor: grab;
-
-    &:active {
-      cursor: grabbing;
-    }
-  }
-}
-
-.socketCardTop {
-  align-items: center;
-  display: flex;
-  gap: 7px;
-}
-
-.socketCardTitle {
-  display: grid;
-  min-width: 0;
-
-  strong {
-    font-size: 13px;
-    font-weight: 850;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  small {
-    color: #64748b;
-    font-size: 11px;
-    line-height: 1.25;
-  }
-}
-
-.socketCardDesc {
-  color: #4b586d;
-  font-size: 11.5px;
-  font-weight: 650;
-  line-height: 1.35;
-  margin: 0;
-}
-
-.abilityDetailStack {
-  display: grid;
-  gap: 8px;
-}
-
-.abilityDetailCard {
-  background: #fffdf8;
-  border: 2px solid #263349;
-  border-radius: 14px;
-  box-shadow: 0 3px 0 #263349;
-  color: #263349;
-  display: grid;
-  gap: 6px;
-  padding: 12px 14px;
-
-  p {
-    color: #4b586d;
-    font-size: 12.5px;
-    font-weight: 650;
-    line-height: 1.4;
-    margin: 0;
-  }
-}
-
-.abilityDetailTop {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-
-  strong {
-    font-size: 13.5px;
-    font-weight: 900;
-  }
-}
-
-.abilityDetailMeta {
-  background: #f5eedc;
-  border-radius: 999px;
-  color: #46546a;
-  font-size: 11px;
-  font-weight: 800;
-  margin-left: auto;
-  padding: 2px 8px;
-}
-
-.emptySocketHint {
-  background: transparent;
-  border: 0;
-  color: #7c7262;
-  display: grid;
-  flex: 1;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 700;
-  margin: 0;
-  padding: 0;
-  place-items: center;
-  text-align: center;
-  width: 100%;
-}
-
-.unslotBtn {
-  align-self: flex-end;
-  background: #fee2e2;
-  border: 1.5px solid #263349;
-  border-radius: 8px;
-  color: #991b1b;
-  cursor: pointer;
-  font-size: 11px;
-  font-weight: 800;
-  padding: 3px 8px;
-
-  &:disabled {
-    cursor: not-allowed;
-    opacity: 0.55;
-  }
-
-  &:hover:not(:disabled) {
-    background: #fecaca;
-  }
-}
-
-.filterRow {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.filterPill {
-  background: #f5edd8;
-  border: 1.5px solid #263349;
-  border-radius: 999px;
-  color: #263349;
-  cursor: pointer;
-  font-size: 11px;
-  font-weight: 800;
-  padding: 3px 10px;
-
-  &[data-active="true"] {
-    background: #263349;
-    color: #ffe494;
-  }
-}
-
 .statusToast {
   background: #fef3c7;
   border: 2px solid #263349;
@@ -1636,128 +1076,6 @@
   &[data-tone="success"] {
     background: #dcfce7;
     color: #166534;
-  }
-}
-
-.pouchGrid {
-  display: grid;
-  gap: 8px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.gemCard {
-  align-items: center;
-  background: #fffdf7;
-  border: 2px solid #263349;
-  border-radius: 14px;
-  box-shadow: 0 3px 0 #263349;
-  display: grid;
-  gap: 10px;
-  grid-template-columns: 36px minmax(0, 1fr) auto;
-  padding: 9px 11px;
-  transition: transform 120ms ease;
-
-  &:hover {
-    transform: translateY(-1px);
-  }
-
-  &[data-allowed="false"] {
-    background: #f4efe4;
-    border-color: #9ca3af;
-    box-shadow: none;
-    opacity: 0.78;
-  }
-
-  &[data-synergy="true"] {
-    background: linear-gradient(135deg, #fffdf5, #fef3c7);
-    border-color: #d97706;
-  }
-}
-
-.gemInfo {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-
-  strong {
-    font-size: 13px;
-    font-weight: 850;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  small {
-    color: #5b667a;
-    font-size: 11px;
-    line-height: 1.25;
-  }
-}
-
-.compatNote {
-  font-size: 10.5px;
-  font-weight: 800;
-  margin-top: 2px;
-
-  &[data-kind="synergy"] {
-    color: #b45309;
-  }
-
-  &[data-kind="blocked"] {
-    color: #b91c1c;
-  }
-}
-
-.installBtn {
-  background: #22c55e;
-  border: 2px solid #263349;
-  border-radius: 10px;
-  box-shadow: 0 2px 0 #263349;
-  color: #fffaf0;
-  cursor: pointer;
-  font-size: 11.5px;
-  font-weight: 900;
-  padding: 6px 10px;
-  white-space: nowrap;
-
-  &[data-synergy="true"] {
-    background: #f59e0b;
-    color: #263349;
-  }
-
-  &:disabled {
-    background: #d1d5db;
-    border-color: #9ca3af;
-    box-shadow: none;
-    color: #6b7280;
-    cursor: not-allowed;
-  }
-
-  &:hover:not(:disabled) {
-    background: #16a34a;
-    transform: translateY(-1px);
-  }
-}
-
-.emptyPouch {
-  background: #f5edd8;
-  border: 2px dashed #b9ab92;
-  border-radius: 14px;
-  color: #6b6356;
-  font-size: 13px;
-  font-weight: 700;
-  grid-column: 1 / -1;
-  padding: 18px 14px;
-  text-align: center;
-}
-
-@media (width <= 780px) {
-  .socketCards {
-    grid-template-columns: 1fr;
-  }
-
-  .pouchGrid {
-    grid-template-columns: 1fr;
   }
 }
 
@@ -1825,18 +1143,12 @@
   border: 0;
   border-radius: 10px;
   color: #263349;
-  cursor: pointer;
   display: grid;
-  font: inherit;
   gap: 10px;
   grid-template-columns: 44px minmax(0, 1fr) auto;
   padding: 2px;
   text-align: left;
   width: 100%;
-
-  &:hover {
-    background: rgb(255 218 113 / 28%);
-  }
 }
 
 .gemWeaponArt {
@@ -1884,19 +1196,23 @@
 }
 
 .gemWeaponBadge {
+  align-items: center;
   background: #263349;
   border-radius: 999px;
   color: #ffe494;
+  display: inline-flex;
   font-size: 10.5px;
   font-weight: 900;
+  gap: 4px;
   letter-spacing: 0.04em;
   padding: 3px 9px;
   text-transform: uppercase;
   white-space: nowrap;
 
   &[data-tone="blocked"] {
-    background: #efe6d0;
-    color: #8b392b;
+    background: #fee2e2;
+    border: 1.5px solid #dc2626;
+    color: #991b1b;
   }
 }
 
@@ -1916,7 +1232,7 @@
   display: grid;
   font: inherit;
   gap: 4px;
-  grid-template-columns: auto auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   min-height: 38px;
   padding: 5px 8px;
   text-align: left;
@@ -1950,21 +1266,23 @@
 
   &:disabled,
   &[aria-disabled="true"] {
-    background: #efeadd;
-    border-color: #c4baa6;
-    color: #7c7262;
+    background: #fef2f2;
+    border-color: #d4827e;
+    color: #991b1b;
     cursor: not-allowed;
   }
-}
 
-.gemSocketNum {
-  background: #263349;
-  border-radius: 5px;
-  color: #fffaf0;
-  font-size: 10px;
-  font-weight: 900;
-  line-height: 1;
-  padding: 2px 4px;
+  &[data-drop-blocked-hover="true"] {
+    background: #fee2e2;
+    border-color: #b91c1c;
+    border-style: solid;
+    box-shadow:
+      0 0 0 3px rgb(220 38 38 / 38%),
+      0 2px 0 #7f1d1d;
+    color: #7f1d1d;
+    cursor: not-allowed;
+    transform: translateY(-1px);
+  }
 }
 
 .gemSocketLabel {
@@ -1973,65 +1291,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.zones {
-  display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  padding: 5px;
-
-  &[data-gem="true"] {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-.zone {
-  align-content: center;
-  background: #e9fbef;
-  border: 2px dashed #229673;
-  border-radius: 16px;
-  color: #263349;
-  cursor: pointer;
-  display: grid;
-  font: inherit;
-  gap: 6px;
-  justify-items: center;
-  min-height: 126px;
-  padding: 10px 4px;
-
-  kbd {
-    background: #263349;
-    border-radius: 6px;
-    color: #fffaf0;
-    font-weight: 900;
-    padding: 3px 8px;
-  }
-
-  svg {
-    height: 36px;
-    width: 36px;
-  }
-
-  strong {
-    font-size: 13px;
-    overflow-wrap: anywhere;
-  }
-
-  span {
-    color: #086244;
-    font-size: 12px;
-    font-weight: 800;
-  }
-
-  &[aria-disabled="true"] {
-    background: #efeadd;
-    border-color: #aaa08c;
-
-    span {
-      color: #8b392b;
-    }
-  }
 }
 
 .replaceConfirm {
@@ -2047,10 +1306,6 @@
   justify-content: space-between;
   margin-top: 10px;
   padding: 12px 14px;
-
-  &[data-right-only="true"] {
-    display: none;
-  }
 
   strong {
     font-size: 13.5px;
@@ -2109,7 +1364,7 @@
   }
 }
 
-.forgeModal [data-placement][aria-pressed="true"]:not(.gemWeaponHeader) {
+.forgeModal [data-placement][aria-pressed="true"] {
   outline: 3px solid #e8a52b;
   outline-offset: 1px;
 }
@@ -2122,25 +1377,7 @@
   outline: 4px solid #087958;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .zone[data-drop-ready="true"] {
-    animation: drop-pulse 1.5s ease-in-out infinite;
-  }
-}
-
 @media (width <= 1100px) {
-  .forgeModal[data-comparing="true"] {
-    grid-template-columns: minmax(0, 1fr);
-
-    > aside {
-      display: none;
-    }
-  }
-
-  .forgeModal[data-comparing="true"] .replaceConfirm[data-right-only="true"] {
-    display: flex;
-  }
-
   .forgeModal[data-comparing="true"] .forgeRight {
     max-height: 72dvh;
     padding: 14px;
@@ -2160,15 +1397,19 @@
       font-size: 12px;
     }
   }
+}
 
-  .zone {
-    gap: 3px;
-    min-height: 80px;
-    padding: 4px;
+@media (width <= 680px) {
+  .forgeModal {
+    grid-template-rows: auto;
+  }
 
-    svg {
-      height: 22px;
-      width: 22px;
-    }
+  .hotbarRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .forgeLeft,
+  .forgeRight {
+    overflow: visible;
   }
 }

@@ -56,7 +56,7 @@ export const THE_WANDERERS_WEAPON_VISUALS: Partial<
   "arc-conduit": createWeaponVisualPaths("arc-conduit"),
   // Ranged (14)
   "arcane-bolt": createWeaponVisualPaths("arcane-bolt"),
-  bow: createWeaponVisualPaths("bow"),
+  bow: createWeaponVisualPaths("bow", 2),
   chakram: createWeaponVisualPaths("chakram"),
   claws: createWeaponVisualPaths("claws"),
   crossbow: createWeaponVisualPaths("crossbow"),

@@ -108,17 +108,19 @@ describe("Egg Critter Evolutions (Lv. 10 / 20 / 30) & Class RMB Slot", () => {
     };
     expect(getUnlockedHotbarSlots(state)).toEqual([0]);
 
-    // Tier 1 (Lv. 10) — Ember Giant unlocks RMB (slot 1) -> 3 abilities (LMB + Space + RMB)
+    // Tier 1 (Lv. 10) — Ember Wisp unlocks RMB (slot 1) -> 3 abilities (LMB + Space + RMB)
     const t1 = selectEvolutionChoice(state, "ember");
     state = t1.gameplay;
     expect(state.evolutionTier).toBe(1);
     expect(state.affinityPath).toBe("ember");
+    expect(getEvolutionTierSpec("ember", 1).name).toBe("Ember Wisp");
+    expect(getEvolutionTierSpec("ember", 1).characterScale).toBe(1);
     expect(state.pendingEvolutionChoice).toBe(false);
     expect(getUnlockedHotbarSlots(state)).toEqual([0, 1]);
 
     const rmb1 = getEquippedAbilityInSlot(state, CLASS_ABILITY_SLOT_INDEX);
     const move1 = getEquippedMovementAbility(state);
-    expect(rmb1?.name).toBe("Cinder Eruption");
+    expect(rmb1?.name).toBe("Wisp Detonation");
     expect(move1?.name).toBe("Blaze Trail");
     const t1Atk = state.stats.attackDamage;
     const t1Burn = state.stats.burnDamagePerSecond;
@@ -140,7 +142,7 @@ describe("Egg Critter Evolutions (Lv. 10 / 20 / 30) & Class RMB Slot", () => {
     const rmbAfterT2 = getEquippedAbilityInSlot(state, 1);
     const q2 = getEquippedAbilityInSlot(state, 2);
     const move2 = getEquippedMovementAbility(state);
-    expect(rmbAfterT2?.name).toBe("Cinder Eruption");
+    expect(rmbAfterT2?.name).toBe("Wisp Detonation");
     expect(q2?.name).toBe("Molten Faultline");
     expect(move2?.name).toBe("Magma Charge");
 
@@ -158,7 +160,7 @@ describe("Egg Critter Evolutions (Lv. 10 / 20 / 30) & Class RMB Slot", () => {
     const qAfterT3 = getEquippedAbilityInSlot(state, 2);
     const e3 = getEquippedAbilityInSlot(state, 3);
     const move3 = getEquippedMovementAbility(state);
-    expect(rmbAfterT3?.name).toBe("Cinder Eruption");
+    expect(rmbAfterT3?.name).toBe("Wisp Detonation");
     expect(qAfterT3?.name).toBe("Molten Faultline");
     expect(e3?.name).toBe("Newborn Sun");
     expect(move3?.name).toBe("Solar Wheel");
@@ -339,10 +341,13 @@ describe("Egg Critter Evolutions (Lv. 10 / 20 / 30) & Class RMB Slot", () => {
       false,
       1 / 60,
     ).gameplay;
-    expect(frostStep.playerProjectiles.length).toBe(3);
+    expect(frostStep.playerProjectiles.length).toBe(5);
     expect(frostStep.playerProjectiles[0]?.statusEffects?.[0]?.kind).toBe(
       "chill",
     );
+    expect(
+      frostStep.evolutionRuntime?.echoes.some((e) => e.affinity === "frost"),
+    ).toBe(true);
 
     // Earth Warden: Root Burrow (underground tunnel) + Bramble Surge (persistent poison meadow zone)
     const earth = makeEvoState("verdant");

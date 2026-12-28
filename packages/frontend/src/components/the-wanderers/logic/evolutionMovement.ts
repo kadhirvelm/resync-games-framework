@@ -13,6 +13,7 @@ import {
   findEvolutionSkillByAbilityId,
 } from "./evolutionSkills";
 import type { GameplayState } from "./gameplayTypes";
+import { pickMovementTarget } from "./movementAim";
 import type {
   ActiveMovementEffect,
   MovementMechanicKind,
@@ -62,6 +63,7 @@ export function usesMovementDirectionForCast(
  * @param ability - Equipped movement ability
  * @param recipe - Its compiled recipe, including any socketed gems
  * @param origin - Player position
+ * @param aim - Current cast direction for aimed swaps and shadow steps
  * @returns Skill key and recipe to cast, or `undefined` for other movements
  */
 export function prepareEvolutionMovement(
@@ -69,16 +71,24 @@ export function prepareEvolutionMovement(
   ability: ActiveAbilityDefinition,
   recipe: PowerRecipe,
   origin: GridPoint,
+  aim?: GridPoint,
 ): { key: EvolutionSkillKey; recipe: PowerRecipe } | undefined {
   const skill = findEvolutionSkillByAbilityId(ability.id);
   if (!skill) return undefined;
   const { movement } = skill.pair;
-  const hasPrey = gameplay.enemies.some(
-    (enemy) =>
-      enemy.health > 0 &&
-      Math.hypot(enemy.position.x - origin.x, enemy.position.y - origin.y) <=
-        movement.range,
-  );
+  const hasPrey =
+    aim && movement.mechanic !== "flicker-strike"
+      ? Boolean(
+          pickMovementTarget(origin, aim, movement.range, gameplay.enemies),
+        )
+      : gameplay.enemies.some(
+          (enemy) =>
+            enemy.health > 0 &&
+            Math.hypot(
+              enemy.position.x - origin.x,
+              enemy.position.y - origin.y,
+            ) <= movement.range,
+        );
   const mechanic =
     NEEDS_ENEMY.has(movement.mechanic) && !hasPrey
       ? "blink"

@@ -2,7 +2,7 @@
 
 import type { VisualSetDefinition } from "@resync-game-framework/api";
 import type { MutableRefObject } from "react";
-import { useEffect, useRef } from "react";
+import { memo, useCallback, useEffect, useRef } from "react";
 import {
   collectRelayablePartyCues,
   playCombatEventSounds,
@@ -22,8 +22,11 @@ import type {
   ItemDefinition,
 } from "../data/regionContent";
 import {
+  getFrostTerrainImages,
+  getFrostWallPattern,
   getMossrootTerrainImages,
   getMossrootTerrainVersion,
+  getPrescaledFrostArenaCanvas,
   getPrescaledMossrootArenaCanvas,
   getSanctumTerrainImages,
   getTowerTerrainImages,
@@ -110,7 +113,11 @@ import {
   triggerInkNova,
   triggerRangedAttack,
 } from "../logic/gameplayLoop";
-import { ascendTowerStaircasePortal } from "../logic/homeTown";
+import {
+  ascendTowerStaircasePortal,
+  autoOpenNearbyTowerRoomDoors,
+  getWorldWithClosedRoomDoors,
+} from "../logic/homeTown";
 import {
   castEquippedMovementAbility,
   castLivePower,
@@ -125,6 +132,12 @@ import {
   type MeleeChargeState,
   resolveMeleeSpecFromRecipeNodes,
 } from "../logic/meleeSkills";
+import {
+  hasReaimed,
+  type MovementAimLock,
+  resolveCursorMovementAim,
+  resolveMovementAim,
+} from "../logic/movementAim";
 import {
   canPhaseThroughObstacles,
   type LeapState,
@@ -141,6 +154,7 @@ import {
   resolveNpcCollision,
 } from "../logic/npc";
 import { ONLINE_HOTBAR_SLOTS } from "../logic/onlineProjection";
+import type { OverworldScreen } from "../logic/overworld";
 import {
   releaseActiveBullRush,
   releaseActiveLeap,
@@ -153,6 +167,10 @@ import {
   type RangedChargeState,
   resolveBoulderBarrierCollision,
 } from "../logic/rangedProjectiles";
+import {
+  detectCollectedRelicReveals,
+  type RelicRevealPayload,
+} from "../logic/relicReveal";
 import type { ActiveRuneCitadel } from "../logic/runeCitadel";
 import {
   collectEnemyStatusBadges,
@@ -160,6 +178,12 @@ import {
   formatStatusSignature,
   type StatusBadge,
 } from "../logic/statusIndicators";
+import { getRadialFloorPlanForX } from "../logic/towerRoomLayouts";
+import {
+  clampTutorialPosition,
+  stepTutorialProgress,
+  type TutorialState,
+} from "../logic/tutorial";
 import {
   applyAttackLunge,
   cancelDodgeIntoStrike,
@@ -167,6 +191,7 @@ import {
   DEFAULT_WANDERER_CONFIG,
   type GridBounds,
   type GridPoint,
+  projectHoverPoint,
   requestDodge,
   screenToWorld,
   stepCamera,
@@ -190,6 +215,7 @@ import {
   getTowerFloorCameraBoundsForX,
   getTowerFloorCorridorBoundsForX,
   getTowerFloorForX,
+  getWorldWallSegments,
   getZoneForPoint,
   getZoneTerrainTheme,
   isDividerGateUnlocked,
@@ -209,7 +235,21 @@ import {
   buildFeatheredPathMask,
   drawFeatheredPathMask,
 } from "./canvas/featheredPathRenderer";
+import {
+  drawBramblewickFence,
+  drawHavenEastGateFence,
+  drawOverworldWildsScenery,
+} from "./canvas/overworldRenderer";
+import { drawRadialFloorOverlay } from "./canvas/radialRoomsRenderer";
+import {
+  drawWorldPondAndBridge,
+  TerrainChunkCache,
+} from "./canvas/terrainChunkCache";
 import { getTowerAltitudeAtmosphere } from "./canvas/towerAtmosphere";
+import {
+  drawCaveGuide,
+  drawTutorialWorldEffects,
+} from "./canvas/tutorialRenderer";
 import {
   drawActiveAuras,
   drawAttackEffects,
@@ -225,7 +265,6 @@ import {
   drawDyingEnemy,
   drawEnemy,
   drawEnemyProjectiles,
-  drawEngravedOriginControls,
   drawEvolutionEchoes,
   drawEvolutionGemPickup,
   drawFloatingTexts,
@@ -364,6 +403,8 @@ interface DustPuff {
 }
 
 interface GridPlaneCanvasProps {
+  /** Read current directional input when activating movement from the HUD. */
+  hudMovementAimRef?: MutableRefObject<(() => GridPoint) | null>;
   online?: import("@/services/multiplayer/useWanderersRoom").UseWanderersRoomResult;
   cameraRef: MutableRefObject<WorldCamera>;
   characterImageSrc: string;
@@ -388,6 +429,8 @@ interface GridPlaneCanvasProps {
   onInspectEvolutionGem?: (id: string) => void;
   onInspectFind?: (id: string) => void;
   onNpcInteract?: () => void;
+  /** Invoked when walking over a fresh world/guardian relic to trigger the pause & reveal modal. */
+  onRelicCollected?: (reveals: RelicRevealPayload[]) => void;
   onPlayFootstep?: (context: FootstepContext) => void;
   onPlaySound?: (
     id: TheWanderersAudioId,
@@ -398,7 +441,22 @@ interface GridPlaneCanvasProps {
   showCoordinates: boolean;
   stateRef: MutableRefObject<WandererState>;
   teammatesRef?: MutableRefObject<CoopPartyMember[]>;
+  /** Optional live tutorial state ref for rune-gate clamping, progression, and visuals. */
+  tutorialRef?: MutableRefObject<TutorialState | null>;
+  /** Optional callback fired when tutorial stage/completion/prompt changes. */
+  onOverworldDeath?: () => void;
+  onTutorialUpdate?: (
+    tutorial: TutorialState,
+    completedNow: boolean,
+    stageChanged: boolean,
+  ) => void;
+  /** When true in Haven Town, opens the east fence for the Wild Road exit portal. */
+  overworldEastGateOpen?: boolean;
+  /** Active standalone overworld screen (`"none"`, `"wilds"`, or `"bramblewick"`). */
+  overworldScreen?: OverworldScreen;
   viewportSizeRef: MutableRefObject<{ height: number; width: number }>;
+  /** Zone the live refs belong to; briefly ahead of `zone` until React re-renders. */
+  liveZoneRef?: MutableRefObject<"home" | "wilds">;
   world: WorldMapData;
   /** Active zone (`"home"` disables combat/difficulty rings; `"wilds"` is the action world). */
   zone?: "home" | "wilds";
@@ -449,28 +507,6 @@ function readMoveInput(pressedKeys: ReadonlySet<string>): GridPoint {
  * hovered mouse cursor so punches concentrate where the mouse points, then
  * falling back to held WASD input or character facing.
  */
-/**
- * Resolves the character's running direction without looking at the cursor:
- * pressed movement keys first, then current velocity, then facing sign.
- * @param moveVec - Currently held movement input vector
- * @param velocity - Current character velocity vector
- * @param facing - Character horizontal facing (`-1 | 1`)
- * @returns Non-zero direction vector matching where the character is running
- */
-function resolveRunDirection(
-  moveVec: GridPoint,
-  velocity: GridPoint,
-  facing: -1 | 1,
-): GridPoint {
-  if (moveVec.x !== 0 || moveVec.y !== 0) {
-    return moveVec;
-  }
-  if (Math.hypot(velocity.x, velocity.y) > 0.15) {
-    return velocity;
-  }
-  return { x: facing, y: 0 };
-}
-
 function resolveKeyboardAimDirection(
   moveVec: GridPoint,
   hover: GridPoint | null,
@@ -890,6 +926,7 @@ function paintBiomeScatter(
     if (
       (zone?.zoneStyle === "earth" &&
         getMossrootTerrainImages().groundTile !== null) ||
+      getFrostTerrainImages().groundTile !== null ||
       (zone?.zoneStyle === "origin" &&
         getSanctumTerrainImages().groundTile !== null)
     ) {
@@ -1023,6 +1060,7 @@ function buildStaticTerrainCache(
   ctx.fillStyle = "#efe9d6";
   ctx.fillRect(0, 0, canvasW, canvasH);
 
+  const frostArt = getFrostTerrainImages();
   const mossrootArt = getMossrootTerrainImages();
   const sanctumArt = getSanctumTerrainImages();
   const buildWorldLockedPattern = (
@@ -1053,6 +1091,12 @@ function buildStaticTerrainCache(
     const earthDirtPattern = mossrootArt.dirtPathTile
       ? buildWorldLockedPattern(mossrootArt.dirtPathTile, 4.4)
       : null;
+    const frostGroundPattern = frostArt.groundTile
+      ? buildWorldLockedPattern(frostArt.groundTile, 5.4)
+      : null;
+    const frostIcePathPattern = frostArt.icePathTile
+      ? buildWorldLockedPattern(frostArt.icePathTile, 4.4)
+      : null;
     const sanctumGroundPattern = sanctumArt.groundTile
       ? buildWorldLockedPattern(sanctumArt.groundTile, 5.2)
       : null;
@@ -1065,9 +1109,11 @@ function buildStaticTerrainCache(
       if (cell.polygon.length < 3) continue;
       const theme = getZoneTerrainTheme(cell.landmark.zoneStyle);
       const isEarth = cell.landmark.zoneStyle === "earth";
+      const isFrost = cell.landmark.zoneStyle === "frost";
       const isSanctum = cell.landmark.zoneStyle === "origin";
       let customGroundPattern: CanvasPattern | null = null;
       if (isEarth) customGroundPattern = earthGroundPattern;
+      else if (isFrost) customGroundPattern = frostGroundPattern;
       else if (isSanctum) customGroundPattern = sanctumGroundPattern;
       ctx.save();
       traceZonePolygon(ctx, cell.polygon, toPx);
@@ -1111,12 +1157,16 @@ function buildStaticTerrainCache(
 
       if (
         (isEarth && earthGroundPattern) ||
+        (isFrost && frostGroundPattern) ||
         (isSanctum && sanctumGroundPattern)
       ) {
-        // Scatter hand-drawn floor decals deterministically across Mossroot & Sanctum floors
-        const readyDecals = (
-          isEarth ? mossrootArt.scatterDecals : sanctumArt.scatterDecals
-        ).filter((img): img is HTMLImageElement => img !== null);
+        // Scatter hand-drawn floor decals deterministically across Mossroot, Frostspire & Sanctum floors
+        let biomeDecals = sanctumArt.scatterDecals;
+        if (isEarth) biomeDecals = mossrootArt.scatterDecals;
+        else if (isFrost) biomeDecals = frostArt.scatterDecals;
+        const readyDecals = biomeDecals.filter(
+          (img): img is HTMLImageElement => img !== null,
+        );
         if (readyDecals.length > 0) {
           const step = isSanctum ? 3.1 : 2.8;
           const xStart = Math.floor(
@@ -1135,13 +1185,18 @@ function buildStaticTerrainCache(
               const jy = (seededUnit(gx * 313 + gy * 457) - 0.5) * step * 0.72;
               const wx = gx * step + jx;
               const wy = gy * step + jy;
-              // Keep the Mossroot Golem arena floor clear so combat telegraphs pop.
+              // Keep the Mossroot Golem and Frostbound Monolith arena floors clear so combat telegraphs pop.
               if (
-                isEarth &&
-                Math.hypot(
-                  wx - BIOME_BOSS_CENTERS.earth.x,
-                  wy - BIOME_BOSS_CENTERS.earth.y,
-                ) < 9.9
+                (isEarth &&
+                  Math.hypot(
+                    wx - BIOME_BOSS_CENTERS.earth.x,
+                    wy - BIOME_BOSS_CENTERS.earth.y,
+                  ) < 9.9) ||
+                (isFrost &&
+                  Math.hypot(
+                    wx - BIOME_BOSS_CENTERS.frost.x,
+                    wy - BIOME_BOSS_CENTERS.frost.y,
+                  ) < 9.9)
               ) {
                 continue;
               }
@@ -1193,6 +1248,8 @@ function buildStaticTerrainCache(
         let customPathPattern: CanvasPattern | null = null;
         if (cell.landmark.zoneStyle === "earth") {
           customPathPattern = earthDirtPattern;
+        } else if (cell.landmark.zoneStyle === "frost") {
+          customPathPattern = frostIcePathPattern;
         } else if (cell.landmark.zoneStyle === "origin") {
           customPathPattern = sanctumPathPattern;
         }
@@ -1281,7 +1338,25 @@ function buildStaticTerrainCache(
     ctx.beginPath();
     ctx.rect(0, 0, canvasW, canvasH);
     if (world.rooms && world.rooms.length > 0) {
+      const seenRadialFloors = new Set<number>();
       for (const room of world.rooms) {
+        const radialPlan = getRadialFloorPlanForX(
+          (room.minX + room.maxX) * 0.5,
+        );
+        if (radialPlan) {
+          if (seenRadialFloors.has(radialPlan.floorNumber)) continue;
+          seenRadialFloors.add(radialPlan.floorNumber);
+          const rtl = toPx({
+            x: radialPlan.bounds.minX,
+            y: radialPlan.bounds.maxY,
+          });
+          const rbr = toPx({
+            x: radialPlan.bounds.maxX,
+            y: radialPlan.bounds.minY,
+          });
+          ctx.rect(rtl.x, rtl.y, rbr.x - rtl.x, rbr.y - rtl.y);
+          continue;
+        }
         const rtl = toPx({ x: room.minX, y: room.maxY });
         const rbr = toPx({ x: room.maxX, y: room.minY });
         ctx.rect(rtl.x, rtl.y, rbr.x - rtl.x, rbr.y - rtl.y);
@@ -1322,8 +1397,9 @@ function buildStaticTerrainCache(
     ];
     for (const sanctum of sanctums) {
       if (
-        sanctum.center === BIOME_BOSS_CENTERS.earth &&
-        mossrootArt.bossArenaFloor
+        (sanctum.center === BIOME_BOSS_CENTERS.earth &&
+          mossrootArt.bossArenaFloor) ||
+        (sanctum.center === BIOME_BOSS_CENTERS.frost && frostArt.bossArenaFloor)
       ) {
         // Rendered directly at full native resolution inside `drawTerrain` so it stays razor-sharp.
         continue;
@@ -1346,10 +1422,13 @@ function buildStaticTerrainCache(
       ctx.restore();
     }
 
-    // Painted stone plaza medallion for Exit rooms (Treasure & Fountain rooms
-    // already render hand-drawn props and pickups directly on the terrain).
+    // Painted stone plaza medallion for Exit, Rest Landing, and Floor Entry Sanctum rooms
+    // (Treasure & Fountain rooms already render hand-drawn props directly on the terrain).
     for (const room of world.rooms ?? []) {
-      if (room.kind !== "exit" || !sanctumArt.plazaMedallion) {
+      if (
+        (room.kind !== "exit" && room.kind !== "rest") ||
+        !sanctumArt.plazaMedallion
+      ) {
         continue;
       }
       const cx = (room.minX + room.maxX) * 0.5;
@@ -1362,6 +1441,24 @@ function buildStaticTerrainCache(
         size,
         size,
       );
+    }
+    if (sanctumArt.plazaMedallion) {
+      const entrySanctumCenters = [
+        { x: -192, y: 0 },
+        { x: -54, y: 0 },
+        { x: 94, y: 0 },
+      ];
+      const entrySize = 4.2 * 2.05 * cachePpu;
+      for (const center of entrySanctumCenters) {
+        const sp = toPx(center);
+        ctx.drawImage(
+          sanctumArt.plazaMedallion,
+          sp.x - entrySize / 2,
+          sp.y - entrySize / 2,
+          entrySize,
+          entrySize,
+        );
+      }
     }
   } else {
     // Haven Town (home zone without zoneCells): paint full hand-drawn Sanctum meadow,
@@ -1489,90 +1586,8 @@ function buildStaticTerrainCache(
     ctx.restore();
   }
 
-  // Glacial Mirror Lake (or Haven Town Stillwater Pond) shoreline & crystalline water
-  const pondPx = toPx(world.pond.center);
-  const isFrostLake = Boolean(world.corridorBounds);
-  if (!isFrostLake && sanctumArt.pond) {
-    const pw = (world.pond.radiusX + 1.05) * 2 * cachePpu;
-    const ph = (world.pond.radiusY + 0.95) * 2 * cachePpu;
-    ctx.drawImage(
-      sanctumArt.pond,
-      pondPx.x - pw / 2,
-      pondPx.y - ph / 2,
-      pw,
-      ph,
-    );
-  } else {
-    ctx.save();
-    ctx.fillStyle = isFrostLake ? "#eef7fc" : "#c9d4be";
-    ctx.beginPath();
-    ctx.ellipse(
-      pondPx.x,
-      pondPx.y,
-      (world.pond.radiusX + 0.42) * cachePpu,
-      (world.pond.radiusY + 0.42) * cachePpu,
-      0,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
-
-    ctx.fillStyle = isFrostLake ? "#86c8e8" : "#8bc4df";
-    ctx.strokeStyle = isFrostLake ? "#2c79a6" : "#5a8fae";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.ellipse(
-      pondPx.x,
-      pondPx.y,
-      world.pond.radiusX * cachePpu,
-      world.pond.radiusY * cachePpu,
-      0,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = isFrostLake ? "#67b2d9" : "#70b0d1";
-    ctx.beginPath();
-    ctx.ellipse(
-      pondPx.x + 0.35 * cachePpu,
-      pondPx.y + 0.18 * cachePpu,
-      world.pond.radiusX * 0.7 * cachePpu,
-      world.pond.radiusY * 0.66 * cachePpu,
-      0,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // Wooden footbridge crossing Glacial Mirror Lake
-  const bridgeCenter = toPx(world.bridge);
-  const bw = world.bridge.width * cachePpu;
-  const bh = world.bridge.height * cachePpu;
-  ctx.save();
-  ctx.fillStyle = "rgba(31, 41, 55, 0.16)";
-  ctx.fillRect(bridgeCenter.x - bw / 2, bridgeCenter.y - bh / 2 + 6, bw, bh);
-  ctx.fillStyle = "#c0996c";
-  ctx.strokeStyle = "#6c5234";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(bridgeCenter.x - bw / 2, bridgeCenter.y - bh / 2, bw, bh, 5);
-  ctx.fill();
-  ctx.stroke();
-  ctx.strokeStyle = "rgba(108, 82, 52, 0.45)";
-  ctx.lineWidth = 1.2;
-  const planks = 14;
-  for (let i = 1; i < planks; i += 1) {
-    const px = bridgeCenter.x - bw / 2 + (bw / planks) * i;
-    ctx.beginPath();
-    ctx.moveTo(px, bridgeCenter.y - bh / 2 + 2);
-    ctx.lineTo(px, bridgeCenter.y + bh / 2 - 2);
-    ctx.stroke();
-  }
-  ctx.restore();
+  // Glacial Mirror Lake (or Haven Town Stillwater Pond) shoreline, water & wooden footbridge
+  drawWorldPondAndBridge(ctx, world, toPx, cachePpu, sanctumArt);
 
   // Biome-matched micro-scatter (ash/ember flecks, ice diamonds, or grass tufts)
   paintBiomeScatter(ctx, world, toPx, cachePpu, {
@@ -1623,7 +1638,8 @@ function drawStoneWallSegmentPass(
   const midX = (from.x + to.x) * 0.5;
   const isSanctumWall = midX <= -224 || midX >= 264;
   const isMossroot = !isSanctumWall && midX >= -226 && midX <= -74;
-  const hasCustomArt = isSanctumWall || isMossroot;
+  const isFrostWall = !isSanctumWall && !isMossroot && midX > -74 && midX <= 74;
+  const hasCustomArt = isSanctumWall || isMossroot || isFrostWall;
 
   // Use one unified thickness across horizontal & vertical segments so corners meet flush.
   const thickness = hasCustomArt
@@ -1682,7 +1698,11 @@ function drawStoneWallSegmentPass(
 
   let wallEntry: { image: HTMLImageElement; pattern: CanvasPattern } | null =
     null;
-  if (isSanctumWall || isMossroot) {
+  if (isFrostWall) {
+    const isHorizontal = Math.abs(to.x - from.x) >= Math.abs(to.y - from.y);
+    wallEntry = getFrostWallPattern(ctx, isHorizontal);
+  }
+  if (!wallEntry && (isSanctumWall || isMossroot || isFrostWall)) {
     wallEntry = getTowerWallPattern(ctx);
   }
   if (wallEntry) {
@@ -1892,13 +1912,40 @@ function drawTowerExteriorVoid(
   timeSeconds: number,
   floorNumber: number,
 ): void {
-  const floorRooms = (world.rooms ?? []).filter(
-    (r) => r.maxX > activeFloor.minX + 0.01 && r.minX < activeFloor.maxX - 0.01,
+  const radialPlan = getRadialFloorPlanForX(
+    (activeFloor.minX + activeFloor.maxX) * 0.5,
   );
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(-80, -80, width + 160, height + 160);
-  if (floorRooms.length > 0) {
+  const floorRooms = radialPlan
+    ? []
+    : (world.rooms ?? []).filter(
+        (r) =>
+          r.maxX > activeFloor.minX + 0.01 && r.minX < activeFloor.maxX - 0.01,
+      );
+  if (floorRooms.length === 0) {
+    const tl = worldToScreen(
+      { x: activeFloor.minX, y: activeFloor.maxY },
+      camera,
+      width,
+      height,
+    );
+    const br = worldToScreen(
+      { x: activeFloor.maxX, y: activeFloor.minY },
+      camera,
+      width,
+      height,
+    );
+    // Skip full-screen sky gradients, clouds, and stars when the floor covers the viewport.
+    if (tl.x <= 0 && tl.y <= 0 && br.x >= width && br.y >= height) {
+      return;
+    }
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-80, -80, width + 160, height + 160);
+    ctx.rect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+  } else {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-80, -80, width + 160, height + 160);
     for (const room of floorRooms) {
       const tl = worldToScreen(
         { x: room.minX, y: room.maxY },
@@ -1914,20 +1961,6 @@ function drawTowerExteriorVoid(
       );
       ctx.rect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
     }
-  } else {
-    const tl = worldToScreen(
-      { x: activeFloor.minX, y: activeFloor.maxY },
-      camera,
-      width,
-      height,
-    );
-    const br = worldToScreen(
-      { x: activeFloor.maxX, y: activeFloor.minY },
-      camera,
-      width,
-      height,
-    );
-    ctx.rect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
   }
   ctx.clip("evenodd");
 
@@ -2053,12 +2086,18 @@ function drawBiomeWallsAndArches(
   ctx.lineCap = "square";
 
   const wallSegments: Array<{ from: GridPoint; to: GridPoint }> = [];
-  const floorRooms = activeFloor
-    ? (world.rooms ?? []).filter(
-        (r) =>
-          r.maxX > activeFloor.minX + 0.01 && r.minX < activeFloor.maxX - 0.01,
-      )
-    : (world.rooms ?? []);
+  const radialPlan = activeFloor
+    ? getRadialFloorPlanForX((activeFloor.minX + activeFloor.maxX) * 0.5)
+    : null;
+  const floorRooms = radialPlan
+    ? []
+    : activeFloor
+      ? (world.rooms ?? []).filter(
+          (r) =>
+            r.maxX > activeFloor.minX + 0.01 &&
+            r.minX < activeFloor.maxX - 0.01,
+        )
+      : (world.rooms ?? []);
 
   if (floorRooms.length > 0) {
     const firstRoom = floorRooms[0];
@@ -2112,7 +2151,8 @@ function drawBiomeWallsAndArches(
   for (const wall of world.interiorWalls ?? []) {
     if (
       activeFloor &&
-      (wall.from.x < activeFloor.minX || wall.to.x > activeFloor.maxX)
+      (Math.min(wall.from.x, wall.to.x) < activeFloor.minX - 0.01 ||
+        Math.max(wall.from.x, wall.to.x) > activeFloor.maxX + 0.01)
     ) {
       continue;
     }
@@ -2121,6 +2161,8 @@ function drawBiomeWallsAndArches(
 
   const visibleGates = WILDS_DIVIDER_GATES.filter((gate) => {
     if (gate.isFloorBoundary) return false;
+    // Internal vertical slicing gates inside Floors 1–3 are replaced by fluid radial rooms.
+    if (getRadialFloorPlanForX(gate.wallX) !== null) return false;
     if (
       activeFloor &&
       (gate.wallX <= activeFloor.minX + 0.01 ||
@@ -2188,7 +2230,8 @@ function drawBiomeWallsAndArches(
 
   // Pass 3b: Exterior-only moss tufts clinging strictly to the OUTER face of Tower perimeter walls
   // (facing outward into the sky void, never inside the walkable floor!).
-  if (floorRooms.length > 0 && activeFloor) {
+  const mossRects = radialPlan ? [radialPlan.bounds] : floorRooms;
+  if (mossRects.length > 0 && activeFloor) {
     const outerThick = Math.max(wallThickPx * 1.34, 52);
     const halfOuter = outerThick * 0.5;
     const drawOuterMossTuft = (
@@ -2227,10 +2270,10 @@ function drawBiomeWallsAndArches(
       ctx.restore();
     };
 
-    const firstRoom = floorRooms[0];
-    const lastRoom = floorRooms[floorRooms.length - 1];
+    const firstRoom = mossRects[0];
+    const lastRoom = mossRects[mossRects.length - 1];
     ctx.save();
-    for (const room of floorRooms) {
+    for (const room of mossRects) {
       const midRoomX = (room.minX + room.maxX) * 0.5;
       const isMossable = midRoomX <= -74 || midRoomX >= 264;
       if (!isMossable) continue;
@@ -2667,12 +2710,13 @@ function drawTerrain(
   hoverPoint: GridPoint | null,
   terrainCache: StaticTerrainCache | null,
   customTerrainLayers?: readonly CustomTerrainLayer[],
+  skipBackgroundFill = false,
 ): void {
   const ppu = camera.pixelsPerUnit * camera.zoom;
 
   // Fill the entire viewport background seamlessly with repeating grass in Haven Town
   // so ultrawide monitors or edge views never show a flat blank strip past map bounds.
-  if (!world.corridorBounds) {
+  if (!skipBackgroundFill && !world.corridorBounds) {
     const sanctumGround = getSanctumTerrainImages().groundTile;
     let pattern: CanvasPattern | null = null;
     if (sanctumGround) {
@@ -2701,7 +2745,7 @@ function drawTerrain(
       ctx.fillStyle = "#e8e0cc";
       ctx.fillRect(0, 0, width, height);
     }
-  } else {
+  } else if (!skipBackgroundFill) {
     ctx.fillStyle = "#141926";
     ctx.fillRect(0, 0, width, height);
   }
@@ -2718,31 +2762,46 @@ function drawTerrain(
     ctx.drawImage(terrainCache.canvas, dstX, dstY, dstW, dstH);
   }
 
-  // Blit a pre-scaled 1:1 device-pixel canvas for Mossroot Golem's arena floor
-  // so it stays razor-sharp without paying bicubic scaling on every 60fps frame.
+  // Blit pre-scaled 1:1 device-pixel canvases for Mossroot Golem & Frostbound Monolith arena floors
+  // so they stay razor-sharp without paying bicubic scaling on every 60fps frame.
   if (world.corridorBounds) {
-    const sp = worldToScreen(BIOME_BOSS_CENTERS.earth, camera, width, height);
-    const drawSize = 9.5 * 2.18 * ppu;
-    const half = drawSize * 0.5;
-    if (
-      sp.x + half >= -40 &&
-      sp.x - half <= width + 40 &&
-      sp.y + half >= -40 &&
-      sp.y - half <= height + 40
-    ) {
-      const dpr =
-        typeof window !== "undefined"
-          ? Math.min(window.devicePixelRatio || 1, 2)
-          : 1;
-      const arenaCanvas = getPrescaledMossrootArenaCanvas(drawSize * dpr);
-      if (arenaCanvas) {
-        ctx.drawImage(
-          arenaCanvas,
-          Math.round(sp.x - half),
-          Math.round(sp.y - half),
-          Math.round(drawSize),
-          Math.round(drawSize),
-        );
+    const dpr =
+      typeof window !== "undefined"
+        ? Math.min(window.devicePixelRatio || 1, 2)
+        : 1;
+    const arenaFloors: Array<{
+      center: GridPoint;
+      getCanvas: (px: number) => HTMLCanvasElement | null;
+    }> = [
+      {
+        center: BIOME_BOSS_CENTERS.earth,
+        getCanvas: getPrescaledMossrootArenaCanvas,
+      },
+      {
+        center: BIOME_BOSS_CENTERS.frost,
+        getCanvas: getPrescaledFrostArenaCanvas,
+      },
+    ];
+    for (const arena of arenaFloors) {
+      const sp = worldToScreen(arena.center, camera, width, height);
+      const drawSize = 9.5 * 2.18 * ppu;
+      const half = drawSize * 0.5;
+      if (
+        sp.x + half >= -40 &&
+        sp.x - half <= width + 40 &&
+        sp.y + half >= -40 &&
+        sp.y - half <= height + 40
+      ) {
+        const arenaCanvas = arena.getCanvas(drawSize * dpr);
+        if (arenaCanvas) {
+          ctx.drawImage(
+            arenaCanvas,
+            Math.round(sp.x - half),
+            Math.round(sp.y - half),
+            Math.round(drawSize),
+            Math.round(drawSize),
+          );
+        }
       }
     }
   }
@@ -3737,7 +3796,8 @@ function drawCharacter(
  * @param props - World map, camera ref, sprite URL, simulation ref, and callbacks
  * @returns Interactive world canvas element
  */
-export function GridPlaneCanvas({
+export const GridPlaneCanvas = memo(function GridPlaneCanvas({
+  hudMovementAimRef,
   online,
   cameraRef,
   characterImageSrc,
@@ -3756,13 +3816,20 @@ export function GridPlaneCanvas({
   onInspectEvolutionGem,
   onInspectFind,
   onNpcInteract,
+  onOverworldDeath,
+  onRelicCollected,
+  onTutorialUpdate,
   onPlayFootstep,
   onPlaySound,
+  overworldEastGateOpen = false,
+  overworldScreen = "none",
   playerVisualSet,
   showCoordinates,
   stateRef,
   teammatesRef,
+  tutorialRef,
   viewportSizeRef,
+  liveZoneRef,
   world,
   zone = "wilds",
 }: GridPlaneCanvasProps) {
@@ -3770,6 +3837,53 @@ export function GridPlaneCanvas({
   const imageRef = useRef<HTMLImageElement | null>(null);
   const pressedKeysRef = useRef<Set<string>>(new Set());
   const hoverPointRef = useRef<GridPoint | null>(null);
+  /** Cursor position in canvas CSS pixels; re-projected as the camera moves. */
+  const hoverScreenRef = useRef<GridPoint | null>(null);
+  /** Last cursor-aimed movement, so chained dashes keep their direction. */
+  const movementAimLockRef = useRef<MovementAimLock | null>(null);
+  /** Freeze the release direction until the next simulation tick consumes it. */
+  const releaseAimRef = useRef<GridPoint | null>(null);
+  /** Forget cursor intent when focus or the active map changes. */
+  const clearCursor = useCallback(() => {
+    hoverPointRef.current = null;
+    hoverScreenRef.current = null;
+    movementAimLockRef.current = null;
+  }, []);
+  /** Project against the live camera, including casts between animation frames. */
+  const takeMovementAim = useCallback(
+    (abilityId: string | undefined) => {
+      const { width, height } = viewportSizeRef.current;
+      return resolveMovementAim(
+        {
+          abilityId,
+          facing: stateRef.current.facing,
+          hoverPoint: projectHoverPoint(
+            hoverScreenRef.current,
+            cameraRef.current,
+            width,
+            height,
+            world.bounds,
+          ),
+          hoverScreenPoint: hoverScreenRef.current,
+          lock: movementAimLockRef.current,
+          moveInput: readMoveInput(pressedKeysRef.current),
+          playerPos: stateRef.current.position,
+          velocity: stateRef.current.velocity,
+        },
+        !usesMovementDirectionForCast(abilityId),
+      );
+    },
+    [cameraRef, stateRef, viewportSizeRef, world.bounds],
+  );
+  useEffect(() => {
+    if (!hudMovementAimRef) return;
+    hudMovementAimRef.current = () =>
+      takeMovementAim(getEquippedMovementAbility(gameplayRef.current)?.id)
+        .direction;
+    return () => {
+      hudMovementAimRef.current = null;
+    };
+  }, [gameplayRef, hudMovementAimRef, takeMovementAim]);
   const meleeChargeRef = useRef<MeleeChargeState | null>(null);
   const meleeChargeSlotRef = useRef<HotbarSlotIndex | null>(null);
   const channelingMouseButtonRef = useRef<number | null>(null);
@@ -3804,6 +3918,16 @@ export function GridPlaneCanvas({
   const inspectRef = useRef(onInspectFind);
   const onCollectLootRef = useRef(onCollectLoot);
   const onNpcInteractRef = useRef(onNpcInteract);
+  const onOverworldDeathRef = useRef(onOverworldDeath);
+  const overworldEastGateOpenRef = useRef(overworldEastGateOpen);
+  const overworldScreenRef = useRef(overworldScreen);
+  overworldEastGateOpenRef.current = overworldEastGateOpen;
+  overworldScreenRef.current = overworldScreen;
+  onOverworldDeathRef.current = onOverworldDeath;
+  const onRelicCollectedRef = useRef(onRelicCollected);
+  const onTutorialUpdateRef = useRef(onTutorialUpdate);
+  const tutorialBoxRef = useRef(tutorialRef);
+
   const onPlayFootstepRef = useRef(onPlayFootstep);
   const onPlaySoundRef = useRef(onPlaySound);
   const playerVisualSetRef = useRef(playerVisualSet);
@@ -3824,7 +3948,18 @@ export function GridPlaneCanvas({
     inspectRef.current = onInspectFind;
     onCollectLootRef.current = onCollectLoot;
     onNpcInteractRef.current = onNpcInteract;
-  }, [onCollectLoot, onNpcInteract, onInspectEvolutionGem, onInspectFind]);
+    onRelicCollectedRef.current = onRelicCollected;
+    onTutorialUpdateRef.current = onTutorialUpdate;
+    tutorialBoxRef.current = tutorialRef;
+  }, [
+    onCollectLoot,
+    onNpcInteract,
+    onRelicCollected,
+    onInspectEvolutionGem,
+    onInspectFind,
+    onTutorialUpdate,
+    tutorialRef,
+  ]);
 
   useEffect(() => {
     customPropsRef.current = customProps;
@@ -3849,6 +3984,7 @@ export function GridPlaneCanvas({
   useEffect(() => {
     menuOpenRef.current = menuOpen;
     if (menuOpen) {
+      clearCursor();
       pressedKeysRef.current.clear();
       meleeChargeRef.current = null;
       meleeChargeSlotRef.current = null;
@@ -3857,7 +3993,7 @@ export function GridPlaneCanvas({
       channelingMouseButtonRef.current = null;
       channelingKeySlotRef.current = null;
     }
-  }, [menuOpen]);
+  }, [clearCursor, menuOpen]);
 
   useEffect(() => {
     onHudUpdateRef.current = onHudUpdate;
@@ -3919,24 +4055,12 @@ export function GridPlaneCanvas({
         return;
       }
       const resolveMovementCastAim = () => {
-        const moveInput = readMoveInput(pressedKeysRef.current);
         const equippedMovement = getEquippedMovementAbility(
           gameplayRef.current,
         );
         return {
           equippedMovement,
-          movementAim: usesMovementDirectionForCast(equippedMovement?.id)
-            ? resolveRunDirection(
-                moveInput,
-                stateRef.current.velocity,
-                stateRef.current.facing,
-              )
-            : resolveKeyboardAimDirection(
-                moveInput,
-                hoverPointRef.current,
-                stateRef.current.position,
-                stateRef.current.facing,
-              ),
+          movementAim: takeMovementAim(equippedMovement?.id),
         };
       };
       if (network.current && !coopSessionRef?.current && !event.repeat) {
@@ -3951,7 +4075,7 @@ export function GridPlaneCanvas({
                 : undefined;
         if (isMovementBind) {
           void network.current.submitDodge(
-            resolveMovementCastAim().movementAim,
+            resolveMovementCastAim().movementAim.direction,
           );
         } else if (onlineSlot !== undefined) {
           const aim = resolveKeyboardAimDirection(
@@ -3967,7 +4091,10 @@ export function GridPlaneCanvas({
         event.preventDefault();
         pressedKeysRef.current.add(event.code);
         if (event.repeat) return;
-        const { equippedMovement, movementAim } = resolveMovementCastAim();
+        const {
+          equippedMovement,
+          movementAim: { direction: movementAim, lock },
+        } = resolveMovementCastAim();
         gameplayRef.current = resetComboOnDodge(gameplayRef.current);
         if (equippedMovement) {
           const castRes = castEquippedMovementAbility(
@@ -3977,6 +4104,7 @@ export function GridPlaneCanvas({
             world,
           );
           if (castRes.castSucceeded) {
+            movementAimLockRef.current = lock;
             gameplayRef.current = castRes.gameplay;
             stateRef.current = castRes.wanderer;
             playMovementCastSound(
@@ -4002,6 +4130,8 @@ export function GridPlaneCanvas({
           }
           return;
         }
+        if (canTriggerDodge(stateRef.current, config))
+          movementAimLockRef.current = lock;
         stateRef.current = requestDodge(
           stateRef.current,
           movementAim,
@@ -4034,7 +4164,10 @@ export function GridPlaneCanvas({
           (point) =>
             resolveWorldPosition(
               point,
-              world,
+              getWorldWithClosedRoomDoors(
+                world,
+                gameplayRef.current.worldFlags,
+              ),
               0.42,
               gameplayRef.current.defeatedEncounterIds,
             ),
@@ -4042,6 +4175,12 @@ export function GridPlaneCanvas({
             dodgeRemainingSeconds: stateRef.current.dodgeRemainingSeconds,
             isDodging: stateRef.current.dodgeRemainingSeconds > 0,
           },
+          0,
+          Math.random,
+          getWorldWallSegments(
+            getWorldWithClosedRoomDoors(world, gameplayRef.current.worldFlags),
+            gameplayRef.current.defeatedEncounterIds,
+          ),
         );
         gameplayRef.current = result.gameplay;
         let nextPlayer = stateRef.current;
@@ -4227,7 +4366,10 @@ export function GridPlaneCanvas({
               (pos) =>
                 resolveWorldPosition(
                   pos,
-                  world,
+                  getWorldWithClosedRoomDoors(
+                    world,
+                    gameplayRef.current.worldFlags,
+                  ),
                   0.42,
                   gameplayRef.current.defeatedEncounterIds,
                 ),
@@ -4236,6 +4378,14 @@ export function GridPlaneCanvas({
                 isDodging: stateRef.current.dodgeRemainingSeconds > 0,
               },
               0,
+              Math.random,
+              getWorldWallSegments(
+                getWorldWithClosedRoomDoors(
+                  world,
+                  gameplayRef.current.worldFlags,
+                ),
+                gameplayRef.current.defeatedEncounterIds,
+              ),
             );
             gameplayRef.current = punchRes.gameplay;
             if (punchRes.lungeDistance > 0) {
@@ -4378,11 +4528,26 @@ export function GridPlaneCanvas({
           },
         };
     };
+    /** Capture aim on release so moving the pointer before the next frame cannot steer the launch. */
     const releaseBullRushHold = () => {
       const afterBullRush = releaseActiveBullRush(gameplayRef.current.powerLab);
       const afterLeap = releaseActiveLeap(afterBullRush);
       const nextRuntime = releaseActiveRammingRoll(afterLeap);
       if (nextRuntime && nextRuntime !== gameplayRef.current.powerLab) {
+        const { width, height } = viewportSizeRef.current;
+        releaseAimRef.current =
+          resolveCursorMovementAim({
+            hoverPoint: projectHoverPoint(
+              hoverScreenRef.current,
+              cameraRef.current,
+              width,
+              height,
+              world.bounds,
+            ),
+            hoverScreenPoint: hoverScreenRef.current,
+            lock: null,
+            playerPos: stateRef.current.position,
+          }) ?? readMoveInput(pressedKeysRef.current);
         gameplayRef.current = {
           ...gameplayRef.current,
           powerLab: nextRuntime,
@@ -4466,7 +4631,10 @@ export function GridPlaneCanvas({
                 (pos) =>
                   resolveWorldPosition(
                     pos,
-                    world,
+                    getWorldWithClosedRoomDoors(
+                      world,
+                      gameplayRef.current.worldFlags,
+                    ),
                     0.42,
                     gameplayRef.current.defeatedEncounterIds,
                   ),
@@ -4475,6 +4643,14 @@ export function GridPlaneCanvas({
                   isDodging: stateRef.current.dodgeRemainingSeconds > 0,
                 },
                 ratio,
+                Math.random,
+                getWorldWallSegments(
+                  getWorldWithClosedRoomDoors(
+                    world,
+                    gameplayRef.current.worldFlags,
+                  ),
+                  gameplayRef.current.defeatedEncounterIds,
+                ),
               );
               gameplayRef.current = punchRes.gameplay;
               if (punchRes.lungeDistance > 0) {
@@ -4576,11 +4752,12 @@ export function GridPlaneCanvas({
     };
 
     const clearKeys = () => {
+      clearCursor();
+      pressedKeysRef.current.clear();
       stopChannel();
       releaseBullRushHold();
       channelingMouseButtonRef.current = null;
       channelingKeySlotRef.current = null;
-      pressedKeysRef.current.clear();
       meleeChargeRef.current = null;
       meleeChargeSlotRef.current = null;
       rangedChargeRef.current = null;
@@ -4624,7 +4801,17 @@ export function GridPlaneCanvas({
       window.removeEventListener("blur", clearKeys);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [config, coopSessionRef, gameplayRef, stateRef, world]);
+  }, [
+    cameraRef,
+    viewportSizeRef,
+    clearCursor,
+    config,
+    coopSessionRef,
+    gameplayRef,
+    stateRef,
+    takeMovementAim,
+    world,
+  ]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -4633,6 +4820,8 @@ export function GridPlaneCanvas({
     const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) return;
 
+    movementAimLockRef.current = null;
+    releaseAimRef.current = null;
     const resolution = createAdaptiveResolution(window.devicePixelRatio || 1);
 
     const resize = () => {
@@ -4644,6 +4833,11 @@ export function GridPlaneCanvas({
       );
       const width = Math.max(1, Math.floor(rect.width));
       const height = Math.max(1, Math.floor(rect.height));
+      if (
+        width !== viewportSizeRef.current.width ||
+        height !== viewportSizeRef.current.height
+      )
+        clearCursor();
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -4670,12 +4864,14 @@ export function GridPlaneCanvas({
             gameplayRef.current.playerProjectiles,
           );
       const afterNpc = resolveNpcCollision(pushed, gameplayRef.current.npcs);
-      return resolveWorldPosition(
+      const afterWorld = resolveWorldPosition(
         afterNpc,
-        world,
+        getWorldWithClosedRoomDoors(world, gameplayRef.current.worldFlags),
         0.42,
         gameplayRef.current.defeatedEncounterIds,
       );
+      // This resolver also moves enemies and projectiles across the river.
+      return afterWorld;
     };
     const resolveStepCollision = (point: GridPoint, from: GridPoint) => {
       const pushed = isRollingCrag()
@@ -4686,27 +4882,44 @@ export function GridPlaneCanvas({
             gameplayRef.current.playerProjectiles,
           );
       const afterNpc = resolveNpcCollision(pushed, gameplayRef.current.npcs);
-      return resolveWorldStep(
+      const afterWorld = resolveWorldStep(
         from,
         afterNpc,
-        world,
+        getWorldWithClosedRoomDoors(world, gameplayRef.current.worldFlags),
         0.42,
         gameplayRef.current.defeatedEncounterIds,
       );
+      return tutorialBoxRef.current?.current
+        ? clampTutorialPosition(
+            afterWorld,
+            tutorialBoxRef.current.current,
+            stateRef.current.dodgeRemainingSeconds > 0,
+          )
+        : afterWorld;
     };
 
-    // Camera-windowed native-resolution terrain cache (rebuilt smoothly when panning)
+    // Open town & overworld road maps use discrete 16×16 chunked terrain tiles
+    // so panning never triggers a monolithic 2560px blur rebuild.
+    const useChunkedTerrain = !world.zoneCells || world.zoneCells.length === 0;
+    const chunkCache = useChunkedTerrain ? new TerrainChunkCache() : null;
+    let isFirstChunkDraw = true;
+    let skipAdaptiveSample = true;
+
+    // Camera-windowed native-resolution terrain cache (Tower zoneCells maps only)
     const initialPpu = cameraRef.current.pixelsPerUnit * cameraRef.current.zoom;
-    let terrainCache = buildStaticTerrainCache(
-      world,
-      initialPpu,
-      cameraRef.current.x,
-      cameraRef.current.y,
-      viewportSizeRef.current.width || window.innerWidth || 1440,
-      viewportSizeRef.current.height || window.innerHeight || 900,
-      undefined,
-      resolution.getDprCap(),
-    );
+    let terrainCache =
+      tutorialBoxRef.current?.current || useChunkedTerrain
+        ? null
+        : buildStaticTerrainCache(
+            world,
+            initialPpu,
+            cameraRef.current.x,
+            cameraRef.current.y,
+            viewportSizeRef.current.width || window.innerWidth || 1440,
+            viewportSizeRef.current.height || window.innerHeight || 900,
+            undefined,
+            resolution.getDprCap(),
+          );
     const sortedProps = [...world.props].sort((a, b) => b.y - a.y);
     const dynamicDrawables: DynamicDrawable[] = [];
     const interpolatedTeammates = new Map<string, GridPoint>();
@@ -4720,9 +4933,9 @@ export function GridPlaneCanvas({
     let portalCooldownSeconds = 0;
     let towerAscendVeilSeconds = 0;
     let towerAscendAccent = "#a855f7";
-    let lastTowerFloorNumber = world.hasLinearWalls
-      ? getTowerFloorForX(stateRef.current.position.x).floorNumber
-      : -1;
+    let lastTowerFloorKey = world.hasLinearWalls
+      ? getTowerFloorForX(stateRef.current.position.x).shortLabel
+      : "";
     let lastRoaredBossIntroId: string | null = null;
     let lastTime = performance.now();
     let lastDiscreteHudKey = "";
@@ -4762,22 +4975,38 @@ export function GridPlaneCanvas({
         if (!isInCoopWilds()) lastTime = now;
         return;
       }
+      // Co-op swaps the live refs before React swaps `world`. Simulating in that
+      // gap would clamp the new position into the old zone's map.
+      if (
+        isInCoopWilds() &&
+        liveZoneRef &&
+        liveZoneRef.current !== zoneRef.current
+      ) {
+        lastTime = now;
+        return;
+      }
       const dtMs = Math.max(0, now - lastTime);
       const dtSeconds = dtMs / 1000;
       const maxStepSeconds = isBackground ? 0.1 : 0.05;
       const clampedDt = Math.min(maxStepSeconds, Math.max(0, dtSeconds));
       lastTime = now;
 
-      if (!isBackground && resolution.recordFrame(dtMs)) {
-        resize();
-      }
-      const timeSeconds = now / 1000;
-      const { height, width } = viewportSizeRef.current;
-
       const inCoopWilds = isInCoopWilds();
       const isFrozen =
         gameplayRef.current.runStatus === "dead" ||
         (!inCoopWilds && menuOpenRef.current);
+
+      if (
+        !isBackground &&
+        !isFrozen &&
+        !skipAdaptiveSample &&
+        resolution.recordFrame(dtMs)
+      ) {
+        resize();
+      }
+      skipAdaptiveSample = isFrozen;
+      const timeSeconds = now / 1000;
+      const { height, width } = viewportSizeRef.current;
       const currentStats = gameplayRef.current.stats;
       const auraSpeedBonus = computeAuraPlayerBonuses(
         gameplayRef.current.activeAuras,
@@ -4868,10 +5097,12 @@ export function GridPlaneCanvas({
       } else {
         lastRoaredBossIntroId = null;
       }
+      if (activeBossIntro) movementAimLockRef.current = null;
       const moveInput =
         menuOpenRef.current || isFrozen || isDowned || activeBossIntro !== null
           ? { x: 0, y: 0 }
           : readMoveInput(pressedKeysRef.current);
+      if (moveInput.x || moveInput.y) movementAimLockRef.current = null;
       const room = network.current;
       if (room && gameplayRef.current.hitStopSeconds > 0) {
         // Keep online co-op clocks advancing continuously on hit/hurt so
@@ -4880,6 +5111,20 @@ export function GridPlaneCanvas({
           ...gameplayRef.current,
           hitStopSeconds: 0,
         };
+      }
+      if (!isFrozen && !isDowned && activeBossIntro === null) {
+        const allyDoorPositions = (teammatesRef?.current ?? [])
+          .filter((ally) => ally.status === "alive")
+          .map((ally) => ally.position);
+        const autoOpened = autoOpenNearbyTowerRoomDoors(
+          gameplayRef.current,
+          syncedState.position,
+          3.2,
+          allyDoorPositions.length > 0 ? allyDoorPositions : undefined,
+        );
+        if (autoOpened.openedDoorIds.length > 0) {
+          gameplayRef.current = autoOpened.gameplay;
+        }
       }
       const inHitStop = !isFrozen && gameplayRef.current.hitStopSeconds > 0;
       const rawNextState =
@@ -5001,18 +5246,26 @@ export function GridPlaneCanvas({
               fx.phase === "charging",
           ),
         );
-        const stepAimOrMoveInput =
-          isChargingLeap || isChargingRoll
-            ? (() => {
-                const hover = hoverPointRef.current;
-                if (!hover) return { x: 0, y: 0 };
-                const dx = hover.x - nextState.position.x;
-                const dy = hover.y - nextState.position.y;
-                return Math.hypot(dx, dy) > 0.1
-                  ? { x: dx, y: dy }
-                  : { x: 0, y: 0 };
-              })()
-            : moveInput;
+        let stepAimOrMoveInput = moveInput;
+        if (isChargingLeap || isChargingRoll) {
+          stepAimOrMoveInput =
+            releaseAimRef.current ??
+            resolveCursorMovementAim({
+              hoverPoint: projectHoverPoint(
+                hoverScreenRef.current,
+                cameraRef.current,
+                width,
+                height,
+                world.bounds,
+              ),
+              hoverScreenPoint: hoverScreenRef.current,
+              lock: null,
+              playerPos: nextState.position,
+            }) ??
+            moveInput;
+        }
+        releaseAimRef.current = null;
+        const prevGameplayForRelicCheck = gameplayRef.current;
         const stepResult = stepGameplayLoop(
           gameplayRef.current,
           nextState.position,
@@ -5021,9 +5274,10 @@ export function GridPlaneCanvas({
           resolveCollision,
           Math.random,
           nextState,
-          gameplayRef.current.powerLab
-            ? liveCollision(world, gameplayRef.current.defeatedEncounterIds)
-            : undefined,
+          liveCollision(
+            getWorldWithClosedRoomDoors(world, gameplayRef.current.worldFlags),
+            gameplayRef.current.defeatedEncounterIds,
+          ),
           room && coopSession
             ? {
                 allies: teammatesRef?.current,
@@ -5037,11 +5291,57 @@ export function GridPlaneCanvas({
           room && stepResult.gameplay.hitStopSeconds > 0
             ? { ...stepResult.gameplay, hitStopSeconds: 0 }
             : stepResult.gameplay;
+        if (
+          overworldScreenRef.current === "wilds" &&
+          gameplayRef.current.runStatus === "dead"
+        ) {
+          onOverworldDeathRef.current?.();
+        }
+        if (
+          stepResult.gameplay.collectedItems.length >
+          prevGameplayForRelicCheck.collectedItems.length
+        ) {
+          const collectedRelics = detectCollectedRelicReveals(
+            prevGameplayForRelicCheck,
+            stepResult.gameplay,
+          );
+          if (collectedRelics.length > 0) {
+            onRelicCollectedRef.current?.(collectedRelics);
+          }
+        }
+        const activeTutorialBox = tutorialBoxRef.current;
+        if (activeTutorialBox?.current) {
+          const prevTut = activeTutorialBox.current;
+          const tutStep = stepTutorialProgress(
+            prevTut,
+            gameplayRef.current,
+            nextState,
+            clampedDt,
+          );
+          activeTutorialBox.current = tutStep.tutorial;
+          gameplayRef.current = tutStep.gameplay;
+          if (tutStep.wanderer.health !== nextState.health) {
+            nextState = tutStep.wanderer;
+          }
+          if (tutStep.stageChanged || tutStep.completedNow) {
+            if (tutStep.completedNow) {
+              // Do not overwrite the new town state with the tail of this frame.
+              queueMicrotask(() =>
+                onTutorialUpdateRef.current?.(tutStep.tutorial, true, false),
+              );
+            } else
+              onTutorialUpdateRef.current?.(
+                tutStep.tutorial,
+                tutStep.completedNow,
+                tutStep.stageChanged,
+              );
+          }
+        }
         if (stepResult.playerPositionOverride) {
           const safeOverride = resolveWorldSegment(
             nextState.position,
             stepResult.playerPositionOverride,
-            world,
+            getWorldWithClosedRoomDoors(world, gameplayRef.current.worldFlags),
             0.42,
             gameplayRef.current.defeatedEncounterIds,
             {
@@ -5052,7 +5352,20 @@ export function GridPlaneCanvas({
           );
           nextState = {
             ...nextState,
+            mode: "paused",
             position: { ...safeOverride },
+            target: { ...safeOverride },
+            velocity: { x: 0, y: 0 },
+          };
+        }
+        if (stepResult.resetDodgeCooldown) {
+          nextState = {
+            ...nextState,
+            dodgeCooldownRemainingSeconds: 0,
+            dodgeReadyFlashSeconds: Math.max(
+              nextState.dodgeReadyFlashSeconds,
+              0.25,
+            ),
           };
         }
         if (stepResult.lungeDistance && stepResult.lungeDirection) {
@@ -5091,7 +5404,7 @@ export function GridPlaneCanvas({
         const nextHealth = Math.min(
           updatedMaxHp,
           Math.max(
-            0,
+            tutorialBoxRef.current?.current ? 1 : 0,
             nextState.health -
               stepResult.playerDamageTaken +
               stepResult.playerHealAmount,
@@ -5138,6 +5451,17 @@ export function GridPlaneCanvas({
             queuePartySound(coopSession, cue, nextState.position);
           }
         }
+      }
+      const cave = tutorialBoxRef.current?.current;
+      if (cave) {
+        nextState = {
+          ...nextState,
+          position: clampTutorialPosition(
+            nextState.position,
+            cave,
+            nextState.dodgeRemainingSeconds > 0,
+          ),
+        };
       }
       stateRef.current = nextState;
 
@@ -5266,6 +5590,7 @@ export function GridPlaneCanvas({
               events: events.length > 0 ? events : undefined,
               player: playerPacket,
               world: worldPacket,
+              zone: zoneRef.current,
             })
             .then((ack) => {
               if (ack.ok || coopSessionRef?.current !== coopSession) return;
@@ -5394,13 +5719,14 @@ export function GridPlaneCanvas({
       if (world.hasLinearWalls) {
         const floorNow = getTowerFloorForX(nextState.position.x);
         if (
-          lastTowerFloorNumber >= 0 &&
-          floorNow.floorNumber !== lastTowerFloorNumber
+          lastTowerFloorKey !== "" &&
+          floorNow.shortLabel !== lastTowerFloorKey
         ) {
+          movementAimLockRef.current = null;
           towerAscendVeilSeconds = motionQuery.matches ? 0 : 0.62;
           towerAscendAccent = floorNow.accentColor;
         }
-        lastTowerFloorNumber = floorNow.floorNumber;
+        lastTowerFloorKey = floorNow.shortLabel;
       }
 
       revealFogAt(
@@ -5470,6 +5796,15 @@ export function GridPlaneCanvas({
           }
         : steppedCamera;
       cameraRef.current = nextCamera;
+      // A still cursor covers new ground as the camera follows the player. Without
+      // this, aimed casts and dashes keep heading for the last hovered world spot.
+      hoverPointRef.current = projectHoverPoint(
+        hoverScreenRef.current,
+        nextCamera,
+        width,
+        height,
+        world.bounds,
+      );
 
       // Subtle decaying screen shake on kills or boss roar (skipped under reduced motion)
       const shakeSeconds = gameplayRef.current.screenShakeSeconds;
@@ -5525,14 +5860,16 @@ export function GridPlaneCanvas({
       const currentDprCap = resolution.getDprCap();
       const currentTerrainArtVersion = getMossrootTerrainVersion();
       if (
-        !terrainCache ||
-        terrainCache.dprCap !== currentDprCap ||
-        terrainCache.terrainArtVersion !== currentTerrainArtVersion ||
-        Math.abs(terrainCache.targetPpu - ppu) > 0.5 ||
-        Math.abs(nextCamera.x - terrainCache.centerX) >
-          terrainCache.refreshMarginX ||
-        Math.abs(nextCamera.y - terrainCache.centerY) >
-          terrainCache.refreshMarginY
+        !cave &&
+        !useChunkedTerrain &&
+        (!terrainCache ||
+          terrainCache.dprCap !== currentDprCap ||
+          terrainCache.terrainArtVersion !== currentTerrainArtVersion ||
+          Math.abs(terrainCache.targetPpu - ppu) > 0.5 ||
+          Math.abs(nextCamera.x - terrainCache.centerX) >
+            terrainCache.refreshMarginX ||
+          Math.abs(nextCamera.y - terrainCache.centerY) >
+            terrainCache.refreshMarginY)
       ) {
         terrainCache = buildStaticTerrainCache(
           world,
@@ -5544,21 +5881,64 @@ export function GridPlaneCanvas({
           terrainCache?.canvas,
           currentDprCap,
         );
+        skipAdaptiveSample = true;
       }
 
-      drawTerrain(
-        ctx,
-        world,
-        nextCamera,
-        width,
-        height,
-        timeSeconds,
-        showCoordsRef.current,
-        hoverPointRef.current,
-        terrainCache,
-        customTerrainLayersRef.current,
-      );
-      if (zoneRef.current !== "home") {
+      if (cave) {
+        drawTutorialWorldEffects(
+          ctx,
+          (pt) => worldToScreen(pt, nextCamera, width, height),
+          ppu,
+          cave,
+          motionQuery.matches ? 0 : timeSeconds,
+          width,
+          height,
+          nextState.position,
+        );
+      } else if (chunkCache) {
+        const bakedChunks = chunkCache.drawVisibleChunks(
+          ctx,
+          world,
+          nextCamera,
+          width,
+          height,
+          currentDprCap,
+          isFirstChunkDraw ? 6 : 1,
+        );
+        isFirstChunkDraw = false;
+        if (bakedChunks > 0) skipAdaptiveSample = true;
+        // Overlay animated water ripples and custom terrain layers cleanly on top of chunks
+        drawTerrain(
+          ctx,
+          world,
+          nextCamera,
+          width,
+          height,
+          timeSeconds,
+          showCoordsRef.current,
+          hoverPointRef.current,
+          null,
+          customTerrainLayersRef.current,
+          true,
+        );
+      } else
+        drawTerrain(
+          ctx,
+          world,
+          nextCamera,
+          width,
+          height,
+          timeSeconds,
+          showCoordsRef.current,
+          hoverPointRef.current,
+          terrainCache,
+          customTerrainLayersRef.current,
+        );
+      if (
+        !cave &&
+        zoneRef.current !== "home" &&
+        overworldScreenRef.current !== "wilds"
+      ) {
         if (activeFloorCorridor) {
           const activeFloorInfo = getTowerFloorForX(
             (activeFloorCorridor.minX + activeFloorCorridor.maxX) * 0.5,
@@ -5584,8 +5964,16 @@ export function GridPlaneCanvas({
           timeSeconds,
           activeFloorCorridor,
         );
-        if (inView(0, 0)) {
-          drawEngravedOriginControls(ctx, nextCamera, width, height);
+        if (activeFloorCorridor) {
+          drawRadialFloorOverlay(
+            ctx,
+            nextCamera,
+            width,
+            height,
+            activeFloorCorridor.minX,
+            activeFloorCorridor.maxX,
+            timeSeconds,
+          );
         }
         drawDifficultyRings(ctx, nextCamera, width, height);
         drawBossArenaZones(
@@ -5749,6 +6137,7 @@ export function GridPlaneCanvas({
         height,
         timeSeconds,
       );
+
       // Tower lore signs render through `drawNpc` as interactive signposts with `[G]` modal reading.
       for (const forage of gameplayRef.current.foragePickups) {
         if (!inView(forage.point.x, forage.point.y)) continue;
@@ -5847,7 +6236,7 @@ export function GridPlaneCanvas({
           nextState.position,
         );
       }
-      drawTrailAndTarget(ctx, nextCamera, width, height, nextState);
+      if (!cave) drawTrailAndTarget(ctx, nextCamera, width, height, nextState);
 
       // Soft footstep & dodge dust puffs
       for (const puff of dustPuffs) {
@@ -5931,17 +6320,24 @@ export function GridPlaneCanvas({
         if (npc.disabled) continue;
         const isStairsPortal =
           npc.definition.visual?.shape === "tower-stairs-portal";
-        if (!isStairsPortal && !isNpcAvailable(npc, gameplayRef.current)) {
+        const isDoor = npc.definition.visual?.shape === "tower-room-door";
+        if (
+          !isStairsPortal &&
+          !isDoor &&
+          !isNpcAvailable(npc, gameplayRef.current)
+        ) {
           continue;
         }
         const isColossalSpire = npc.id === "npc-wilds-gate";
         if (!isColossalSpire && !inView(npc.position.x, npc.position.y)) {
           continue;
         }
+        // Keep open doors tucked slightly beneath actors so heroes walk cleanly through them
+        const isOpenDoor = isDoor && npc.definition.visual?.slotName === "open";
         dynamicDrawables.push({
           entity: npc,
           kind: "npc",
-          y: npc.position.y,
+          y: isOpenDoor ? npc.position.y + 4 : npc.position.y,
         });
       }
       for (const hazard of gameplayRef.current.groundHazards) {
@@ -6146,7 +6542,8 @@ export function GridPlaneCanvas({
           );
         } else if (
           !gameplayRef.current.powerLab?.activeBurrow?.active ||
-          gameplayRef.current.powerLab.activeBurrow.visualTheme === "quake"
+          gameplayRef.current.powerLab.activeBurrow.visualTheme === "quake" ||
+          gameplayRef.current.powerLab.activeBurrow.visualTheme === "obelisk"
         ) {
           const renderLeap = gameplayRef.current.powerLab?.activeLeap;
           const isHighAirborne = Boolean(
@@ -6163,6 +6560,7 @@ export function GridPlaneCanvas({
               width,
               height,
               timeSeconds,
+              Boolean(cave),
             );
           }
           const activeBullRush =
@@ -6274,7 +6672,22 @@ export function GridPlaneCanvas({
       }
 
       if (zoneRef.current === "home") {
-        drawHomeTownPerimeterScenery(ctx, world, nextCamera, width, height);
+        if (overworldScreenRef.current === "bramblewick") {
+          drawBramblewickFence(ctx, world, nextCamera, width, height);
+        } else if (overworldEastGateOpenRef.current) {
+          drawHavenEastGateFence(ctx, world, nextCamera, width, height);
+        } else {
+          drawHomeTownPerimeterScenery(ctx, world, nextCamera, width, height);
+        }
+      } else if (overworldScreenRef.current === "wilds") {
+        drawOverworldWildsScenery(
+          ctx,
+          world,
+          nextCamera,
+          width,
+          height,
+          timeSeconds,
+        );
       }
 
       // Optional custom authored foreground terrain layers
@@ -6486,6 +6899,23 @@ export function GridPlaneCanvas({
         width,
         height,
       );
+      if (cave && !menuOpenRef.current)
+        drawCaveGuide(
+          ctx,
+          (pt) => worldToScreen(pt, nextCamera, width, height),
+          ppu,
+          cave,
+          motionQuery.matches ? 0 : timeSeconds,
+          width,
+          height,
+          nextState.position,
+          gameplayRef.current,
+          actionKeybindsRef.current[actionSlotOrderRef.current.indexOf(0)]
+            ?.label,
+          actionKeybindsRef.current[
+            actionSlotOrderRef.current.indexOf("movement")
+          ]?.label,
+        );
       ctx.restore();
 
       // Screen-edge crimson damage flash outside the camera shake transform
@@ -6823,17 +7253,20 @@ export function GridPlaneCanvas({
 
     return () => {
       window.cancelAnimationFrame(frameId);
+      chunkCache?.clear();
       document.removeEventListener("visibilitychange", syncBackgroundTicker);
       backgroundTicker?.dispose();
       observer.disconnect();
     };
   }, [
     cameraRef,
+    clearCursor,
     config,
     coopSessionRef,
     fogRef,
     gameplayRef,
     hasLivingTeammatesRef,
+    liveZoneRef,
     stateRef,
     teammatesRef,
     viewportSizeRef,
@@ -6916,13 +7349,10 @@ export function GridPlaneCanvas({
     const matchedMouseContent = actionSlotOrderRef.current[matchedMouseBtn];
     if (matchedMouseContent === "movement") {
       const equippedMovement = getEquippedMovementAbility(gameplayRef.current);
-      const movementAim = usesMovementDirectionForCast(equippedMovement?.id)
-        ? resolveRunDirection(
-            readMoveInput(pressedKeysRef.current),
-            stateRef.current.velocity,
-            stateRef.current.facing,
-          )
-        : aimDir;
+      handlePointerMove(event);
+      const { direction: movementAim, lock } = takeMovementAim(
+        equippedMovement?.id,
+      );
       if (network.current && !coopSessionRef?.current) {
         void network.current.submitDodge(movementAim);
       }
@@ -6935,6 +7365,7 @@ export function GridPlaneCanvas({
           world,
         );
         if (castRes.castSucceeded) {
+          movementAimLockRef.current = lock;
           gameplayRef.current = castRes.gameplay;
           stateRef.current = castRes.wanderer;
           playMovementCastSound(
@@ -6960,6 +7391,8 @@ export function GridPlaneCanvas({
         }
         return;
       }
+      if (canTriggerDodge(stateRef.current, config))
+        movementAimLockRef.current = lock;
       stateRef.current = requestDodge(
         stateRef.current,
         movementAim,
@@ -7042,7 +7475,7 @@ export function GridPlaneCanvas({
         (pos) =>
           resolveWorldPosition(
             pos,
-            world,
+            getWorldWithClosedRoomDoors(world, gameplayRef.current.worldFlags),
             0.42,
             gameplayRef.current.defeatedEncounterIds,
           ),
@@ -7051,6 +7484,11 @@ export function GridPlaneCanvas({
           isDodging: stateRef.current.dodgeRemainingSeconds > 0,
         },
         0,
+        Math.random,
+        getWorldWallSegments(
+          getWorldWithClosedRoomDoors(world, gameplayRef.current.worldFlags),
+          gameplayRef.current.defeatedEncounterIds,
+        ),
       );
       gameplayRef.current = result.gameplay;
       let nextPlayer = stateRef.current;
@@ -7298,7 +7736,10 @@ export function GridPlaneCanvas({
           (pos) =>
             resolveWorldPosition(
               pos,
-              world,
+              getWorldWithClosedRoomDoors(
+                world,
+                gameplayRef.current.worldFlags,
+              ),
               0.42,
               gameplayRef.current.defeatedEncounterIds,
             ),
@@ -7307,6 +7748,11 @@ export function GridPlaneCanvas({
             isDodging: stateRef.current.dodgeRemainingSeconds > 0,
           },
           ratio,
+          Math.random,
+          getWorldWallSegments(
+            getWorldWithClosedRoomDoors(world, gameplayRef.current.worldFlags),
+            gameplayRef.current.defeatedEncounterIds,
+          ),
         );
         gameplayRef.current = result.gameplay;
         let nextPlayer = stateRef.current;
@@ -7345,6 +7791,7 @@ export function GridPlaneCanvas({
    * @param event - Mouse release on the world canvas
    */
   const handleMouseUp = (event: React.MouseEvent<HTMLCanvasElement>): void => {
+    handlePointerMove(event);
     releaseMouseCharge(event);
   };
 
@@ -7368,9 +7815,17 @@ export function GridPlaneCanvas({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
-    hoverPointRef.current = screenToWorld(
-      event.clientX - rect.left,
-      event.clientY - rect.top,
+    hoverScreenRef.current = {
+      x: event.clientX - rect.left,
+      y: event.clientY - rect.top,
+    };
+    if (
+      movementAimLockRef.current &&
+      hasReaimed(movementAimLockRef.current, hoverScreenRef.current)
+    )
+      movementAimLockRef.current = null;
+    hoverPointRef.current = projectHoverPoint(
+      hoverScreenRef.current,
       cameraRef.current,
       rect.width,
       rect.height,
@@ -7384,12 +7839,11 @@ export function GridPlaneCanvas({
       className={styles.canvas}
       onContextMenu={handleContextMenu}
       onMouseDown={handleMouseDown}
-      onMouseLeave={() => {
-        hoverPointRef.current = null;
-      }}
+      onMouseEnter={handlePointerMove}
+      onMouseLeave={clearCursor}
       onMouseMove={handlePointerMove}
       onMouseUp={handleMouseUp}
       ref={canvasRef}
     />
   );
-}
+});

@@ -5,6 +5,7 @@ import { clamp, normalizeDir } from "./combatUtils";
 import type { CompanionInstance } from "./companions";
 import {
   applySproutEmpowerToStrike,
+  DEFAULT_FROST_PYLON_SPEC,
   ECHO_EXPIRY_RADIUS,
   ECHO_EXPIRY_SCALE,
   ECHO_LIFETIME_SECONDS,
@@ -15,10 +16,13 @@ import {
   type EvolutionStrike,
   type EvolutionVfxSlot,
   evolutionPotency,
+  FROST_PYLON_MAX_LIFETIME_SECONDS,
+  type FrostPylonSpec,
   findEvolutionSkillByAbilityId,
 } from "./evolutionSkills";
+import type { ProjectileModifier } from "./rangedProjectiles";
 
-export { ECHO_LIFETIME_SECONDS };
+export { ECHO_LIFETIME_SECONDS, FROST_PYLON_MAX_LIFETIME_SECONDS };
 
 import type {
   ActiveAttackEffect,
@@ -45,16 +49,36 @@ import { computeDefenseScaledBarrier } from "./weaponGems/scaling";
 
 /** Most Echoes that can exist at once. Planting another retires the oldest. */
 export const MAX_ECHOES = 5;
+/** Orbit radius in world units for Ember Fire Wisps circling the player. */
+export const EMBER_WISP_ORBIT_RADIUS = 1.55;
+/** Angular speed in radians per second for orbiting Ember Fire Wisps. */
+export const EMBER_WISP_ORBIT_SPEED = 2.6;
+/** World-unit trigger radius for dashing into a Frost Crystal Pylon. */
+export const FROST_PYLON_DASH_TRIGGER_RADIUS = 1.45;
+/** Brief warm-up before a newly planted Frost Crystal Pylon fires its first crystal bolt. */
+const FROST_PYLON_INITIAL_FIRE_DELAY = 0.4;
 /** Reach used to find the enemy a `target` step should track. */
 const TARGET_REACH = 8.5;
 /** Hard cap on queued steps, in case casts are spammed with cooldowns removed. */
 const MAX_PENDING_BEATS = 420;
 
-/** A Cinder, Crystal or Seed resting in the world. */
+/** An orbiting Ember Wisp, floating Frost Crystal Pylon, or Earth Seed. */
 export interface EvolutionEcho {
   affinity: AffinityPath;
+  /** Seconds until a Frost Crystal Pylon fires its next automatic chilling crystal bolt. */
+  fireCooldownSeconds?: number;
+  /** Current Health of a Frost Crystal Pylon (drains when it auto-fires). */
+  health?: number;
   id: string;
+  /** Maximum Health of a Frost Crystal Pylon. */
+  maxHealth?: number;
+  /** Starting lifetime in seconds (used to render the countdown ring). */
+  maxLifetimeSeconds?: number;
+  /** Current orbit angle in radians around the player (used by Ember Wisps). */
+  orbitAngle?: number;
   position: GridPoint;
+  /** Optional Frost Crystal Pylon turret & dash-shatter tuning. */
+  pylon?: FrostPylonSpec;
   remainingSeconds: number;
 }
 
@@ -84,6 +108,8 @@ export interface PendingEvolutionBeat {
   offset: GridPoint;
   onKill?: EvolutionStep["onKill"];
   point: GridPoint;
+  /** Optional camera shake triggered when this beat fires. */
+  shake?: EvolutionStep["shake"];
   /** Present on a single main-cast beat when a live Seed sprouted the cast. */
   sproutFx?: EvolutionSproutFx;
   strike: EvolutionStrike;
@@ -103,6 +129,8 @@ export interface EvolutionRuntimeState {
   beats: PendingEvolutionBeat[];
   citadels?: ActiveRuneCitadel[];
   echoes: EvolutionEcho[];
+  /** Previous simulation-tick player position used to detect dash paths through Frost Pylons. */
+  lastPlayerPos?: GridPoint;
   nextEchoId: number;
   obeliskForm?: ActiveObeliskForm;
   pendingMovementArrival?: PendingMovementArrival;
@@ -478,7 +506,30 @@ export function queueEvolutionSteps(
         ? applySproutEmpowerToStrike(step.strike, sprout)
         : step.strike;
     for (const [pointIndex, point] of points.entries()) {
+      const sourceEcho = isEchoStep ? remoteSpent[pointIndex] : undefined;
       for (const slot of expandPattern(step, aim)) {
+        let beatAim = slot.aim;
+        if (
+          isEchoStep &&
+          affinity === "ember" &&
+          strike.kind === "zone" &&
+          strike.drift &&
+          sourceEcho
+        ) {
+          if (sourceEcho.orbitAngle !== undefined) {
+            beatAim = {
+              x: Math.cos(sourceEcho.orbitAngle),
+              y: Math.sin(sourceEcho.orbitAngle),
+            };
+          } else if (
+            Math.hypot(point.x - origin.x, point.y - origin.y) > 0.05
+          ) {
+            beatAim = normalizeDir({
+              x: point.x - origin.x,
+              y: point.y - origin.y,
+            });
+          }
+        }
         for (let i = 0; i < repeats.count; i += 1) {
           const beatSproutFx = claimBeatSproutFx(
             isEchoStep,
@@ -491,7 +542,7 @@ export function queueEvolutionSteps(
           );
           beats.push({
             affinity,
-            aim: slot.aim,
+            aim: beatAim,
             anchor,
             castOrigin: isEchoStep ? { ...point } : { ...origin },
             color,
@@ -501,6 +552,7 @@ export function queueEvolutionSteps(
             offset: slot.offset,
             onKill: step.onKill,
             point: { ...point },
+            ...(step.shake ? { shake: step.shake } : {}),
             ...(beatSproutFx ? { sproutFx: beatSproutFx } : {}),
             strike,
             vfx: step.vfx,
@@ -986,31 +1038,106 @@ function scaleVolley(
 }
 
 /**
+ * Computes the signed shortest angular delta from `from` to `to` in `[-π, π]`.
+ * @param from - Starting angle in radians
+ * @param to - Target angle in radians
+ * @returns Shortest signed delta in radians
+ */
+function shortestAngleDelta(from: number, to: number): number {
+  let diff = (to - from) % (Math.PI * 2);
+  if (diff > Math.PI) diff -= Math.PI * 2;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
+
+/**
+ * Computes an orbiting Ember Wisp's world position around an anchor point.
+ * @param center - Anchor world position (player position)
+ * @param angle - Orbit angle in radians
+ * @returns World position on the orbit ring
+ */
+function emberWispPositionAt(center: GridPoint, angle: number): GridPoint {
+  return {
+    x: center.x + Math.cos(angle) * EMBER_WISP_ORBIT_RADIUS,
+    y: center.y + Math.sin(angle) * EMBER_WISP_ORBIT_RADIUS,
+  };
+}
+
+/**
  * Adds an Echo, retiring the oldest one when the cap is reached.
+ * Ember Echoes ignite as floating Fire Wisps orbiting the player; Frost Echoes
+ * hover as auto-firing Crystal Pylons; Earth Echoes rest as Seeds on the ground.
  * @param gameplay - Current state
  * @param affinity - Echo element
- * @param position - Resting place
+ * @param position - Anchor or resting world position
+ * @param pylon - Optional Frost Crystal Pylon turret & dash-shatter tuning
  * @returns Updated state
  */
 export function plantEcho(
   gameplay: GameplayState,
   affinity: AffinityPath,
   position: GridPoint,
+  pylon?: FrostPylonSpec,
 ): GameplayState {
   const runtime = gameplay.evolutionRuntime ?? EMPTY_RUNTIME;
+  const pylonMaxHealth = pylon?.maxHealth ?? DEFAULT_FROST_PYLON_SPEC.maxHealth;
+  const pylonLifetime = Math.min(
+    FROST_PYLON_MAX_LIFETIME_SECONDS,
+    Math.max(1, pylon?.lifetimeSeconds ?? FROST_PYLON_MAX_LIFETIME_SECONDS),
+  );
+  const newEcho: EvolutionEcho = {
+    affinity,
+    id: `echo-${runtime.nextEchoId}`,
+    position: { ...position },
+    remainingSeconds:
+      affinity === "frost" ? pylonLifetime : ECHO_LIFETIME_SECONDS,
+    ...(affinity === "frost"
+      ? {
+          fireCooldownSeconds: FROST_PYLON_INITIAL_FIRE_DELAY,
+          health: pylonMaxHealth,
+          maxHealth: pylonMaxHealth,
+          maxLifetimeSeconds: pylonLifetime,
+          ...(pylon ? { pylon } : {}),
+        }
+      : {}),
+  };
+  const nextEchoes = [...runtime.echoes, newEcho].slice(-MAX_ECHOES);
+  if (affinity !== "ember") {
+    return {
+      ...gameplay,
+      evolutionRuntime: {
+        ...runtime,
+        echoes: nextEchoes,
+        nextEchoId: runtime.nextEchoId + 1,
+      },
+    };
+  }
+
+  const emberEchoes = nextEchoes.filter((echo) => echo.affinity === "ember");
+  const emberCount = emberEchoes.length;
+  const baseAngle = emberEchoes[0]?.orbitAngle ?? 0;
+  let emberIdx = 0;
+  const positionedEchoes = nextEchoes.map((echo) => {
+    if (echo.affinity !== "ember") return echo;
+    const targetAngle = baseAngle + (emberIdx / emberCount) * Math.PI * 2;
+    emberIdx += 1;
+    if (echo.id === newEcho.id) {
+      return {
+        ...echo,
+        orbitAngle: targetAngle,
+        position: emberWispPositionAt(position, targetAngle),
+      };
+    }
+    return echo.orbitAngle === undefined
+      ? { ...echo, orbitAngle: targetAngle }
+      : echo;
+  });
+
   return {
     ...gameplay,
     evolutionRuntime: {
       ...runtime,
-      echoes: [
-        ...runtime.echoes,
-        {
-          affinity,
-          id: `echo-${runtime.nextEchoId}`,
-          position: { ...position },
-          remainingSeconds: ECHO_LIFETIME_SECONDS,
-        },
-      ].slice(-MAX_ECHOES),
+      echoes: positionedEchoes,
       nextEchoId: runtime.nextEchoId + 1,
     },
   };
@@ -1271,9 +1398,10 @@ function fireBeat(
   }
   if (strike.kind === "plant") {
     if (!cue) events.push(ECHO_LOOK[beat.affinity].plantCue);
+    const safePoint = resolveCollision(point);
     return {
       events,
-      gameplay: plantEcho(state, beat.affinity, point),
+      gameplay: plantEcho(state, beat.affinity, safePoint, strike.pylon),
       heal: 0,
     };
   }
@@ -1413,6 +1541,16 @@ function fireBeat(
   if (!effect) return { events, gameplay: state, heal: 0 };
   const result = execute(state, effect, point, aim);
   let next = result.gameplay;
+  if (beat.shake) {
+    next = {
+      ...next,
+      screenShakeIntensity: Math.max(
+        next.screenShakeIntensity,
+        beat.shake.intensity,
+      ),
+      screenShakeSeconds: Math.max(next.screenShakeSeconds, beat.shake.seconds),
+    };
+  }
   if (strike.kind === "volley") {
     next = scaleVolley(state, next, strike.scale * potency, {
       billiardLaunchSpeed: strike.billiardLaunchSpeed,
@@ -1655,13 +1793,449 @@ export function applyEvolutionMovementEvents(
 }
 
 /**
+ * Shortest distance from a point to a line segment `segStart -> segEnd`.
+ * @param point - World point to test
+ * @param segStart - Segment start
+ * @param segEnd - Segment end
+ * @returns Euclidean distance in world units
+ */
+function pointToSegmentDistance(
+  point: GridPoint,
+  segStart: GridPoint,
+  segEnd: GridPoint,
+): number {
+  const dx = segEnd.x - segStart.x;
+  const dy = segEnd.y - segStart.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-6) {
+    return Math.hypot(point.x - segStart.x, point.y - segStart.y);
+  }
+  const t = clamp(
+    ((point.x - segStart.x) * dx + (point.y - segStart.y) * dy) / lenSq,
+    0,
+    1,
+  );
+  return Math.hypot(
+    point.x - (segStart.x + dx * t),
+    point.y - (segStart.y + dy * t),
+  );
+}
+
+/**
+ * Builds the 360-degree ice shard ring modifiers for a shattered Frost Pylon.
+ * @param pylon - Optional pylon spec
+ * @param forceHoming - Override homing flag for delayed astral echoes
+ * @returns Projectile modifier list for one outward ice shard
+ */
+function buildFrostShatterShardModifiers(
+  pylon?: FrostPylonSpec,
+  forceHoming = false,
+): ProjectileModifier[] {
+  const chillSeconds =
+    pylon?.boltChillSeconds ?? DEFAULT_FROST_PYLON_SPEC.boltChillSeconds;
+  const chillSlow =
+    pylon?.boltChillSlow ?? DEFAULT_FROST_PYLON_SPEC.boltChillSlow;
+  const mods: ProjectileModifier[] = [
+    { kind: "speed", multiplier: 1.45 },
+    {
+      effect: {
+        durationSeconds: Math.max(3, chillSeconds),
+        kind: "chill",
+        magnitude: chillSlow,
+      },
+      kind: "status",
+    },
+  ];
+  if (pylon?.shatterPierce && pylon.shatterPierce > 0) {
+    mods.push({ bonusTargets: pylon.shatterPierce, kind: "pierce" });
+  }
+  if (forceHoming || pylon?.shatterHoming) {
+    mods.push({ acquireRadius: 8.5, kind: "homing", turnRateRadPerSec: 6.5 });
+  }
+  return mods;
+}
+
+/**
+ * Builds the radial ice-shard explosion + any signature downstream shatter
+ * beats when the player dashes into a Frost Crystal Pylon.
+ * @param echo - Detonated Frost Crystal Pylon
+ * @returns Immediate (and optional delayed) beats to execute
+ */
+function buildFrostPylonShatterBeats(
+  echo: EvolutionEcho,
+): PendingEvolutionBeat[] {
+  const pylon = echo.pylon;
+  const shardCount = Math.max(
+    4,
+    pylon?.shatterShardCount ?? DEFAULT_FROST_PYLON_SPEC.shatterShardCount,
+  );
+  const shardScale =
+    pylon?.shatterShardScale ?? DEFAULT_FROST_PYLON_SPEC.shatterShardScale;
+  const shatterVfx = pylon?.shatterVfx ?? "evo-frost-star";
+  const shardModifiers = buildFrostShatterShardModifiers(pylon);
+  const beats: PendingEvolutionBeat[] = [];
+
+  for (let i = 0; i < shardCount; i += 1) {
+    const angle = (i / shardCount) * Math.PI * 2;
+    const dir = { x: Math.cos(angle), y: Math.sin(angle) };
+    beats.push({
+      affinity: "frost",
+      aim: dir,
+      anchor: "point",
+      castOrigin: echo.position,
+      color: ECHO_LOOK.frost.color,
+      cue: i === 0 ? "evo-crystal-pop" : undefined,
+      delaySeconds: 0,
+      fromEcho: false,
+      offset: { x: dir.x * 0.25, y: dir.y * 0.25 },
+      point: echo.position,
+      strike: {
+        kind: "volley",
+        ...(pylon?.shatterKnockback !== undefined
+          ? { knockbackMultiplier: pylon.shatterKnockback }
+          : {}),
+        modifiers: shardModifiers,
+        projectileRadius: 0.26,
+        scale: shardScale,
+      },
+      vfx: i === 0 ? shatterVfx : undefined,
+    });
+  }
+
+  const extra = pylon?.extraShatter;
+  if (!extra) return beats;
+
+  if (extra.kind === "burst") {
+    beats.push({
+      affinity: "frost",
+      aim: { x: 1, y: 0 },
+      anchor: "point",
+      castOrigin: echo.position,
+      color: ECHO_LOOK.frost.color,
+      delaySeconds: 0,
+      fromEcho: false,
+      offset: { x: 0, y: 0 },
+      point: echo.position,
+      strike: {
+        kind: "burst",
+        push: extra.push,
+        radius: extra.radius,
+        scale: extra.scale,
+        status: extra.status,
+        versus: extra.versus,
+      },
+      vfx: extra.vfx ?? shatterVfx,
+    });
+  } else if (extra.kind === "ward") {
+    beats.push({
+      affinity: "frost",
+      aim: { x: 1, y: 0 },
+      anchor: "self",
+      castOrigin: echo.position,
+      color: ECHO_LOOK.frost.color,
+      delaySeconds: 0,
+      fromEcho: false,
+      offset: { x: 0, y: 0 },
+      point: echo.position,
+      strike: {
+        healthRatio: extra.healthRatio,
+        kind: "ward",
+        seconds: extra.seconds,
+      },
+      vfx: extra.vfx,
+    });
+  } else if (extra.kind === "zone") {
+    beats.push({
+      affinity: "frost",
+      aim: { x: 1, y: 0 },
+      anchor: "point",
+      castOrigin: echo.position,
+      color: ECHO_LOOK.frost.color,
+      delaySeconds: 0,
+      fromEcho: false,
+      offset: { x: 0, y: 0 },
+      point: echo.position,
+      strike: {
+        every: extra.every,
+        kind: "zone",
+        pull: extra.pull,
+        radius: extra.radius,
+        seconds: extra.seconds,
+        status: extra.status,
+        tick: extra.tick,
+        zone: "web",
+      },
+      vfx: extra.vfx ?? "evo-blizzard",
+    });
+  } else if (extra.kind === "aegis") {
+    beats.push(
+      {
+        affinity: "frost",
+        aim: { x: 1, y: 0 },
+        anchor: "point",
+        castOrigin: echo.position,
+        color: ECHO_LOOK.frost.color,
+        delaySeconds: 0,
+        fromEcho: false,
+        offset: { x: 0, y: 0 },
+        point: echo.position,
+        strike: {
+          kind: "clear-shots",
+          push: extra.clearPush,
+          radius: extra.clearRadius,
+        },
+        vfx: extra.vfx ?? "evo-aegis",
+      },
+      {
+        affinity: "frost",
+        aim: { x: 1, y: 0 },
+        anchor: "self",
+        castOrigin: echo.position,
+        color: ECHO_LOOK.frost.color,
+        delaySeconds: 0,
+        fromEcho: false,
+        offset: { x: 0, y: 0 },
+        point: echo.position,
+        strike: { healthRatio: extra.healRatio, kind: "mend" },
+      },
+      {
+        affinity: "frost",
+        aim: { x: 1, y: 0 },
+        anchor: "self",
+        castOrigin: echo.position,
+        color: ECHO_LOOK.frost.color,
+        delaySeconds: 0,
+        fromEcho: false,
+        offset: { x: 0, y: 0 },
+        point: echo.position,
+        strike: {
+          healthRatio: extra.wardRatio,
+          kind: "ward",
+          seconds: extra.wardSeconds,
+        },
+      },
+    );
+  } else if (extra.kind === "haste-wave") {
+    beats.push(
+      {
+        affinity: "frost",
+        aim: { x: 1, y: 0 },
+        anchor: "point",
+        castOrigin: echo.position,
+        color: ECHO_LOOK.frost.color,
+        delaySeconds: 0,
+        fromEcho: false,
+        offset: { x: 0, y: 0 },
+        point: echo.position,
+        strike: {
+          kind: "burst",
+          push: extra.push,
+          radius: extra.radius,
+          scale: extra.scale,
+          status: extra.status,
+        },
+        vfx: extra.vfx ?? "evo-aurora",
+      },
+      {
+        affinity: "frost",
+        aim: { x: 1, y: 0 },
+        anchor: "self",
+        castOrigin: echo.position,
+        color: ECHO_LOOK.frost.color,
+        delaySeconds: 0,
+        fromEcho: false,
+        offset: { x: 0, y: 0 },
+        point: echo.position,
+        strike: {
+          kind: "haste",
+          ratio: extra.hasteRatio,
+          seconds: extra.hasteSeconds,
+        },
+      },
+    );
+  } else if (extra.kind === "zap") {
+    beats.push({
+      affinity: "frost",
+      aim: { x: 1, y: 0 },
+      anchor: "point",
+      castOrigin: echo.position,
+      color: ECHO_LOOK.frost.color,
+      delaySeconds: 0,
+      fromEcho: false,
+      offset: { x: 0, y: 0 },
+      point: echo.position,
+      strike: {
+        kind: "zap",
+        radius: extra.radius,
+        scale: extra.scale,
+        status: extra.status,
+        targets: extra.targets,
+      },
+      vfx: extra.vfx ?? "evo-frost-star",
+    });
+  } else if (extra.kind === "echo-volley") {
+    const echoMods = buildFrostShatterShardModifiers(
+      pylon,
+      Boolean(extra.homing),
+    );
+    for (let i = 0; i < extra.shardCount; i += 1) {
+      const angle = ((i + 0.5) / extra.shardCount) * Math.PI * 2;
+      const dir = { x: Math.cos(angle), y: Math.sin(angle) };
+      beats.push({
+        affinity: "frost",
+        aim: dir,
+        anchor: "point",
+        castOrigin: echo.position,
+        color: ECHO_LOOK.frost.color,
+        cue: i === 0 ? "evo-aurora" : undefined,
+        delaySeconds: extra.delaySeconds,
+        fromEcho: false,
+        offset: { x: dir.x * 0.25, y: dir.y * 0.25 },
+        point: echo.position,
+        strike: {
+          kind: "volley",
+          modifiers: echoMods,
+          projectileRadius: 0.24,
+          scale: extra.shardScale,
+        },
+        vfx: i === 0 ? (extra.vfx ?? "evo-frost-star") : undefined,
+      });
+    }
+  }
+
+  return beats;
+}
+
+/**
+ * Builds one automatic chilling crystal projectile fired by a live Frost Pylon
+ * toward the nearest enemy in range.
+ * @param echo - Live Frost Crystal Pylon
+ * @param targetPos - World position of the target enemy
+ * @returns Immediate volley beat aimed at `targetPos`
+ */
+function buildFrostPylonAutoBoltBeat(
+  echo: EvolutionEcho,
+  targetPos: GridPoint,
+): PendingEvolutionBeat {
+  const pylon = echo.pylon;
+  const chillSeconds =
+    pylon?.boltChillSeconds ?? DEFAULT_FROST_PYLON_SPEC.boltChillSeconds;
+  const chillSlow =
+    pylon?.boltChillSlow ?? DEFAULT_FROST_PYLON_SPEC.boltChillSlow;
+  const boltScale = pylon?.boltScale ?? DEFAULT_FROST_PYLON_SPEC.boltScale;
+  const mods: ProjectileModifier[] = [
+    { kind: "speed", multiplier: 1.4 },
+    {
+      effect: {
+        durationSeconds: chillSeconds,
+        kind: "chill",
+        magnitude: chillSlow,
+      },
+      kind: "status",
+    },
+  ];
+  if (pylon?.boltHoming) {
+    mods.push({ acquireRadius: 9, kind: "homing", turnRateRadPerSec: 6.5 });
+  }
+  const aim = normalizeDir({
+    x: targetPos.x - echo.position.x,
+    y: targetPos.y - echo.position.y,
+  });
+  return {
+    affinity: "frost",
+    aim,
+    anchor: "point",
+    castOrigin: echo.position,
+    color: ECHO_LOOK.frost.color,
+    delaySeconds: 0,
+    fromEcho: false,
+    offset: { x: 0, y: 0 },
+    point: echo.position,
+    strike: {
+      kind: "volley",
+      modifiers: mods,
+      projectileRadius: 0.22,
+      scale: boltScale,
+    },
+  };
+}
+
+/**
+ * Detonates any live Frost Crystal Pylons intersected by a player dash path
+ * (`from -> to`), queueing their 360-degree ice shard explosions and
+ * immediately resetting the player's equipped movement dash.
+ * @param gameplay - Current gameplay state
+ * @param from - Dash start position
+ * @param to - Dash end position
+ * @returns Number of pylons detonated and updated gameplay state
+ */
+export function detonateFrostPylonsAlongDash(
+  gameplay: GameplayState,
+  from: GridPoint,
+  to: GridPoint,
+): { detonatedCount: number; gameplay: GameplayState } {
+  const runtime = gameplay.evolutionRuntime;
+  if (!runtime || runtime.echoes.length === 0) {
+    return { detonatedCount: 0, gameplay };
+  }
+  const surviving: EvolutionEcho[] = [];
+  const detonated: EvolutionEcho[] = [];
+  for (const echo of runtime.echoes) {
+    if (
+      echo.affinity === "frost" &&
+      pointToSegmentDistance(echo.position, from, to) <=
+        FROST_PYLON_DASH_TRIGGER_RADIUS
+    ) {
+      detonated.push(echo);
+    } else {
+      surviving.push(echo);
+    }
+  }
+  if (detonated.length === 0) {
+    return { detonatedCount: 0, gameplay };
+  }
+  const shatterBeats = detonated.flatMap((echo) =>
+    buildFrostPylonShatterBeats(echo),
+  );
+  const resetTextId = gameplay.nextEffectId;
+  let nextGameplay: GameplayState = {
+    ...gameplay,
+    evolutionRuntime: {
+      ...runtime,
+      beats: [...runtime.beats, ...shatterBeats].slice(0, MAX_PENDING_BEATS),
+      echoes: surviving,
+    },
+    floatingTexts: [
+      ...gameplay.floatingTexts,
+      {
+        color: "#7dd3fc",
+        durationSeconds: 0.75,
+        emphasis: "normal",
+        id: `pylon-reset-${resetTextId}`,
+        point: { x: to.x, y: to.y - 0.85 },
+        remainingSeconds: 0.75,
+        text: "DASH RESET!",
+      },
+    ],
+    nextEffectId: resetTextId + 1,
+    screenShakeIntensity: Math.max(gameplay.screenShakeIntensity, 3.8),
+    screenShakeSeconds: Math.max(gameplay.screenShakeSeconds, 0.14),
+  };
+  nextGameplay = readyMovement(nextGameplay);
+  return { detonatedCount: detonated.length, gameplay: nextGameplay };
+}
+
+/**
  * Advances queued skill steps and resting Echoes by one tick.
+ * Also ticks Frost Crystal Pylon auto-firing bolts and dash-into-pylon
+ * detonations + dash resets.
  * @param gameplay - Current state
  * @param dtSeconds - Elapsed seconds
  * @param playerPos - Current player position
  * @param execute - Shared effect executor
  * @param resolveCollision - Optional world collision clamp for spawned summons
- * @returns Updated state, total heal and emitted events
+ * @param isPlayerDashing - True while the player is dashing/evading/gliding
+ * @returns Updated state, total heal, emitted events, and dodge-reset flag
  */
 export function stepEvolutionRuntime(
   gameplay: GameplayState,
@@ -1669,11 +2243,37 @@ export function stepEvolutionRuntime(
   playerPos: GridPoint,
   execute: EvolutionEffectExecutor,
   resolveCollision: (point: GridPoint) => GridPoint = (p) => p,
-): { events: GameplayEvent[]; gameplay: GameplayState; heal: number } {
-  const runtime = gameplay.evolutionRuntime;
-  if (!runtime || (runtime.beats.length === 0 && runtime.echoes.length === 0)) {
-    return { events: [], gameplay, heal: 0 };
+  isPlayerDashing = false,
+): {
+  events: GameplayEvent[];
+  gameplay: GameplayState;
+  heal: number;
+  resetDodgeCooldown: boolean;
+} {
+  let workingGameplay = gameplay;
+  let resetDodgeCooldown = false;
+  const initialRuntime = workingGameplay.evolutionRuntime;
+  if (
+    !initialRuntime ||
+    (initialRuntime.beats.length === 0 && initialRuntime.echoes.length === 0)
+  ) {
+    return { events: [], gameplay, heal: 0, resetDodgeCooldown: false };
   }
+
+  // Detonate any Frost Crystal Pylons the player dashed through this tick
+  if (isPlayerDashing) {
+    const dashResult = detonateFrostPylonsAlongDash(
+      workingGameplay,
+      initialRuntime.lastPlayerPos ?? playerPos,
+      playerPos,
+    );
+    if (dashResult.detonatedCount > 0) {
+      workingGameplay = dashResult.gameplay;
+      resetDodgeCooldown = true;
+    }
+  }
+
+  const runtime = workingGameplay.evolutionRuntime ?? initialRuntime;
   const dt = clamp(dtSeconds, 0, 0.25);
   const due: PendingEvolutionBeat[] = [];
   const waiting: PendingEvolutionBeat[] = [];
@@ -1683,25 +2283,74 @@ export function stepEvolutionRuntime(
     else waiting.push({ ...beat, delaySeconds });
   }
 
-  const resting: EvolutionEcho[] = [];
+  const surviving: EvolutionEcho[] = [];
   for (const echo of runtime.echoes) {
     const remainingSeconds = echo.remainingSeconds - dt;
     if (remainingSeconds > 0) {
-      resting.push({ ...echo, remainingSeconds });
-      continue;
+      if (echo.affinity === "frost") {
+        let nextFireCooldown =
+          (echo.fireCooldownSeconds ?? FROST_PYLON_INITIAL_FIRE_DELAY) - dt;
+        const maxHealth =
+          echo.maxHealth ??
+          echo.pylon?.maxHealth ??
+          DEFAULT_FROST_PYLON_SPEC.maxHealth;
+        let nextHealth = echo.health ?? maxHealth;
+        if (nextFireCooldown <= 0) {
+          const fireRange =
+            echo.pylon?.fireRange ?? DEFAULT_FROST_PYLON_SPEC.fireRange;
+          const prey = nearestEnemy(
+            workingGameplay.enemies,
+            echo.position,
+            fireRange,
+          );
+          if (prey) {
+            due.push(buildFrostPylonAutoBoltBeat(echo, prey.position));
+            const fireCost =
+              echo.pylon?.fireHealthCost ??
+              DEFAULT_FROST_PYLON_SPEC.fireHealthCost;
+            nextHealth = Math.max(0, nextHealth - fireCost);
+            nextFireCooldown =
+              echo.pylon?.fireIntervalSeconds ??
+              DEFAULT_FROST_PYLON_SPEC.fireIntervalSeconds;
+          } else {
+            nextFireCooldown = 0.15;
+          }
+        }
+        if (nextHealth > 0) {
+          surviving.push({
+            ...echo,
+            fireCooldownSeconds: nextFireCooldown,
+            health: nextHealth,
+            maxHealth,
+            remainingSeconds,
+          });
+          continue;
+        }
+        // Pylon drained its HP to 0 by firing — fall through to pop/expire
+      } else {
+        surviving.push({ ...echo, remainingSeconds });
+        continue;
+      }
     }
     const look = ECHO_LOOK[echo.affinity];
+    const expiryPos =
+      echo.affinity === "ember"
+        ? emberWispPositionAt(
+            playerPos,
+            (echo.orbitAngle ?? 0) + EMBER_WISP_ORBIT_SPEED * dt,
+          )
+        : echo.position;
     due.push({
       affinity: echo.affinity,
       aim: { x: 1, y: 0 },
       anchor: "point",
-      castOrigin: echo.position,
+      castOrigin: expiryPos,
       color: look.color,
       cue: look.popCue,
       delaySeconds: 0,
       fromEcho: true,
       offset: { x: 0, y: 0 },
-      point: echo.position,
+      point: expiryPos,
       strike: {
         kind: "burst",
         radius: ECHO_EXPIRY_RADIUS,
@@ -1711,9 +2360,41 @@ export function stepEvolutionRuntime(
     });
   }
 
+  const emberSurviving = surviving.filter((echo) => echo.affinity === "ember");
+  const emberCount = emberSurviving.length;
+  const leadAngle =
+    (emberSurviving[0]?.orbitAngle ?? 0) + EMBER_WISP_ORBIT_SPEED * dt;
+  const ease = Math.min(1, dt * 8);
+  let emberIdx = 0;
+  const resting: EvolutionEcho[] = surviving.map((echo) => {
+    if (echo.affinity !== "ember") return echo;
+    const targetAngle = leadAngle + (emberIdx / emberCount) * Math.PI * 2;
+    const nextAngle =
+      emberIdx === 0 || echo.orbitAngle === undefined
+        ? targetAngle
+        : echo.orbitAngle +
+          EMBER_WISP_ORBIT_SPEED * dt +
+          shortestAngleDelta(
+            echo.orbitAngle + EMBER_WISP_ORBIT_SPEED * dt,
+            targetAngle,
+          ) *
+            ease;
+    emberIdx += 1;
+    return {
+      ...echo,
+      orbitAngle: nextAngle,
+      position: emberWispPositionAt(playerPos, nextAngle),
+    };
+  });
+
   let next: GameplayState = {
-    ...gameplay,
-    evolutionRuntime: { ...runtime, beats: waiting, echoes: resting },
+    ...workingGameplay,
+    evolutionRuntime: {
+      ...runtime,
+      beats: waiting,
+      echoes: resting,
+      lastPlayerPos: { ...playerPos },
+    },
   };
   const events: GameplayEvent[] = [];
   let heal = 0;
@@ -1723,5 +2404,5 @@ export function stepEvolutionRuntime(
     heal += result.heal;
     events.push(...result.events);
   }
-  return { events, gameplay: next, heal };
+  return { events, gameplay: next, heal, resetDodgeCooldown };
 }

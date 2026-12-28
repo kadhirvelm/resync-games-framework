@@ -1,16 +1,17 @@
 .journal {
   background: transparent;
   border: 0;
+  box-sizing: border-box;
   color: #263349;
   font: inherit;
   max-height: 98dvh;
   max-width: 100%;
   overflow: auto;
   padding: 12px 14px 24px;
-  width: min(1090px, 98vw);
+  width: min(1118px, 98vw);
 
-  &[data-with-find="true"] {
-    width: min(1420px, 98vw);
+  &[data-with-find="true"]:not(:has([data-page="Weapons"])) {
+    width: min(1448px, 98vw);
   }
 
   &::backdrop {
@@ -121,6 +122,49 @@
     transform: translateX(-3px);
     z-index: 2;
   }
+
+  &[data-pack-highlight="true"] {
+    background: #fff0b8;
+    outline: 2.5px dashed #d97706;
+    outline-offset: -4px;
+  }
+
+  &[data-drop-hover="true"] {
+    background: #a7f3d0;
+    box-shadow:
+      -4px 4px 0 #065f46,
+      0 0 0 3px rgb(16 185 129 / 45%);
+    outline: none;
+    transform: translateX(-4px) scale(1.03);
+    z-index: 3;
+  }
+
+  &[data-drop-blocked="true"] {
+    background: #fee2e2;
+    outline: 2px dashed #dc2626;
+    outline-offset: -4px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tabs button[data-pack-highlight="true"] {
+    animation: pack-pulse 1.4s ease-in-out infinite;
+  }
+}
+
+@keyframes pack-pulse {
+  0%,
+  100% {
+    box-shadow:
+      -3px 3px 0 #263349,
+      0 0 0 0 rgb(245 158 11 / 0%);
+  }
+
+  50% {
+    box-shadow:
+      -3px 3px 0 #263349,
+      0 0 0 5px rgb(245 158 11 / 42%);
+  }
 }
 
 .tabs kbd {
@@ -174,6 +218,35 @@
   margin-top: 2px;
 }
 
+.packCallout {
+  align-items: center;
+  background: #f5eedc;
+  border: 1.5px dashed #9e8a64;
+  border-radius: 999px;
+  color: #47566a;
+  display: inline-flex;
+  font-size: 11px;
+  font-weight: 850;
+  gap: 5px;
+  margin-top: 4px;
+  padding: 4px 10px;
+
+  &[data-urgent="true"] {
+    background: #fff0b8;
+    border-color: #d97706;
+    border-style: solid;
+    box-shadow: 0 2px 0 #263349;
+    color: #263349;
+  }
+
+  &[data-blocked="true"] {
+    background: #fee2e2;
+    border-color: #dc2626;
+    border-style: solid;
+    color: #991b1b;
+  }
+}
+
 .gemEffectChip {
   background: #fffdf8;
   border: 1.5px solid #263349;
@@ -198,14 +271,6 @@
   text-align: center;
 }
 
-.findTagRow {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: center;
-}
-
 .findName {
   font-family: var(--font-display), georgia, "Times New Roman", serif;
   font-size: clamp(24px, 2.6vw, 30px);
@@ -213,36 +278,6 @@
   letter-spacing: -0.01em;
   line-height: 1.08;
   margin: 3px 0 0;
-}
-
-.findMeta {
-  font-size: 12.5px;
-  text-transform: capitalize;
-}
-
-.findMetaBadge {
-  background: #fffdf8;
-  border: 2px solid #263349;
-  border-radius: 6px;
-  color: #263349;
-  display: inline-block;
-  font-size: 12px;
-  font-weight: 850;
-  letter-spacing: 0.06em;
-  padding: 2px 10px;
-  text-transform: uppercase;
-}
-
-.dragHint {
-  align-items: center;
-  background: #263349;
-  border-radius: 999px;
-  color: #ffe494;
-  display: inline-flex;
-  font-size: 11px;
-  font-weight: 850;
-  gap: 4px;
-  padding: 4px 10px;
 }
 
 .findDesc {
@@ -310,14 +345,10 @@
 }
 
 .summary {
-  background: #f5edd8;
-  border: 2px solid #e3d5b7;
-  border-radius: 14px;
   display: grid;
   font-size: 13px;
   gap: 8px;
   overflow-wrap: anywhere;
-  padding: 11px 12px;
 
   small {
     color: #47566a;
@@ -379,20 +410,20 @@
 
 .stats {
   display: grid;
-  gap: 6px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .statCell {
   appearance: none;
-  background: #fffdf7;
-  border: 1.5px solid #d8cbb0;
-  border-radius: 9px;
+  background: transparent;
+  border: 0;
+  border-top: 1px dashed #cec1a7;
   color: #47566a;
+  display: flex;
   font: inherit;
-  font-size: 10.5px;
-  font-weight: 800;
-  padding: 5px 7px;
+  font-size: 12.5px;
+  font-weight: 700;
+  justify-content: space-between;
+  padding: 7px 2px;
   text-align: left;
   transition:
     border-color 120ms ease,
@@ -419,18 +450,12 @@
   }
 
   &[data-tone="better"] {
-    background: #ecfdf5;
-    border-color: #6ee7b7;
-
     strong {
       color: #065f46;
     }
   }
 
   &[data-tone="worse"] {
-    background: #fff7ed;
-    border-color: #fdba74;
-
     strong {
       color: #9a3412;
     }
@@ -521,16 +546,160 @@
   }
 }
 
-.chips span {
+.dropSocketsWrap {
+  display: grid;
+  gap: 5px;
+  justify-items: center;
+  margin-top: 2px;
+  position: relative;
+  width: 100%;
+}
+
+.dropSocketsLabel {
+  color: #47566a;
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.dropGemTooltip {
+  background: #fffdf8;
+  border: 2.5px solid #263349;
+  border-radius: 14px;
+  bottom: calc(100% + 8px);
+  box-shadow:
+    0 4px 0 #263349,
+    0 14px 28px rgb(24 33 50 / 28%);
+  color: #263349;
+  display: grid;
+  gap: 6px;
+  left: 0;
+  padding: 10px 12px;
+  pointer-events: none;
+  position: absolute;
+  right: 0;
+  text-align: left;
+  z-index: 30;
+}
+
+.dropGemTooltipHead {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+}
+
+.dropGemTooltipTitles {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+
+  strong {
+    font-size: 13px;
+    font-weight: 900;
+    line-height: 1.15;
+  }
+
+  small {
+    color: #5b667a;
+    font-size: 11px;
+    font-weight: 750;
+    line-height: 1.2;
+    text-transform: capitalize;
+  }
+}
+
+.dropGemTooltipDesc {
+  color: #263349;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.38;
+  margin: 0;
+}
+
+.dropGemTooltipChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.dropGemTooltipHint {
+  border-top: 1.5px dashed #d8cbb0;
+  color: #0f766e;
+  font-size: 11px;
+  font-weight: 850;
+  padding-top: 5px;
+
+  &[data-locked="true"] {
+    color: #a61c31;
+  }
+}
+
+.openGemChip {
   align-items: center;
   background: #fffaf0;
   border: 1px dashed #807254;
   border-radius: 9px;
-  display: flex;
+  display: inline-flex;
   font-size: 11.5px;
   font-weight: 800;
   gap: 4px;
-  padding: 3px 6px;
+  padding: 4px 8px;
+}
+
+.dropGemChip {
+  align-items: center;
+  appearance: none;
+  background: #fffdf8;
+  border: 2px solid #263349;
+  border-radius: 10px;
+  box-shadow: 0 2px #263349;
+  color: #263349;
+  display: inline-flex;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 850;
+  gap: 5px;
+  padding: 4px 8px;
+  touch-action: none;
+  transition:
+    background 120ms ease,
+    box-shadow 120ms ease,
+    transform 120ms ease;
+  user-select: none;
+
+  svg {
+    pointer-events: none;
+  }
+
+  &[data-draggable="true"] {
+    cursor: grab;
+
+    &:hover,
+    &:focus-visible {
+      background: #fff3c4;
+      box-shadow: 0 3px #263349;
+      outline: none;
+      transform: translateY(-1px);
+    }
+
+    &:active {
+      cursor: grabbing;
+      transform: translateY(0);
+    }
+  }
+
+  &[data-draggable="false"] {
+    cursor: help;
+    opacity: 0.72;
+  }
+}
+
+.ghostGem {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  width: 100%;
 }
 
 .actions {
@@ -685,7 +854,7 @@
   z-index: 10;
 
   img,
-  svg {
+  svg:not(.ghostBlockedBadge) {
     height: 100%;
     object-fit: contain;
     width: 100%;
@@ -712,6 +881,39 @@
       background: #096642;
     }
   }
+
+  &[data-blocked="true"] {
+    background: #fee2e2;
+    border-color: #b91c1c;
+    box-shadow:
+      0 5px 0 #7f1d1d,
+      0 0 0 4px rgb(220 38 38 / 28%),
+      0 10px 20px #26334944;
+
+    span {
+      background: #991b1b;
+    }
+
+    .ghostBlockedBadge {
+      display: block;
+    }
+  }
+}
+
+.ghostBlockedBadge {
+  background: #dc2626;
+  border: 2.5px solid #fffaf0;
+  border-radius: 50%;
+  bottom: -4px;
+  box-shadow: 0 2px 6px rgb(24 33 50 / 35%);
+  color: #fffaf0;
+  display: none;
+  height: 26px;
+  padding: 2px;
+  position: absolute;
+  right: -4px;
+  width: 26px;
+  z-index: 2;
 }
 
 .actions {
@@ -778,11 +980,6 @@
     .piece {
       grid-column: 1;
       grid-row: 1 / 6;
-    }
-
-    .dragHint {
-      font-size: 10px;
-      padding: 3px;
     }
 
     .findBody {

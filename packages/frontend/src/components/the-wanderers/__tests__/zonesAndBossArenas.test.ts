@@ -58,7 +58,7 @@ describe("World Zone Delineation", () => {
     expect(world.corridorBounds).toEqual(WILDS_CORRIDOR_BOUNDS);
     expect(world.safeZoneMaxX).toBe(WILDS_SANCTUM_MAX_X);
     expect(world.zoneCells).toBeDefined();
-    expect(world.zoneCells?.length).toBe(6);
+    expect(world.zoneCells?.length).toBe(9);
 
     const expectedArea =
       (WILDS_CORRIDOR_BOUNDS.maxX - WILDS_CORRIDOR_BOUNDS.minX) *
@@ -85,6 +85,15 @@ describe("World Zone Delineation", () => {
     expect(getRegionName({ x: 252, y: 0 }, world)).toBe("Astral Threshold");
     expect(getBiomeElementAt({ x: 277.5, y: 0 }, world)).toBeNull();
     expect(getRegionName({ x: 277.5, y: 0 }, world)).toBe("Haven Return Gate");
+    expect(isPointInSafeZone({ x: 300, y: 0 }, world)).toBe(true);
+    expect(getBiomeElementAt({ x: 300, y: 0 }, world)).toBeNull();
+    expect(getRegionName({ x: 300, y: 0 }, world)).toBe("Moss-Frost Landing");
+    expect(isPointInSafeZone({ x: 324, y: 0 }, world)).toBe(true);
+    expect(getBiomeElementAt({ x: 324, y: 0 }, world)).toBeNull();
+    expect(getRegionName({ x: 324, y: 0 }, world)).toBe("Frost-Ember Landing");
+    expect(isPointInSafeZone({ x: 348, y: 0 }, world)).toBe(true);
+    expect(getBiomeElementAt({ x: 348, y: 0 }, world)).toBeNull();
+    expect(getRegionName({ x: 348, y: 0 }, world)).toBe("Threshold Landing");
     // Glacial Mirror Lake sits inside Frost
     expect(getBiomeElementAt(world.pond.center, world)).toBe("frost");
 
@@ -101,11 +110,11 @@ describe("World Zone Delineation", () => {
     expect((world.interiorWalls ?? []).length).toBeGreaterThanOrEqual(9);
   });
 
-  test("enforces open intra-floor room archways, solid inter-floor Tower walls, and 5 Staircase Portals", () => {
+  test("enforces open intra-floor room archways, solid inter-floor Tower walls, and 8 Staircase Portals with Rest Landings", () => {
     const world = generateSketchWorld();
     expect(world.hasLinearWalls).toBe(true);
-    expect(world.rooms?.length).toBe(21);
-    expect(WILDS_DIVIDER_GATES).toHaveLength(20);
+    expect(world.rooms?.length).toBe(24);
+    expect(WILDS_DIVIDER_GATES).toHaveLength(23);
 
     const openRoomArches = WILDS_DIVIDER_GATES.filter(
       (g) => !g.isFloorBoundary,
@@ -114,11 +123,17 @@ describe("World Zone Delineation", () => {
       Boolean(g.isFloorBoundary),
     );
     expect(openRoomArches).toHaveLength(15);
-    expect(solidFloorWalls).toHaveLength(5);
+    expect(solidFloorWalls).toHaveLength(8);
 
-    // Every intra-floor room archway is freely walkable
+    // Non-radial open room arches are freely walkable (Floors 1–3 now use fluid radial doorways)
     for (const arch of openRoomArches) {
       expect(isDividerGateUnlocked(arch, [])).toBe(true);
+      if (
+        arch.wallX > WILDS_SANCTUM_MAX_X &&
+        arch.wallX <= WILDS_STAGE_3_MAX_X
+      ) {
+        continue;
+      }
       const center = getDividerGateCenter(arch);
       const resolved = resolveWorldPosition(center, world, 0.42, []);
       expect(
@@ -126,7 +141,7 @@ describe("World Zone Delineation", () => {
       ).toBeLessThan(0.05);
     }
 
-    // All 5 inter-floor boundaries are solid Tower walls (never walked across directly)
+    // All 8 inter-floor boundaries are solid Tower walls (never walked across directly)
     for (const floorWall of solidFloorWalls) {
       const center = getDividerGateCenter(floorWall);
       const blockedBefore = resolveWorldPosition(center, world, 0.42, []);
@@ -137,8 +152,8 @@ describe("World Zone Delineation", () => {
       expect(Math.abs(blockedAfter.x - center.x)).toBeGreaterThan(0.5);
     }
 
-    // Ascending between floors happens exclusively via the 5 Tower Staircase Portals
-    expect(TOWER_STAIRCASE_PORTALS).toHaveLength(5);
+    // Ascending between floors passes through intermediate breathing-room Rest Landings
+    expect(TOWER_STAIRCASE_PORTALS).toHaveLength(8);
     const wildsGame = createWildsGameplayState();
     const wanderer = createInitialWandererState();
 
@@ -154,7 +169,7 @@ describe("World Zone Delineation", () => {
     expect(step1.ok).toBe(true);
     expect(getTowerFloorForX(step1.wanderer.position.x).floorNumber).toBe(1);
 
-    // Floor 1 -> Floor 2 portal is sealed until Mossroot Golem is defeated, then ascends to Floor 2
+    // Floor 1 -> Rest Landing I is sealed until Mossroot Golem is defeated
     const lockedStep2 = ascendTowerStaircasePortal(
       step1.gameplay,
       step1.wanderer,
@@ -162,13 +177,48 @@ describe("World Zone Delineation", () => {
     );
     expect(lockedStep2.ok).toBe(false);
 
-    const unlockedStep2 = ascendTowerStaircasePortal(
+    const toLanding1 = ascendTowerStaircasePortal(
       {
         ...step1.gameplay,
         defeatedEncounterIds: ["boss-meadow-golem"],
       },
       step1.wanderer,
       "npc-stairs-floor-2",
+    );
+    expect(toLanding1.ok).toBe(true);
+    expect(
+      getTowerFloorForX(toLanding1.wanderer.position.x).isRestLanding,
+    ).toBe(true);
+    expect(getRegionName(toLanding1.wanderer.position, world)).toBe(
+      "Moss-Frost Landing",
+    );
+
+    // Rest Landing I has zero enemies and a full-restore healing fountain
+    const restFountain1 = toLanding1.gameplay.foragePickups.find(
+      (spot) => spot.id === "fountain-rest-1-2",
+    );
+    expect(restFountain1).toBeDefined();
+    expect(restFountain1?.kind).toBe("fountain");
+    const healedInLanding = stepGameplayLoop(
+      toLanding1.gameplay,
+      restFountain1?.point ?? { x: 300, y: 0 },
+      false,
+      0.08,
+    );
+    expect(healedInLanding.playerHealAmount).toBeGreaterThanOrEqual(9999);
+    expect(healedInLanding.playerManaRefund ?? 0).toBeGreaterThanOrEqual(9999);
+    expect(healedInLanding.gameplay.toast?.title).toBe(
+      "Restored at Healing Fountain",
+    );
+    expect(
+      toLanding1.gameplay.enemies.filter((e) => e.position.x > 288),
+    ).toHaveLength(0);
+
+    // Rest Landing I -> Floor 2 (Frostspire Reach)
+    const unlockedStep2 = ascendTowerStaircasePortal(
+      toLanding1.gameplay,
+      toLanding1.wanderer,
+      "npc-stairs-landing-1-2",
     );
     expect(unlockedStep2.ok).toBe(true);
     expect(
@@ -207,10 +257,8 @@ describe("World Zone Delineation", () => {
       if (!boss) continue;
       expect(getZoneForPoint(boss.homePoint, world)?.name).toBe(expected.zone);
       expect(getRegionName(boss.homePoint, world)).toBe(expected.zone);
-      // Boss stands centered inside its arena room ahead of its sealed gate
-      expect(Math.abs(expected.wallX - boss.homePoint.x)).toBeLessThanOrEqual(
-        20,
-      );
+      // Boss stands centered inside its arena room (radial hub center on Floors 1–3, ahead of gate on Floor 4)
+      expect(boss.homePoint.x).toBeLessThan(expected.wallX);
     }
 
     const insideCorridor = (p: { x: number; y: number }) =>
@@ -230,8 +278,16 @@ describe("World Zone Delineation", () => {
     for (const gem of state.gemPickups ?? []) {
       expect(insideCorridor(gem.point)).toBe(true);
     }
+    const insideRestLanding = (p: { x: number; y: number }) =>
+      p.x > 288 && p.x < 360 && Math.abs(p.y) < 7.5;
+
     for (const forage of state.foragePickups) {
-      expect(insideCorridor(forage.point)).toBe(true);
+      const isRestFountain = forage.id.startsWith("fountain-rest-");
+      expect(
+        isRestFountain
+          ? insideRestLanding(forage.point)
+          : insideCorridor(forage.point),
+      ).toBe(true);
     }
   });
 });

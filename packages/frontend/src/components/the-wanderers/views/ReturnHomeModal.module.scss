@@ -691,3 +691,26 @@
     flex-direction: column-reverse;
   }
 }
+
+/* Panes scroll on their own; on phones the whole modal scrolls as one page. */
+.modal {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.leftPane {
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+@media (width <= 680px) {
+  .modal {
+    grid-template-rows: auto;
+    max-height: calc(100dvh - 24px);
+    overflow: hidden auto;
+  }
+
+  .leftPane {
+    overflow: visible;
+  }
+}

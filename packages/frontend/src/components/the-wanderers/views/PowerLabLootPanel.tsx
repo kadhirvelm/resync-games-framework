@@ -5,6 +5,7 @@
 import {
   Backpack,
   Coins,
+  Crown,
   Dices,
   FlaskConical,
   Gem,
@@ -15,6 +16,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { getMaterialIconUrl } from "../data/materialVisualSet";
 import {
   type BackpackItemCategory,
   type BackpackItemDefinition,
@@ -38,7 +40,7 @@ interface PowerLabLootPanelProps {
 const FILTER_OPTIONS: ReadonlyArray<{ id: LootFilter; label: string }> = [
   { id: "all", label: "All" },
   { id: "valuable", label: "Treasures" },
-  { id: "ingredient", label: "Supplies" },
+  { id: "ingredient", label: "Materials" },
   { id: "consumable", label: "Consumables" },
 ];
 
@@ -50,6 +52,8 @@ const QUANTITY_OPTIONS = [1, 3, 5] as const;
 function LootCategoryIcon({ category }: { category: BackpackItemCategory }) {
   switch (category) {
     case "valuable":
+      return <Crown aria-hidden="true" size={14} />;
+    case "gem":
       return <Gem aria-hidden="true" size={14} />;
     case "ingredient":
       return <Leaf aria-hidden="true" size={14} />;
@@ -233,7 +237,22 @@ export function PowerLabLootPanel({
                     className={styles.iconPill}
                     style={{ backgroundColor: `${accent}22`, color: accent }}
                   >
-                    <LootCategoryIcon category={item.category} />
+                    {getMaterialIconUrl(item.id) ? (
+                      // biome-ignore lint/performance/noImgElement: lightweight static hand-drawn item icon
+                      <img
+                        alt={item.name}
+                        height={20}
+                        src={getMaterialIconUrl(item.id)}
+                        style={{
+                          height: 20,
+                          objectFit: "contain",
+                          width: 20,
+                        }}
+                        width={20}
+                      />
+                    ) : (
+                      <LootCategoryIcon category={item.category} />
+                    )}
                   </span>
                   <strong>{item.name}</strong>
                 </div>

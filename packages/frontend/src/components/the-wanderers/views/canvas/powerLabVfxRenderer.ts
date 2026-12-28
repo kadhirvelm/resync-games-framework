@@ -2628,7 +2628,9 @@ export function drawPowerLabVisualCues(
       }
       if (
         stateBadges.length > 0 &&
-        (!lab.activeBurrow?.active || lab.activeBurrow.visualTheme === "quake")
+        (!lab.activeBurrow?.active ||
+          lab.activeBurrow.visualTheme === "quake" ||
+          lab.activeBurrow.visualTheme === "obelisk")
       ) {
         drawOverheadPlayerStateBadges(
           ctx,

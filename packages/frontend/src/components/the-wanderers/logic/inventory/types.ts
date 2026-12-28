@@ -9,7 +9,7 @@ export const DEFAULT_ITEM_MAX_STACK = 99;
 
 /** Broad semantic item classification driving UI filters, selling defaults, and recipes/quests. */
 export type BackpackItemCategory =
-  "consumable" | "ingredient" | "key" | "misc" | "quest" | "valuable";
+  "consumable" | "gem" | "ingredient" | "key" | "misc" | "quest" | "valuable";
 
 /** Rarity tier for visual badges and filtering. */
 export type BackpackItemRarity =
@@ -29,11 +29,12 @@ export const ITEM_QUALITY_MULTIPLIERS: Record<BackpackItemQuality, number> = {
 /** Display labels for item categories. */
 export const ITEM_CATEGORY_LABELS: Record<BackpackItemCategory, string> = {
   consumable: "Consumable",
-  ingredient: "Ingredient",
+  gem: "Gem",
+  ingredient: "Material",
   key: "Key",
   misc: "Misc",
   quest: "Quest",
-  valuable: "Valuable",
+  valuable: "Treasure",
 };
 
 /** Accent colors for item rarity badges. */

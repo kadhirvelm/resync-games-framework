@@ -13,7 +13,10 @@ import type {
 } from "@resync-game-framework/api";
 import { ENEMY_ARCHETYPES } from "../data/regionContent";
 import type { GroundHazard } from "./abilities";
-import { projectBossPhaseToEnemyConstruct } from "./bossLab";
+import {
+  type BossActiveMechanic,
+  projectBossPhaseToEnemyConstruct,
+} from "./bossLab";
 import {
   type CoopPartyMember,
   REVIVE_DURATION_SECONDS,
@@ -33,6 +36,7 @@ import {
 } from "./coopPlayback";
 import {
   createInitialBehaviorRuntime,
+  type EnemyBehaviorPhase,
   type EnemyConstructBlueprint,
 } from "./enemyLab";
 import { type ActiveEvolutionTier, getEvolutionTierSpec } from "./evolutions";
@@ -47,9 +51,16 @@ import {
   getXpForNextLevel,
   grantSharedKillXp,
   isBossDormant,
+  MAX_CHARACTER_LEVEL,
   recordDefeatedBossOutcome,
 } from "./gameplayLoop";
-import { HOME_TOWN_SPAWN, WILDS_ORIGIN_SPAWN } from "./homeTown";
+import {
+  getOpenedRoomDoorIds,
+  HOME_TOWN_SPAWN,
+  isRoomDoorOpen,
+  openTowerRoomDoor,
+  WILDS_ORIGIN_SPAWN,
+} from "./homeTown";
 import { addItemToBackpack, getBackpackState } from "./inventory";
 import { PASSIVE_CATALOG } from "./passives";
 import {
@@ -122,6 +133,8 @@ export interface CoopWildsSession {
   knownProjectileIds: Set<string>;
   lastBeamVfxAtMs: number;
   lastFullWorldAtMs: number;
+  /** Latest cumulative XP observed from the host's world checkpoint. */
+  lastHostTotalXp: number | null;
   lastObservedAtMs: number;
   lastObservedGameplay: GameplayState | null;
   localPlayerId: string;
@@ -138,6 +151,8 @@ export interface CoopWildsSession {
   locallyCollectedBossDropIds: Set<string>;
   /** Buffered motion of each remote player. */
   peerTracks: Map<string, MotionTrack>;
+  /** Local XP offset applied by admin level-up/down so host catch-up never fights manual level changes. */
+  partyXpOffset: number;
   /** Playback clock of each remote sender. */
   playbackClocks: Map<string, PlaybackClock>;
   pendingClientDamage: Array<{
@@ -148,6 +163,8 @@ export interface CoopWildsSession {
   processedEventIds: string[];
   processedEventSet: Set<string>;
   queuedEvents: WanderersCoopEvent[];
+  /** Grace window ignoring in-flight pre-revive `"downed"` packets right after resurrection. */
+  recentlyRevivedUntilMs: Map<string, number>;
   remotePlayers: Record<string, InterpolatedCoopPeer>;
   /** Last serialized state sent per enemy, used to skip unchanged ones. */
   sentEnemyStates: Map<string, string>;
@@ -187,6 +204,25 @@ export function getCoopHomeSpawnPoint(seatIndex: number): GridPoint {
     x: HOME_TOWN_SPAWN.x + offset.x * 0.85,
     y: HOME_TOWN_SPAWN.y + offset.y * 0.85,
   };
+}
+
+/**
+ * Records an explicit local admin level-up or level-down so subsequent host
+ * `partyLevel`/`partyXp` checkpoints do not overwrite the player's chosen level
+ * while still allowing future shared kill XP to catch up normally.
+ * @param session - Active co-op session
+ * @param nextGameplay - Gameplay state after the admin level adjustment
+ */
+export function notifyCoopAdminLevelChange(
+  session: CoopWildsSession,
+  nextGameplay: Pick<GameplayState, "level" | "xp">,
+): void {
+  const localTotal = computeCumulativePartyXp(
+    nextGameplay.level,
+    nextGameplay.xp,
+  );
+  const hostTotal = session.lastHostTotalXp ?? localTotal;
+  session.partyXpOffset = localTotal - hostTotal;
 }
 
 /**
@@ -237,6 +273,7 @@ export function createCoopWildsSession(
     knownProjectileIds: new Set(),
     lastBeamVfxAtMs: 0,
     lastFullWorldAtMs: Number.NEGATIVE_INFINITY,
+    lastHostTotalXp: null,
     lastObservedAtMs: 0,
     lastObservedGameplay: initialGameplay,
     lastWorldAtMs: Number.NEGATIVE_INFINITY,
@@ -249,12 +286,14 @@ export function createCoopWildsSession(
     localReviveProgress: 0,
     nextEventNum: 1,
     nextSeq: epoch + 1,
+    partyXpOffset: 0,
     peerTracks: new Map(),
     pendingClientDamage: [],
     playbackClocks: new Map(),
     processedEventIds: [],
     processedEventSet: new Set(),
     queuedEvents: [],
+    recentlyRevivedUntilMs: new Map(),
     remotePlayers: {},
     sentEnemyStates: new Map(),
     sentHazardIds: new Set(),
@@ -500,55 +539,139 @@ function serializeCoopEnemySignature(enemy: WanderersCoopEnemyState): string {
   const tt = enemy.telegraphTarget
     ? `${enemy.telegraphTarget.x},${enemy.telegraphTarget.y}`
     : "";
+  const mechKind =
+    enemy.bossGuard?.mechanic &&
+    typeof enemy.bossGuard.mechanic.kind === "string"
+      ? enemy.bossGuard.mechanic.kind
+      : "";
   const bg = enemy.bossGuard
-    ? `${enemy.bossGuard.chargingRoar ?? ""}:${enemy.bossGuard.elapsed}:${enemy.bossGuard.posture}:${enemy.bossGuard.slot}:${enemy.bossGuard.transition}:${enemy.bossGuard.vulnerable}:${enemy.bossGuard.pylons.join(",")}`
+    ? `${enemy.bossGuard.chargingRoar ?? ""}:${enemy.bossGuard.elapsed}:${enemy.bossGuard.posture}:${enemy.bossGuard.slot}:${enemy.bossGuard.transition}:${enemy.bossGuard.vulnerable}:${mechKind}:${enemy.bossGuard.pylons.join(",")}`
     : "";
-  return `${enemy.position.x},${enemy.position.y}|${enemy.velocity.x},${enemy.velocity.y}|${enemy.health}/${enemy.maxHealth}|${enemy.facing}|${enemy.burnRemainingSeconds}:${enemy.chillRemainingSeconds}:${enemy.poisonStacks}:${enemy.stunRemainingSeconds}|${enemy.telegraphRemainingSeconds}:${tt}|${enemy.bossActivated ?? ""}:${enemy.bossPhaseIndex ?? ""}:${enemy.bossRebirthTriggered ?? ""}:${enemy.bossRevealSeconds ?? ""}|${bg}`;
+  const bh = enemy.behavior
+    ? `${enemy.behavior.phase ?? ""}:${enemy.behavior.slot ?? 0}:${enemy.behavior.enraged ? 1 : 0}:${enemy.behavior.shell ? 1 : 0}:${enemy.behavior.untargetable ? 1 : 0}:${enemy.behavior.phaseTarget ? `${enemy.behavior.phaseTarget.x},${enemy.behavior.phaseTarget.y}` : ""}`
+    : "";
+  const vx = enemy.velocity?.x ?? 0;
+  const vy = enemy.velocity?.y ?? 0;
+  return `${enemy.position.x},${enemy.position.y}|${vx},${vy}|${enemy.health}/${enemy.maxHealth}|${enemy.facing}|${enemy.burnRemainingSeconds ?? 0}:${enemy.chillRemainingSeconds ?? 0}:${enemy.poisonStacks ?? 0}:${enemy.stunRemainingSeconds ?? 0}|${enemy.telegraphRemainingSeconds ?? 0}:${enemy.telegraphKind ?? ""}:${tt}|${enemy.bossActivated ?? ""}:${enemy.bossPhaseIndex ?? ""}:${enemy.bossRebirthTriggered ?? ""}:${enemy.bossRevealSeconds ?? ""}|${bg}|${bh}`;
 }
 
 function projectCoopEnemyState(e: EnemyInstance): WanderersCoopEnemyState {
+  const bs = e.behaviorState;
+  const hasNonDefaultBehavior = Boolean(
+    bs &&
+      (bs.phase !== "active" ||
+        bs.enraged ||
+        bs.isInvulnerableShell ||
+        bs.isUntargetable ||
+        bs.nextPowerSlotIndex > 0 ||
+        Math.abs(bs.shieldAngleRad) > 0.01),
+  );
+  const burn = Number(e.burnRemainingSeconds.toFixed(2));
+  const chill = Number(e.chillRemainingSeconds.toFixed(2));
+  const stun = Number(e.stunRemainingSeconds.toFixed(2));
+  const telegraph = Number(e.telegraphRemainingSeconds.toFixed(2));
+  const vx = Number(e.velocity.x.toFixed(2));
+  const vy = Number(e.velocity.y.toFixed(2));
+
   return {
-    bossActivated: e.bossActivated,
-    bossGuard:
-      e.bossRuntime && e.bossActivated
-        ? {
-            chargingRoar: e.bossRuntime.chargingRoar,
-            elapsed: e.bossRuntime.elapsedFightSeconds,
-            posture: e.bossRuntime.postureMeter,
+    ...(hasNonDefaultBehavior && bs
+      ? {
+          behavior: {
+            ...(bs.enraged ? { enraged: true } : {}),
+            ...(bs.phase !== "active" ? { phase: bs.phase } : {}),
+            ...(bs.phase !== "active" && bs.phaseDurationSeconds > 0
+              ? { phaseDuration: Number(bs.phaseDurationSeconds.toFixed(2)) }
+              : {}),
+            ...(bs.phase !== "active" && bs.phaseRemainingSeconds > 0
+              ? { phaseRemaining: Number(bs.phaseRemainingSeconds.toFixed(2)) }
+              : {}),
+            ...(bs.phaseTargetPos
+              ? {
+                  phaseTarget: {
+                    x: Number(bs.phaseTargetPos.x.toFixed(2)),
+                    y: Number(bs.phaseTargetPos.y.toFixed(2)),
+                  },
+                }
+              : {}),
+            ...(bs.isInvulnerableShell ? { shell: true } : {}),
+            ...(Math.abs(bs.shieldAngleRad) > 0.01
+              ? { shieldAngle: Number(bs.shieldAngleRad.toFixed(2)) }
+              : {}),
+            ...(bs.nextPowerSlotIndex > 0
+              ? { slot: bs.nextPowerSlotIndex }
+              : {}),
+            ...(bs.isUntargetable ? { untargetable: true } : {}),
+          },
+        }
+      : {}),
+    ...(e.bossActivated ? { bossActivated: true } : {}),
+    ...(e.bossRuntime && e.bossActivated
+      ? {
+          bossGuard: {
+            ...(e.bossRuntime.chargingRoar ? { chargingRoar: true } : {}),
+            elapsed: Number(e.bossRuntime.elapsedFightSeconds.toFixed(2)),
+            ...(e.bossRuntime.activeMechanic
+              ? {
+                  mechanic: e.bossRuntime.activeMechanic as unknown as Record<
+                    string,
+                    unknown
+                  >,
+                }
+              : {}),
+            posture: Number(e.bossRuntime.postureMeter.toFixed(1)),
             pylons: e.bossRuntime.pylonEnemyIds,
             slot: e.bossRuntime.nextSlotIndex,
-            transition: e.bossRuntime.invulnerableTransitionSeconds,
-            vulnerable: e.bossRuntime.vulnerableRemainingSeconds,
-          }
-        : undefined,
-    bossPhaseIndex: e.bossRuntime?.activePhaseIndex,
-    bossRebirthTriggered: e.bossRuntime?.rebirthTriggered,
-    bossRevealSeconds: e.bossRevealSeconds
-      ? Number(e.bossRevealSeconds.toFixed(2))
-      : undefined,
-    burnRemainingSeconds: Number(e.burnRemainingSeconds.toFixed(2)),
-    chillRemainingSeconds: Number(e.chillRemainingSeconds.toFixed(2)),
+            transition: Number(
+              e.bossRuntime.invulnerableTransitionSeconds.toFixed(2),
+            ),
+            vulnerable: Number(
+              e.bossRuntime.vulnerableRemainingSeconds.toFixed(2),
+            ),
+          },
+        }
+      : {}),
+    ...(e.bossRuntime !== undefined
+      ? { bossPhaseIndex: e.bossRuntime.activePhaseIndex }
+      : {}),
+    ...(e.bossRuntime?.rebirthTriggered ? { bossRebirthTriggered: true } : {}),
+    ...(e.bossRevealSeconds && e.bossRevealSeconds > 0
+      ? { bossRevealSeconds: Number(e.bossRevealSeconds.toFixed(2)) }
+      : {}),
+    ...(burn > 0 ? { burnRemainingSeconds: burn } : {}),
+    ...(chill > 0 ? { chillRemainingSeconds: chill } : {}),
     facing: e.facing,
     health: Math.max(0, Math.round(e.health)),
     id: e.id,
     maxHealth: Math.max(1, Math.round(e.maxHealth)),
-    poisonStacks: e.poisonStacks,
+    ...(e.poisonStacks > 0 ? { poisonStacks: e.poisonStacks } : {}),
     position: {
       x: Number(e.position.x.toFixed(2)),
       y: Number(e.position.y.toFixed(2)),
     },
-    stunRemainingSeconds: Number(e.stunRemainingSeconds.toFixed(2)),
-    telegraphRemainingSeconds: Number(e.telegraphRemainingSeconds.toFixed(2)),
-    telegraphTarget: e.telegraphTarget
+    ...(stun > 0 ? { stunRemainingSeconds: stun } : {}),
+    ...(telegraph > 0
       ? {
-          x: Number(e.telegraphTarget.x.toFixed(2)),
-          y: Number(e.telegraphTarget.y.toFixed(2)),
+          ...(e.telegraphDurationSeconds
+            ? {
+                telegraphDuration: Number(
+                  e.telegraphDurationSeconds.toFixed(2),
+                ),
+              }
+            : {}),
+          ...(e.telegraphKind ? { telegraphKind: e.telegraphKind } : {}),
+          ...(e.telegraphRadius
+            ? { telegraphRadius: Number(e.telegraphRadius.toFixed(2)) }
+            : {}),
+          telegraphRemainingSeconds: telegraph,
+          telegraphTarget: e.telegraphTarget
+            ? {
+                x: Number(e.telegraphTarget.x.toFixed(2)),
+                y: Number(e.telegraphTarget.y.toFixed(2)),
+              }
+            : null,
         }
-      : null,
-    velocity: {
-      x: Number(e.velocity.x.toFixed(2)),
-      y: Number(e.velocity.y.toFixed(2)),
-    },
+      : {}),
+    ...(vx !== 0 || vy !== 0 ? { velocity: { x: vx, y: vy } } : {}),
   };
 }
 
@@ -634,14 +757,17 @@ export function buildHostCoopWorldCheckpoint(
 
   const spawnedEnemies = collectSpawnedEnemies(session, game, partial);
   const enemyHazards = collectEnemyHazards(session, game, partial);
+  const openedDoorIds = partial
+    ? []
+    : getOpenedRoomDoorIds(game.worldFlags).slice(-256);
   return {
     ackedDamageSeqByActor: { ...session.ackedDamageSeqByActor },
     bossDefeated: Boolean(game.runStats.bossDefeated),
     collectedPickupIds: partial
       ? []
-      : [...session.collectedPickupIds].slice(-512),
+      : [...session.collectedPickupIds].slice(-1024),
     defeatedEncounterIds: [...(game.defeatedEncounterIds ?? [])],
-    defeatedEnemyIds: partial ? [] : [...session.defeatedEnemyIds].slice(-512),
+    defeatedEnemyIds: partial ? [] : [...session.defeatedEnemyIds].slice(-1024),
     droppedPickups: partial
       ? []
       : [...session.droppedPickups.values()].slice(-128),
@@ -649,6 +775,7 @@ export function buildHostCoopWorldCheckpoint(
     enemyHazards: enemyHazards.length > 0 ? enemyHazards : undefined,
     enemyProjectiles,
     hostId: session.localPlayerId,
+    ...(openedDoorIds.length > 0 ? { openedDoorIds } : {}),
     partial: partial || undefined,
     partyLevel: game.level,
     partyXp: game.xp,
@@ -1391,11 +1518,13 @@ export function stepCoopPeersAndRevives(
 
     if (peer.state.status === "alive" || inHomeTown) {
       hasLivingTeammates = true;
-    } else if (localAlive && dt > 0) {
-      const distToDowned = Math.hypot(
-        actor.position.x - peer.renderPosition.x,
-        actor.position.y - peer.renderPosition.y,
-      );
+    } else if (dt > 0) {
+      const distToDowned = localAlive
+        ? Math.hypot(
+            actor.position.x - peer.renderPosition.x,
+            actor.position.y - peer.renderPosition.y,
+          )
+        : Number.POSITIVE_INFINITY;
       if (distToDowned <= REVIVE_RADIUS) {
         const deltaProgress = dt / REVIVE_DURATION_SECONDS;
         const nextProg = Math.min(1, peer.state.reviveProgress + deltaProgress);
@@ -1403,6 +1532,7 @@ export function stepCoopPeersAndRevives(
         queueReviveProgress(session, peer.state.id, deltaProgress);
 
         if (nextProg >= 1) {
+          session.recentlyRevivedUntilMs.set(peer.state.id, nowMs + 1_200);
           peer.state = {
             ...peer.state,
             health: Math.round(peer.state.maxHealth * REVIVE_RESTORE_HP_RATIO),
@@ -1418,6 +1548,26 @@ export function stepCoopPeersAndRevives(
           };
           markEventProcessed(session, revEv.eventId);
           session.queuedEvents.push(revEv);
+        }
+      } else if (peer.state.reviveProgress > 0) {
+        const otherHelperNear = rosterPlayers.some((other) => {
+          if (other.id === session.localPlayerId || other.id === peer.state.id)
+            return false;
+          const allyPeer = session.remotePlayers[other.id];
+          if (!allyPeer || allyPeer.state.status !== "alive") return false;
+          return (
+            Math.hypot(
+              allyPeer.renderPosition.x - peer.renderPosition.x,
+              allyPeer.renderPosition.y - peer.renderPosition.y,
+            ) <=
+            REVIVE_RADIUS + 0.35
+          );
+        });
+        if (!otherHelperNear) {
+          peer.state = {
+            ...peer.state,
+            reviveProgress: Math.max(0, peer.state.reviveProgress - dt * 0.25),
+          };
         }
       }
     }
@@ -1555,6 +1705,8 @@ export function projectCoopPartyHud(
         teammate?.color ??
         COOP_SEAT_COLORS[index % COOP_SEAT_COLORS.length] ??
         "#2563eb",
+      evolutionFormId: peer.state.evolutionFormId ?? null,
+      evolutionTier: peer.state.evolutionTier,
       facing: peer.state.facing,
       health: peer.state.health,
       id: peer.state.id,
@@ -1734,19 +1886,43 @@ export function applyIncomingCoopFrame(
         },
         timing.playbackMs,
       );
-      // Preserve higher in-progress revive ring while both frames report downed.
-      const nextReviveProgress =
-        existing &&
-        existing.state.status === "downed" &&
-        frame.player.status === "downed"
-          ? Math.max(existing.state.reviveProgress, frame.player.reviveProgress)
-          : frame.player.reviveProgress;
       const nextRenderPos = existing?.renderPosition ?? {
         ...frame.player.position,
       };
+      const reviveGraceUntil =
+        session.recentlyRevivedUntilMs.get(frame.player.id) ?? 0;
+      if (frame.player.status === "alive") {
+        session.recentlyRevivedUntilMs.delete(frame.player.id);
+      }
+      const ignoreStaleDowned =
+        frame.player.status === "downed" &&
+        existing?.state.status === "alive" &&
+        reviveGraceUntil > arrivedAtMs;
+      const localRevivingThisPeer =
+        game.runStatus === "playing" &&
+        actor.health > 0 &&
+        Math.hypot(
+          actor.position.x - nextRenderPos.x,
+          actor.position.y - nextRenderPos.y,
+        ) <=
+          REVIVE_RADIUS + 0.35;
+      const nextReviveProgress =
+        existing &&
+        existing.state.status === "downed" &&
+        frame.player.status === "downed" &&
+        localRevivingThisPeer
+          ? Math.max(existing.state.reviveProgress, frame.player.reviveProgress)
+          : frame.player.reviveProgress;
       session.remotePlayers[frame.player.id] = {
         renderPosition: nextRenderPos,
-        state: { ...frame.player, reviveProgress: nextReviveProgress },
+        state: ignoreStaleDowned
+          ? {
+              ...frame.player,
+              health: existing.state.health,
+              reviveProgress: 0,
+              status: "alive",
+            }
+          : { ...frame.player, reviveProgress: nextReviveProgress },
       };
 
       // Broadcast hand-drawn in-world Evolution burst VFX when a teammate evolves!
@@ -1756,6 +1932,7 @@ export function applyIncomingCoopFrame(
         frame.player.affinityPath !== null;
       const evolvedFormChange =
         existing !== undefined &&
+        frame.player.evolutionTier >= existing.state.evolutionTier &&
         Boolean(frame.player.evolutionFormId) &&
         frame.player.evolutionFormId !== existing.state.evolutionFormId &&
         frame.player.affinityPath !== null;
@@ -1838,6 +2015,7 @@ export function applyIncomingCoopFrame(
       workingGame,
       frame.world,
       timing,
+      workingActor.position,
     );
   }
 
@@ -1890,11 +2068,14 @@ export function applyCoopRecoverySnapshot(
     (hostNeedsWorld || !isHost) &&
     !isStaleWorld(session, snapshot.coopWorld)
   ) {
+    const recoveryPos = snapshot.coopPlayers?.[session.localPlayerId]
+      ?.position ?? { ...WILDS_ORIGIN_SPAWN };
     const reconciled = applyHostWorldCheckpoint(
       session,
       game,
       snapshot.coopWorld,
       null,
+      recoveryPos,
     );
     session.lastObservedGameplay = reconciled;
     return reconciled;
@@ -2307,6 +2488,10 @@ function applySingleCoopEvent(
     if (ev.targetPlayerId === session.localPlayerId) {
       return reviveLocalPlayer(session, game, actor, ev.eventId);
     }
+    session.recentlyRevivedUntilMs.set(
+      ev.targetPlayerId,
+      performance.now() + 1_200,
+    );
     const peer = session.remotePlayers[ev.targetPlayerId];
     if (peer) {
       peer.state = {
@@ -2440,12 +2625,54 @@ function applySingleCoopEvent(
   }
 
   if (ev.kind === "enemy-aoe" && !isHost) {
+    let updatedGame = game;
+    if (ev.shape === "circle") {
+      updatedGame = {
+        ...updatedGame,
+        activeEffects: [
+          ...updatedGame.activeEffects.slice(-48),
+          {
+            affinity: null,
+            angle: 0,
+            color: "#ef4444",
+            durationSeconds: 0.34,
+            id: `coop-eaoe-${ev.eventId}`,
+            kind: "nova",
+            origin: { ...ev.center },
+            radius: ev.radius,
+            remainingSeconds: 0.34,
+          },
+        ],
+      };
+    } else if (ev.beamEnd && updatedGame.powerLab) {
+      updatedGame = {
+        ...updatedGame,
+        powerLab: {
+          ...updatedGame.powerLab,
+          visualCues: [
+            ...updatedGame.powerLab.visualCues.slice(-24),
+            {
+              color: "#ef4444",
+              durationSeconds: 0.22,
+              id: `coop-ebeam-${ev.eventId}`,
+              kind: "beam",
+              layer: "travel",
+              origin: { ...ev.center },
+              progress: 0.85,
+              radius: ev.radius,
+              remainingSeconds: 0.22,
+              target: { ...ev.beamEnd },
+            },
+          ],
+        },
+      };
+    }
     if (
-      game.runStatus !== "playing" ||
+      updatedGame.runStatus !== "playing" ||
       actor.dodgeRemainingSeconds > 0 ||
-      game.playerInvulnSeconds > 0
+      updatedGame.playerInvulnSeconds > 0
     ) {
-      return { gameplay: game, wanderer: actor };
+      return { gameplay: updatedGame, wanderer: actor };
     }
     let hit = false;
     if (ev.shape === "circle") {
@@ -2459,22 +2686,22 @@ function applySingleCoopEvent(
       hit = d <= ev.radius + 0.38;
     }
     if (!hit) {
-      return { gameplay: game, wanderer: actor };
+      return { gameplay: updatedGame, wanderer: actor };
     }
-    const reducedDmg = damageAfterArmor(ev.damage, game.stats.defense);
+    const reducedDmg = damageAfterArmor(ev.damage, updatedGame.stats.defense);
     const nextHp = Math.max(0, actor.health - reducedDmg);
     const hasLivingAlly = Object.values(session.remotePlayers).some(
       (p) => p.state.status === "alive",
     );
-    let nextStatus: GameplayState["runStatus"] = game.runStatus;
+    let nextStatus: GameplayState["runStatus"] = updatedGame.runStatus;
     if (nextHp <= 0) {
       nextStatus = hasLivingAlly ? "downed" : "dead";
     }
     return {
       gameplay: {
-        ...game,
+        ...updatedGame,
         floatingTexts: [
-          ...game.floatingTexts,
+          ...updatedGame.floatingTexts,
           {
             color: "#ef4444",
             durationSeconds: 0.75,
@@ -2560,10 +2787,18 @@ function bufferEnemyMotion(
   session: CoopWildsSession,
   world: WanderersCoopWorldCheckpoint,
   timing: FrameTiming,
+  localById: ReadonlyMap<string, EnemyInstance>,
 ): void {
   for (const enemy of world.enemies) {
     let track = session.enemyTracks.get(enemy.id);
     if (!track) {
+      const local = localById.get(enemy.id);
+      const stationary =
+        !enemy.velocity &&
+        local !== undefined &&
+        Math.abs(local.position.x - enemy.position.x) < 1e-2 &&
+        Math.abs(local.position.y - enemy.position.y) < 1e-2;
+      if (stationary) continue;
       track = createMotionTrack(ENEMY_SNAP_DISTANCE);
       session.enemyTracks.set(enemy.id, track);
     }
@@ -2572,7 +2807,7 @@ function bufferEnemyMotion(
       {
         position: { ...enemy.position },
         sentAtMs: timing.sentAtMs,
-        velocity: { ...enemy.velocity },
+        velocity: enemy.velocity ? { ...enemy.velocity } : { x: 0, y: 0 },
       },
       timing.playbackMs,
     );
@@ -2596,9 +2831,11 @@ function applyHostWorldCheckpoint(
   game: GameplayState,
   world: WanderersCoopWorldCheckpoint,
   timing: FrameTiming | null,
+  localPlayerPos: GridPoint = { ...WILDS_ORIGIN_SPAWN },
 ): GameplayState {
+  const localById = new Map(game.enemies.map((e) => [e.id, e]));
   if (session.lastWorldHostId !== world.hostId) session.enemyTracks.clear();
-  if (timing) bufferEnemyMotion(session, world, timing);
+  if (timing) bufferEnemyMotion(session, world, timing, localById);
   session.lastWorldHostId = world.hostId;
   session.lastWorldTick = world.tick;
   // Continue the same tick sequence if this client is promoted to host later.
@@ -2625,7 +2862,6 @@ function applyHostWorldCheckpoint(
     session.droppedPickups.delete(id);
   }
 
-  const localById = new Map(game.enemies.map((e) => [e.id, e]));
   const spawnedById = new Map(
     (world.spawnedEnemies ?? []).map((spawned) => [spawned.id, spawned]),
   );
@@ -2678,8 +2914,33 @@ function applyHostWorldCheckpoint(
 
     const guard = hostEnemy.bossGuard;
     if (nextBossRuntime && guard) {
+      let nextMechanic: BossActiveMechanic | null = null;
+      if (guard.mechanic && typeof guard.mechanic.kind === "string") {
+        const incomingMech = guard.mechanic as unknown as BossActiveMechanic;
+        const prevMech = nextBossRuntime.activeMechanic;
+        // Keep local 60fps countdown smooth when the same signature move is running.
+        if (
+          prevMech &&
+          prevMech.kind === incomingMech.kind &&
+          "remainingSeconds" in prevMech &&
+          "remainingSeconds" in incomingMech &&
+          Math.abs(prevMech.remainingSeconds - incomingMech.remainingSeconds) <
+            0.22
+        ) {
+          nextMechanic = {
+            ...incomingMech,
+            remainingSeconds: Math.min(
+              prevMech.remainingSeconds,
+              incomingMech.remainingSeconds,
+            ),
+          } as BossActiveMechanic;
+        } else {
+          nextMechanic = incomingMech;
+        }
+      }
       nextBossRuntime = {
         ...nextBossRuntime,
+        activeMechanic: nextMechanic,
         chargingRoar: guard.chargingRoar,
         elapsedFightSeconds: guard.elapsed,
         invulnerableTransitionSeconds: guard.transition,
@@ -2689,28 +2950,97 @@ function applyHostWorldCheckpoint(
         vulnerableRemainingSeconds: guard.vulnerable,
       };
     }
+
+    let nextBehaviorState = existing.behaviorState;
+    if (nextBehaviorState) {
+      const b = hostEnemy.behavior;
+      const targetPhase =
+        (b?.phase as EnemyBehaviorPhase | undefined) ?? "active";
+      const keepSmoothPhaseTimer =
+        nextBehaviorState.phase === targetPhase &&
+        targetPhase !== "active" &&
+        b?.phaseRemaining !== undefined &&
+        Math.abs(nextBehaviorState.phaseRemainingSeconds - b.phaseRemaining) <
+          0.22;
+      nextBehaviorState = {
+        ...nextBehaviorState,
+        enraged: Boolean(b?.enraged),
+        isInvulnerableShell: Boolean(b?.shell),
+        isUntargetable: Boolean(b?.untargetable),
+        nextPowerSlotIndex: b?.slot ?? 0,
+        phase: targetPhase,
+        phaseDurationSeconds:
+          b?.phaseDuration ??
+          (targetPhase === "active"
+            ? 0
+            : nextBehaviorState.phaseDurationSeconds),
+        phaseRemainingSeconds: keepSmoothPhaseTimer
+          ? Math.min(
+              nextBehaviorState.phaseRemainingSeconds,
+              b?.phaseRemaining ?? 0,
+            )
+          : (b?.phaseRemaining ?? 0),
+        phaseTargetPos: b?.phaseTarget ? { ...b.phaseTarget } : null,
+        shieldAngleRad: b?.shieldAngle ?? nextBehaviorState.shieldAngleRad,
+      };
+    }
+
+    const latenessSeconds = (timing?.latenessMs ?? 0) / 1000;
+    let nextBossRevealSeconds = existing.bossRevealSeconds;
+    if (hostEnemy.bossRevealSeconds !== undefined) {
+      const adjusted = Math.max(
+        0,
+        hostEnemy.bossRevealSeconds - latenessSeconds,
+      );
+      nextBossRevealSeconds =
+        !existing.bossActivated || existing.bossRevealSeconds === undefined
+          ? adjusted
+          : Math.min(existing.bossRevealSeconds, adjusted);
+    } else if (
+      hostEnemy.bossActivated &&
+      (existing.bossRevealSeconds ?? 0) > 0
+    ) {
+      // Host finished the awakening cutscene; let the final beat complete without stalling.
+      nextBossRevealSeconds = Math.min(existing.bossRevealSeconds ?? 0, 0.18);
+    }
+
+    const nextTelegraphRemaining = hostEnemy.telegraphRemainingSeconds ?? 0;
     reconciledEnemies.push({
       ...existing,
-      bossActivated: hostEnemy.bossActivated ?? existing.bossActivated,
-      bossRevealSeconds:
-        hostEnemy.bossRevealSeconds ?? existing.bossRevealSeconds,
+      behaviorState: nextBehaviorState,
+      bossActivated: Boolean(hostEnemy.bossActivated ?? existing.bossActivated),
+      bossRevealSeconds: nextBossRevealSeconds,
       bossRuntime: nextBossRuntime,
-      burnRemainingSeconds: hostEnemy.burnRemainingSeconds,
-      chillRemainingSeconds: hostEnemy.chillRemainingSeconds,
+      burnRemainingSeconds: hostEnemy.burnRemainingSeconds ?? 0,
+      chillRemainingSeconds: hostEnemy.chillRemainingSeconds ?? 0,
       construct: nextConstruct,
       facing: hostEnemy.facing,
       health: effectiveHp,
       hitFlashSeconds:
         effectiveHp < existing.health ? 0.2 : existing.hitFlashSeconds,
       maxHealth: hostEnemy.maxHealth,
-      poisonStacks: hostEnemy.poisonStacks,
+      poisonStacks: hostEnemy.poisonStacks ?? 0,
       position: nextPosition,
-      stunRemainingSeconds: hostEnemy.stunRemainingSeconds,
-      telegraphRemainingSeconds: hostEnemy.telegraphRemainingSeconds,
-      telegraphTarget: hostEnemy.telegraphTarget
-        ? { ...hostEnemy.telegraphTarget }
-        : null,
-      velocity: { ...hostEnemy.velocity },
+      stunRemainingSeconds: hostEnemy.stunRemainingSeconds ?? 0,
+      telegraphDurationSeconds:
+        nextTelegraphRemaining > 0
+          ? (hostEnemy.telegraphDuration ?? existing.telegraphDurationSeconds)
+          : undefined,
+      telegraphKind:
+        nextTelegraphRemaining > 0
+          ? ((hostEnemy.telegraphKind as EnemyInstance["telegraphKind"]) ??
+            existing.telegraphKind)
+          : undefined,
+      telegraphRadius:
+        nextTelegraphRemaining > 0
+          ? (hostEnemy.telegraphRadius ?? existing.telegraphRadius)
+          : undefined,
+      telegraphRemainingSeconds: nextTelegraphRemaining,
+      telegraphTarget:
+        nextTelegraphRemaining > 0 && hostEnemy.telegraphTarget
+          ? { ...hostEnemy.telegraphTarget }
+          : null,
+      velocity: hostEnemy.velocity ? { ...hostEnemy.velocity } : { x: 0, y: 0 },
     });
   }
 
@@ -2742,7 +3072,13 @@ function applyHostWorldCheckpoint(
       bossDefeated: game.runStats.bossDefeated || world.bossDefeated,
     },
   };
-  updated = syncClientToPartyXp(updated, world.partyLevel, world.partyXp);
+  updated = syncClientToPartyXp(
+    session,
+    updated,
+    localPlayerPos,
+    world.partyLevel,
+    world.partyXp,
+  );
   if (world.partial) return updated;
 
   const liveIds = new Set(world.enemies.map((enemy) => enemy.id));
@@ -2769,6 +3105,13 @@ function applyHostWorldCheckpoint(
   }
 
   let withPickups = removePickupsByIds(withBosses, session.collectedPickupIds);
+  if (world.openedDoorIds && world.openedDoorIds.length > 0) {
+    for (const doorId of world.openedDoorIds) {
+      if (!isRoomDoorOpen(withPickups.worldFlags, doorId)) {
+        withPickups = openTowerRoomDoor(withPickups, doorId).gameplay;
+      }
+    }
+  }
   for (const drop of world.droppedPickups) {
     if (
       !session.collectedPickupIds.has(drop.pickupId) &&
@@ -2782,8 +3125,12 @@ function applyHostWorldCheckpoint(
 }
 
 function computeCumulativePartyXp(level: number, xp: number): number {
-  let total = Math.max(0, Math.round(xp));
-  const clampedLevel = Math.max(1, Math.min(30, Math.floor(level)));
+  const clampedLevel = Math.max(
+    1,
+    Math.min(MAX_CHARACTER_LEVEL, Math.floor(level)),
+  );
+  let total =
+    clampedLevel >= MAX_CHARACTER_LEVEL ? 0 : Math.max(0, Math.round(xp));
   for (let lv = 1; lv < clampedLevel; lv += 1) {
     total += getXpForNextLevel(lv);
   }
@@ -2796,16 +3143,25 @@ function computeCumulativePartyXp(level: number, xp: number): number {
  * members reach Evolution milestones together at the same level.
  */
 function syncClientToPartyXp(
+  session: CoopWildsSession,
   game: GameplayState,
+  playerPos: GridPoint,
   partyLevel?: number,
   partyXp?: number,
 ): GameplayState {
   if (partyLevel === undefined || partyXp === undefined) return game;
-  const targetTotal = computeCumulativePartyXp(partyLevel, partyXp);
+  const hostTotal = computeCumulativePartyXp(partyLevel, partyXp);
+  session.lastHostTotalXp = hostTotal;
+  if (game.level >= MAX_CHARACTER_LEVEL) return game;
+  const maxTotal = computeCumulativePartyXp(MAX_CHARACTER_LEVEL, 0);
+  const targetTotal = Math.min(
+    maxTotal,
+    Math.max(0, hostTotal + session.partyXpOffset),
+  );
   const localTotal = computeCumulativePartyXp(game.level, game.xp);
   const deltaXp = targetTotal - localTotal;
   if (deltaXp <= 0) return game;
-  return grantSharedKillXp(game, { x: 0, y: 0 }, deltaXp, false, {
+  return grantSharedKillXp(game, playerPos, deltaXp, false, {
     countKill: false,
   }).gameplay;
 }

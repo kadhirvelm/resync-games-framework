@@ -1,0 +1,570 @@
+.overlay {
+  align-items: center;
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  padding: 20px;
+  position: fixed;
+  z-index: 78;
+}
+
+.scrim {
+  animation: relic-scrim-in 220ms ease-out forwards;
+  background: radial-gradient(
+    circle at 50% 45%,
+    color-mix(in srgb, var(--relic-accent, #f59e0b) 24%, rgb(24 33 50 / 56%)) 0%,
+    rgb(24 33 50 / 78%) 78%
+  );
+  inset: 0;
+  position: absolute;
+}
+
+/* Dramatic center pause burst before the storybook card opens */
+.burstStage {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  justify-content: center;
+  pointer-events: none;
+  position: relative;
+  z-index: 2;
+}
+
+.burstRing {
+  animation: relic-ring-expand 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  border: 5px solid
+    color-mix(in srgb, var(--relic-accent, #f59e0b) 80%, #fffaf0);
+  border-radius: 50%;
+  height: 168px;
+  position: absolute;
+  width: 168px;
+}
+
+.burstRays {
+  animation: relic-rays-spin 6s linear infinite;
+  background: repeating-conic-gradient(
+    from 0deg,
+    color-mix(in srgb, var(--relic-accent, #f59e0b) 42%, #ffe494) 0deg 14deg,
+    transparent 14deg 30deg
+  );
+  border-radius: 50%;
+  height: 360px;
+  mask-image: radial-gradient(circle, #000 18%, transparent 72%);
+  opacity: 0.72;
+  position: absolute;
+  width: 360px;
+}
+
+.burstEmblem {
+  animation: relic-emblem-pop 480ms cubic-bezier(0.18, 1.32, 0.34, 1) forwards;
+  filter: drop-shadow(0 12px 26px rgb(24 33 50 / 48%))
+    drop-shadow(
+      0 0 28px color-mix(in srgb, var(--relic-accent, #f59e0b) 70%, #ffe494)
+    );
+  height: 148px;
+  object-fit: contain;
+  position: relative;
+  width: 148px;
+  z-index: 2;
+}
+
+.burstLabel {
+  animation: relic-label-pop 360ms ease-out 80ms both;
+  background: #263349;
+  border: 2.5px solid #ffe494;
+  border-radius: 999px;
+  box-shadow: 0 4px #162032;
+  color: #ffe494;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  padding: 6px 16px;
+  position: relative;
+  text-transform: uppercase;
+  z-index: 2;
+}
+
+/* Settled Storybook reveal card matching BackpackModal & BoostsPanel */
+.card {
+  animation: relic-card-enter 320ms cubic-bezier(0.2, 1.18, 0.35, 1) both;
+  background: #fffaf0;
+  border: 3px solid #263349;
+  border-radius: 24px;
+  box-shadow:
+    0 7px #263349,
+    0 28px 68px rgb(15 23 42 / 55%);
+  color: #263349;
+  display: grid;
+  grid-template-columns: 38% minmax(0, 1fr);
+  max-height: min(640px, 90vh);
+  overflow: hidden;
+  position: relative;
+  width: min(760px, 100%);
+  z-index: 2;
+}
+
+.leftStage {
+  background: #fbf4e6;
+  border-right: 3px solid #263349;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+.identity {
+  padding: 20px 14px 0;
+  position: relative;
+  text-align: center;
+  z-index: 2;
+}
+
+.eyebrow {
+  background: #263349;
+  border-radius: 6px;
+  color: #ffe494;
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  padding: 4px 12px;
+  text-transform: uppercase;
+}
+
+.relicName {
+  font-family: var(--font-display), georgia, "Times New Roman", serif;
+  font-size: clamp(26px, 3vw, 34px);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.06;
+  margin: 8px 0 4px;
+}
+
+.rarityTag {
+  background: color-mix(in srgb, var(--relic-accent, #f59e0b) 20%, #fffdf8);
+  border: 1.5px solid #263349;
+  border-radius: 999px;
+  color: #263349;
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 850;
+  letter-spacing: 0.04em;
+  padding: 2px 10px;
+}
+
+.pedestalWrap {
+  align-items: center;
+  background:
+    url("/the-wanderers/ui/boosts-stage-bg.webp") bottom center / 100% auto
+      no-repeat,
+    #fbf4e6;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 200px;
+  overflow: hidden;
+  padding: 20px 16px 26px;
+  position: relative;
+}
+
+.pedestalGlow {
+  animation: relic-rays-spin 14s linear infinite;
+  background: repeating-conic-gradient(
+    from 0deg,
+    color-mix(in srgb, var(--relic-accent, #f59e0b) 28%, #ffe494) 0deg 16deg,
+    transparent 16deg 36deg
+  );
+  border-radius: 50%;
+  height: 240px;
+  mask-image: radial-gradient(circle, #000 18%, transparent 72%);
+  opacity: 0.65;
+  position: absolute;
+  width: 240px;
+}
+
+.emblemMedallion {
+  align-items: center;
+  animation: relic-float 2.8s ease-in-out infinite;
+  background: radial-gradient(
+    circle at 35% 30%,
+    #fffdf8,
+    color-mix(in srgb, var(--relic-accent, #f59e0b) 26%, #fff7e6)
+  );
+  border: 3px solid #263349;
+  border-radius: 30px;
+  box-shadow:
+    0 6px #263349,
+    0 0 0 8px rgb(255 250 240 / 68%);
+  display: flex;
+  height: 132px;
+  justify-content: center;
+  position: relative;
+  width: 132px;
+  z-index: 2;
+}
+
+.emblemImg {
+  filter: drop-shadow(0 6px 8px rgb(38 51 73 / 24%));
+  height: 98px;
+  object-fit: contain;
+  width: 98px;
+}
+
+.flavorQuote {
+  background: #263349;
+  color: #f4ebd8;
+  font-size: 12.5px;
+  font-style: italic;
+  line-height: 1.42;
+  margin: 0;
+  padding: 13px 16px;
+  text-align: center;
+}
+
+.rightPane {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  padding: 20px 22px 22px;
+}
+
+.sectionHeader {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+}
+
+.sectionTitle {
+  align-items: center;
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 900;
+  gap: 7px;
+  letter-spacing: 0.09em;
+  margin: 0;
+  text-transform: uppercase;
+}
+
+.rewardsList {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.rewardRow {
+  align-items: flex-start;
+  animation: relic-row-slide 280ms cubic-bezier(0.2, 1.1, 0.35, 1) both;
+  background: #fffdf8;
+  border: 2px solid #263349;
+  border-radius: 16px;
+  box-shadow: 0 3px #263349;
+  display: flex;
+  gap: 12px;
+  padding: 12px 14px;
+}
+
+.rewardIcon {
+  align-items: center;
+  background: var(--reward-color, #f59e0b);
+  border: 2px solid #263349;
+  border-radius: 12px;
+  box-shadow: 0 2px #263349;
+  color: #fffaf0;
+  display: flex;
+  flex-shrink: 0;
+  height: 36px;
+  justify-content: center;
+  width: 36px;
+}
+
+.rewardCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.rewardLabel {
+  color: #263349;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 900;
+  line-height: 1.2;
+}
+
+.rewardDetail {
+  color: #4b5563;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.38;
+  margin: 0;
+}
+
+.destinationBanner {
+  align-items: flex-start;
+  background: #fff0b8;
+  border: 2px solid #263349;
+  border-radius: 14px;
+  display: flex;
+  gap: 10px;
+  padding: 10px 13px;
+}
+
+.destinationIcon {
+  color: #263349;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.destinationText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.destinationTitle {
+  color: #263349;
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 1.25;
+}
+
+.destinationSub {
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.destinationSub kbd,
+.destinationTitle kbd {
+  background: #263349;
+  border-radius: 5px;
+  color: #ffe494;
+  display: inline-block;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 900;
+  margin: 0 2px;
+  padding: 1px 5px;
+}
+
+.actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.primaryBtn,
+.secondaryBtn {
+  align-items: center;
+  border: 2.5px solid #263349;
+  border-radius: 14px;
+  color: #263349;
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 13.5px;
+  font-weight: 900;
+  gap: 7px;
+  justify-content: center;
+  padding: 10px 18px;
+  transition:
+    background-color 120ms ease,
+    transform 120ms ease;
+
+  &:active {
+    box-shadow: 0 0 #263349;
+    transform: translateY(3px);
+  }
+}
+
+.primaryBtn {
+  background: #ffdb57;
+  box-shadow: 0 3px #263349;
+  flex: 1;
+
+  &:hover {
+    background: #ffe47a;
+  }
+}
+
+.secondaryBtn {
+  background: #fffdf8;
+  box-shadow: 0 3px #263349;
+
+  &:hover {
+    background: #fff0b8;
+  }
+}
+
+@keyframes relic-scrim-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes relic-ring-expand {
+  from {
+    opacity: 0.95;
+    transform: scale(0.45);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(2.15);
+  }
+}
+
+@keyframes relic-rays-spin {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes relic-emblem-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.25) rotate(-14deg) translateY(36px);
+  }
+
+  65% {
+    opacity: 1;
+    transform: scale(1.16) rotate(4deg) translateY(-8px);
+  }
+
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg) translateY(0);
+  }
+}
+
+@keyframes relic-label-pop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.92);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes relic-card-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.88) translateY(18px);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes relic-row-slide {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes relic-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@media (width <= 680px) {
+  .card {
+    grid-template-columns: 1fr;
+    max-height: 92vh;
+  }
+
+  .leftStage {
+    border-bottom: 3px solid #263349;
+    border-right: none;
+  }
+
+  .pedestalWrap {
+    min-height: 150px;
+    padding: 14px;
+  }
+
+  .emblemMedallion {
+    height: 102px;
+    width: 102px;
+  }
+
+  .emblemImg {
+    height: 76px;
+    width: 76px;
+  }
+
+  .actions {
+    flex-direction: column-reverse;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scrim,
+  .burstRing,
+  .burstRays,
+  .burstEmblem,
+  .burstLabel,
+  .card,
+  .pedestalGlow,
+  .emblemMedallion,
+  .rewardRow {
+    animation: none;
+  }
+}
+
+/* Panes scroll on their own; on phones the whole modal scrolls as one page. */
+.card {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.leftStage {
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+@media (width <= 680px) {
+  .card {
+    grid-template-rows: auto;
+    max-height: calc(100dvh - 24px);
+    overflow: hidden auto;
+  }
+
+  .leftStage {
+    overflow: visible;
+  }
+}

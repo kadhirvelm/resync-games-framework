@@ -76,6 +76,12 @@ function getEnemyVisualScaleMultiplier(
   switch (visualSetId) {
     case "the-wanderers-enemy-alpha-bramble-sprite":
       return isAlpha ? 2.05 : 1.35;
+    case "the-wanderers-enemy-fire-elemental":
+      return isAlpha ? 2.28 : 1.5;
+    case "the-wanderers-enemy-hoarfrost-warden":
+      return isAlpha ? 2.15 : 1.45;
+    case "the-wanderers-enemy-phoenix":
+      return isAlpha ? 2.38 : 1.58;
     case "the-wanderers-enemy-mushroom-archer":
       return 1.52;
     case "the-wanderers-enemy-rootcaller":
@@ -86,6 +92,14 @@ function getEnemyVisualScaleMultiplier(
       return 1.2;
     case "the-wanderers-enemy-acorn-sproutling":
       return 1.15;
+    case "the-wanderers-enemy-rime-wing":
+      return 1.58;
+    case "the-wanderers-enemy-glacier-shell":
+      return 1.48;
+    case "the-wanderers-enemy-frost-prism":
+      return 1.46;
+    case "the-wanderers-enemy-permafrost-spire":
+      return 1.72;
     default:
       return 1;
   }
@@ -1295,6 +1309,197 @@ export function drawEnemy(
         progress,
         "#fef08a",
       );
+      ctx.restore();
+    } else if (enemy.telegraphKind === "magma-slam") {
+      const slamR = (enemy.telegraphRadius ?? 3.2) * ppu;
+      ctx.save();
+      ctx.fillStyle = `rgba(234, 88, 12, ${0.16 + progress * 0.28})`;
+      ctx.strokeStyle = `rgba(194, 65, 12, ${0.72 + progress * 0.26})`;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, slamR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      drawTimingSweepRing(ctx, sp.x, sp.y, slamR, progress, "#fef08a");
+      ctx.restore();
+    } else if (enemy.telegraphKind === "cinder-fissure") {
+      const dx = enemy.telegraphTarget.x - enemy.position.x;
+      const dy = enemy.telegraphTarget.y - enemy.position.y;
+      const baseAngle = Math.atan2(dy, dx);
+      const fanLength = enemy.telegraphRadius ?? 6.4;
+      const enraged = enemy.health <= enemy.maxHealth * 0.5;
+      const offsets = enraged
+        ? [-0.34, -0.17, 0, 0.17, 0.34]
+        : [-0.22, 0, 0.22];
+      for (const offset of offsets) {
+        const endWorld = {
+          x: enemy.position.x + Math.cos(baseAngle + offset) * fanLength,
+          y: enemy.position.y + Math.sin(baseAngle + offset) * fanLength,
+        };
+        const endPx = worldToScreen(endWorld, camera, width, height);
+        ctx.save();
+        ctx.strokeStyle = `rgba(251, 146, 60, ${0.46 + progress * 0.48})`;
+        ctx.lineWidth = offset === 0 ? 5.5 : 3.5;
+        ctx.setLineDash([8, 5]);
+        ctx.beginPath();
+        ctx.moveTo(sp.x, sp.y - r * 0.35);
+        ctx.lineTo(endPx.x, endPx.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+    } else if (enemy.telegraphKind === "ember-charge") {
+      const dx = enemy.telegraphTarget.x - enemy.position.x;
+      const dy = enemy.telegraphTarget.y - enemy.position.y;
+      const dist = Math.max(0.01, Math.hypot(dx, dy));
+      const enraged = enemy.health <= enemy.maxHealth * 0.5;
+      const dashDist = Math.min(
+        enraged ? 6.2 : 5.4,
+        Math.max(2.8, dist * 0.96),
+      );
+      const endWorld = {
+        x: enemy.position.x + (dx / dist) * dashDist,
+        y: enemy.position.y + (dy / dist) * dashDist,
+      };
+      const endPx = worldToScreen(endWorld, camera, width, height);
+      ctx.save();
+      ctx.strokeStyle = `rgba(249, 115, 22, ${0.34 + progress * 0.46})`;
+      ctx.lineWidth = Math.max(28, r * 1.5);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(sp.x, sp.y - r * 0.2);
+      ctx.lineTo(endPx.x, endPx.y);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(56, 189, 248, ${0.28 + progress * 0.4})`;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(sp.x, sp.y - r * 0.2);
+      ctx.lineTo(endPx.x, endPx.y);
+      ctx.stroke();
+      ctx.restore();
+    } else if (enemy.telegraphKind === "solar-feather-fan") {
+      const dx = enemy.telegraphTarget.x - enemy.position.x;
+      const dy = enemy.telegraphTarget.y - enemy.position.y;
+      const baseAngle = Math.atan2(dy, dx);
+      const fanLength = enemy.telegraphRadius ?? 6.6;
+      const enraged = enemy.health <= enemy.maxHealth * 0.5;
+      const offsets = enraged
+        ? [-0.54, -0.36, -0.18, 0, 0.18, 0.36, 0.54]
+        : [-0.42, -0.21, 0, 0.21, 0.42];
+      for (const offset of offsets) {
+        const endWorld = {
+          x: enemy.position.x + Math.cos(baseAngle + offset) * fanLength,
+          y: enemy.position.y + Math.sin(baseAngle + offset) * fanLength,
+        };
+        const endPx = worldToScreen(endWorld, camera, width, height);
+        ctx.save();
+        ctx.strokeStyle = `rgba(251, 191, 36, ${0.42 + progress * 0.48})`;
+        ctx.lineWidth = offset === 0 ? 4.5 : 2.8;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        ctx.moveTo(sp.x, sp.y - r * 0.4);
+        ctx.lineTo(endPx.x, endPx.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+    } else if (enemy.telegraphKind === "phoenix-dive") {
+      const dx = enemy.telegraphTarget.x - enemy.position.x;
+      const dy = enemy.telegraphTarget.y - enemy.position.y;
+      const dist = Math.max(0.01, Math.hypot(dx, dy));
+      const enraged = enemy.health <= enemy.maxHealth * 0.5;
+      const dashDist = Math.min(
+        enraged ? 6.8 : 6.0,
+        Math.max(3.0, dist * 0.98),
+      );
+      const endWorld = {
+        x: enemy.position.x + (dx / dist) * dashDist,
+        y: enemy.position.y + (dy / dist) * dashDist,
+      };
+      const endPx = worldToScreen(endWorld, camera, width, height);
+      ctx.save();
+      ctx.strokeStyle = `rgba(251, 191, 36, ${0.36 + progress * 0.46})`;
+      ctx.lineWidth = Math.max(26, r * 1.45);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(sp.x, sp.y - r * 0.25);
+      ctx.lineTo(endPx.x, endPx.y);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(220, 38, 38, ${0.55 + progress * 0.35})`;
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(
+        endPx.x,
+        endPx.y,
+        (enemy.telegraphRadius ?? 2.25) * ppu * 0.55,
+        0,
+        Math.PI * 2,
+      );
+      ctx.stroke();
+      ctx.restore();
+    } else if (enemy.telegraphKind === "supernova-ring") {
+      const novaR = (enemy.telegraphRadius ?? 3.6) * ppu;
+      ctx.save();
+      ctx.fillStyle = `rgba(251, 191, 36, ${0.14 + progress * 0.28})`;
+      ctx.strokeStyle = `rgba(234, 88, 12, ${0.74 + progress * 0.24})`;
+      ctx.lineWidth = 3.6;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, novaR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      drawTimingSweepRing(ctx, sp.x, sp.y, novaR, progress, "#fef3c7");
+      ctx.restore();
+    } else if (enemy.telegraphKind === "glacier-cleave") {
+      const dx = enemy.telegraphTarget.x - enemy.position.x;
+      const dy = enemy.telegraphTarget.y - enemy.position.y;
+      const baseAngle = Math.atan2(dy, dx);
+      const reachPx = (enemy.telegraphRadius ?? 3.1) * ppu;
+      ctx.save();
+      ctx.fillStyle = `rgba(56, 189, 248, ${0.18 + progress * 0.28})`;
+      ctx.strokeStyle = `rgba(14, 165, 233, ${0.68 + progress * 0.3})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(sp.x, sp.y - r * 0.25);
+      ctx.arc(
+        sp.x,
+        sp.y - r * 0.25,
+        reachPx,
+        -(baseAngle + 0.85),
+        -(baseAngle - 0.85),
+        false,
+      );
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    } else if (enemy.telegraphKind === "frost-nova") {
+      const novaR = (enemy.telegraphRadius ?? 3.2) * ppu;
+      ctx.save();
+      ctx.fillStyle = `rgba(56, 189, 248, ${0.14 + progress * 0.26})`;
+      ctx.strokeStyle = `rgba(2, 132, 199, ${0.7 + progress * 0.28})`;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, novaR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      drawTimingSweepRing(ctx, sp.x, sp.y, novaR, progress, "#e0f2fe");
+      ctx.restore();
+    } else if (enemy.telegraphKind === "ice-charge") {
+      const dx = enemy.telegraphTarget.x - enemy.position.x;
+      const dy = enemy.telegraphTarget.y - enemy.position.y;
+      const dist = Math.max(0.01, Math.hypot(dx, dy));
+      const dashDist = Math.min(5.2, Math.max(2.6, dist * 0.96));
+      const endWorld = {
+        x: enemy.position.x + (dx / dist) * dashDist,
+        y: enemy.position.y + (dy / dist) * dashDist,
+      };
+      const endPx = worldToScreen(endWorld, camera, width, height);
+      ctx.save();
+      ctx.strokeStyle = `rgba(56, 189, 248, ${0.34 + progress * 0.44})`;
+      ctx.lineWidth = Math.max(26, r * 1.45);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(sp.x, sp.y - r * 0.2);
+      ctx.lineTo(endPx.x, endPx.y);
+      ctx.stroke();
       ctx.restore();
     } else if (enemy.telegraphKind === "thorn-lunge") {
       const dx = enemy.telegraphTarget.x - enemy.position.x;

@@ -122,9 +122,9 @@ export const PASSIVE_CATALOG = {
     name: "Essence of Bleakness",
   },
   "blood-clemency": {
-    color: "#22c55e",
-    description: "Restore 8% of all outgoing damage dealt as Health.",
-    effect: { kind: "lifesteal", ratio: 0.08 },
+    color: "#dc2626",
+    description: "Restore 1% of outgoing damage dealt as Health.",
+    effect: { kind: "lifesteal", ratio: 0.01 },
     id: "blood-clemency",
     name: "Essence of Clemency",
   },

@@ -23,6 +23,7 @@ export function drawCharacterEvolutionFlair(
   width: number,
   height: number,
   timeSeconds: number,
+  suppressStatPointBadge = false,
 ): void {
   const sp = worldToScreen(playerPos, camera, width, height);
   const ppu = camera.pixelsPerUnit * camera.zoom;
@@ -555,7 +556,7 @@ export function drawCharacterEvolutionFlair(
   const bob = Math.sin(timeSeconds * 5.2) * 4;
   const indicatorOffset = 26;
 
-  if (needsStats) {
+  if (needsStats && !suppressStatPointBadge) {
     const statY = headY - indicatorOffset + bob;
     ctx.save();
     ctx.globalAlpha = Math.max(0, (1 - pingPhase) * 0.8);

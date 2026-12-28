@@ -434,6 +434,7 @@ export class WanderersRoomClient {
    */
   public async startRun(options?: {
     allowLabMutations?: boolean;
+    initialZone?: WanderersStartRunPayload["initialZone"];
     mode?: WanderersRunMode;
     seed?: number;
   }): Promise<WanderersCommandAck> {
@@ -442,6 +443,7 @@ export class WanderersRoomClient {
     }
     const payload: WanderersStartRunPayload = {
       allowLabMutations: options?.allowLabMutations,
+      initialZone: options?.initialZone,
       mode: options?.mode,
       roomId: this.room.id,
       seed: options?.seed,
@@ -504,6 +506,7 @@ export class WanderersRoomClient {
     events?: WanderersCoopSyncPayload["events"];
     player: WanderersCoopSyncPayload["player"];
     world?: WanderersCoopSyncPayload["world"];
+    zone?: WanderersCoopSyncPayload["zone"];
   }): Promise<WanderersCommandAck> {
     const roomId = this.room?.id;
     const runId = this.state.roomState?.runId ?? this.room?.gameState?.runId;
@@ -516,6 +519,7 @@ export class WanderersRoomClient {
       roomId,
       runId,
       world: input.world,
+      zone: input.zone,
     };
     this.coopFramesInFlight += 1;
     let ack: WanderersCommandAck;
@@ -1053,15 +1057,28 @@ export class WanderersRoomClient {
     if (!activeRunId || frame.runId !== activeRunId) {
       return;
     }
-    if (this.state.roomState && this.state.roomState.phase !== frame.phase) {
+    const current = this.state.roomState;
+    // A run only moves from Haven Town into the Tower, never back.
+    if (current?.zone === "wilds" && frame.zone === "home") {
+      return;
+    }
+    if (current) {
+      // Keep the stored zone current, or the next room update would send the
+      // player back to the zone the party already left.
       this.state = {
         ...this.state,
         roomState: {
-          ...this.state.roomState,
+          ...current,
+          partySize: frame.partySize ?? current.partySize,
           phase: frame.phase,
+          towerVotePlayerIds:
+            frame.towerVotePlayerIds ?? current.towerVotePlayerIds,
+          zone: frame.zone ?? current.zone,
         },
       };
-      this.notifyState();
+      if (current.phase !== frame.phase) {
+        this.notifyState();
+      }
     }
     for (const listener of this.coopFrameListeners) {
       listener(frame);

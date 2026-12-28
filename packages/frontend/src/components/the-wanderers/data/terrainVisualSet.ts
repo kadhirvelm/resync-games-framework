@@ -9,8 +9,20 @@ export interface MossrootTerrainImages {
   wallTileVertical: HTMLImageElement | null;
 }
 
+/** Loaded runtime terrain artwork for Frostspire Reach (Act 2 Frost). */
+export interface FrostTerrainImages {
+  bossArenaFloor: HTMLImageElement | null;
+  gatePillar: HTMLImageElement | null;
+  groundTile: HTMLImageElement | null;
+  icePathTile: HTMLImageElement | null;
+  scatterDecals: readonly (HTMLImageElement | null)[];
+  wallTileHorizontal: HTMLImageElement | null;
+  wallTileVertical: HTMLImageElement | null;
+}
+
 /** Loaded runtime terrain artwork for Origin Clearing, Exit Sanctuary, and Haven Town. */
 export interface SanctumTerrainImages {
+  awakeningCave: HTMLImageElement | null;
   gatePillar: HTMLImageElement | null;
   groundTile: HTMLImageElement | null;
   npcMayorRowan: HTMLImageElement | null;
@@ -27,6 +39,7 @@ export interface SanctumTerrainImages {
   wallTileVertical: HTMLImageElement | null;
 }
 
+const FROST_TERRAIN_ROOT = "/the-wanderers/terrain/frost";
 const MOSSROOT_TERRAIN_ROOT = "/the-wanderers/terrain/mossroot";
 const SANCTUM_TERRAIN_ROOT = "/the-wanderers/terrain/sanctum";
 const TOWER_TERRAIN_ROOT = "/the-wanderers/terrain/tower";
@@ -35,6 +48,8 @@ const TOWER_TERRAIN_ROOT = "/the-wanderers/terrain/tower";
 export interface TowerTerrainImages {
   ascendingStairs: HTMLImageElement | null;
   astralGatePillar: HTMLImageElement | null;
+  doorClosed: HTMLImageElement | null;
+  doorOpen: HTMLImageElement | null;
   fireGatePillar: HTMLImageElement | null;
   frostGatePillar: HTMLImageElement | null;
   towerPortal: HTMLImageElement | null;
@@ -45,6 +60,8 @@ export interface TowerTerrainImages {
 export const TOWER_TERRAIN_PATHS = {
   ascendingStairs: `${TOWER_TERRAIN_ROOT}/ascending-stairs.webp`,
   astralGatePillar: `${TOWER_TERRAIN_ROOT}/astral-gate-pillar.webp`,
+  doorClosed: `${TOWER_TERRAIN_ROOT}/door-closed.webp?v=2`,
+  doorOpen: `${TOWER_TERRAIN_ROOT}/door-open.webp?v=2`,
   fireGatePillar: `${TOWER_TERRAIN_ROOT}/fire-gate-pillar.webp`,
   frostGatePillar: `${TOWER_TERRAIN_ROOT}/frost-gate-pillar.webp`,
   towerPortal: "/the-wanderers/ui/tower-portal.png",
@@ -53,6 +70,7 @@ export const TOWER_TERRAIN_PATHS = {
 
 /** Public WebP asset URLs for Sanctum terrain layers, walls, props, NPCs, and floor decals. */
 export const SANCTUM_TERRAIN_PATHS = {
+  awakeningCave: `${SANCTUM_TERRAIN_ROOT}/awakening-cave.webp`,
   gatePillar: `${SANCTUM_TERRAIN_ROOT}/gate-pillar.webp`,
   groundTile: `${SANCTUM_TERRAIN_ROOT}/ground-tile.webp?v=2`,
   npcMayorRowan: `${SANCTUM_TERRAIN_ROOT}/npc-mayor-rowan.webp`,
@@ -72,6 +90,23 @@ export const SANCTUM_TERRAIN_PATHS = {
   ],
   wallTileHorizontal: `${SANCTUM_TERRAIN_ROOT}/wall-tile-horizontal.webp?v=2`,
   wallTileVertical: `${SANCTUM_TERRAIN_ROOT}/wall-tile-vertical.webp?v=2`,
+} as const;
+
+/** Public WebP asset URLs for Frostspire Reach terrain layers, walls, and floor decals. */
+export const FROST_TERRAIN_PATHS = {
+  bossArenaFloor: `${FROST_TERRAIN_ROOT}/boss-arena-floor.webp`,
+  gatePillar: `${TOWER_TERRAIN_ROOT}/frost-gate-pillar.webp`,
+  groundTile: `${FROST_TERRAIN_ROOT}/ground-tile.webp`,
+  icePathTile: `${FROST_TERRAIN_ROOT}/ice-path-tile.webp`,
+  scatterDecals: [
+    `${FROST_TERRAIN_ROOT}/scatter-1-snowdrift.webp`,
+    `${FROST_TERRAIN_ROOT}/scatter-2-ice-shards.webp`,
+    `${FROST_TERRAIN_ROOT}/scatter-3-frost-lichen.webp`,
+    `${FROST_TERRAIN_ROOT}/scatter-4-pebbles.webp`,
+    `${FROST_TERRAIN_ROOT}/scatter-5-pine-sprig.webp`,
+  ],
+  wallTileHorizontal: `${FROST_TERRAIN_ROOT}/wall-tile-horizontal.webp`,
+  wallTileVertical: `${FROST_TERRAIN_ROOT}/wall-tile-vertical.webp`,
 } as const;
 
 /** Public WebP asset URLs for Mossroot Hollow terrain layers, walls, and floor decals. */
@@ -243,6 +278,139 @@ export function getPrescaledMossrootArenaCanvas(
   return canvas;
 }
 
+let cachedFrostImages: FrostTerrainImages | null = null;
+let cachedFrostSnapshot: FrostTerrainImages | null = null;
+let cachedFrostSnapshotVersion = -1;
+const frostWallPatternCache = new WeakMap<
+  CanvasRenderingContext2D,
+  { horizontal?: CanvasPattern | null; vertical?: CanvasPattern | null }
+>();
+let cachedFrostArenaCanvas: {
+  canvas: HTMLCanvasElement;
+  pixelSize: number;
+  source: HTMLImageElement;
+} | null = null;
+
+const EMPTY_FROST_TERRAIN_IMAGES: FrostTerrainImages = {
+  bossArenaFloor: null,
+  gatePillar: null,
+  groundTile: null,
+  icePathTile: null,
+  scatterDecals: [],
+  wallTileHorizontal: null,
+  wallTileVertical: null,
+};
+
+/**
+ * Starts loading the hand-drawn Frostspire Reach terrain artwork once in the
+ * browser and returns the current ready images (`null` while still decoding so
+ * procedural rendering stays active as a seamless fallback).
+ * @returns Loaded Frost terrain image slots
+ */
+export function getFrostTerrainImages(): FrostTerrainImages {
+  if (typeof Image === "undefined") {
+    return EMPTY_FROST_TERRAIN_IMAGES;
+  }
+  if (!cachedFrostImages) {
+    cachedFrostImages = {
+      bossArenaFloor: loadImage(FROST_TERRAIN_PATHS.bossArenaFloor),
+      gatePillar: loadImage(FROST_TERRAIN_PATHS.gatePillar),
+      groundTile: loadImage(FROST_TERRAIN_PATHS.groundTile),
+      icePathTile: loadImage(FROST_TERRAIN_PATHS.icePathTile),
+      scatterDecals: FROST_TERRAIN_PATHS.scatterDecals.map(loadImage),
+      wallTileHorizontal: loadImage(FROST_TERRAIN_PATHS.wallTileHorizontal),
+      wallTileVertical: loadImage(FROST_TERRAIN_PATHS.wallTileVertical),
+    };
+  }
+  if (cachedFrostSnapshot && cachedFrostSnapshotVersion === loadedVersion) {
+    return cachedFrostSnapshot;
+  }
+  cachedFrostSnapshotVersion = loadedVersion;
+  cachedFrostSnapshot = {
+    bossArenaFloor: isReady(cachedFrostImages.bossArenaFloor)
+      ? cachedFrostImages.bossArenaFloor
+      : null,
+    gatePillar: isReady(cachedFrostImages.gatePillar)
+      ? cachedFrostImages.gatePillar
+      : null,
+    groundTile: isReady(cachedFrostImages.groundTile)
+      ? cachedFrostImages.groundTile
+      : null,
+    icePathTile: isReady(cachedFrostImages.icePathTile)
+      ? cachedFrostImages.icePathTile
+      : null,
+    scatterDecals: cachedFrostImages.scatterDecals.filter(isReady),
+    wallTileHorizontal: isReady(cachedFrostImages.wallTileHorizontal)
+      ? cachedFrostImages.wallTileHorizontal
+      : null,
+    wallTileVertical: isReady(cachedFrostImages.wallTileVertical)
+      ? cachedFrostImages.wallTileVertical
+      : null,
+  };
+  return cachedFrostSnapshot;
+}
+
+/**
+ * Returns a cached `CanvasPattern` for Frostspire Reach snow-capped masonry
+ * walls so the 60fps loop never calls `ctx.createPattern` per wall segment.
+ * @param ctx - Active 2D rendering context
+ * @param isHorizontal - Whether the wall runs primarily along X
+ * @returns Cached repeating pattern, or `null` while still loading
+ */
+export function getFrostWallPattern(
+  ctx: CanvasRenderingContext2D,
+  isHorizontal: boolean,
+): { image: HTMLImageElement; pattern: CanvasPattern } | null {
+  const art = getFrostTerrainImages();
+  const img = isHorizontal ? art.wallTileHorizontal : art.wallTileVertical;
+  if (!img) return null;
+  let entry = frostWallPatternCache.get(ctx);
+  if (!entry) {
+    entry = {};
+    frostWallPatternCache.set(ctx, entry);
+  }
+  const key = isHorizontal ? "horizontal" : "vertical";
+  if (entry[key] === undefined) {
+    entry[key] = ctx.createPattern(img, "repeat");
+  }
+  const pattern = entry[key];
+  return pattern ? { image: img, pattern } : null;
+}
+
+/**
+ * Pre-scales the `2048×2048` Frostspire Reach boss arena floor medallion once
+ * at exact device pixel size so every 60fps frame blits a `1:1` bitmap.
+ * @param targetDevicePx - Desired square pixel width/height on screen
+ * @returns Pre-scaled canvas, or `null` while still loading
+ */
+export function getPrescaledFrostArenaCanvas(
+  targetDevicePx: number,
+): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  const source = getFrostTerrainImages().bossArenaFloor;
+  if (!source) return null;
+  const clampedPx = Math.max(64, Math.min(2048, Math.round(targetDevicePx)));
+  if (
+    cachedFrostArenaCanvas &&
+    cachedFrostArenaCanvas.source === source &&
+    Math.abs(cachedFrostArenaCanvas.pixelSize - clampedPx) <= 2
+  ) {
+    return cachedFrostArenaCanvas.canvas;
+  }
+  const canvas =
+    cachedFrostArenaCanvas?.canvas ?? document.createElement("canvas");
+  canvas.width = clampedPx;
+  canvas.height = clampedPx;
+  const cctx = canvas.getContext("2d");
+  if (!cctx) return null;
+  cctx.clearRect(0, 0, clampedPx, clampedPx);
+  cctx.imageSmoothingEnabled = true;
+  cctx.imageSmoothingQuality = "high";
+  cctx.drawImage(source, 0, 0, clampedPx, clampedPx);
+  cachedFrostArenaCanvas = { canvas, pixelSize: clampedPx, source };
+  return canvas;
+}
+
 let cachedSanctumImages: SanctumTerrainImages | null = null;
 let cachedSanctumSnapshot: SanctumTerrainImages | null = null;
 let cachedSanctumSnapshotVersion = -1;
@@ -252,6 +420,7 @@ const sanctumWallPatternCache = new WeakMap<
 >();
 
 const EMPTY_SANCTUM_TERRAIN_IMAGES: SanctumTerrainImages = {
+  awakeningCave: null,
   gatePillar: null,
   groundTile: null,
   npcMayorRowan: null,
@@ -280,6 +449,7 @@ export function getSanctumTerrainImages(): SanctumTerrainImages {
   }
   if (!cachedSanctumImages) {
     cachedSanctumImages = {
+      awakeningCave: loadImage(SANCTUM_TERRAIN_PATHS.awakeningCave),
       gatePillar: loadImage(SANCTUM_TERRAIN_PATHS.gatePillar),
       groundTile: loadImage(SANCTUM_TERRAIN_PATHS.groundTile),
       npcMayorRowan: loadImage(SANCTUM_TERRAIN_PATHS.npcMayorRowan),
@@ -301,6 +471,9 @@ export function getSanctumTerrainImages(): SanctumTerrainImages {
   }
   cachedSanctumSnapshotVersion = loadedVersion;
   cachedSanctumSnapshot = {
+    awakeningCave: isReady(cachedSanctumImages.awakeningCave)
+      ? cachedSanctumImages.awakeningCave
+      : null,
     gatePillar: isReady(cachedSanctumImages.gatePillar)
       ? cachedSanctumImages.gatePillar
       : null,
@@ -381,6 +554,8 @@ const towerWallPatternCache = new WeakMap<
 const EMPTY_TOWER_IMAGES: TowerTerrainImages = {
   ascendingStairs: null,
   astralGatePillar: null,
+  doorClosed: null,
+  doorOpen: null,
   fireGatePillar: null,
   frostGatePillar: null,
   towerPortal: null,
@@ -401,6 +576,8 @@ export function getTowerTerrainImages(): TowerTerrainImages {
     cachedTowerImages = {
       ascendingStairs: loadImage(TOWER_TERRAIN_PATHS.ascendingStairs),
       astralGatePillar: loadImage(TOWER_TERRAIN_PATHS.astralGatePillar),
+      doorClosed: loadImage(TOWER_TERRAIN_PATHS.doorClosed),
+      doorOpen: loadImage(TOWER_TERRAIN_PATHS.doorOpen),
       fireGatePillar: loadImage(TOWER_TERRAIN_PATHS.fireGatePillar),
       frostGatePillar: loadImage(TOWER_TERRAIN_PATHS.frostGatePillar),
       towerPortal: loadImage(TOWER_TERRAIN_PATHS.towerPortal),
@@ -417,6 +594,12 @@ export function getTowerTerrainImages(): TowerTerrainImages {
       : null,
     astralGatePillar: isReady(cachedTowerImages.astralGatePillar)
       ? cachedTowerImages.astralGatePillar
+      : null,
+    doorClosed: isReady(cachedTowerImages.doorClosed)
+      ? cachedTowerImages.doorClosed
+      : null,
+    doorOpen: isReady(cachedTowerImages.doorOpen)
+      ? cachedTowerImages.doorOpen
       : null,
     fireGatePillar: isReady(cachedTowerImages.fireGatePillar)
       ? cachedTowerImages.fireGatePillar

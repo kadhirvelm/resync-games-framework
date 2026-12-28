@@ -16,6 +16,10 @@ import {
   getItemSellPrice,
   removeFromBackpackSlot,
 } from "./inventory";
+import {
+  getPackLootCategoryLabel,
+  getPackLootDestinationNote,
+} from "./relicReveal";
 import type { GridPoint } from "./wandererSimulation";
 import {
   getWeaponBaseById,
@@ -657,6 +661,10 @@ export function collectNearestWorldLoot(
   }
 
   const qtyLabel = added.added > 1 ? ` ×${added.added}` : "";
+  const categoryLabel = getPackLootCategoryLabel(target.definition.category);
+  const destinationNote = getPackLootDestinationNote(
+    target.definition.category,
+  );
   const remainingLootPickups: WorldLootPickup[] = [];
   for (const loot of pickups) {
     if (loot.id !== target.id) {
@@ -686,21 +694,21 @@ export function collectNearestWorldLoot(
           id: `loot-ft-${nextEffectId}`,
           point: { x: target.point.x, y: target.point.y + 0.35 },
           remainingSeconds: 0.95,
-          text: `+${target.definition.name}${qtyLabel} · Pack`,
+          text: `+${target.definition.name}${qtyLabel} (${categoryLabel})`,
         },
       ],
       lootPickups: remainingLootPickups,
       nextEffectId,
       toast: {
         accentColor: accent,
-        body: `${target.definition.description} Stashed in your Pack.`,
+        body: `${target.definition.description} ${destinationNote}`,
         id: `pack:${target.id}:${nextEffectId}`,
         remainingSeconds: 3.6,
         target: {
           itemId: target.definition.id,
           page: "Pack",
         },
-        title: `Pack Find · ${target.definition.name}${qtyLabel}`,
+        title: `${categoryLabel} · ${target.definition.name}${qtyLabel} → Pack`,
       },
     },
     lootId: target.id,

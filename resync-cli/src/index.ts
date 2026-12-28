@@ -13,7 +13,8 @@ import { runTests } from "./actions/runTests";
 const program = new Command()
   .name("resync")
   .description("Resync Game Framework CLI — useful tasks for the monorepo")
-  .version("0.1.0");
+  .version("0.1.0")
+  .enablePositionalOptions();
 
 program
   .command("ensure-env")
@@ -80,8 +81,10 @@ program
   )
   .argument(
     "[args...]",
-    "The arguments to pass to the test, useful for specifying a specific test file to run",
+    "Arguments or bun test flags (e.g. file paths or --changed)",
   )
+  .allowUnknownOption(true)
+  .passThroughOptions()
   .action(runTests);
 
 program

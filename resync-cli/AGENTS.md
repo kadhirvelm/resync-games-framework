@@ -14,7 +14,7 @@ Builds the `resync` command invoked across the repo via `bun run resync <command
 | `resync ensure-env` / `resync load-env`               | Adds missing `.env` defaults without overwriting / loads `.env` into process env.                                                                                       |
 | `resync database <script>`                            | Runs a `packages/database` script with `.env` loaded.                                                                                                                   |
 | `resync check-migrations`                             | Verifies migrations match Prisma schema (used in CI).                                                                                                                   |
-| `resync run-tests <frontend\|backend\|all> [args...]` | Resets the `test` DB for backend runs, then runs `bun test`.                                                                                                            |
+| `resync run-tests <frontend\|backend\|all> [args...]` | Resets the `test` DB for backend runs, then runs `bun test` (supports `--changed` / `--changed=<ref>` with automatic `--pass-with-no-tests`).                           |
 | `resync cd <package>`                                 | Prints path to `packages/<package>`, `resync-cli`, or `root`.                                                                                                           |
 
 ## Rebuilding the CLI

@@ -5,11 +5,13 @@ import {
   ECHO_LIFETIME_SECONDS,
   ECHO_NAMES,
   type EvolutionSkillPair,
+  FROST_PYLON_MAX_LIFETIME_SECONDS,
 } from "./evolutionSkillDefs/types";
 import { verdantSkills } from "./evolutionSkillDefs/verdant";
 
 export {
   applySproutEmpowerToStrike,
+  DEFAULT_FROST_PYLON_SPEC,
   ECHO_EXPIRY_RADIUS,
   ECHO_EXPIRY_SCALE,
   ECHO_LIFETIME_SECONDS,
@@ -26,6 +28,9 @@ export {
   type EvolutionStrike,
   type EvolutionVersus,
   type EvolutionVfxSlot,
+  FROST_PYLON_MAX_LIFETIME_SECONDS,
+  type FrostPylonShatterExtra,
+  type FrostPylonSpec,
 } from "./evolutionSkillDefs/types";
 
 /** All 39 skill pairs, keyed by `<affinity>-1` or branching form ID. */
@@ -79,7 +84,11 @@ export function findEvolutionSkillByAbilityId(
  * @returns Short note describing when unspent Echoes burst on their own
  */
 export function formatEvolutionEchoExpiryNote(affinity: AffinityPath): string {
-  return `Unspent ${ECHO_NAMES[affinity].plural} burst after ${ECHO_LIFETIME_SECONDS}s.`;
+  const lifetime =
+    affinity === "frost"
+      ? FROST_PYLON_MAX_LIFETIME_SECONDS
+      : ECHO_LIFETIME_SECONDS;
+  return `Unspent ${ECHO_NAMES[affinity].plural} burst after ${lifetime}s.`;
 }
 
 /**

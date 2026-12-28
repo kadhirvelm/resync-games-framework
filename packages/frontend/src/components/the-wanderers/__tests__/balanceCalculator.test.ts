@@ -114,8 +114,10 @@ describe("balanceCalculator & sandbox helpers", () => {
         (f) => getBiomeElementAt(f.point, world) === biome,
       );
 
-      // Every stage has 1 Alpha elite (+1 bonus stat point) and 1 stage boss
-      expect(mobs.filter((e) => e.isAlpha).length).toBe(1);
+      // Earth & Frost have 1 Alpha elite; Fire has 2 Alpha elites (Phoenix + Fire Elemental)
+      expect(mobs.filter((e) => e.isAlpha).length).toBe(
+        biome === "fire" ? 2 : 1,
+      );
       expect(bosses.length).toBe(1);
 
       const enemyXp = (e: (typeof state.enemies)[number]) => {

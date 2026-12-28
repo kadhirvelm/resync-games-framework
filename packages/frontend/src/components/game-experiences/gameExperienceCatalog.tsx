@@ -112,10 +112,13 @@ export const gameExperienceCatalog = [
     artwork: {
       accent: "#4a78c2",
       glow: "#f5c542",
-      label: "A pencil mark over a clean X-Y coordinate grid",
+      image: "/the-wanderers/library-card.webp",
+      imagePosition: "center 86%",
+      label:
+        "A lone white Egg Wanderer standing at a lantern-lit signpost before a mossy Ascension Tower with a glowing violet portal",
       monogram: "✎",
     },
-    capabilities: { generatedAssets: true, localSaves: false },
+    capabilities: { generatedAssets: true, localSaves: true },
     description:
       "Explore a sunlit sketchbook world with fluid movement, a buffered dodge, and a fog-of-war minimap.",
     entry: TheWanderersExperience,

@@ -37,9 +37,9 @@ export interface AbilityKeywordTooltip {
 }
 
 const KEYWORD_PATTERN =
-  /([+-]?\d+(?:\.\d+)?(?:x|s|m|%)|\b(?:doubles?|triples?)\b|\b(?:Seeds?|Cinders?|Crystals?)\b|\b(?:poisons?|poisoned|poisoning|burns?|burning|burned|chills?|chilled|freezes?|freezing|frozen|stuns?|stunned|stunning|slows?|slowed|slowing)\b|\b(?:heals?|healing|healed|barriers?)\b)/gi;
+  /([+-]?\d+(?:\.\d+)?(?:x|s|m|%)|\b(?:doubles?|triples?)\b|\b(?:Seeds?|Wisps?|Cinders?|Crystals?)\b|\b(?:poisons?|poisoned|poisoning|burns?|burning|burned|chills?|chilled|freezes?|freezing|frozen|stuns?|stunned|stunning|slows?|slowed|slowing)\b|\b(?:heals?|healing|healed|barriers?)\b)/gi;
 
-const ECHO_WORD = /^(?:seeds?|cinders?|crystals?)$/i;
+const ECHO_WORD = /^(?:seeds?|wisps?|cinders?|crystals?)$/i;
 const STATUS_WORD =
   /^(?:poisons?|poisoned|poisoning|burns?|burning|burned|chills?|chilled|freezes?|freezing|frozen|stuns?|stunned|stunning|slows?|slowed|slowing)$/i;
 const SUPPORT_WORD = /^(?:heals?|healing|healed|barriers?)$/i;
@@ -365,12 +365,12 @@ export function resolveKeywordTooltip(
     };
   }
 
-  if (lower.startsWith("cinder")) {
+  if (lower.startsWith("wisp") || lower.startsWith("cinder")) {
     return {
-      detail: `Unspent Cinders burst automatically after ${ECHO_LIFETIME_SECONDS}s.`,
+      detail: `Unspent Wisps burst automatically after ${ECHO_LIFETIME_SECONDS}s.`,
       summary:
-        "Fire Echo planted by movement skills. Cast a Fire ability to detonate all live Cinders.",
-      title: "Cinders",
+        "Fire Echo orbiting you from movement skills. Cast a Fire ability to unleash all orbiting Wisps.",
+      title: "Fire Wisps",
     };
   }
 

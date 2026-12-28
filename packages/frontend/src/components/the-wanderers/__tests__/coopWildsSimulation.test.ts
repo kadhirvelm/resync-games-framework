@@ -24,7 +24,10 @@ import {
   setEquippedAbilityAtSlot,
   stepGameplayLoop,
 } from "../logic/gameplayLoop";
-import { createWildsGameplayState } from "../logic/homeTown";
+import {
+  ascendTowerStaircasePortal,
+  createWildsGameplayState,
+} from "../logic/homeTown";
 import { liveCollision } from "../logic/livePower";
 import {
   applyAttackLunge,
@@ -36,7 +39,11 @@ import {
 } from "../logic/wandererSimulation";
 import { spawnWorldWeaponPickup } from "../logic/weaponGems";
 import { collectNearestWorldLoot } from "../logic/wildsLoot";
-import { generateSketchWorld, resolveWorldPosition } from "../logic/worldMap";
+import {
+  generateSketchWorld,
+  getTowerFloorForX,
+  resolveWorldPosition,
+} from "../logic/worldMap";
 
 const world = generateSketchWorld();
 const resolvePos = (pt: GridPoint) => resolveWorldPosition(pt, world);
@@ -624,8 +631,8 @@ describe("Co-op Full Wilds 60fps Simulation & Synchronization Audit", () => {
     expect(host.game.runStatus).toBe("dead");
     expect(ally.game.runStatus).toBe("dead");
 
-    // Packet size budget audit: every single sync packet stays compact (< 32 KiB across 76 multi-room enemies)
-    expect(sim.maxPacketBytes).toBeLessThan(32 * 1024);
+    // Packet size budget audit: every single sync packet stays compact (< 64 KiB across 138 multi-room enemies)
+    expect(sim.maxPacketBytes).toBeLessThan(64 * 1024);
   });
 
   test("6. Boss Arena awakening & shared two-player boss fight: non-host enters Mossroot Golem arena, awakens boss for party, and both players' damage combines accurately", () => {
@@ -836,5 +843,155 @@ describe("Co-op Full Wilds 60fps Simulation & Synchronization Audit", () => {
       expect(ally.game.pendingEvolutionChoice).toBe(true);
       expect(host.game.pendingEvolutionChoice).toBe(true);
     }
+  });
+
+  test("8. Full Tower floor progression: Origin Clearing -> Floor 1 -> Boss kill -> Rest Landing -> Floor 2 Frostspire", () => {
+    const sim = new CoopWildsSimulator([
+      { id: "host-a", isHost: true, name: "Host" },
+      { id: "ally-b", name: "Ally" },
+    ]);
+    const [host, ally] = sim.peers;
+    if (!host || !ally) return;
+
+    // 1. Both start in Tower Base · Origin Clearing (x < -224)
+    expect(getTowerFloorForX(host.actor.position.x).shortLabel).toBe("BASE");
+    expect(getTowerFloorForX(ally.actor.position.x).shortLabel).toBe("BASE");
+
+    // 2. Floor 2 staircase is sealed before Mossroot Golem is defeated
+    expect(
+      ascendTowerStaircasePortal(host.game, host.actor, "npc-stairs-floor-2")
+        .ok,
+    ).toBe(false);
+
+    // 3. Both climb npc-stairs-floor-1 into Floor 1 · Mossroot Hollow
+    const hostF1 = ascendTowerStaircasePortal(
+      host.game,
+      host.actor,
+      "npc-stairs-floor-1",
+    );
+    const allyF1 = ascendTowerStaircasePortal(
+      ally.game,
+      ally.actor,
+      "npc-stairs-floor-1",
+    );
+    expect(hostF1.ok).toBe(true);
+    expect(allyF1.ok).toBe(true);
+    host.game = hostF1.gameplay;
+    host.actor = hostF1.wanderer;
+    ally.game = allyF1.gameplay;
+    ally.actor = allyF1.wanderer;
+    expect(getTowerFloorForX(host.actor.position.x).shortLabel).toBe("FLOOR 1");
+    expect(getTowerFloorForX(ally.actor.position.x).shortLabel).toBe("FLOOR 1");
+
+    // 4. Ally lands the killing blow on Mossroot Golem in its final phase -> staircase unseals for BOTH players
+    host.game = {
+      ...host.game,
+      enemies: host.game.enemies.map((e) =>
+        e.id === "boss-meadow-golem" && e.bossRuntime
+          ? {
+              ...e,
+              bossActivated: true,
+              bossRevealSeconds: 0,
+              bossRuntime: {
+                ...e.bossRuntime,
+                activePhaseIndex: 2,
+                triggeredPhaseIndices: [0, 1, 2],
+              },
+              health: 10,
+            }
+          : e,
+      ),
+    };
+    ally.game = {
+      ...ally.game,
+      enemies: ally.game.enemies.map((e) =>
+        e.id === "boss-meadow-golem" && e.bossRuntime
+          ? {
+              ...e,
+              bossActivated: true,
+              bossRevealSeconds: 0,
+              bossRuntime: {
+                ...e.bossRuntime,
+                activePhaseIndex: 2,
+                triggeredPhaseIndices: [0, 1, 2],
+              },
+              health: 10,
+            }
+          : e,
+      ),
+    };
+    host.session.lastObservedGameplay = host.game;
+    ally.session.lastObservedGameplay = ally.game;
+
+    const golem = ally.game.enemies.find((e) => e.id === "boss-meadow-golem");
+    expect(golem).toBeDefined();
+    if (!golem) return;
+    ally.actor = {
+      ...ally.actor,
+      position: { x: golem.position.x - 1.2, y: golem.position.y },
+    };
+    const finisher = requestBasicAttack(
+      { ...ally.game, attackCooldownSeconds: 0 },
+      ally.actor.position,
+      { x: 1, y: 0 },
+      resolvePos,
+      undefined,
+      1,
+    );
+    ally.game = finisher.gameplay;
+    sim.stepFrames(30);
+
+    // 5. Both climb npc-stairs-floor-2 -> Moss-Frost Rest Landing -> npc-stairs-landing-1-2 -> Floor 2 · Frostspire Reach
+    const hostRest = ascendTowerStaircasePortal(
+      host.game,
+      host.actor,
+      "npc-stairs-floor-2",
+    );
+    const allyRest = ascendTowerStaircasePortal(
+      ally.game,
+      ally.actor,
+      "npc-stairs-floor-2",
+    );
+    expect(hostRest.ok).toBe(true);
+    expect(allyRest.ok).toBe(true);
+    expect(getTowerFloorForX(hostRest.wanderer.position.x).shortLabel).toBe(
+      "LANDING 1",
+    );
+    expect(getTowerFloorForX(allyRest.wanderer.position.x).shortLabel).toBe(
+      "LANDING 1",
+    );
+
+    const hostF2 = ascendTowerStaircasePortal(
+      hostRest.gameplay,
+      hostRest.wanderer,
+      "npc-stairs-landing-1-2",
+    );
+    const allyF2 = ascendTowerStaircasePortal(
+      allyRest.gameplay,
+      allyRest.wanderer,
+      "npc-stairs-landing-1-2",
+    );
+    expect(hostF2.ok).toBe(true);
+    expect(allyF2.ok).toBe(true);
+    host.game = hostF2.gameplay;
+    host.actor = hostF2.wanderer;
+    ally.game = allyF2.gameplay;
+    ally.actor = allyF2.wanderer;
+
+    expect(getTowerFloorForX(host.actor.position.x).name).toBe(
+      "Frostspire Reach",
+    );
+    expect(getTowerFloorForX(ally.actor.position.x).name).toBe(
+      "Frostspire Reach",
+    );
+    sim.stepFrames(20);
+
+    // Frostbound Monolith (Act 2 boss) is present on both Host and Guest in Floor 2
+    expect(
+      host.game.enemies.some((e) => e.id === "zone-boss-frost-colossus"),
+    ).toBe(true);
+    expect(
+      ally.game.enemies.some((e) => e.id === "zone-boss-frost-colossus"),
+    ).toBe(true);
   });
 });
