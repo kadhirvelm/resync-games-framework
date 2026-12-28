@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   getEvolutionBranchOptions,
   getEvolutionTierSpec,
@@ -37,6 +39,10 @@ import {
 } from "../logic/weaponGems";
 import { gearPlacements, nearbyGear, takeGear } from "../logic/weaponGems/loot";
 import { generateSketchWorld } from "../logic/worldMap";
+import {
+  EvolutionChoiceModal,
+  getDefaultEvolutionLoadoutChoice,
+} from "../views/EvolutionChoiceModal";
 
 describe("Egg Critter Evolutions (Lv. 10 / 20 / 30) & Class RMB Slot", () => {
   test("unlocks evolution tiers strictly at Levels 10, 20, and 30", () => {
@@ -397,7 +403,7 @@ describe("Egg Critter Evolutions (Lv. 10 / 20 / 30) & Class RMB Slot", () => {
     }
     expect(allTier3Ids.size).toBe(27);
 
-    // Tank branch: Ember Giant -> Cinder Titan -> Inferno Behemoth
+    // Tank branch: Ember Giant -> Cinder Titan -> Inferno Maw
     let tank = createInitialGameplayState(DEFAULT_WANDERER_CONFIG, 1);
     tank = { ...tank, level: 30, pendingEvolutionChoice: true };
     tank = selectEvolutionChoice(tank, "ember").gameplay;
@@ -554,6 +560,32 @@ describe("Egg Critter Evolutions (Lv. 10 / 20 / 30) & Class RMB Slot", () => {
       equipMovement: false,
     });
     expect(getEquippedAbilityInSlot(lockedAttempt.gameplay, 2)).toBeUndefined();
+  });
+
+  test("EvolutionChoiceModal defaults both offered ability and movement to equipped with opt-out controls", () => {
+    expect(getDefaultEvolutionLoadoutChoice(1, true)).toEqual({
+      classAbilitySlot: 1,
+      equipMovement: true,
+    });
+    expect(getDefaultEvolutionLoadoutChoice(2, true)).toEqual({
+      classAbilitySlot: 2,
+      equipMovement: true,
+    });
+    expect(getDefaultEvolutionLoadoutChoice(3, false)).toEqual({
+      classAbilitySlot: 3,
+      equipMovement: false,
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(EvolutionChoiceModal, {
+        nextTier: 1,
+        onSelect: () => {},
+      }),
+    );
+    expect(html).toContain("Equipped → RMB");
+    expect(html).toContain("Equipped → SPACE");
+    expect(html).toContain("Click to revert and keep previous movement");
+    expect(html).toContain("Keep Current");
   });
 
   test("every Tier-1 evolution grants meaningful stat upgrades beyond visuals", () => {

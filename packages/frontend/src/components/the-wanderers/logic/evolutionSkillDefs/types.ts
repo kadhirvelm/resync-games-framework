@@ -19,19 +19,26 @@ import type { ProjectileModifier } from "../rangedProjectiles";
 /** Hand-drawn VFX slots stored under `public/the-wanderers/vfx/evolution-skills/`. */
 export const EVOLUTION_VFX_SLOTS = [
   "evo-aegis",
+  "evo-archmage-burst",
+  "evo-archmage-circle",
+  "evo-archmage-fireball",
+  "evo-archmage-pyre",
   "evo-aurora",
   "evo-basalt",
+  "evo-basalt-pillar",
   "evo-beast-form",
   "evo-beast-shift",
   "evo-blizzard",
   "evo-bluefire",
   "evo-briar-snare",
+  "evo-cataclysm-scorch",
   "evo-cinder",
   "evo-crag-boulder",
   "evo-crag-burst",
   "evo-crag-roll-shell",
   "evo-crystal",
   "evo-fissure",
+  "evo-flame-aura",
   "evo-frost-star",
   "evo-guillotine-blade",
   "evo-ice-spires",
@@ -47,20 +54,36 @@ export const EVOLUTION_VFX_SLOTS = [
   "evo-obelisk-shell",
   "evo-petals",
   "evo-phoenix",
+  "evo-phoenix-blast-wave",
+  "evo-phoenix-feather",
+  "evo-phoenix-fire-trail",
+  "evo-phoenix-flame-patch",
+  "evo-phoenix-impact-burst",
+  "evo-phoenix-slide-flame",
+  "evo-phoenix-swoop-form",
+  "evo-pyre-bomb",
+  "evo-pyre-cannonball",
   "evo-quake-crater",
   "evo-quake-wave",
   "evo-reap",
   "evo-roots",
   "evo-seed",
   "evo-snare",
+  "evo-solar-wheel-tornado",
   "evo-solstice-burst",
   "evo-solstice-day-petal",
   "evo-solstice-night-petal",
   "evo-spores",
+  "evo-starfall-comet",
+  "evo-starfall-crater",
+  "evo-starfall-star",
   "evo-stone",
   "evo-sun",
   "evo-tectonic-burst",
   "evo-tectonic-line",
+  "evo-walking-volcano",
+  "evo-wildfire-phantom",
+  "evo-wisp-king-form",
   "evo-worldtree",
   "evo-worldtree-canopy",
 ] as const;
@@ -70,12 +93,19 @@ export type EvolutionVfxSlot = (typeof EVOLUTION_VFX_SLOTS)[number];
 
 /** Generated sound cues. Each doubles as its Workshop audio clip ID. */
 export const EVOLUTION_CUES = [
+  "evo-archmage-drift",
+  "evo-archmage-impact",
+  "evo-archmage-storm",
   "evo-aurora",
+  "evo-basalt-crown-rise",
+  "evo-basalt-fireball",
   "evo-blizzard",
   "evo-boulder-clack",
   "evo-boulder-crumble",
   "evo-bramble",
   "evo-briar-ambush",
+  "evo-cataclysm-burst",
+  "evo-cataclysm-inhale",
   "evo-cinder-plant",
   "evo-cinder-pop",
   "evo-citadel-ward",
@@ -102,16 +132,26 @@ export const EVOLUTION_CUES = [
   "evo-obelisk-shatter",
   "evo-petals",
   "evo-phoenix",
+  "evo-phoenix-land",
+  "evo-phoenix-launch",
   "evo-quake",
   "evo-reap",
   "evo-seed-bloom",
   "evo-seed-plant",
   "evo-shards",
+  "evo-solar-sun",
   "evo-spores",
   "evo-stag-charge",
+  "evo-starfall-hop",
+  "evo-starfall-impact",
   "evo-sun",
   "evo-tectonic-burst",
   "evo-tectonic-tear",
+  "evo-warlord-blast",
+  "evo-warlord-stampede",
+  "evo-wildfire-burst",
+  "evo-wildfire-flash",
+  "evo-wildfire-phantom-hit",
   "evo-worldtree",
 ] as const;
 
@@ -145,6 +185,50 @@ export interface EvolutionInfect {
   seconds: number;
   /** World-unit reach for infecting nearby neighbors. */
   spreadRadius: number;
+}
+
+/**
+ * Contagious death-spread curse that applies a DoT, spreads to nearby enemies on
+ * death for `generations` hops, and raises a temporary companion on each kill.
+ */
+export interface EvolutionDeathCurse {
+  /** Companion archetype raised when a cursed enemy dies. */
+  archetypeId?: "bluefire-skull" | "grove-leshy";
+  /** Visual accent color for spread & raise bursts. */
+  color?: string;
+  /** Audio cue emitted when the curse spreads or raises a companion. */
+  cue?: EvolutionCue;
+  /** Damage per second as a ratio of Attack. */
+  damagePerSecondRatio: number;
+  /** Maximum hop count to neighboring enemies when cursed foes die. */
+  generations: number;
+  /** Hard cap on concurrent summoned companions raised by this curse. */
+  maxSkulls: number;
+  /** Duration on each cursed host in seconds. */
+  seconds: number;
+  /** Damage ratio of Attack per attack fired by each raised companion. */
+  skullBoltScale: number;
+  /** Duration in seconds that each raised companion follows the caster. */
+  skullLifetimeSeconds: number;
+  /** World-unit reach for spreading the curse to nearby enemies on death. */
+  spreadRadius: number;
+  /** Optional hand-drawn VFX slot rendered on spread and companion rise. */
+  vfx?: EvolutionVfxSlot;
+}
+
+/** Backwards-compatible alias for {@link EvolutionDeathCurse}. */
+export type EvolutionBluefireCurse = EvolutionDeathCurse;
+
+/** Grounded beacon anchor planted by a burst (e.g. Starfall craters, ice anchors, waystones). */
+export interface EvolutionBeaconSpec {
+  /** Optional hand-drawn ground crater/decal VFX slot. */
+  craterVfx?: EvolutionVfxSlot;
+  /** Seconds the beacon remains embedded on the ground before fading (default `10`). */
+  durationSeconds?: number;
+  /** Optional radial scatter distance (world units) for repeated beacons. */
+  scatterRadius?: number;
+  /** Optional hand-drawn upright beacon sprite VFX slot. */
+  visualSlot?: EvolutionVfxSlot;
 }
 
 /** Optional signature payoff triggered when the player dashes into a Frost Crystal Pylon. */
@@ -262,12 +346,39 @@ export const DEFAULT_FROST_PYLON_SPEC = {
 /** One thing a skill can do at a point. */
 export type EvolutionStrike =
   | {
+      /** Base number of turret pillars forming the arc before consuming Echoes. */
+      basePillars: number;
+      /** Extra pillars added per consumed Echo. */
+      extraPillarsPerEcho: number;
+      /** Seconds between each pillar's projectile shot. */
+      fireIntervalSeconds: number;
+      /** Target acquisition range in world units for each pillar's shots. */
+      fireRange: number;
+      /** Optional hand-drawn VFX slot for each rising/sinking pillar. */
+      pillarVfx?: EvolutionVfxSlot;
+      /** Projectile damage as a ratio of Attack. */
+      projectileScale: number;
+      /** Optional hand-drawn VFX slot for fired projectiles. */
+      projectileVfx?: EvolutionVfxSlot;
+      kind: "pillar-formation";
+      /** Seconds the pillar formation remains active before sinking. */
+      seconds: number;
+      /** Optional audio cue emitted when a pillar fires. */
+      shotCue?: EvolutionCue;
+      /** Optional status rider applied by fired projectiles. */
+      status?: EvolutionStatus;
+    }
+  | {
+      /** Optional contagious death-spread + on-death summon curse. */
+      deathCurse?: EvolutionDeathCurse;
       /** Optional contagious mycelium infection rider applied on hit. */
       infect?: EvolutionInfect;
       kind: "burst";
-      /** Positive pushes away from the point, negative pulls toward it. */
       /** Ensures hit enemies are pushed out to at least this distance from `pushFromCenter` origin. */
       minOuterPushRadius?: number;
+      /** When set, embeds a grounded beacon & crater decal on impact for beacon-hop movements. */
+      plantBeacon?: EvolutionBeaconSpec;
+      /** Positive pushes away from the point, negative pulls toward it. */
       push?: number;
       /** Pushes hit enemies radially away from the cast center instead of each ring spike. */
       pushFromCenter?: boolean;
@@ -297,7 +408,47 @@ export type EvolutionStrike =
       seconds: number;
     }
   | { kind: "clear-shots"; push: number; radius: number }
-  | { kind: "haste"; ratio: number; seconds: number }
+  | {
+      /** Consumes matching live Echoes at cast time to boost this speed buff. */
+      consumeEchoes?: {
+        /** Extra duration in seconds added per consumed Echo. */
+        durationSecondsPerEcho: number;
+        /** Extra movement speed ratio added per consumed Echo. */
+        ratioPerEcho: number;
+      };
+      kind: "haste";
+      ratio: number;
+      seconds: number;
+    }
+  | {
+      /** Arc flight duration from caster to landing spot in seconds. */
+      flightSeconds: number;
+      /** AoE explosion radius when the fireball lands (world units). */
+      impactRadius: number;
+      /** Impact damage as a ratio of Attack. */
+      impactScale: number;
+      /** Optional hand-drawn VFX sprite played on landing explosion. */
+      impactVfx?: EvolutionVfxSlot;
+      kind: "lob";
+      /** Optional knockback distance on landing impact. */
+      knockbackDist?: number;
+      /** Optional ground zone spawned where the projectile lands. */
+      landingZone?: {
+        every: number;
+        radius: number;
+        seconds: number;
+        status?: EvolutionStatus;
+        tick: number;
+        vfx?: EvolutionVfxSlot;
+        zone: "flame" | "poison" | "web";
+      };
+      /** Peak visual height of the parabolic arc in world units. */
+      peakHeight?: number;
+      /** Optional status rider applied on landing impact. */
+      status?: EvolutionStatus;
+      /** Hand-drawn sprite drawn for the airborne projectile. */
+      visualSlot?: EvolutionVfxSlot;
+    }
   | { kind: "mend"; healthRatio: number }
   | {
       /** Heavy barrier ratio of maxHealth granted when the obelisk shell shatters. */
@@ -319,8 +470,8 @@ export type EvolutionStrike =
     }
   | { kind: "plant"; pylon?: FrostPylonSpec }
   | {
-      /** Companion archetype ID to summon (e.g. `"grove-leshy"`). */
-      archetypeId: "grove-leshy";
+      /** Companion archetype ID to summon (e.g. `"grove-leshy"` or `"bluefire-skull"`). */
+      archetypeId: "bluefire-skull" | "grove-leshy";
       /** Number of companions spawned at this beat's point. */
       count: number;
       /** Duration in seconds before each temporary companion expires. */
@@ -333,12 +484,32 @@ export type EvolutionStrike =
       status?: EvolutionStatus;
       kind: "summon";
     }
-  | { kind: "ward"; healthRatio: number; seconds: number }
+  | {
+      /** Consumes matching live Echoes at cast time to thicken or extend this barrier. */
+      consumeEchoes?: {
+        /** Extra duration in seconds added per consumed Echo. */
+        durationSecondsPerEcho?: number;
+        /** Extra barrier ratio of maxHealth added per consumed Echo. */
+        healthRatioPerEcho?: number;
+      };
+      kind: "ward";
+      healthRatio: number;
+      seconds: number;
+    }
   | {
       /** Smooth rolling ground friction per second (boulders decelerate naturally instead of snapping to zero). */
       boulderFriction?: number;
       /** Marks boulders as billiard-capable and sets launch speed when struck by another boulder. */
       billiardLaunchSpeed?: number;
+      /** Optional contagious death-spread + on-death summon curse applied by each projectile hit. */
+      deathCurse?: EvolutionDeathCurse;
+      /** Consumes matching live Echoes at cast time to grow this projectile's radius and damage. */
+      consumeEchoes?: {
+        /** Extra projectile radius in world units added per consumed Echo. */
+        radiusPerEcho: number;
+        /** Extra damage ratio of Attack added per consumed Echo. */
+        scalePerEcho: number;
+      };
       /** Brief ground pop-up emergence hold before each projectile launches outward. */
       eruptDurationSeconds?: number;
       kind: "volley";
@@ -363,6 +534,74 @@ export type EvolutionStrike =
       visualSlot?: EvolutionVfxSlot;
     }
   | {
+      /** Optional base attack speed bonus granted to the player during the barrage (ratio). */
+      attackSpeedRatio?: number;
+      /** Optional extra player attack speed ratio added per consumed Echo. */
+      attackSpeedRatioPerEcho?: number;
+      /** Optional duration in seconds of the player's attack speed boost. */
+      attackSpeedSeconds?: number;
+      /** Base number of sky projectiles rained before consuming Echoes. */
+      baseCount: number;
+      /** Base interval in seconds between falling projectiles before consuming Echoes. */
+      baseIntervalSeconds: number;
+      /** Base radius in world units of the barrage circle. */
+      baseRadius: number;
+      /** Optional hand-drawn ground circle VFX slot. */
+      circleVfx?: EvolutionVfxSlot;
+      /** Minimum barrage lifetime in seconds. */
+      durationSeconds: number;
+      /** Extra sky projectiles rained per consumed Echo. */
+      extraCountPerEcho: number;
+      /** Extra barrage radius in world units added per consumed Echo. */
+      extraRadiusPerEcho: number;
+      /** Whether the barrage circle follows the caster (default `true`). */
+      followCaster?: boolean;
+      /** Optional audio cue played on each projectile impact. */
+      impactCue?: EvolutionCue;
+      /** Explosion radius in world units for each falling projectile. */
+      impactRadius: number;
+      /** Optional hand-drawn impact burst VFX slot. */
+      impactVfx?: EvolutionVfxSlot;
+      /** Seconds shaved off the spawn interval per consumed Echo. */
+      intervalReductionPerEcho: number;
+      kind: "sky-barrage";
+      /** Minimum allowed interval in seconds between falling projectiles. */
+      minIntervalSeconds?: number;
+      /** Direct impact damage ratio of Attack per sky projectile. */
+      projectileScale: number;
+      /** Optional hand-drawn falling projectile VFX slot. */
+      projectileVfx?: EvolutionVfxSlot;
+      /** Optional status rider applied on projectile impact. */
+      status?: EvolutionStatus;
+    }
+  | {
+      /** Base number of chain-hopping phantoms unleashed even with 0 Echoes. */
+      baseCount: number;
+      /** Extra chain-hopping phantoms unleashed per consumed Echo. */
+      extraPerEcho: number;
+      /** Optional audio cue played when a phantom bounces off an enemy. */
+      hitCue?: EvolutionCue;
+      /** Maximum enemy-to-enemy hops per phantom before vanishing. */
+      hops: number;
+      /** Hop flight speed in world units per second. */
+      hopSpeed: number;
+      kind: "chain-phantoms";
+      /** Hard lifetime cap in seconds. */
+      lifetimeSeconds: number;
+      /** Optional hand-drawn VFX slot played when a phantom pops or fizzles out. */
+      popVfx?: EvolutionVfxSlot;
+      /** Hit damage per phantom bounce as a ratio of Attack. */
+      scale: number;
+      /** Search radius for acquiring the next target enemy. */
+      searchRadius: number;
+      /** Status effect stacked on each phantom bounce. */
+      statusKind: MeleeStatusEffectId;
+      /** Duration in seconds for each applied status stack. */
+      statusSeconds: number;
+      /** Status DoT/power added per stack as a ratio of Attack. */
+      statusStackRatio: number;
+    }
+  | {
       kind: "zap";
       radius: number;
       scale: number;
@@ -370,6 +609,19 @@ export type EvolutionStrike =
       targets: number;
     }
   | {
+      /** Consumes matching live Echoes at cast time to grow this zone's radius, duration, and damage. */
+      consumeEchoes?: {
+        /** Extra duration in seconds added per consumed Echo. */
+        durationSecondsPerEcho: number;
+        /** Extra radius in world units added per consumed Echo. */
+        radiusPerEcho: number;
+        /** Extra status DoT power (ratio of Attack per second) added per consumed Echo. */
+        statusPowerPerEcho?: number;
+        /** Extra tick damage (ratio of Attack) added per consumed Echo. */
+        tickPerEcho?: number;
+      };
+      /** Multiplier expanding the status-burn reach beyond the core zone radius. */
+      burnRadiusMultiplier?: number;
       /** World units per second along the aim. */
       drift?: number;
       /** When true, `drift` starts at full speed and eases down toward zero over `seconds`. */
@@ -383,6 +635,10 @@ export type EvolutionStrike =
       kind: "zone";
       pull?: number;
       radius: number;
+      /** Easing curve controlling how `radius` interpolates toward `endRadiusRatio`. */
+      radiusEase?: "linear" | "rapid-grow";
+      /** When true, spawns fading scorched ground decals along the zone's travel path. */
+      scorchTrail?: boolean;
       seconds: number;
       status?: EvolutionStatus;
       /** Damage per tick as a ratio of Attack. */
@@ -408,6 +664,10 @@ export interface EvolutionStep {
   pattern?: {
     /** Number of diverging line lanes for `line-fan` (default `3`). */
     branches?: number;
+    /** Adds this many extra pattern elements for each consumed Echo. */
+    extraCountPerEcho?: number;
+    /** Rotates repeated pattern waves by this angle (radians) per repeat index. */
+    spinRad?: number;
     count: number;
     kind: "fan" | "line" | "line-fan" | "ring";
     radius: number;
@@ -453,8 +713,82 @@ export interface EvolutionSproutEmpower {
   vfx: EvolutionVfxSlot;
 }
 
+/** Hold-to-charge spec for evolution class abilities (projectile or inhale-burst). */
+export interface EvolutionAbilityChargeSpec {
+  /** Optional sound cue emitted when an orbiting Echo gets absorbed while charging. */
+  absorbCue?: EvolutionCue;
+  /** Whether holding pulls orbiting Echoes of this skill's affinity into the growing shot/blast. */
+  absorbEchoes?: boolean;
+  /** Damage ratio of Attack at 0s charge (before absorbed Echoes). */
+  baseDamageScale: number;
+  /** Burst radius in world units at 0s charge for `inhale-burst` mode. */
+  baseExplosionRadius?: number;
+  /** Projectile radius in world units at 0s charge (before absorbed Echoes). */
+  baseRadius: number;
+  /** Optional color accent for aim line and charging glow. */
+  color?: string;
+  /** Optional sound cue emitted when the charged projectile/blast fires. */
+  cue?: EvolutionCue;
+  /** Extra damage ratio of Attack added per absorbed Echo. */
+  damageScalePerEcho?: number;
+  /** Interval in seconds between absorbing each orbiting Echo while holding. */
+  echoAbsorbIntervalSeconds?: number;
+  /** Explosion radius multiplier relative to projectile radius on impact. */
+  explosionRadiusMultiplier?: number;
+  /** Optional hand-drawn VFX sprite played on impact/release explosion. */
+  explosionVfx?: EvolutionVfxSlot;
+  /** Optional sound cue emitted on each inward suction pulse in `inhale-burst` mode. */
+  inhaleCue?: EvolutionCue;
+  /** Interval in seconds between inward pull pulses while holding in `inhale-burst` mode. */
+  inhalePullIntervalSeconds?: number;
+  /** Inward push strength (negative value pulls toward player) in `inhale-burst` mode. */
+  inhalePullPush?: number;
+  /** Outer suction radius in world units in `inhale-burst` mode. */
+  inhalePullRadius?: number;
+  /** Light damage ratio per inward pull pulse in `inhale-burst` mode. */
+  inhalePullScale?: number;
+  /** Knockback strength at 0s charge in `inhale-burst` mode. */
+  knockbackBase?: number;
+  /** Knockback distance applied on explosion impact. */
+  knockbackDist?: number;
+  /** Knockback strength at full charge in `inhale-burst` mode. */
+  knockbackMax?: number;
+  /** Hold duration in seconds required to reach full charge. */
+  maxChargeSeconds: number;
+  /** Damage ratio of Attack at full charge (before absorbed Echoes). */
+  maxDamageScale: number;
+  /** Burst radius in world units at full charge for `inhale-burst` mode. */
+  maxExplosionRadius?: number;
+  /** Projectile radius in world units at full charge (before absorbed Echoes). */
+  maxRadius: number;
+  /** Travel distance in world units before the projectile expires. */
+  maxRange: number;
+  /** Charging behavior mode (defaults to `"projectile"` for Pyre Mortar). */
+  mode?: "projectile" | "inhale-burst";
+  /** Projectile speed in world units per second. */
+  projectileSpeed: number;
+  /** Extra radius in world units added per absorbed Echo. */
+  radiusPerEcho?: number;
+  /** Scorched burning ground duration in seconds at 0s charge (`inhale-burst` mode). */
+  scorchSecondsBase?: number;
+  /** Scorched burning ground duration in seconds at full charge (`inhale-burst` mode). */
+  scorchSecondsMax?: number;
+  /** Extra scorched burning ground duration in seconds per absorbed Echo. */
+  scorchSecondsPerEcho?: number;
+  /** Damage ratio per burn tick inside the scorched ground zone. */
+  scorchTickScale?: number;
+  /** Hand-drawn VFX decal rendered for the scorched burning ground zone. */
+  scorchVfx?: EvolutionVfxSlot;
+  /** Optional status rider applied on hit. */
+  status?: EvolutionStatus;
+  /** Hand-drawn VFX sprite drawn for the charging orb and fired projectile. */
+  visualSlot: EvolutionVfxSlot;
+}
+
 /** Class ability behavior for one evolution. */
 export interface EvolutionAbilitySkill {
+  /** Optional hold-to-charge configuration (press to build, release to fire along cursor). */
+  charge?: EvolutionAbilityChargeSpec;
   /** What this ability does with Echoes, shown beside the description. */
   combo: string;
   cooldownSeconds: number;

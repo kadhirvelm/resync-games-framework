@@ -29,7 +29,11 @@ import {
   type FloatingText,
   PLAYER_HURT_FLASH_SECONDS,
 } from "../../logic/gameplayLoop";
-import type { LeapState } from "../../logic/movementMechanics";
+import {
+  computeLeapHorizontalProgress,
+  type LeapState,
+  PHOENIX_TOUCHDOWN_PROGRESS,
+} from "../../logic/movementMechanics";
 import { computeSatellitePositions } from "../../logic/projectileBehaviors";
 import {
   type PlayerProjectile,
@@ -46,6 +50,10 @@ import {
   type WorldCamera,
   worldToScreen,
 } from "../../logic/wandererSimulation";
+import {
+  drawStarfallImpactComet,
+  drawStarfallImpactCrater,
+} from "./evolutionVfxRenderer";
 import {
   drawGroundTrailRibbon,
   type GroundTrailStyle,
@@ -177,7 +185,7 @@ export function drawGroundHazards(
     }
     if (hazardSprite) {
       const slot = hazard.visualParticleSlot;
-      if (slot !== "evo-mycelium-court") {
+      if (slot !== "evo-mycelium-court" && slot !== "evo-phoenix-fire-trail") {
         drawHazardHitboxOverlay(
           ctx,
           sp,
@@ -207,6 +215,655 @@ export function drawGroundHazards(
           (slot === "perimeter-hazard" || isPaintedMortarHazard ? 0.3 : 0.24) *
             pulse,
         );
+      }
+      if (slot === "evo-archmage-pyre") {
+        // Pulsating arcane rune fire patch left behind by Arcane Drift at both cast and arrival.
+        const ageSeconds = Math.max(
+          0,
+          hazard.durationSeconds - hazard.remainingSeconds,
+        );
+        const igniteT = Math.min(1, ageSeconds / 0.16);
+        const igniteEase = 1 - (1 - igniteT) ** 3;
+        const pulseWave = Math.sin(
+          timeSeconds * 8.5 + hazard.position.x * 1.7 + hazard.position.y * 1.3,
+        );
+        const pulse = 0.8 + pulseWave * 0.2;
+        // Expanding concentric rune-pulse ring timed to feel like living heartbeat flames.
+        const beatPhase =
+          (ageSeconds * 2.2 + Math.abs(hazard.position.x) * 0.15) % 1;
+        drawGroundGlow(
+          ctx,
+          sp.x,
+          sp.y,
+          rx * (1.28 + pulseWave * 0.12) * (0.65 + igniteEase * 0.35),
+          ry * (1.18 + pulseWave * 0.12) * (0.65 + igniteEase * 0.35),
+          "249, 115, 22",
+          0.34 * fade * pulse,
+        );
+        drawGroundGlow(
+          ctx,
+          sp.x,
+          sp.y,
+          rx * 0.86 * (0.65 + igniteEase * 0.35),
+          ry * 0.78 * (0.65 + igniteEase * 0.35),
+          "253, 224, 71",
+          0.26 * fade * pulse,
+        );
+        ctx.save();
+        ctx.globalAlpha = fade * (1 - beatPhase) * 0.7;
+        ctx.strokeStyle = "#fde047";
+        ctx.lineWidth = Math.max(1.5, 2.5 * (1 - beatPhase));
+        ctx.beginPath();
+        ctx.ellipse(
+          sp.x,
+          sp.y,
+          rx * (0.52 + beatPhase * 0.62),
+          ry * (0.48 + beatPhase * 0.56),
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.stroke();
+        ctx.globalAlpha = fade * 0.62 * pulse;
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(
+          sp.x,
+          sp.y,
+          rx * (0.94 + pulseWave * 0.05),
+          ry * (0.86 + pulseWave * 0.05),
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.stroke();
+        ctx.restore();
+
+        const pyreSprite = getEvolutionVfxImage("evo-archmage-pyre");
+        if (pyreSprite) {
+          const breathe = 0.94 + pulseWave * 0.09;
+          const drawW = rx * 2.4 * (0.62 + igniteEase * 0.38) * breathe;
+          const drawH = drawW * (1.02 + pulseWave * 0.07);
+          const sway =
+            Math.sin(timeSeconds * 6.5 + hazard.position.x * 1.4) * 0.04;
+          ctx.save();
+          ctx.globalAlpha = fade * (0.9 + pulse * 0.1);
+          ctx.translate(sp.x, sp.y - Math.max(0, pulseWave) * 3.5);
+          ctx.rotate(sway);
+          ctx.drawImage(pyreSprite, -drawW * 0.5, -drawH * 0.56, drawW, drawH);
+          ctx.restore();
+        } else {
+          // Procedural pulsating flame fallback while sprite loads.
+          ctx.save();
+          ctx.globalAlpha = fade * 0.92;
+          ctx.fillStyle = "#f97316";
+          ctx.strokeStyle = "#263349";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.ellipse(
+            sp.x,
+            sp.y,
+            rx * 0.85 * (0.92 + pulseWave * 0.08),
+            ry * 0.72 * (0.92 + pulseWave * 0.08),
+            0,
+            0,
+            Math.PI * 2,
+          );
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#fde047";
+          ctx.beginPath();
+          ctx.ellipse(
+            sp.x,
+            sp.y - 3,
+            rx * 0.45 * (0.9 + pulseWave * 0.1),
+            ry * 0.36 * (0.9 + pulseWave * 0.1),
+            0,
+            0,
+            Math.PI * 2,
+          );
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Draw embers in the hazard's saved state; restore it before the next patch.
+        for (let i = 0; i < 6; i += 1) {
+          const ep =
+            (timeSeconds * 1.9 + i * 0.27 + hazard.position.x * 0.13) % 1;
+          const ex = sp.x + Math.sin(i * 2.4 + timeSeconds * 2.2) * rx * 0.62;
+          const ey = sp.y + Math.cos(i * 1.9) * ry * 0.35 - ep * 34;
+          ctx.globalAlpha = fade * (1 - ep) * 0.9;
+          ctx.fillStyle = i % 3 === 0 ? "#60a5fa" : "#fde047";
+          ctx.beginPath();
+          ctx.arc(ex, ey, Math.max(1.5, 3.6 * (1 - ep * 0.5)), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+        continue;
+      }
+      if (slot === "evo-phoenix-fire-trail") {
+        const ageSeconds = Math.max(
+          0,
+          hazard.durationSeconds - hazard.remainingSeconds,
+        );
+        const igniteT = Math.min(1, ageSeconds / 0.18);
+        const igniteEase = 1 - (1 - igniteT) ** 3;
+        const pulse =
+          0.78 + Math.sin(timeSeconds * 8.2 + hazard.position.x * 1.4) * 0.22;
+        const trailSprite = getEvolutionVfxImage("evo-phoenix-fire-trail");
+        const flamePatchSprite = getEvolutionVfxImage(
+          "evo-phoenix-flame-patch",
+        );
+        const dirAngle = hazard.angle ?? 0;
+        const flipSign =
+          Math.round(hazard.position.x + hazard.position.y) % 2 === 0 ? 1 : -1;
+        const sway =
+          Math.sin(timeSeconds * 7.2 + hazard.position.x * 1.1) * 0.045;
+        drawGroundGlow(
+          ctx,
+          sp.x,
+          sp.y,
+          rx * 1.32 * (0.65 + igniteEase * 0.35),
+          ry * 1.2 * (0.65 + igniteEase * 0.35),
+          "249, 115, 22",
+          0.32 * fade * pulse,
+        );
+        drawGroundGlow(
+          ctx,
+          sp.x,
+          sp.y,
+          rx * 0.88 * (0.6 + igniteEase * 0.4),
+          ry * 0.78 * (0.6 + igniteEase * 0.4),
+          "253, 224, 71",
+          0.24 * fade * pulse,
+        );
+        if (trailSprite) {
+          const drawW = rx * 2.55 * (0.72 + igniteEase * 0.28);
+          const drawH = drawW * (288 / 768);
+          ctx.save();
+          ctx.globalAlpha = fade * (0.78 + pulse * 0.14);
+          ctx.translate(sp.x, sp.y);
+          ctx.rotate(-dirAngle + sway * 0.35);
+          ctx.drawImage(trailSprite, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+          ctx.restore();
+        }
+        if (flamePatchSprite) {
+          const patchPulse =
+            0.94 + Math.sin(timeSeconds * 11 + hazard.position.x * 1.9) * 0.08;
+          const pW = rx * 2.65 * (0.68 + igniteEase * 0.32) * patchPulse;
+          const pH = pW * (288 / 768) * (1.08 + pulse * 0.14);
+          ctx.save();
+          ctx.globalAlpha = fade * (0.9 + pulse * 0.1);
+          ctx.translate(
+            sp.x,
+            sp.y - Math.sin(timeSeconds * 9 + hazard.position.x) * 3,
+          );
+          ctx.rotate(-dirAngle + sway);
+          ctx.scale(flipSign, 1);
+          ctx.drawImage(flamePatchSprite, -pW * 0.5, -pH * 0.5, pW, pH);
+          ctx.restore();
+        }
+        // Drifting golden & sky-blue ember motes lifting gently off the flames
+        ctx.save();
+        const sparkCount = Math.min(
+          8,
+          Math.max(4, Math.round(hazard.radius * 2.6)),
+        );
+        for (let i = 0; i < sparkCount; i += 1) {
+          const phase =
+            (timeSeconds * 1.65 + i * 0.31 + hazard.position.x * 0.17) % 1;
+          const offX = Math.sin(i * 2.3 + hazard.position.x) * 0.65 * rx;
+          const offY =
+            Math.cos(i * 1.7 + hazard.position.y) * 0.45 * ry - phase * 38;
+          const sAlpha = Math.sin(phase * Math.PI) * fade * 0.9;
+          const sR = 3.2 + (i % 3) * 1.6;
+          ctx.fillStyle =
+            i % 4 === 0
+              ? `rgba(186, 230, 253, ${sAlpha})`
+              : i % 2 === 0
+                ? `rgba(254, 240, 138, ${sAlpha})`
+                : `rgba(249, 115, 22, ${sAlpha})`;
+          ctx.beginPath();
+          ctx.arc(sp.x + offX, sp.y + offY, sR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+        ctx.restore();
+        continue;
+      }
+      if (slot === "evo-cataclysm-scorch") {
+        const ageSeconds = Math.max(
+          0,
+          hazard.durationSeconds - hazard.remainingSeconds,
+        );
+        const blastT = Math.min(1, ageSeconds / 0.16);
+        const blastEase = 1 - (1 - blastT) ** 3;
+        const pulse =
+          0.82 + Math.sin(timeSeconds * 8.5 + hazard.position.x * 0.9) * 0.18;
+        drawGroundGlow(
+          ctx,
+          sp.x,
+          sp.y,
+          rx * 1.12 * (0.72 + blastEase * 0.28),
+          ry * 1.12 * (0.72 + blastEase * 0.28),
+          "234, 88, 12",
+          0.34 * fade * pulse,
+        );
+        const drawW = rx * 2.18 * (0.78 + blastEase * 0.22);
+        const drawH = ry * 2.18 * (0.78 + blastEase * 0.22);
+        ctx.save();
+        ctx.globalAlpha = fade * 0.94;
+        ctx.translate(sp.x, sp.y);
+        ctx.drawImage(hazardSprite, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+        ctx.restore();
+        // Smoldering ember sparks rising off the charred blast crater
+        const sparkCount = Math.min(
+          14,
+          Math.max(5, Math.round(hazard.radius * 2)),
+        );
+        for (let i = 0; i < sparkCount; i += 1) {
+          const phase =
+            (timeSeconds * 1.35 + i * 0.27 + hazard.position.x * 0.11) % 1;
+          const angle = i * 2.39996 + hazard.position.x;
+          const rad = (0.18 + ((i * 0.37) % 0.72)) * rx;
+          const sx = sp.x + Math.cos(angle) * rad;
+          const sy = sp.y + Math.sin(angle) * rad * 0.68 - phase * 28;
+          const sAlpha = Math.sin(phase * Math.PI) * fade * 0.85;
+          ctx.fillStyle =
+            i % 3 === 0
+              ? `rgba(254, 240, 138, ${sAlpha.toFixed(3)})`
+              : `rgba(249, 115, 22, ${sAlpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 2.2 + (i % 3) * 1.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+        continue;
+      }
+      if (slot === "evo-walking-volcano") {
+        const ageSeconds = Math.max(
+          0,
+          hazard.durationSeconds - hazard.remainingSeconds,
+        );
+        const eruptT = Math.min(1, ageSeconds / 0.25);
+        const eruptEase = 1 - (1 - eruptT) ** 3;
+        const pulse =
+          0.84 + Math.sin(timeSeconds * 7.5 + hazard.position.x) * 0.16;
+        drawGroundGlow(
+          ctx,
+          sp.x,
+          sp.y,
+          rx * 1.15 * (0.55 + eruptEase * 0.45),
+          ry * 1.15 * (0.55 + eruptEase * 0.45),
+          "234, 88, 12",
+          0.32 * fade * pulse,
+        );
+        drawGroundGlow(
+          ctx,
+          sp.x,
+          sp.y,
+          rx * 0.7 * (0.55 + eruptEase * 0.45),
+          ry * 0.7 * (0.55 + eruptEase * 0.45),
+          "251, 146, 60",
+          0.22 * fade * pulse,
+        );
+        const drawW = rx * 2.15 * (0.48 + eruptEase * 0.56);
+        ctx.save();
+        ctx.globalAlpha = fade * (0.9 + eruptEase * 0.1);
+        ctx.translate(sp.x, sp.y + 4);
+        ctx.rotate(Math.sin(timeSeconds * 4.2) * 0.035);
+        ctx.scale(
+          1 + Math.cos(timeSeconds * 6.8) * 0.028,
+          0.94 + Math.sin(timeSeconds * 5.9) * 0.04,
+        );
+        ctx.drawImage(hazardSprite, -drawW * 0.5, -drawW * 0.5, drawW, drawW);
+        ctx.restore();
+        // Rising embers erupting around the caldera rim
+        ctx.save();
+        const sparkCount = Math.min(
+          12,
+          Math.max(6, Math.round(hazard.radius * 2.8)),
+        );
+        for (let i = 0; i < sparkCount; i += 1) {
+          const phase = (timeSeconds * 1.55 + i * 0.23) % 1;
+          const ang =
+            (i / sparkCount) * Math.PI * 2 +
+            timeSeconds * 0.9 +
+            hazard.position.y * 0.35;
+          const dist = 0.62 + ((i * 0.19) % 0.38);
+          const wx = sp.x + Math.cos(ang) * rx * dist;
+          const wy = sp.y + Math.sin(ang) * ry * dist - phase * 48;
+          const wAlpha = Math.sin(phase * Math.PI) * fade * 0.9;
+          const wR = 4.5 + (i % 3) * 2.0;
+          const grad = ctx.createRadialGradient(wx, wy, 0, wx, wy, wR);
+          grad.addColorStop(
+            0,
+            i % 2 === 0
+              ? `rgba(254, 249, 195, ${wAlpha})`
+              : `rgba(251, 146, 60, ${wAlpha})`,
+          );
+          grad.addColorStop(0.55, `rgba(234, 88, 12, ${wAlpha * 0.5})`);
+          grad.addColorStop(1, "rgba(234, 88, 12, 0)");
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(wx, wy, wR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+        ctx.restore();
+        continue;
+      }
+      if (slot === "evo-flame-aura") {
+        const ageSeconds = Math.max(
+          0,
+          hazard.durationSeconds - hazard.remainingSeconds,
+        );
+        const igniteT = Math.min(1, ageSeconds / 0.22);
+        const igniteEase = 1 - (1 - igniteT) ** 3;
+        const pulse =
+          0.82 + Math.sin(timeSeconds * 8.5 + hazard.position.x) * 0.18;
+        drawGroundGlow(
+          ctx,
+          sp.x,
+          sp.y,
+          rx * 1.18 * (0.55 + igniteEase * 0.45),
+          ry * 1.18 * (0.55 + igniteEase * 0.45),
+          "249, 115, 22",
+          0.34 * fade * pulse,
+        );
+        drawGroundGlow(
+          ctx,
+          sp.x,
+          sp.y,
+          rx * 0.72 * (0.55 + igniteEase * 0.45),
+          ry * 0.72 * (0.55 + igniteEase * 0.45),
+          "251, 191, 36",
+          0.26 * fade * pulse,
+        );
+        // Blazing flame-ribbon aura ring wrapping around the burning hero
+        const drawW = rx * 2 * (0.48 + igniteEase * 0.6);
+        const drawH = drawW;
+        ctx.save();
+        ctx.globalAlpha = fade * (0.9 + igniteEase * 0.1);
+        ctx.translate(sp.x, sp.y);
+        ctx.rotate(Math.sin(timeSeconds * 6.4) * 0.06);
+        ctx.scale(
+          1 + Math.cos(timeSeconds * 8.2) * 0.035,
+          0.95 + Math.sin(timeSeconds * 7.1) * 0.05,
+        );
+        ctx.drawImage(hazardSprite, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+        ctx.restore();
+        // Secondary mirrored inner flame ring rising softly around the torso
+        const upperCycle = (timeSeconds * 1.9) % 1;
+        const innerW = drawW * (0.68 + upperCycle * 0.16);
+        const innerY = sp.y - ppu * (0.14 + upperCycle * 0.24);
+        const innerAlpha = Math.sin(upperCycle * Math.PI) * 0.62 * fade;
+        if (innerAlpha > 0.03) {
+          ctx.save();
+          ctx.globalAlpha = innerAlpha;
+          ctx.translate(sp.x, innerY);
+          ctx.scale(-1, 1);
+          ctx.rotate(Math.sin(timeSeconds * 7.5 + 1.4) * 0.07);
+          ctx.drawImage(
+            hazardSprite,
+            -innerW * 0.5,
+            -innerW * 0.5,
+            innerW,
+            innerW,
+          );
+          ctx.restore();
+        }
+        // Rising ember sparks licking upward around the hero
+        ctx.save();
+        const sparkCount = Math.min(
+          10,
+          Math.max(5, Math.round(hazard.radius * 2.2)),
+        );
+        for (let i = 0; i < sparkCount; i += 1) {
+          const phase = (timeSeconds * 1.35 + i * 0.29) % 1;
+          const ang =
+            (i / sparkCount) * Math.PI * 2 +
+            timeSeconds * 1.2 +
+            hazard.position.y * 0.4;
+          const dist = 0.24 + ((i * 0.37) % 0.62);
+          const wx = sp.x + Math.cos(ang) * rx * dist;
+          const wy = sp.y + Math.sin(ang) * ry * dist - phase * 40;
+          const wAlpha = Math.sin(phase * Math.PI) * fade * 0.85;
+          const wR = 5.5 + (i % 3) * 1.8;
+          const grad = ctx.createRadialGradient(wx, wy, 0, wx, wy, wR);
+          grad.addColorStop(
+            0,
+            i % 2 === 0
+              ? `rgba(254, 249, 195, ${wAlpha})`
+              : `rgba(251, 146, 60, ${wAlpha})`,
+          );
+          grad.addColorStop(0.5, `rgba(234, 88, 12, ${wAlpha * 0.45})`);
+          grad.addColorStop(1, "rgba(234, 88, 12, 0)");
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(wx, wy, wR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+        ctx.restore();
+        continue;
+      }
+      if (slot === "evo-sun") {
+        const ageSeconds = Math.max(
+          0,
+          hazard.durationSeconds - hazard.remainingSeconds,
+        );
+        const pulse =
+          0.86 + Math.sin(timeSeconds * 9.5 + hazard.position.x) * 0.14;
+        const ringCount = Math.max(0, Math.min(12, hazard.ringEchoCount ?? 0));
+        const hasRing = ringCount > 0;
+
+        // 1. Blazing scorched ground path trailing behind the traveling sun
+        if (hazard.scorchTrail && hazard.originPosition) {
+          const originSp = worldToScreen(
+            hazard.originPosition,
+            camera,
+            width,
+            height,
+          );
+          const dx = sp.x - originSp.x;
+          const dy = sp.y - originSp.y;
+          const pathLen = Math.hypot(dx, dy);
+          if (pathLen > 10) {
+            const scorchSprite = getEvolutionVfxImage("evo-cataclysm-scorch");
+            ctx.save();
+            const pathGrad = ctx.createLinearGradient(
+              originSp.x,
+              originSp.y,
+              sp.x,
+              sp.y,
+            );
+            pathGrad.addColorStop(0, "rgba(124, 45, 18, 0)");
+            pathGrad.addColorStop(0.28, `rgba(154, 52, 18, ${0.42 * fade})`);
+            pathGrad.addColorStop(0.72, `rgba(234, 88, 12, ${0.58 * fade})`);
+            pathGrad.addColorStop(1, `rgba(251, 191, 36, ${0.72 * fade})`);
+            ctx.strokeStyle = pathGrad;
+            ctx.lineCap = "round";
+            ctx.lineWidth = Math.max(18, rx * 0.92);
+            ctx.beginPath();
+            ctx.moveTo(originSp.x, originSp.y);
+            ctx.lineTo(sp.x, sp.y);
+            ctx.stroke();
+
+            // Glowing molten seam running down the center of the scorched wake
+            const coreGrad = ctx.createLinearGradient(
+              originSp.x,
+              originSp.y,
+              sp.x,
+              sp.y,
+            );
+            coreGrad.addColorStop(0, "rgba(251, 146, 60, 0)");
+            coreGrad.addColorStop(0.55, `rgba(251, 191, 36, ${0.42 * fade})`);
+            coreGrad.addColorStop(1, `rgba(254, 249, 195, ${0.68 * fade})`);
+            ctx.strokeStyle = coreGrad;
+            ctx.lineWidth = Math.max(6, rx * 0.34);
+            ctx.beginPath();
+            ctx.moveTo(originSp.x, originSp.y);
+            ctx.lineTo(sp.x, sp.y);
+            ctx.stroke();
+
+            if (scorchSprite) {
+              const stampCount = Math.min(
+                8,
+                Math.max(2, Math.floor(pathLen / 46)),
+              );
+              for (let i = 1; i <= stampCount; i += 1) {
+                const st = i / (stampCount + 0.4);
+                const sx = originSp.x + dx * st;
+                const sy = originSp.y + dy * st;
+                const sw = rx * (0.65 + st * 0.45);
+                const sh = sw * 0.58;
+                ctx.globalAlpha = fade * st * 0.52;
+                ctx.drawImage(
+                  scorchSprite,
+                  sx - sw * 0.5,
+                  sy - sh * 0.5,
+                  sw,
+                  sh,
+                );
+              }
+            }
+            ctx.restore();
+          }
+        }
+
+        // 2. Intense radiant solar heat bed beneath the growing star (expands wide past the hitbox)
+        drawGroundGlow(
+          ctx,
+          sp.x,
+          sp.y,
+          rx * (hasRing ? 2.15 : 1.9),
+          ry * (hasRing ? 2.15 : 1.9),
+          "234, 88, 12",
+          0.42 * fade * pulse,
+        );
+        drawGroundGlow(
+          ctx,
+          sp.x,
+          sp.y,
+          rx * 1.28,
+          ry * 1.28,
+          "253, 224, 71",
+          0.44 * fade * pulse,
+        );
+
+        // 3. Rotating hand-drawn giant sun core scaling smoothly from tiny orb to colossal star
+        const drawSize = rx * 2.18;
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, fade * 1.1);
+        ctx.translate(sp.x, sp.y);
+        ctx.rotate(timeSeconds * 1.65 + ageSeconds * 0.6);
+        ctx.drawImage(
+          hazardSprite,
+          -drawSize * 0.5,
+          -drawSize * 0.5,
+          drawSize,
+          drawSize,
+        );
+        ctx.restore();
+
+        // White-hot incandescent heart inside the growing sun
+        ctx.save();
+        const coreR = rx * (0.38 + Math.sin(timeSeconds * 12) * 0.04);
+        const sunCoreGrad = ctx.createRadialGradient(
+          sp.x,
+          sp.y,
+          0,
+          sp.x,
+          sp.y,
+          coreR * 1.65,
+        );
+        sunCoreGrad.addColorStop(0, `rgba(255, 255, 245, ${0.88 * fade})`);
+        sunCoreGrad.addColorStop(0.42, `rgba(254, 240, 138, ${0.56 * fade})`);
+        sunCoreGrad.addColorStop(1, "rgba(251, 146, 60, 0)");
+        ctx.fillStyle = sunCoreGrad;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, coreR * 1.65, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // 4. Burning Ring forged from consumed orbiting Wisps
+        if (hasRing) {
+          const ringR = rx * 1.12;
+          const ringThickness = Math.max(
+            5,
+            Math.min(18, 5.5 + ringCount * 1.7),
+          );
+          ctx.save();
+          // Outer crimson-orange flame band
+          ctx.globalAlpha = 0.85 * fade * pulse;
+          ctx.strokeStyle = "#ea580c";
+          ctx.lineWidth = ringThickness * 1.35;
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, ringR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Blazing gold-white inner plasma ring
+          ctx.globalAlpha = 0.94 * fade;
+          ctx.strokeStyle = "#fef08a";
+          ctx.lineWidth = ringThickness * 0.48;
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, ringR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Swirling flame-arc tongues licking around the burning ring
+          ctx.lineCap = "round";
+          for (let i = 0; i < Math.min(8, ringCount + 2); i += 1) {
+            const a0 =
+              timeSeconds * (3.2 + ringCount * 0.2) +
+              (i * Math.PI * 2) / Math.min(8, ringCount + 2);
+            ctx.strokeStyle = i % 2 === 0 ? "#fef9c3" : "#fb923c";
+            ctx.lineWidth = ringThickness * 0.62;
+            ctx.beginPath();
+            ctx.arc(sp.x, sp.y, ringR * 1.03, a0, a0 + 0.58);
+            ctx.stroke();
+          }
+
+          // Orbiting consumed Wisp fireballs racing along the burning ring
+          const wispSprite = getEvolutionVfxImage("evo-cinder");
+          for (let i = 0; i < ringCount; i += 1) {
+            const ang =
+              timeSeconds * 4.4 + (i * Math.PI * 2) / Math.max(1, ringCount);
+            const wx = sp.x + Math.cos(ang) * ringR;
+            const wy = sp.y + Math.sin(ang) * ringR;
+            const trailAng = ang - 0.34;
+            const tx = sp.x + Math.cos(trailAng) * ringR;
+            const ty = sp.y + Math.sin(trailAng) * ringR;
+            ctx.globalAlpha = 0.68 * fade;
+            ctx.strokeStyle = "#fde047";
+            ctx.lineWidth = Math.max(3, ringThickness * 0.55);
+            ctx.beginPath();
+            ctx.moveTo(tx, ty);
+            ctx.lineTo(wx, wy);
+            ctx.stroke();
+
+            ctx.globalAlpha = 0.96 * fade;
+            const wSize = Math.max(18, Math.min(34, 16 + ppu * 0.36));
+            if (wispSprite) {
+              ctx.drawImage(
+                wispSprite,
+                wx - wSize * 0.5,
+                wy - wSize * 0.5,
+                wSize,
+                wSize,
+              );
+            } else {
+              ctx.fillStyle = "#fef9c3";
+              ctx.beginPath();
+              ctx.arc(wx, wy, wSize * 0.28, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+          ctx.restore();
+        }
+        ctx.restore();
+        continue;
       }
       if (slot === "evo-mycelium-court") {
         const ageSeconds = Math.max(
@@ -1330,10 +1987,17 @@ function drawNonPunchWeaponSlash(
  * @param width - Viewport width in CSS pixels
 /** Evolution VFX slots that render underneath characters and enemies on the ground plane. */
 const GROUND_ATTACK_VFX_SLOTS = new Set<string>([
+  "evo-archmage-circle",
+  "evo-archmage-pyre",
+  "evo-flame-aura",
+  "evo-phoenix-fire-trail",
+  "evo-phoenix-impact-burst",
+  "evo-walking-volcano",
   "evo-mycelium-court",
   "evo-mycelium-wave",
   "evo-quake-crater",
   "evo-quake-wave",
+  "evo-starfall-crater",
   "evo-tectonic-line",
 ]);
 
@@ -1372,15 +2036,21 @@ export function drawAttackEffects(
     const sp = worldToScreen(anchorPos, camera, width, height);
     const boundMult = effect.id.startsWith("monolith-crash-")
       ? 2.8
-      : effect.visualParticleSlot === "evo-quake-crater"
-        ? 2.45
-        : effect.visualParticleSlot === "evo-tectonic-line" ||
-            effect.visualParticleSlot === "evo-mycelium-court"
-          ? 2.2
-          : effect.visualParticleSlot === "evo-tectonic-burst" ||
-              effect.visualParticleSlot === "evo-mycelium-bloom"
-            ? 1.9
-            : 1.45;
+      : effect.id.startsWith("phoenix-crash-")
+        ? 2.65
+        : effect.visualParticleSlot === "evo-quake-crater"
+          ? 2.45
+          : effect.visualParticleSlot === "evo-starfall-crater"
+            ? 2.2
+            : effect.visualParticleSlot === "evo-starfall-comet"
+              ? 2.0
+              : effect.visualParticleSlot === "evo-tectonic-line" ||
+                  effect.visualParticleSlot === "evo-mycelium-court"
+                ? 2.2
+                : effect.visualParticleSlot === "evo-tectonic-burst" ||
+                    effect.visualParticleSlot === "evo-mycelium-bloom"
+                  ? 1.9
+                  : 1.45;
     const boundPx = Math.max(120, effect.radius * ppu * boundMult);
     if (
       sp.x + boundPx < 0 ||
@@ -1396,6 +2066,80 @@ export function drawAttackEffects(
 
     ctx.save();
     ctx.globalAlpha = alpha;
+    if (effect.arc) {
+      const t = Math.max(0, Math.min(1, progress));
+      const { from, peakHeight, to } = effect.arc;
+      const groundPos = {
+        x: from.x + (to.x - from.x) * t,
+        y: from.y + (to.y - from.y) * t,
+      };
+      const heightUnits = Math.sin(t * Math.PI) * peakHeight;
+      const groundSp = worldToScreen(groundPos, camera, width, height);
+      const targetSp = worldToScreen(to, camera, width, height);
+      const ballSp = { x: groundSp.x, y: groundSp.y - heightUnits * ppu };
+      const ringRx = Math.max(18, effect.radius * ppu * (0.45 + 0.55 * t));
+      const ringRy = ringRx * 0.65;
+
+      // Landing warning ring
+      ctx.globalAlpha = 0.25 + t * 0.45;
+      ctx.fillStyle = "rgba(234, 88, 12, 0.28)";
+      ctx.strokeStyle = t > 0.72 ? "#fef08a" : effect.color;
+      ctx.lineWidth = 2 + t * 1.8;
+      ctx.beginPath();
+      ctx.ellipse(targetSp.x, targetSp.y, ringRx, ringRy, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Shadow tracking underneath airborne fireball
+      const shadowScale = 0.65 + (1 - Math.sin(t * Math.PI)) * 0.45;
+      ctx.globalAlpha = 0.34;
+      ctx.fillStyle = "#1c1917";
+      ctx.beginPath();
+      ctx.ellipse(
+        groundSp.x,
+        groundSp.y,
+        15 * shadowScale,
+        8 * shadowScale,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+
+      // Airborne fireball sprite
+      const ballSize = Math.max(
+        28,
+        ppu * 1.05 * (0.85 + 0.25 * Math.sin(t * Math.PI)),
+      );
+      const sprite =
+        effect.visualParticleSlot &&
+        isEvolutionVfxSlot(effect.visualParticleSlot)
+          ? getEvolutionVfxImage(effect.visualParticleSlot)
+          : null;
+      ctx.globalAlpha = 0.98;
+      ctx.translate(ballSp.x, ballSp.y);
+      ctx.rotate(t * Math.PI * 4.5 + effect.angle);
+      if (sprite) {
+        ctx.drawImage(
+          sprite,
+          -ballSize * 0.5,
+          -ballSize * 0.5,
+          ballSize,
+          ballSize,
+        );
+      } else {
+        const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, ballSize * 0.45);
+        grad.addColorStop(0, "#fef9c3");
+        grad.addColorStop(0.5, "#f97316");
+        grad.addColorStop(1, "rgba(234, 88, 12, 0)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, ballSize * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      continue;
+    }
     if (effect.kind === "ranged-cast" && effect.rangedWeaponKind) {
       // Display the player's hand-drawn ranged weapon in-hand with crisp fire recoil
       const weapon = effect.rangedWeaponKind;
@@ -2413,6 +3157,96 @@ export function drawAttackEffects(
         ctx.restore();
         continue;
       }
+      if (effect.id.startsWith("phoenix-impact-")) {
+        const easeOut = 1 - (1 - progress) ** 3;
+        const fade = Math.max(0, 1 - progress);
+        const rx = effect.radius * ppu * (0.68 + easeOut * 0.78);
+        const ry = rx * 0.74;
+        const impactSprite =
+          abilitySprite ?? getEvolutionVfxImage("evo-phoenix-impact-burst");
+        drawGroundGlow(
+          ctx,
+          sp.x,
+          sp.y,
+          rx * 1.32,
+          ry * 1.32,
+          "249, 115, 22",
+          fade * 0.56,
+        );
+        drawGroundGlow(
+          ctx,
+          sp.x,
+          sp.y,
+          rx * 0.9,
+          ry * 0.9,
+          "254, 240, 138",
+          fade * 0.44,
+        );
+        if (impactSprite) {
+          ctx.save();
+          ctx.globalAlpha = Math.min(1, fade * 1.45);
+          ctx.translate(sp.x, sp.y);
+          ctx.rotate(progress * 0.35);
+          ctx.drawImage(impactSprite, -rx, -ry, rx * 2, ry * 2);
+          ctx.restore();
+        }
+        ctx.restore();
+        continue;
+      }
+      if (effect.id.startsWith("phoenix-crash-")) {
+        const easeOut = 1 - (1 - progress) ** 3;
+        const fwdX = Math.cos(effect.angle);
+        const fwdY = -Math.sin(effect.angle);
+        const blastLen = effect.radius * ppu * (1.1 + easeOut * 0.85);
+        const cx = sp.x + fwdX * blastLen * 0.36;
+        const cy = sp.y + fwdY * blastLen * 0.36;
+        const fade = Math.max(0, 1 - progress);
+
+        drawGroundGlow(
+          ctx,
+          cx,
+          cy,
+          effect.radius * ppu * (1.1 + easeOut * 0.65),
+          effect.radius * ppu * (0.76 + easeOut * 0.44),
+          "249, 115, 22",
+          fade * 0.48,
+        );
+
+        // Hand-drawn sweeping forward fire-blast wave (replaces geometric gradient cone)
+        const waveSprite = getEvolutionVfxImage("evo-phoenix-blast-wave");
+        if (waveSprite) {
+          const waveW = effect.radius * ppu * (1.95 + easeOut * 1.15);
+          const waveH = waveW * (512 / 768);
+          ctx.save();
+          ctx.globalAlpha = Math.min(1, fade * 1.4);
+          ctx.translate(sp.x, sp.y);
+          ctx.rotate(-effect.angle);
+          ctx.drawImage(waveSprite, -waveW * 0.14, -waveH * 0.5, waveW, waveH);
+          ctx.restore();
+        }
+
+        // Hand-drawn radial Phoenix feather burst exploding softly at the wave crest
+        const burstSprite =
+          abilitySprite ?? getEvolutionVfxImage("evo-phoenix");
+        if (burstSprite) {
+          const burstSize = effect.radius * ppu * (1.15 + easeOut * 0.95);
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, fade * 1.05);
+          ctx.translate(cx, cy);
+          ctx.rotate(-effect.angle + progress * 1.1);
+          ctx.drawImage(
+            burstSprite,
+            -burstSize * 0.5,
+            -burstSize * 0.5,
+            burstSize,
+            burstSize,
+          );
+          ctx.restore();
+        }
+
+        ctx.restore();
+        continue;
+      }
       if (effect.id.startsWith("monolith-crash-")) {
         drawMonolithCrashVfx(
           ctx,
@@ -2502,6 +3336,30 @@ export function drawAttackEffects(
             ppu,
             progress,
             effect.origin.x * 2.3 + effect.origin.y * 1.7,
+          );
+          ctx.restore();
+          continue;
+        }
+        if (effect.visualParticleSlot === "evo-starfall-crater") {
+          drawStarfallImpactCrater(
+            ctx,
+            abilitySprite,
+            sp,
+            effect.radius,
+            ppu,
+            progress,
+          );
+          ctx.restore();
+          continue;
+        }
+        if (effect.visualParticleSlot === "evo-starfall-comet") {
+          drawStarfallImpactComet(
+            ctx,
+            abilitySprite,
+            sp,
+            effect.radius,
+            ppu,
+            progress,
           );
           ctx.restore();
           continue;
@@ -2936,6 +3794,102 @@ export function drawPlayerProjectiles(
       timeSeconds,
     );
 
+    if (proj.visualSlot === "evo-phoenix-feather") {
+      const featherSprite = getEvolutionVfxImage("evo-phoenix-feather");
+      const fadeIn = Math.min(1, proj.elapsedSeconds / 0.14);
+      const lifeRemaining = Math.max(
+        0,
+        proj.maxLifetimeSeconds - proj.elapsedSeconds,
+      );
+      const fadeOut = lifeRemaining < 0.8 ? lifeRemaining / 0.8 : 1;
+      const alpha = fadeIn * fadeOut;
+      const pulse = 1 + Math.sin(timeSeconds * 11 + proj.angle * 1.7) * 0.06;
+      const isWispBorn = proj.radius >= 0.73;
+      const drawW = Math.max(60, proj.radius * ppu * 2.55) * pulse;
+      const drawH = drawW * 0.56;
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+
+      // Fiery ribbon wake trailing behind soaring/orbiting feathers
+      if (proj.trail.length > 1) {
+        for (let i = 1; i < proj.trail.length; i += 1) {
+          const prev = proj.trail[i - 1];
+          const curr = proj.trail[i];
+          if (!prev || !curr) continue;
+          const p1 = worldToScreen(prev, camera, width, height);
+          const p2 = worldToScreen(curr, camera, width, height);
+          const frac = i / proj.trail.length;
+          let trailColor = frac > 0.6 ? "#fde047" : "#f97316";
+          if (isWispBorn && i % 2 === 0) trailColor = "#bae6fd";
+          ctx.strokeStyle = trailColor;
+          ctx.globalAlpha = fadeIn * fadeOut * frac * 0.56;
+          ctx.lineWidth = Math.max(3, drawH * 0.34 * frac);
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(p1.x, p1.y - ppu * 0.34);
+          ctx.lineTo(p2.x, p2.y - ppu * 0.34);
+          ctx.stroke();
+        }
+      }
+
+      // Warm golden-orange halo (with bright luminous rim for Wisp-born healing feathers)
+      const haloR = drawW * 0.52;
+      const haloGrad = ctx.createRadialGradient(
+        sp.x,
+        centerY,
+        0,
+        sp.x,
+        centerY,
+        haloR,
+      );
+      haloGrad.addColorStop(
+        0,
+        isWispBorn ? "rgba(254, 249, 195, 0.52)" : "rgba(251, 146, 60, 0.4)",
+      );
+      haloGrad.addColorStop(
+        0.55,
+        isWispBorn ? "rgba(186, 230, 253, 0.24)" : "rgba(234, 88, 12, 0.18)",
+      );
+      haloGrad.addColorStop(1, "rgba(234, 88, 12, 0)");
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = haloGrad;
+      ctx.beginPath();
+      ctx.arc(sp.x, centerY, haloR, 0, Math.PI * 2);
+      ctx.fill();
+
+      const travelAngle =
+        Math.hypot(proj.velocity.x, proj.velocity.y) > 0.05
+          ? Math.atan2(-proj.velocity.y, proj.velocity.x)
+          : -proj.angle;
+      ctx.translate(sp.x, centerY);
+      ctx.rotate(travelAngle);
+      if (featherSprite) {
+        ctx.drawImage(featherSprite, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+      } else {
+        ctx.fillStyle = "#ea580c";
+        ctx.strokeStyle = "#263349";
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, drawW * 0.46, drawH * 0.34, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#fde047";
+        ctx.beginPath();
+        ctx.ellipse(
+          drawW * 0.06,
+          0,
+          drawW * 0.28,
+          drawH * 0.16,
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+      }
+      ctx.restore();
+      continue;
+    }
     if (
       proj.visualSlot === "evo-solstice-day-petal" ||
       proj.visualSlot === "evo-solstice-night-petal"
@@ -3066,6 +4020,73 @@ export function drawPlayerProjectiles(
         );
         ctx.fill();
       }
+      ctx.restore();
+      continue;
+    }
+
+    if (proj.visualSlot === "evo-pyre-cannonball") {
+      const evoSprite = getEvolutionVfxImage("evo-pyre-cannonball");
+      const size = Math.max(38, proj.radius * ppu * 2.45);
+      const speedLen = Math.hypot(proj.velocity.x, proj.velocity.y) || 1;
+      const tailX = (-proj.velocity.x / speedLen) * 1;
+      const tailY = (proj.velocity.y / speedLen) * 1;
+
+      // Blazing comet trail behind the cannonball
+      for (let i = 4; i >= 1; i -= 1) {
+        const dist = size * (0.28 + i * 0.24);
+        const r = Math.max(4, size * (0.42 - i * 0.065));
+        ctx.save();
+        ctx.globalAlpha = 0.56 - i * 0.1;
+        ctx.fillStyle =
+          i === 1
+            ? "#fef08a"
+            : i === 2
+              ? "#fb923c"
+              : i === 3
+                ? "#f97316"
+                : "#dc2626";
+        ctx.beginPath();
+        ctx.arc(sp.x + tailX * dist, sp.y + tailY * dist, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Hot radial glow aura
+      const auraGrad = ctx.createRadialGradient(
+        sp.x,
+        sp.y,
+        size * 0.14,
+        sp.x,
+        sp.y,
+        size * 0.72,
+      );
+      auraGrad.addColorStop(0, "rgba(254, 240, 138, 0.55)");
+      auraGrad.addColorStop(0.55, "rgba(249, 115, 22, 0.3)");
+      auraGrad.addColorStop(1, "rgba(220, 38, 38, 0)");
+      ctx.save();
+      ctx.fillStyle = auraGrad;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, size * 0.72, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Rotating swirling fire cannonball sprite
+      const dirSign = proj.velocity.x >= 0 ? 1 : -1;
+      ctx.save();
+      ctx.translate(sp.x, sp.y);
+      ctx.rotate(proj.elapsedSeconds * 7.5 * dirSign + proj.angle);
+      if (evoSprite) {
+        ctx.drawImage(evoSprite, -size / 2, -size / 2, size, size);
+      } else {
+        ctx.fillStyle = "#f97316";
+        ctx.strokeStyle = "#451a03";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, size * 0.42, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
       ctx.restore();
       continue;
     }
@@ -3898,6 +4919,162 @@ export function drawFloatingTexts(
 
 let cachedVignetteW = 0;
 let cachedVignetteH = 0;
+/**
+ * Shifts the hue of the battlefield surrounding any active `evo-sun` (Newborn Sun)
+ * into overwhelming golden-amber sunlight so the star dominates the scene.
+ * @param ctx - Target 2D canvas context
+ * @param hazards - Active ground hazards
+ * @param camera - Current world camera
+ * @param width - Viewport width in CSS pixels
+ * @param height - Viewport height in CSS pixels
+ * @param timeSeconds - Elapsed animation time in seconds
+ */
+export function drawSolarOverwhelmAura(
+  ctx: CanvasRenderingContext2D,
+  hazards: readonly GroundHazard[],
+  camera: WorldCamera,
+  width: number,
+  height: number,
+  timeSeconds: number,
+): void {
+  const ppu = camera.pixelsPerUnit * camera.zoom;
+  let peakIntensity = 0;
+
+  for (const hazard of hazards) {
+    if (hazard.visualParticleSlot !== "evo-sun") continue;
+    const sp = worldToScreen(hazard.position, camera, width, height);
+    const fade = Math.min(1, hazard.remainingSeconds / 0.7);
+    const age = Math.max(0, hazard.durationSeconds - hazard.remainingSeconds);
+    const rampIn = Math.min(1, age / 0.35);
+    const growth = Math.min(1, Math.max(0.22, hazard.radius / 3.4));
+    const intensity = fade * rampIn * growth;
+    if (intensity <= 0.01) continue;
+
+    const ringBonus = Math.min(0.25, (hazard.ringEchoCount ?? 0) * 0.06);
+    const burnMult = Math.max(1.5, hazard.burnRadiusMultiplier ?? 1.9);
+    const burnAuraR = hazard.radius * ppu * burnMult;
+    const washR = hazard.radius * ppu * (3.6 + ringBonus * 2.2);
+    if (
+      sp.x + washR < -80 ||
+      sp.x - washR > width + 80 ||
+      sp.y + washR < -80 ||
+      sp.y - washR > height + 80
+    ) {
+      continue;
+    }
+    peakIntensity = Math.max(peakIntensity, intensity);
+    const pulse = 0.9 + Math.sin(timeSeconds * 7.5 + hazard.position.x) * 0.1;
+
+    // 1. Wide hue-shifting amber wash over ground, props, and actors around the sun
+    ctx.save();
+    ctx.globalCompositeOperation = "color";
+    const hueGrad = ctx.createRadialGradient(
+      sp.x,
+      sp.y,
+      washR * 0.06,
+      sp.x,
+      sp.y,
+      washR,
+    );
+    hueGrad.addColorStop(0, `rgba(255, 224, 102, ${0.72 * intensity})`);
+    hueGrad.addColorStop(0.38, `rgba(249, 115, 22, ${0.56 * intensity})`);
+    hueGrad.addColorStop(0.72, `rgba(234, 88, 12, ${0.26 * intensity})`);
+    hueGrad.addColorStop(1, "rgba(234, 88, 12, 0)");
+    ctx.fillStyle = hueGrad;
+    ctx.beginPath();
+    ctx.arc(sp.x, sp.y, washR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 2. Luminous golden glare bloom washing across the surrounding radius
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    const glareGrad = ctx.createRadialGradient(
+      sp.x,
+      sp.y,
+      washR * 0.04,
+      sp.x,
+      sp.y,
+      washR * 0.88,
+    );
+    glareGrad.addColorStop(
+      0,
+      `rgba(254, 249, 195, ${(0.34 + ringBonus * 0.5) * intensity * pulse})`,
+    );
+    glareGrad.addColorStop(
+      0.34,
+      `rgba(251, 191, 36, ${(0.24 + ringBonus * 0.35) * intensity * pulse})`,
+    );
+    glareGrad.addColorStop(
+      0.7,
+      `rgba(234, 88, 12, ${0.1 * intensity * pulse})`,
+    );
+    glareGrad.addColorStop(1, "rgba(234, 88, 12, 0)");
+    ctx.fillStyle = glareGrad;
+    ctx.beginPath();
+    ctx.arc(sp.x, sp.y, washR * 0.88, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 3. Soft rotating solar flare rays fanning outward into the tinted halo
+    const rayCount = 8;
+    const baseRot = timeSeconds * 0.42;
+    for (let i = 0; i < rayCount; i += 1) {
+      const ang = baseRot + (i * Math.PI * 2) / rayCount;
+      const spread = 0.095 + (i % 2) * 0.035;
+      const rayLen = washR * (0.62 + (i % 2) * 0.16);
+      const rayGrad = ctx.createRadialGradient(
+        sp.x,
+        sp.y,
+        washR * 0.08,
+        sp.x,
+        sp.y,
+        rayLen,
+      );
+      rayGrad.addColorStop(
+        0,
+        `rgba(254, 240, 138, ${0.22 * intensity * pulse})`,
+      );
+      rayGrad.addColorStop(1, "rgba(251, 146, 60, 0)");
+      ctx.fillStyle = rayGrad;
+      ctx.beginPath();
+      ctx.moveTo(sp.x, sp.y);
+      ctx.arc(sp.x, sp.y, rayLen, ang - spread, ang + spread);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 4. Shimmering outer burn-radius rim showing exactly where enemies catch fire
+    ctx.globalAlpha = 0.42 * intensity * pulse;
+    ctx.strokeStyle = "#fdba74";
+    ctx.lineWidth = Math.max(1.6, Math.min(3.5, ppu * 0.08));
+    ctx.setLineDash([12, 10]);
+    ctx.lineDashOffset = -timeSeconds * 42;
+    ctx.beginPath();
+    ctx.arc(sp.x, sp.y, burnAuraR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // 4. Subtle ambient golden-crimson heat rim around viewport edges while the giant sun dominates
+  if (peakIntensity > 0.2) {
+    ctx.save();
+    const edgeGrad = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.5,
+      Math.min(width, height) * 0.28,
+      width * 0.5,
+      height * 0.5,
+      Math.hypot(width, height) * 0.55,
+    );
+    edgeGrad.addColorStop(0, "rgba(251, 146, 60, 0)");
+    edgeGrad.addColorStop(1, `rgba(194, 65, 12, ${0.18 * peakIntensity})`);
+    ctx.fillStyle = edgeGrad;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  }
+}
+
 let cachedVignetteGrad: CanvasGradient | null = null;
 
 /**
@@ -5721,21 +6898,29 @@ export function drawMonolithLeapGroundOverlay(
   height: number,
   timeSeconds: number,
 ): void {
-  if (!leap?.active || leap.visualTheme !== "monolith") return;
+  if (
+    !leap?.active ||
+    (leap.visualTheme !== "monolith" && leap.visualTheme !== "phoenix")
+  ) {
+    return;
+  }
+  const isPhoenix = leap.visualTheme === "phoenix";
   const ppu = camera.pixelsPerUnit * camera.zoom;
   const fromSp = worldToScreen(leap.from, camera, width, height);
-  const toSp = worldToScreen(leap.to, camera, width, height);
+  const impactWorld = isPhoenix ? (leap.impactPoint ?? leap.to) : leap.to;
+  const toSp = worldToScreen(impactWorld, camera, width, height);
+  const slideEndSp = worldToScreen(leap.to, camera, width, height);
   const chargeRatio = Math.min(1, Math.max(0, leap.chargeRatio ?? 0));
   const rx = Math.max(24, leap.slamRadius * ppu);
   const ry = rx * 0.66;
 
-  // Color warms smoothly from verdant green -> amber -> blazing tectonic gold
-  let accent = "#22c55e";
-  if (chargeRatio >= 0.85) accent = "#fde047";
-  else if (chargeRatio >= 0.35) accent = "#f59e0b";
+  // Color warms smoothly from verdant green -> amber -> blazing tectonic gold (or fiery phoenix palette)
+  let accent = isPhoenix ? "#f97316" : "#22c55e";
+  if (chargeRatio >= 0.85) accent = isPhoenix ? "#bae6fd" : "#fde047";
+  else if (chargeRatio >= 0.35) accent = isPhoenix ? "#fde047" : "#f59e0b";
 
   if (leap.charging) {
-    // 1. Ground seismic tension ripple beneath the crouching Monarch
+    // 1. Ground tension ripple beneath the crouching caster
     const pulse = (timeSeconds * (2.4 + chargeRatio * 2.2)) % 1;
     ctx.save();
     ctx.globalAlpha = (1 - pulse) * (0.45 + chargeRatio * 0.35);
@@ -5753,9 +6938,11 @@ export function drawMonolithLeapGroundOverlay(
     );
     ctx.stroke();
 
-    // 2. High parabolic dotted trajectory stretching upward from player -> landing zone
+    // 2. High parabolic dotted trajectory stretching upward from player -> impact circle
     const arcLiftPx = (140 + chargeRatio * 260) * camera.zoom;
-    const midX = (fromSp.x + toSp.x) * 0.5;
+    const midX = isPhoenix
+      ? fromSp.x + (toSp.x - fromSp.x) * 0.28
+      : (fromSp.x + toSp.x) * 0.5;
     const midY = Math.min(fromSp.y, toSp.y) - arcLiftPx;
     ctx.globalAlpha = 0.72 + chargeRatio * 0.24;
     ctx.strokeStyle = accent;
@@ -5768,16 +6955,65 @@ export function drawMonolithLeapGroundOverlay(
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // 3. Expanding target crater preview ring showing exact smash zone
-    ctx.fillStyle =
-      chargeRatio >= 0.85
-        ? "rgba(253, 224, 71, 0.16)"
-        : chargeRatio >= 0.35
-          ? "rgba(245, 158, 11, 0.14)"
-          : "rgba(34, 197, 94, 0.12)";
+    // 3. Expanding target impact circle preview ring
+    let previewFill = "rgba(34, 197, 94, 0.12)";
+    if (isPhoenix) {
+      previewFill =
+        chargeRatio >= 0.85
+          ? "rgba(254, 240, 138, 0.2)"
+          : "rgba(249, 115, 22, 0.16)";
+    } else if (chargeRatio >= 0.85) {
+      previewFill = "rgba(253, 224, 71, 0.16)";
+    } else if (chargeRatio >= 0.35) {
+      previewFill = "rgba(245, 158, 11, 0.14)";
+    }
+    ctx.fillStyle = previewFill;
     ctx.beginPath();
     ctx.ellipse(toSp.x, toSp.y, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    // For Phoenix Flight, draw the forward burning slide lane strictly FROM THE CENTER of the circle forward!
+    if (isPhoenix) {
+      const sdx = slideEndSp.x - toSp.x;
+      const sdy = slideEndSp.y - toSp.y;
+      const sLen = Math.hypot(sdx, sdy) || 1;
+      const ux = sdx / sLen;
+      const uy = sdy / sLen;
+      const px = -uy;
+      const py = ux;
+      const laneHalfW = Math.max(24, ppu * (0.95 + chargeRatio * 0.25));
+      const laneGrad = ctx.createLinearGradient(
+        toSp.x,
+        toSp.y,
+        slideEndSp.x,
+        slideEndSp.y,
+      );
+      laneGrad.addColorStop(0, "rgba(254, 240, 138, 0.42)");
+      laneGrad.addColorStop(0.5, "rgba(249, 115, 22, 0.34)");
+      laneGrad.addColorStop(1, "rgba(234, 88, 12, 0.08)");
+      ctx.globalAlpha = 0.84;
+      ctx.fillStyle = laneGrad;
+      ctx.strokeStyle = "#fde047";
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash([10, 6]);
+      ctx.lineDashOffset = -timeSeconds * 95;
+      ctx.beginPath();
+      ctx.moveTo(toSp.x + px * laneHalfW, toSp.y + py * laneHalfW);
+      ctx.lineTo(
+        slideEndSp.x + px * laneHalfW * 0.72,
+        slideEndSp.y + py * laneHalfW * 0.72,
+      );
+      ctx.lineTo(slideEndSp.x + ux * 28, slideEndSp.y + uy * 28);
+      ctx.lineTo(
+        slideEndSp.x - px * laneHalfW * 0.72,
+        slideEndSp.y - py * laneHalfW * 0.72,
+      );
+      ctx.lineTo(toSp.x - px * laneHalfW, toSp.y - py * laneHalfW);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
 
     ctx.globalAlpha = 0.88;
     ctx.strokeStyle = accent;
@@ -5807,50 +7043,247 @@ export function drawMonolithLeapGroundOverlay(
     return;
   }
 
-  // Airborne phase: looming shadow + tightening impact ring at target crater
+  // Airborne phase: looming shadow + tightening impact ring at target circle (+ live fire wake STRICTLY from center forward for Phoenix!)
   const progress = Math.min(
     1,
     leap.elapsedSeconds / Math.max(0.05, leap.durationSeconds),
   );
-  const danger = progress > 0.54 ? (progress - 0.54) / 0.46 : 0;
+  const descendStart = isPhoenix ? 0.36 : 0.54;
+  const descendEnd = isPhoenix ? PHOENIX_TOUCHDOWN_PROGRESS : 1;
+  let danger = 0;
+  if (progress > descendEnd) {
+    danger = 1;
+  } else if (progress > descendStart) {
+    danger =
+      (progress - descendStart) / Math.max(0.01, descendEnd - descendStart);
+  }
   ctx.save();
-  ctx.globalAlpha = 0.32 + danger * 0.52;
-  ctx.fillStyle = "rgba(31, 41, 55, 0.38)";
+  if (isPhoenix && progress < PHOENIX_TOUCHDOWN_PROGRESS) {
+    // Keep the forward slide burn lane softly visible while the Phoenix descends toward the circle
+    const sdx = slideEndSp.x - toSp.x;
+    const sdy = slideEndSp.y - toSp.y;
+    const sLen = Math.hypot(sdx, sdy) || 1;
+    const ux = sdx / sLen;
+    const uy = sdy / sLen;
+    const px = -uy;
+    const py = ux;
+    const laneHalfW = Math.max(22, ppu * (0.9 + chargeRatio * 0.25));
+    ctx.globalAlpha = 0.34 + danger * 0.26;
+    ctx.fillStyle = "rgba(249, 115, 22, 0.22)";
+    ctx.beginPath();
+    ctx.moveTo(toSp.x + px * laneHalfW, toSp.y + py * laneHalfW);
+    ctx.lineTo(
+      slideEndSp.x + px * laneHalfW * 0.7,
+      slideEndSp.y + py * laneHalfW * 0.7,
+    );
+    ctx.lineTo(slideEndSp.x + ux * 24, slideEndSp.y + uy * 24);
+    ctx.lineTo(
+      slideEndSp.x - px * laneHalfW * 0.7,
+      slideEndSp.y - py * laneHalfW * 0.7,
+    );
+    ctx.lineTo(toSp.x - px * laneHalfW, toSp.y - py * laneHalfW);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (isPhoenix && progress >= PHOENIX_TOUCHDOWN_PROGRESS) {
+    // Hand-drawn rushing flame jet stretching strictly from the center of the impact circle forward
+    const slideU = Math.min(
+      1,
+      (progress - PHOENIX_TOUCHDOWN_PROGRESS) /
+        (1 - PHOENIX_TOUCHDOWN_PROGRESS),
+    );
+    const slideEase = 1 - (1 - slideU) ** 1.45;
+    const wakeX = toSp.x + (slideEndSp.x - toSp.x) * slideEase;
+    const wakeY = toSp.y + (slideEndSp.y - toSp.y) * slideEase;
+    const segDx = wakeX - toSp.x;
+    const segDy = wakeY - toSp.y;
+    const segLen = Math.hypot(segDx, segDy);
+    const segAngle = Math.atan2(segDy, segDx);
+    const slideFlameSprite = getEvolutionVfxImage("evo-phoenix-slide-flame");
+    drawGroundGlow(
+      ctx,
+      (toSp.x + wakeX) * 0.5,
+      (toSp.y + wakeY) * 0.5,
+      Math.max(48, segLen * 0.72),
+      Math.max(36, ppu * 1.05),
+      "249, 115, 22",
+      0.38,
+    );
+    if (slideFlameSprite && segLen > 8) {
+      const jetW = Math.max(ppu * 2.2, segLen * 1.25);
+      const jetH = Math.max(ppu * 1.65, ppu * 2.1);
+      ctx.save();
+      ctx.globalAlpha = 0.94;
+      ctx.translate(wakeX, wakeY);
+      ctx.rotate(segAngle);
+      ctx.drawImage(slideFlameSprite, -jetW * 0.88, -jetH * 0.5, jetW, jetH);
+      ctx.restore();
+    }
+  }
+  if (!isPhoenix || progress < PHOENIX_TOUCHDOWN_PROGRESS) {
+    ctx.globalAlpha = 0.32 + danger * 0.52;
+    ctx.fillStyle = "rgba(31, 41, 55, 0.38)";
+    ctx.beginPath();
+    ctx.ellipse(
+      toSp.x,
+      toSp.y,
+      rx * (0.25 + danger * 0.55),
+      ry * (0.25 + danger * 0.55),
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+
+    let airStroke = danger > 0.45 ? "#f59e0b" : "#22c55e";
+    if (isPhoenix) {
+      airStroke = danger > 0.35 ? "#fde047" : "#f97316";
+    }
+    ctx.globalAlpha = 0.55 + danger * 0.42;
+    ctx.strokeStyle = airStroke;
+    ctx.lineWidth = 2.8 + danger * 1.8;
+    ctx.beginPath();
+    ctx.ellipse(toSp.x, toSp.y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Tightening crash bullseye ring snapping inward right as the Phoenix descends onto impactPoint
+    if (danger > 0) {
+      const innerScale = Math.max(0.12, 1 - danger);
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = isPhoenix ? "#f97316" : "#fde047";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.ellipse(
+        toSp.x,
+        toSp.y,
+        rx * innerScale,
+        ry * innerScale,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws the transformed Phoenix swoop bird sprite while Phoenix Flight is airborne,
+ * angled steeply up on takeoff, plunging sharply onto `impactPoint`, and skimming
+ * low horizontally forward as it leaves its burning trail.
+ * @param ctx - Canvas 2D rendering context
+ * @param leap - Active `LeapState` for Phoenix Flight
+ * @param playerPos - Live interpolated ground position
+ * @param camera - Active world camera
+ * @param width - Viewport width in CSS pixels
+ * @param height - Viewport height in CSS pixels
+ * @param timeSeconds - Monotonic animation clock in seconds
+ */
+export function drawPhoenixSwoopForm(
+  ctx: CanvasRenderingContext2D,
+  leap: LeapState,
+  playerPos: GridPoint,
+  camera: WorldCamera,
+  width: number,
+  height: number,
+  timeSeconds: number,
+): void {
+  const ppu = camera.pixelsPerUnit * camera.zoom;
+  const sp = worldToScreen(playerPos, camera, width, height);
+  const progress = Math.min(
+    1,
+    leap.elapsedSeconds / Math.max(0.05, leap.durationSeconds),
+  );
+  const impactWorld = leap.impactPoint ?? leap.to;
+  const slideDx = leap.to.x - impactWorld.x;
+  const slideDy = leap.to.y - impactWorld.y;
+  const aimDir =
+    Math.hypot(slideDx, slideDy) > 0.05
+      ? { x: slideDx, y: slideDy }
+      : (leap.aimDir ?? { x: 1, y: 0 });
+  const facingLeft = aimDir.x < -0.05;
+  const liftPx = leap.height * ppu * 0.92;
+  const drawX = sp.x;
+  const drawY = sp.y - liftPx - ppu * 0.35;
+
+  // Pitch cleanly along the climb, steep downward dive, or low horizontal forward slide
+  let pitchRad = 0;
+  if (progress < 0.26) {
+    pitchRad = -0.68;
+  } else if (progress < 0.38) {
+    pitchRad = -0.15;
+  } else if (progress < PHOENIX_TOUCHDOWN_PROGRESS) {
+    pitchRad = 0.72;
+  } else {
+    pitchRad = 0.08 + Math.sin(timeSeconds * 26) * 0.04;
+  }
+
+  const sprite = getEvolutionVfxImage("evo-phoenix-swoop-form");
+  const slideFlameSprite = getEvolutionVfxImage("evo-phoenix-slide-flame");
+  const isSliding = progress >= PHOENIX_TOUCHDOWN_PROGRESS;
+  const flap = 1 + Math.sin(timeSeconds * (isSliding ? 18 : 24)) * 0.06;
+  const drawW = Math.max(96, ppu * (isSliding ? 2.85 : 2.55)) * flap;
+  const drawH = drawW * (360 / 640);
+
+  // Subtle grounded shadow directly beneath the flying bird
+  ctx.save();
+  const shadowScale = Math.max(0.32, 1 - leap.height / 14);
+  ctx.fillStyle = "rgba(31, 41, 55, 0.28)";
   ctx.beginPath();
   ctx.ellipse(
-    toSp.x,
-    toSp.y,
-    rx * (0.25 + progress * 0.55),
-    ry * (0.25 + progress * 0.55),
+    sp.x,
+    sp.y + ppu * 0.08,
+    ppu * 0.72 * shadowScale,
+    ppu * 0.34 * shadowScale,
     0,
     0,
     Math.PI * 2,
   );
   ctx.fill();
+  ctx.restore();
 
-  ctx.globalAlpha = 0.55 + danger * 0.42;
-  ctx.strokeStyle = danger > 0.45 ? "#f59e0b" : "#22c55e";
-  ctx.lineWidth = 2.8 + danger * 1.8;
+  // Blazing golden-orange fiery aura hugging the transformed Phoenix
+  ctx.save();
+  const auraR = drawW * 0.58;
+  const grad = ctx.createRadialGradient(drawX, drawY, 0, drawX, drawY, auraR);
+  grad.addColorStop(0, "rgba(254, 240, 138, 0.55)");
+  grad.addColorStop(0.55, "rgba(249, 115, 22, 0.28)");
+  grad.addColorStop(1, "rgba(186, 230, 253, 0)");
+  ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.ellipse(toSp.x, toSp.y, rx, ry, 0, 0, Math.PI * 2);
-  ctx.stroke();
+  ctx.arc(drawX, drawY, auraR, 0, Math.PI * 2);
+  ctx.fill();
 
-  // Tightening crash bullseye ring snapping inward just before touchdown
-  if (danger > 0) {
-    const innerScale = Math.max(0.12, 1 - danger);
-    ctx.globalAlpha = 0.85;
-    ctx.strokeStyle = "#fde047";
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.ellipse(
-      toSp.x,
-      toSp.y,
-      rx * innerScale,
-      ry * innerScale,
-      0,
-      0,
-      Math.PI * 2,
+  ctx.translate(drawX, drawY);
+  if (facingLeft) ctx.scale(-1, 1);
+  ctx.rotate(pitchRad);
+
+  // Hand-drawn rushing flame jet wrapping directly behind the diving/sliding Phoenix
+  if (slideFlameSprite && progress >= 0.36) {
+    const flameW = drawW * (isSliding ? 1.55 : 1.18);
+    const flameH = flameW * (320 / 768);
+    ctx.save();
+    ctx.globalAlpha = isSliding ? 0.94 : 0.72;
+    ctx.drawImage(
+      slideFlameSprite,
+      -flameW * 0.78,
+      -flameH * 0.5,
+      flameW,
+      flameH,
     );
+    ctx.restore();
+  }
+
+  if (sprite) {
+    ctx.drawImage(sprite, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+  } else {
+    ctx.fillStyle = "#f97316";
+    ctx.strokeStyle = "#263349";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, drawW * 0.42, drawH * 0.3, 0, 0, Math.PI * 2);
+    ctx.fill();
     ctx.stroke();
   }
   ctx.restore();
@@ -5874,11 +7307,21 @@ export function drawMonolithLeapSkyIndicator(
   height: number,
   timeSeconds: number,
 ): void {
-  if (!leap?.active || leap.charging || leap.visualTheme !== "monolith") return;
+  if (
+    !leap?.active ||
+    leap.charging ||
+    (leap.visualTheme !== "monolith" && leap.visualTheme !== "phoenix")
+  ) {
+    return;
+  }
+  const isPhoenix = leap.visualTheme === "phoenix";
   const ppu = camera.pixelsPerUnit * camera.zoom;
   const progress = leap.elapsedSeconds / Math.max(0.05, leap.durationSeconds);
   const toSp = worldToScreen(leap.to, camera, width, height);
-  const horiz = progress >= 0.86 ? 1 : 1 - (1 - progress / 0.86) ** 1.65;
+  const horiz = computeLeapHorizontalProgress(
+    progress,
+    isPhoenix ? "phoenix-swoop" : "sky-crash",
+  );
   const fromSp = worldToScreen(leap.from, camera, width, height);
   const airX = Math.max(
     40,
@@ -5888,11 +7331,15 @@ export function drawMonolithLeapSkyIndicator(
     fromSp.y + (toSp.y - fromSp.y) * horiz - leap.height * ppu * 0.92;
   if (airY > -12) return;
 
-  const descending = progress > 0.54;
+  const descending = isPhoenix ? progress > 0.48 : progress > 0.54;
   const pulse = 0.72 + Math.sin(timeSeconds * 18) * 0.28;
+  let chevronFill = descending ? "#f59e0b" : "#fde047";
+  if (isPhoenix) {
+    chevronFill = descending ? "#f97316" : "#fde047";
+  }
   ctx.save();
   ctx.globalAlpha = pulse;
-  ctx.fillStyle = descending ? "#f59e0b" : "#fde047";
+  ctx.fillStyle = chevronFill;
   ctx.strokeStyle = "#263349";
   ctx.lineWidth = 2.6;
   ctx.beginPath();
@@ -6507,3 +7954,16 @@ export function drawObeliskForm(
   }
   ctx.restore();
 }
+
+export {
+  drawArchmageFirestormsGround,
+  drawArchmageFirestormsOverhead,
+  drawBasaltCrownPillar,
+  drawBasaltCrownsGround,
+  drawEvolutionAbilityCharge,
+  drawEvolutionFirePhantoms,
+  drawFallenStar,
+  drawFallenStarsGround,
+  drawFlickerBurstIndicator,
+  drawStarfallHopOverlay,
+} from "./evolutionVfxRenderer";

@@ -1,3 +1,7 @@
+import type {
+  MeleeStatusApplication,
+  MeleeStatusEffectId,
+} from "./meleeSkills";
 import type { GridPoint } from "./wandererSimulation";
 
 /** All 24 movement mechanic identifiers. */
@@ -221,9 +225,39 @@ export interface MomentumStorageState {
   storedPower: number;
 }
 
+/** Optional surge dash triggered right after morphing into a transformation form. */
+export interface TransformDashState {
+  /** Brief morph-in pause before surging forward (seconds). */
+  delayRemainingSeconds: number;
+  /** Total duration of the surge movement (seconds). */
+  durationSeconds: number;
+  /** Elapsed seconds spent surging from `from` to `to`. */
+  elapsedSeconds: number;
+  /** Start point of the surge. */
+  from: GridPoint;
+  /** End point of the surge. */
+  to: GridPoint;
+}
+
+/** Optional burn-on-contact aura applied to enemies phased through in transformation form. */
+export interface TransformContactBurnState {
+  /** Seconds before the same enemy can be re-ignited with contact damage. */
+  cooldownSeconds: number;
+  /** Burn damage per second as a ratio of current Attack. */
+  damagePerSecondRatio: number;
+  /** Burn duration in seconds applied to touched enemies. */
+  durationSeconds: number;
+  /** Remaining contact cooldown per enemy ID. */
+  hitCooldowns: Record<string, number>;
+}
+
 /** Active temporary phase or transformation state. */
 export interface MovementFormState {
   phaseRemainingSeconds: number;
+  /** Optional contact burn applied when phasing through enemies while transformed. */
+  transformContactBurn?: TransformContactBurnState;
+  /** Optional surge dash executed right after morphing into the form. */
+  transformDash?: TransformDashState;
   /** Original full duration of the active transformation (`undefined` when inactive). */
   transformDurationSeconds?: number;
   transformKind: MovementTransformKind | null;
@@ -264,6 +298,8 @@ export interface LeapState {
   height: number;
   /** Enables hold-to-charge distance scaling before launching. */
   holdToCharge?: boolean;
+  /** Target point of ground impact for Phoenix Flight before sliding forward into `to`. */
+  impactPoint?: GridPoint;
   /** Hold time in seconds required to reach maximum leap distance. */
   maxChargeSeconds?: number;
   /** Maximum leap distance reached at full charge (world units). */
@@ -283,9 +319,13 @@ export interface LeapState {
   releaseRequested?: boolean;
   slamDamageRatio: number;
   slamRadius: number;
+  /** Tracks how many forward burning fire-trail segments Phoenix Flight has dropped during its slide. */
+  slideSegmentsEmitted?: number;
+  /** Tracks whether the Phoenix Flight touchdown impact burst & shake have fired. */
+  touchdownEmitted?: boolean;
   to: GridPoint;
-  /** Optional visual theme override (`"monolith"` launches sky-high and crashes with tectonic ripples). */
-  visualTheme?: "default" | "monolith";
+  /** Optional visual theme override (`"monolith"` launches sky-high and crashes with tectonic ripples; `"phoenix"` launches high, swoops down to `impactPoint`, and slides forward burning to `to`). */
+  visualTheme?: "default" | "monolith" | "phoenix";
 }
 
 /** Branching side tendril spawned during a `mycelium` burrow to drop a Seed. */
@@ -332,19 +372,29 @@ export interface BurrowState {
 export type ActiveMovementEffect =
   | {
       bombs: GridPoint[];
+      color?: string;
       damageRatio: number;
+      explosionVfx?: string;
       id: string;
       kind: "backstep-bombs";
+      label?: string;
+      maxFuseSeconds?: number;
       radius: number;
       remainingSeconds: number;
+      statusId?: MeleeStatusEffectId | "shock";
+      visualSlot?: string;
     }
   | {
       /** Speed increase per second while holding Space (world units/s²). */
       accelPerSecond?: number;
       /** Current normalized heading during held bull-rush steering. */
       aimDir?: GridPoint;
-      /** Starting dash speed when entering a held bull-rush (world units/s). */
+      /** Base speed when entering a held bull-rush (world units/s). */
       baseSpeed?: number;
+      /** When `false`, charges right past enemies without carrying/dragging them along. Defaults to `true`. */
+      carryEnemies?: boolean;
+      /** Optional accent color for themed bull-rush cues and end bursts. */
+      color?: string;
       /** Current instantaneous dash speed (world units/s). */
       currentSpeed?: number;
       damageRatio: number;
@@ -355,6 +405,8 @@ export type ActiveMovementEffect =
       draggedEnemyIds: string[];
       durationSeconds: number;
       elapsedSeconds: number;
+      /** Optional VFX sprite rendered as a mini explosion at the stop point (e.g. `"evo-meteor"`). */
+      explosionVfx?: string;
       from: GridPoint;
       /** When true, keeps accelerating forward until `releaseRequested` or `maxHoldDurationSeconds`. */
       heldMode?: boolean;
@@ -375,30 +427,86 @@ export type ActiveMovementEffect =
       shockwaveRadius: number;
       /** Normalized speed ramp in `[0, 1]` driving VFX & slam intensity. */
       speedRatio?: number;
+      /** Optional status applied to enemies hit by the end slam (e.g. `"burn"`). */
+      statusId?: MeleeStatusEffectId | "shock";
       to: GridPoint;
+      /** Optional visual theme override (`"flame"` renders fiery trails, aura, and bow wave). */
+      visualTheme?: string;
     }
   | {
       angle: number;
       damageRatio: number;
+      /** Ability id whose cooldown stays paused until a held cyclone finishes. */
+      deferredCooldownAbilityId?: string;
+      /** Cooldown seconds applied once a held cyclone completes. */
+      deferredCooldownSeconds?: number;
+      /** Current unit steering heading for held cyclone movement. */
+      dir?: GridPoint;
       durationSeconds: number;
+      /** Seconds accumulated toward planting the next orbiting Echo while spinning. */
+      echoAccumulator?: number;
+      /** Interval in seconds between Echo plants while a held cyclone keeps spinning. */
+      echoIntervalSeconds?: number;
       elapsedSeconds: number;
       from: GridPoint;
+      /** When true, continues spinning and steering until `releaseRequested` or `maxHoldDurationSeconds`. */
+      heldMode?: boolean;
       id: string;
       kind: "cyclone";
+      /** Maximum hold duration in seconds for held cyclones. */
+      maxHoldDurationSeconds?: number;
+      /** Minimum spin duration in seconds before a quick-tap release stops the cyclone. */
+      minHoldDurationSeconds?: number;
       position: GridPoint;
+      /** Optional inward vortex suction radius in world units. */
+      pullRadius?: number;
+      /** Optional continuous inward suction speed in world units per second. */
+      pullStrength?: number;
       radius: number;
+      /** Set when the player releases Space to end a held cyclone. */
+      releaseRequested?: boolean;
+      /** Forward travel speed in world units per second for held cyclones. */
+      speed?: number;
+      /** Optional status effect applied to enemies hit by each spin tick. */
+      statusEffect?: MeleeStatusApplication;
       tickAccumulator: number;
+      /** Optional seconds between hit ticks (defaults to `0.18`). */
+      tickIntervalSeconds?: number;
       to: GridPoint;
+      /** Recent world-space breadcrumb points for curved wake rendering. */
+      trailPoints?: GridPoint[];
+      /** Optional custom visual theme (e.g. `"solar-wheel"`). */
+      visualTheme?: string;
     }
   | {
       arrivalPos: GridPoint;
+      /** Current world position of a traveling magma-pull ball. */
+      ballPosition?: GridPoint;
+      /** Optional accent color override for themed delayed warps (e.g. `"magma-pull"`). */
+      color?: string;
       damageRatio: number;
       durationSeconds: number;
       elapsedSeconds: number;
+      /** Enemies already knocked/damaged by a traveling magma-pull ball. */
+      hitEnemyIds?: string[];
       id: string;
       kind: "delayed-warp";
+      /** Knockback applied to enemies swept by a magma-pull ball. */
+      knockbackDist?: number;
       originPos: GridPoint;
+      /** Duration of the rapid player pull-in phase for `"magma-pull"`. */
+      pullDurationSeconds?: number;
+      /** Player position captured right when the pull-in phase begins. */
+      pullStartPos?: GridPoint;
       radius: number;
+      /** Duration of the fireball spit-out phase for `"magma-pull"`. */
+      spitDurationSeconds?: number;
+      /** Status rider applied on hit (defaults to `"shock"` for standard delayed-warp). */
+      statusId?: MeleeStatusEffectId | "shock";
+      /** Optional hand-drawn VFX sprite drawn on the traveling magma ball. */
+      visualSlot?: string;
+      /** Optional visual/behavior theme (`"magma-pull"` spits a burning knockback ball then rapidly pulls the player in). */
+      visualTheme?: "default" | "magma-pull";
     }
   | {
       damageRatio: number;
@@ -845,13 +953,35 @@ export function computeGrappleStep(
   };
 }
 
-/** Evaluates parabolic height for a Leap arc at progress `t` in `[0, 1]`. */
+/** Normalized flight progress when Phoenix Flight slams down onto `impactPoint` and begins sliding forward. */
+export const PHOENIX_TOUCHDOWN_PROGRESS = 0.6;
+
+/** Evaluates height for a Leap arc at progress `t` in `[0, 1]`. */
 export function computeLeapHeight(
   t: number,
   peakHeight = 2.0,
-  launchMode: "parabolic" | "sky-crash" = "parabolic",
+  launchMode: "parabolic" | "phoenix-swoop" | "sky-crash" = "parabolic",
 ): number {
   const clamped = Math.min(1, Math.max(0, t));
+  if (launchMode === "phoenix-swoop") {
+    // 0.00->0.26 jump steeply skyward, 0.26->0.38 apex hang, 0.38->0.60 swoop down onto impactPoint,
+    // 0.60->1.00 skim low right over the burning ground sliding forward.
+    if (clamped < 0.26) {
+      const u = clamped / 0.26;
+      return (1 - (1 - u) ** 2.4) * peakHeight;
+    }
+    if (clamped <= 0.38) {
+      const u = (clamped - 0.26) / 0.12;
+      return (1 + Math.sin(u * Math.PI) * 0.08) * peakHeight;
+    }
+    if (clamped < PHOENIX_TOUCHDOWN_PROGRESS) {
+      const u = (clamped - 0.38) / (PHOENIX_TOUCHDOWN_PROGRESS - 0.38);
+      return Math.max(0, 1 - u ** 2.1) * peakHeight;
+    }
+    const u =
+      (clamped - PHOENIX_TOUCHDOWN_PROGRESS) / (1 - PHOENIX_TOUCHDOWN_PROGRESS);
+    return Math.sin(u * Math.PI) * 0.38;
+  }
   if (launchMode === "sky-crash") {
     // Rocket straight above the screen, hang briefly at zenith, then slam down like a meteor.
     if (clamped < 0.34) {
@@ -870,16 +1000,32 @@ export function computeLeapHeight(
 
 /**
  * Computes horizontal travel progress `[0, 1]` for a leap arc.
- * Monolith sky-crashes travel over the crater before plunging straight down.
+ * Monolith sky-crashes travel over the crater before plunging straight down;
+ * Phoenix swoops climb steeply then dive forward across the ground leaving fire.
  * @param t - Normalized flight time in `[0, 1]`
- * @param launchMode - Arc profile (`"parabolic"` or `"sky-crash"`)
+ * @param launchMode - Arc profile (`"parabolic"`, `"phoenix-swoop"`, or `"sky-crash"`)
  * @returns Horizontal interpolation factor in `[0, 1]`
  */
 export function computeLeapHorizontalProgress(
   t: number,
-  launchMode: "parabolic" | "sky-crash" = "parabolic",
+  launchMode: "parabolic" | "phoenix-swoop" | "sky-crash" = "parabolic",
 ): number {
   const clamped = Math.min(1, Math.max(0, t));
+  if (launchMode === "phoenix-swoop") {
+    // Steep climb near origin then dive into `impactPoint` at t = 0.60.
+    // (The caller maps t > 0.60 from `impactPoint` -> `to` for the forward burning slide.)
+    if (clamped >= PHOENIX_TOUCHDOWN_PROGRESS) return 1;
+    if (clamped < 0.26) {
+      const u = clamped / 0.26;
+      return u ** 1.5 * 0.16;
+    }
+    if (clamped <= 0.38) {
+      const u = (clamped - 0.26) / 0.12;
+      return 0.16 + u * 0.14;
+    }
+    const u = (clamped - 0.38) / (PHOENIX_TOUCHDOWN_PROGRESS - 0.38);
+    return 0.3 + u * 0.7;
+  }
   if (launchMode !== "sky-crash") return clamped;
   const arrivalT = 0.86;
   if (clamped >= arrivalT) return 1;
@@ -948,7 +1094,7 @@ export function createLeapState(
     peakHeight?: number;
     slamDamageRatio?: number;
     slamRadius?: number;
-    visualTheme?: "default" | "monolith";
+    visualTheme?: "default" | "monolith" | "phoenix";
   },
 ): LeapState {
   const durationSeconds = Math.max(0.05, options?.durationSeconds ?? 0.45);
@@ -1056,15 +1202,39 @@ export function stepLeapState(
   const progress = nextElapsed / state.durationSeconds;
   const landed = nextElapsed >= state.durationSeconds;
   const launchMode =
-    state.visualTheme === "monolith" ? "sky-crash" : "parabolic";
-  const horizontalProgress = computeLeapHorizontalProgress(
-    progress,
-    launchMode,
-  );
-  const position: GridPoint = {
-    x: state.from.x + (state.to.x - state.from.x) * horizontalProgress,
-    y: state.from.y + (state.to.y - state.from.y) * horizontalProgress,
-  };
+    state.visualTheme === "monolith"
+      ? "sky-crash"
+      : state.visualTheme === "phoenix"
+        ? "phoenix-swoop"
+        : "parabolic";
+  let position: GridPoint;
+  if (state.visualTheme === "phoenix" && state.impactPoint) {
+    if (progress < PHOENIX_TOUCHDOWN_PROGRESS) {
+      const horiz = computeLeapHorizontalProgress(progress, "phoenix-swoop");
+      position = {
+        x: state.from.x + (state.impactPoint.x - state.from.x) * horiz,
+        y: state.from.y + (state.impactPoint.y - state.from.y) * horiz,
+      };
+    } else {
+      const slideU =
+        (progress - PHOENIX_TOUCHDOWN_PROGRESS) /
+        (1 - PHOENIX_TOUCHDOWN_PROGRESS);
+      const slideEase = 1 - (1 - slideU) ** 1.45;
+      position = {
+        x: state.impactPoint.x + (state.to.x - state.impactPoint.x) * slideEase,
+        y: state.impactPoint.y + (state.to.y - state.impactPoint.y) * slideEase,
+      };
+    }
+  } else {
+    const horizontalProgress = computeLeapHorizontalProgress(
+      progress,
+      launchMode,
+    );
+    position = {
+      x: state.from.x + (state.to.x - state.from.x) * horizontalProgress,
+      y: state.from.y + (state.to.y - state.from.y) * horizontalProgress,
+    };
+  }
   return {
     landed,
     position,
@@ -1473,8 +1643,34 @@ export function stepMovementForm(
   const dt = Math.max(0, dtSeconds);
   const phaseRemaining = Math.max(0, state.phaseRemainingSeconds - dt);
   const transformRemaining = Math.max(0, state.transformRemainingSeconds - dt);
+  let nextDash: TransformDashState | undefined;
+  if (transformRemaining > 0 && state.transformDash) {
+    const d = state.transformDash;
+    if (d.delayRemainingSeconds > 0) {
+      const nextDelay = Math.max(0, d.delayRemainingSeconds - dt);
+      nextDash = { ...d, delayRemainingSeconds: nextDelay };
+    } else if (d.elapsedSeconds < d.durationSeconds) {
+      const nextElapsed = Math.min(d.durationSeconds, d.elapsedSeconds + dt);
+      if (nextElapsed < d.durationSeconds) {
+        nextDash = { ...d, elapsedSeconds: nextElapsed };
+      }
+    }
+  }
+  let nextContactBurn: TransformContactBurnState | undefined;
+  if (transformRemaining > 0 && state.transformContactBurn) {
+    const hitCooldowns: Record<string, number> = {};
+    for (const [id, cd] of Object.entries(
+      state.transformContactBurn.hitCooldowns,
+    )) {
+      const nextCd = cd - dt;
+      if (nextCd > 0) hitCooldowns[id] = nextCd;
+    }
+    nextContactBurn = { ...state.transformContactBurn, hitCooldowns };
+  }
   return {
     phaseRemainingSeconds: phaseRemaining,
+    ...(nextContactBurn ? { transformContactBurn: nextContactBurn } : {}),
+    ...(nextDash ? { transformDash: nextDash } : {}),
     ...(transformRemaining > 0 && state.transformDurationSeconds !== undefined
       ? { transformDurationSeconds: state.transformDurationSeconds }
       : {}),
@@ -1485,6 +1681,25 @@ export function stepMovementForm(
     ...(transformRemaining > 0 && state.transformVisualTheme
       ? { transformVisualTheme: state.transformVisualTheme }
       : {}),
+  };
+}
+
+/**
+ * Computes the interpolated world position along an active `TransformDashState`.
+ * @param dash - Active transformation dash state
+ * @returns Interpolated point, or `null` while still inside the brief morph-in pause
+ */
+export function computeTransformDashPosition(
+  dash: TransformDashState,
+): GridPoint | null {
+  if (dash.delayRemainingSeconds > 0) return { ...dash.from };
+  const raw =
+    dash.durationSeconds > 0 ? dash.elapsedSeconds / dash.durationSeconds : 1;
+  const t = Math.max(0, Math.min(1, raw));
+  const eased = 1 - (1 - t) ** 3;
+  return {
+    x: dash.from.x + (dash.to.x - dash.from.x) * eased,
+    y: dash.from.y + (dash.to.y - dash.from.y) * eased,
   };
 }
 
@@ -1514,7 +1729,8 @@ export function activatePhaseForm(
  * @param kind - Target transformation form
  * @param durationSeconds - Optional duration override
  * @param speedMultiplier - Optional speed multiplier override
- * @param visualTheme - Optional visual theme override (e.g. `"beast-shift"`)
+ * @param visualTheme - Optional visual theme override (e.g. `"beast-shift"`, `"wisp-walk"`)
+ * @param extra - Optional post-morph surge dash and contact-burn behavior
  * @returns Updated movement form state
  */
 export function activateTransformationForm(
@@ -1523,6 +1739,10 @@ export function activateTransformationForm(
   durationSeconds?: number,
   speedMultiplier?: number,
   visualTheme?: string,
+  extra?: {
+    contactBurn?: TransformContactBurnState;
+    dash?: TransformDashState;
+  },
 ): MovementFormState {
   const meta = TRANSFORM_FORM_DEFAULTS[kind];
   const resolvedDuration = Math.max(
@@ -1531,6 +1751,8 @@ export function activateTransformationForm(
   );
   return {
     ...state,
+    ...(extra?.contactBurn ? { transformContactBurn: extra.contactBurn } : {}),
+    ...(extra?.dash ? { transformDash: extra.dash } : {}),
     transformDurationSeconds: resolvedDuration,
     transformKind: kind,
     transformRemainingSeconds: resolvedDuration,

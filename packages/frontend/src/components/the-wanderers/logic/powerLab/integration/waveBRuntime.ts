@@ -38,6 +38,7 @@ import {
   type MovementDashClone,
   type MovementMechanicKind,
   type MovementTrailSegment,
+  PHOENIX_TOUCHDOWN_PROGRESS,
   stepBurrowState,
   stepLeapState,
   stepMovementDashClones,
@@ -2778,7 +2779,10 @@ export function executeMovementNodes(
         currentPos = { ...res.from };
       } else if (res.spawnedEffect) {
         nextActiveEffects.push(res.spawnedEffect);
-        if (mechanic === "backstep") {
+        if (mechanic === "backstep" && res.leapState) {
+          nextLeap = res.leapState;
+          currentPos = { ...res.from };
+        } else if (mechanic === "backstep") {
           currentPos = { ...res.to };
         } else {
           currentPos = { ...res.from };
@@ -3346,6 +3350,27 @@ export function releaseActiveRammingRoll(
 }
 
 /**
+ * Flags any active held `cyclone` (e.g. Solar Wheel fire tornado) as released
+ * so it ends cleanly and starts its deferred cooldown.
+ * @param runtime - Current Power Lab runtime state
+ * @returns Updated runtime state (or the same reference when nothing changed)
+ */
+export function releaseActiveCyclone(
+  runtime: PowerLabRuntimeState | undefined,
+): PowerLabRuntimeState | undefined {
+  if (!runtime?.activeMovementEffects?.length) return runtime;
+  let changed = false;
+  const nextEffects = runtime.activeMovementEffects.map((fx) => {
+    if (fx.kind !== "cyclone" || !fx.heldMode || fx.releaseRequested) {
+      return fx;
+    }
+    changed = true;
+    return { ...fx, releaseRequested: true };
+  });
+  return changed ? { ...runtime, activeMovementEffects: nextEffects } : runtime;
+}
+
+/**
  * Smoothly rotates a unit heading toward a non-zero input direction at a bounded turn rate
  * so held bull-rush charges feel weighty yet steerable.
  * @param currentDir - Current unit heading
@@ -3448,6 +3473,14 @@ export function stepMovementRuntimeForTick(
       y: nextLeap.from.y + steeredDir.y * stats.distance,
     };
     const clampedTarget = resolveCollision(desiredTarget);
+    const isPhoenixCharge = nextLeap.visualTheme === "phoenix";
+    const slideDist = isPhoenixCharge ? 4.6 + nextChargeRatio * 2.2 : 0;
+    const phoenixSlideEnd = isPhoenixCharge
+      ? resolveCollision({
+          x: clampedTarget.x + steeredDir.x * slideDist,
+          y: clampedTarget.y + steeredDir.y * slideDist,
+        })
+      : clampedTarget;
     const updatedChargeState: LeapState = {
       ...nextLeap,
       aimDir: steeredDir,
@@ -3455,10 +3488,11 @@ export function stepMovementRuntimeForTick(
       chargeRatio: nextChargeRatio,
       currentDistance: stats.distance,
       durationSeconds: stats.durationSeconds,
+      ...(isPhoenixCharge ? { impactPoint: clampedTarget } : {}),
       peakHeight: stats.peakHeight,
       slamDamageRatio: stats.slamDamageRatio,
       slamRadius: stats.slamRadius,
-      to: clampedTarget,
+      to: phoenixSlideEnd,
     };
     playerPositionOverride = { ...nextLeap.from };
     if (nextLeap.releaseRequested) {
@@ -3494,6 +3528,23 @@ export function stepMovementRuntimeForTick(
             remainingSeconds: 0.42,
           },
         );
+      } else if (nextLeap.visualTheme === "phoenix") {
+        // Fiery wingbeat takeoff ring beneath the Phoenix as it rockets into the sky
+        pushVisualCue(
+          arena.visualCues,
+          arena.nextCueRef,
+          arena.budgets.maxVisualCues,
+          {
+            color: "#f97316",
+            durationSeconds: 0.48,
+            kind: "ground-bounce-ring",
+            label: "Liftoff!",
+            layer: "hit",
+            origin: { ...nextLeap.from },
+            radius: 1.7 + nextChargeRatio * 0.75,
+            remainingSeconds: 0.48,
+          },
+        );
       }
     } else {
       nextLeap = updatedChargeState;
@@ -3504,21 +3555,202 @@ export function stepMovementRuntimeForTick(
     playerPositionOverride = steppedLeap.position;
     playerPositionOverrideIgnoresInterior = true;
 
+    const isPhoenix = steppedLeap.state.visualTheme === "phoenix";
+    const isMonolith = steppedLeap.state.visualTheme === "monolith";
+    const chargeRatio = Math.min(
+      1,
+      Math.max(0, steppedLeap.state.chargeRatio ?? 0),
+    );
+    const phoenixProgress =
+      steppedLeap.state.elapsedSeconds /
+      Math.max(0.05, steppedLeap.state.durationSeconds);
+
+    // Phoenix Flight Beat 2: Slam down at the center of `impactPoint`, shake camera, SFX, burn patch & circle AoE!
+    if (
+      isPhoenix &&
+      !nextLeap.touchdownEmitted &&
+      phoenixProgress >= PHOENIX_TOUCHDOWN_PROGRESS
+    ) {
+      const impactPos = nextLeap.impactPoint ?? steppedLeap.position;
+      const slideDx = nextLeap.to.x - impactPos.x;
+      const slideDy = nextLeap.to.y - impactPos.y;
+      const slideLen = Math.hypot(slideDx, slideDy);
+      const slideDir =
+        slideLen > 0.05
+          ? { x: slideDx / slideLen, y: slideDy / slideLen }
+          : (nextLeap.aimDir ?? { x: 1, y: 0 });
+      const impactAngle = Math.atan2(slideDir.y, slideDir.x);
+      const impactRadius = nextLeap.slamRadius;
+      const impactDmg = Math.max(
+        1,
+        Math.round(baseAttackDamage * nextLeap.slamDamageRatio),
+      );
+      nextLeap = {
+        ...nextLeap,
+        slideSegmentsEmitted: 1,
+        touchdownEmitted: true,
+      };
+      emitDomainEvent(arena.eventBuffer, {
+        actorId: "player",
+        amount: chargeRatio,
+        castId: "phoenix-impact",
+        depth: 0,
+        kind: "airborne-landed",
+        origin: { ...impactPos },
+        originEntityKind: "player",
+        tags: ["movement:leap", "landing-slam", "visual:phoenix-impact"],
+        team: "player",
+      });
+      arena.activeEffects.push({
+        affinity: "ember",
+        angle: impactAngle,
+        color: "#f97316",
+        durationSeconds: 0.72 + chargeRatio * 0.2,
+        id: `phoenix-impact-${arena.nextEffectIdRef.value}`,
+        kind: "nova",
+        origin: { ...impactPos },
+        radius: impactRadius,
+        remainingSeconds: 0.72 + chargeRatio * 0.2,
+        visualParticleSlot: "evo-phoenix-impact-burst",
+        visualSourceKey: "player-ability" as const,
+      });
+      arena.nextEffectIdRef.value += 1;
+      const impactHitIds = arena.enemies
+        .filter((e) => {
+          const arch = ENEMY_ARCHETYPES[e.kind];
+          const enemyRadius = arch.radius * (e.isAlpha ? 1.28 : 1);
+          return (
+            Math.hypot(
+              e.position.x - impactPos.x,
+              e.position.y - impactPos.y,
+            ) <=
+            impactRadius + enemyRadius
+          );
+        })
+        .map((e) => e.id);
+      for (const enemyId of impactHitIds) {
+        const enemy = arena.enemies.find((e) => e.id === enemyId);
+        const dx = enemy ? enemy.position.x - impactPos.x : slideDir.x;
+        const dy = enemy ? enemy.position.y - impactPos.y : slideDir.y;
+        const len = Math.hypot(dx, dy) || 1;
+        resolveAuthoritativeEnemyHit(arena, {
+          actorId: "player",
+          castId: "phoenix-impact",
+          critChance: 0,
+          critMultiplier: 1,
+          depth: 0,
+          impactStatuses: ["burn"],
+          knockbackDir: { x: dx / len, y: dy / len },
+          knockbackDist: 0.7 + chargeRatio * 0.55,
+          origin: { ...impactPos },
+          originEntityKind: "player",
+          rawDamage: impactDmg,
+          resolveCollision,
+          rng,
+          tags: ["movement:leap", "slam"],
+          targetEnemyId: enemyId,
+          team: "player",
+        });
+      }
+    } else if (isPhoenix && nextLeap.touchdownEmitted && !steppedLeap.landed) {
+      // Phoenix Flight Beat 3: Live burning fire trail dropped strictly from `impactPoint` forward to `to`!
+      const slideU = Math.min(
+        1,
+        (phoenixProgress - PHOENIX_TOUCHDOWN_PROGRESS) /
+          (1 - PHOENIX_TOUCHDOWN_PROGRESS),
+      );
+      const totalSegments = 5;
+      const desiredSegments = Math.min(
+        totalSegments,
+        1 + Math.floor(slideU * (totalSegments - 1) + 0.01),
+      );
+      const emittedSoFar = nextLeap.slideSegmentsEmitted ?? 1;
+      if (desiredSegments > emittedSoFar) {
+        const impactPos = nextLeap.impactPoint ?? nextLeap.from;
+        const slideDx = nextLeap.to.x - impactPos.x;
+        const slideDy = nextLeap.to.y - impactPos.y;
+        const slideLen = Math.hypot(slideDx, slideDy);
+        const slideDir =
+          slideLen > 0.05
+            ? { x: slideDx / slideLen, y: slideDy / slideLen }
+            : (nextLeap.aimDir ?? { x: 1, y: 0 });
+        for (let seg = emittedSoFar + 1; seg <= desiredSegments; seg += 1) {
+          const frac = (seg - 1) / (totalSegments - 1);
+          const trailPos = {
+            x: impactPos.x + (nextLeap.to.x - impactPos.x) * frac,
+            y: impactPos.y + (nextLeap.to.y - impactPos.y) * frac,
+          };
+          emitDomainEvent(arena.eventBuffer, {
+            actorId: "player",
+            amount: chargeRatio,
+            castId: `phoenix-trail-${seg}`,
+            depth: 0,
+            kind: "movement-executed",
+            origin: trailPos,
+            originEntityKind: "player",
+            tags: ["movement:leap", "visual:phoenix-trail"],
+            team: "player",
+          });
+          // Sweep damage + forward push to enemies caught along the burning slide
+          const sweepHitIds = arena.enemies
+            .filter((e) => {
+              const arch = ENEMY_ARCHETYPES[e.kind];
+              return (
+                Math.hypot(
+                  e.position.x - trailPos.x,
+                  e.position.y - trailPos.y,
+                ) <=
+                1.5 + arch.radius * (e.isAlpha ? 1.28 : 1)
+              );
+            })
+            .map((e) => e.id);
+          const sweepDmg = Math.max(1, Math.round(baseAttackDamage * 0.42));
+          for (const enemyId of sweepHitIds) {
+            resolveAuthoritativeEnemyHit(arena, {
+              actorId: "player",
+              castId: "phoenix-slide",
+              critChance: 0,
+              critMultiplier: 1,
+              depth: 0,
+              impactStatuses: ["burn"],
+              knockbackDir: slideDir,
+              knockbackDist: 0.75,
+              origin: { ...trailPos },
+              originEntityKind: "player",
+              rawDamage: sweepDmg,
+              resolveCollision,
+              rng,
+              tags: ["movement:leap", "slam"],
+              targetEnemyId: enemyId,
+              team: "player",
+            });
+          }
+        }
+        nextLeap = { ...nextLeap, slideSegmentsEmitted: desiredSegments };
+      }
+    }
+
     if (steppedLeap.landed) {
       const landingPos = steppedLeap.position;
       const slamRadius = steppedLeap.state.slamRadius;
-      const isMonolith = steppedLeap.state.visualTheme === "monolith";
-      const chargeRatio = Math.min(
-        1,
-        Math.max(0, steppedLeap.state.chargeRatio ?? 0),
-      );
+      const originRef = isPhoenix
+        ? (steppedLeap.state.impactPoint ?? steppedLeap.state.from)
+        : steppedLeap.state.from;
+      const travelDx = landingPos.x - originRef.x;
+      const travelDy = landingPos.y - originRef.y;
+      const travelLen = Math.hypot(travelDx, travelDy);
+      const swoopDir =
+        travelLen > 0.05
+          ? { x: travelDx / travelLen, y: travelDy / travelLen }
+          : (steppedLeap.state.aimDir ?? { x: 1, y: 0 });
+      const swoopAngle = Math.atan2(swoopDir.y, swoopDir.x);
       const slamDmg = Math.max(
         1,
         Math.round(baseAttackDamage * steppedLeap.state.slamDamageRatio),
       );
       emitDomainEvent(arena.eventBuffer, {
         actorId: "player",
-        amount: isMonolith ? chargeRatio : undefined,
+        amount: isMonolith || isPhoenix ? chargeRatio : undefined,
         castId: "leap-land",
         depth: 0,
         kind: "airborne-landed",
@@ -3528,12 +3760,26 @@ export function stepMovementRuntimeForTick(
           "movement:leap",
           "landing-slam",
           ...(isMonolith ? ["visual:monolith"] : []),
+          ...(isPhoenix ? ["visual:phoenix-finish"] : []),
         ],
         team: "player",
       });
-      const fxDuration = isMonolith ? 1.45 + chargeRatio * 0.35 : 0.3;
-      const fxColor = isMonolith ? "#f59e0b" : "#22c55e";
-      if (!isMonolith) {
+      const fxDuration = isMonolith
+        ? 1.45 + chargeRatio * 0.35
+        : isPhoenix
+          ? 0.85 + chargeRatio * 0.2
+          : 0.3;
+      const fxColor = isMonolith
+        ? "#f59e0b"
+        : isPhoenix
+          ? "#f97316"
+          : "#22c55e";
+      if (
+        !isMonolith &&
+        !isPhoenix &&
+        slamRadius > 0 &&
+        steppedLeap.state.slamDamageRatio > 0
+      ) {
         pushVisualCue(
           arena.visualCues,
           arena.nextCueRef,
@@ -3550,44 +3796,67 @@ export function stepMovementRuntimeForTick(
           },
         );
       }
-      arena.activeEffects.push({
-        affinity: isMonolith ? "verdant" : null,
-        angle: 0,
-        color: fxColor,
-        durationSeconds: fxDuration,
-        id: isMonolith
+      if (
+        isMonolith ||
+        isPhoenix ||
+        (slamRadius > 0 && steppedLeap.state.slamDamageRatio > 0)
+      ) {
+        const effectId = isMonolith
           ? `monolith-crash-${arena.nextEffectIdRef.value}`
-          : `leap-slam-${arena.nextEffectIdRef.value}`,
-        kind: "nova",
-        origin: { ...landingPos },
-        radius: slamRadius,
-        remainingSeconds: fxDuration,
-        ...(isMonolith
-          ? {
-              visualParticleSlot: "evo-quake-crater",
-              visualSourceKey: "player-ability" as const,
-            }
-          : {}),
-      });
-      arena.nextEffectIdRef.value += 1;
+          : isPhoenix
+            ? `phoenix-crash-${arena.nextEffectIdRef.value}`
+            : `leap-slam-${arena.nextEffectIdRef.value}`;
+        arena.activeEffects.push({
+          affinity: isMonolith ? "verdant" : isPhoenix ? "ember" : null,
+          angle: isPhoenix ? swoopAngle : 0,
+          color: fxColor,
+          durationSeconds: fxDuration,
+          id: effectId,
+          kind: "nova",
+          origin: { ...landingPos },
+          radius: isPhoenix ? Math.max(2.4, slamRadius * 0.92) : slamRadius,
+          remainingSeconds: fxDuration,
+          ...(isMonolith
+            ? {
+                visualParticleSlot: "evo-quake-crater",
+                visualSourceKey: "player-ability" as const,
+              }
+            : isPhoenix
+              ? {
+                  visualParticleSlot: "evo-phoenix",
+                  visualSourceKey: "player-ability" as const,
+                }
+              : {}),
+        });
+        arena.nextEffectIdRef.value += 1;
+      }
 
       if (steppedLeap.state.slamDamageRatio > 0) {
         const hitIds = arena.enemies
           .filter((e) => {
             const arch = ENEMY_ARCHETYPES[e.kind];
+            const enemyRadius = arch.radius * (e.isAlpha ? 1.28 : 1);
             return (
               Math.hypot(
                 e.position.x - landingPos.x,
                 e.position.y - landingPos.y,
               ) <=
-              slamRadius + arch.radius * (e.isAlpha ? 1.28 : 1)
+              (isPhoenix ? slamRadius * 0.9 : slamRadius) + enemyRadius
             );
           })
           .map((e) => e.id);
         for (const enemyId of hitIds) {
           const enemy = arena.enemies.find((e) => e.id === enemyId);
-          const dx = enemy ? enemy.position.x - landingPos.x : 1;
-          const dy = enemy ? enemy.position.y - landingPos.y : 0;
+          const dx = isPhoenix
+            ? swoopDir.x
+            : enemy
+              ? enemy.position.x - landingPos.x
+              : 1;
+          const dy = isPhoenix
+            ? swoopDir.y
+            : enemy
+              ? enemy.position.y - landingPos.y
+              : 0;
           const len = Math.hypot(dx, dy) || 1;
           resolveAuthoritativeEnemyHit(arena, {
             actorId: "player",
@@ -3595,12 +3864,13 @@ export function stepMovementRuntimeForTick(
             critChance: 0,
             critMultiplier: 1,
             depth: 0,
-            impactStatuses: isMonolith ? ["stun"] : [],
+            impactStatuses: isMonolith ? ["stun"] : isPhoenix ? ["burn"] : [],
             knockbackDir: { x: dx / len, y: dy / len },
-            knockbackDist: isMonolith ? 0.9 + chargeRatio * 0.95 : 0.45,
+            knockbackDist:
+              isMonolith || isPhoenix ? 0.9 + chargeRatio * 0.95 : 0.45,
             origin: { ...landingPos },
             originEntityKind: "player",
-            rawDamage: slamDmg,
+            rawDamage: isPhoenix ? Math.round(slamDmg * 0.72) : slamDmg,
             resolveCollision,
             rng,
             tags: ["movement:leap", "slam"],
@@ -3920,22 +4190,41 @@ export function stepMovementRuntimeForTick(
         continue;
       }
       const dmg = Math.max(1, Math.round(baseAttackDamage * fx.damageRatio));
+      const bombColor = fx.color ?? "#6366f1";
+      const bombLabel = fx.label ?? "Shock Bomb";
+      const bombStatus = fx.statusId ?? "shock";
       for (const bomb of fx.bombs) {
         pushVisualCue(
           arena.visualCues,
           arena.nextCueRef,
           arena.budgets.maxVisualCues,
           {
-            color: "#6366f1",
+            color: bombColor,
             durationSeconds: 0.35,
             kind: "ground-bounce-ring",
-            label: "Shock Bomb",
+            label: bombLabel,
             layer: "hit",
             origin: bomb,
             radius: fx.radius,
             remainingSeconds: 0.35,
           },
         );
+        if (fx.explosionVfx) {
+          arena.activeEffects.push({
+            affinity: bombStatus === "burn" ? "ember" : null,
+            angle: 0,
+            color: bombColor,
+            durationSeconds: 0.42,
+            id: `backstep-blast-${arena.nextEffectIdRef.value}`,
+            kind: "nova",
+            origin: { ...bomb },
+            radius: fx.radius * 1.05,
+            remainingSeconds: 0.42,
+            visualParticleSlot: fx.explosionVfx,
+            visualSourceKey: "player-ability" as const,
+          });
+          arena.nextEffectIdRef.value += 1;
+        }
         const hitIds = arena.enemies
           .filter((e) => {
             const arch = ENEMY_ARCHETYPES[e.kind];
@@ -3952,7 +4241,7 @@ export function stepMovementRuntimeForTick(
             critChance: 0,
             critMultiplier: 1,
             depth: 0,
-            impactStatuses: ["shock"],
+            impactStatuses: [bombStatus],
             knockbackDir: { x: 1, y: 0 },
             knockbackDist: 0.35,
             origin: bomb,
@@ -3965,6 +4254,19 @@ export function stepMovementRuntimeForTick(
             team: "player",
           });
         }
+      }
+      const firstBomb = fx.bombs[0];
+      if (firstBomb && bombStatus === "burn") {
+        emitDomainEvent(arena.eventBuffer, {
+          actorId: "player",
+          castId: `backstep-${fx.id}`,
+          depth: 0,
+          kind: "movement-executed",
+          origin: { ...firstBomb },
+          originEntityKind: "world",
+          tags: ["movement:backstep", "backstep-bomb-detonate"],
+          team: "player",
+        });
       }
       continue;
     }
@@ -4056,24 +4358,27 @@ export function stepMovementRuntimeForTick(
       }
 
       playerPositionOverride = pos;
+      const shouldCarryEnemies = fx.carryEnemies !== false;
       const dragIds = new Set(fx.draggedEnemyIds);
-      for (let i = 0; i < arena.enemies.length; i += 1) {
-        const e = arena.enemies[i];
-        if (!e) continue;
-        const arch = ENEMY_ARCHETYPES[e.kind];
-        if (
-          dragIds.has(e.id) ||
-          Math.hypot(e.position.x - pos.x, e.position.y - pos.y) <=
-            fx.radius + arch.radius * (e.isAlpha ? 1.28 : 1)
-        ) {
-          dragIds.add(e.id);
-          arena.enemies[i] = {
-            ...e,
-            position: resolveCollision({
-              x: pos.x + aimDir.x * 0.85,
-              y: pos.y + aimDir.y * 0.85,
-            }),
-          };
+      if (shouldCarryEnemies) {
+        for (let i = 0; i < arena.enemies.length; i += 1) {
+          const e = arena.enemies[i];
+          if (!e) continue;
+          const arch = ENEMY_ARCHETYPES[e.kind];
+          if (
+            dragIds.has(e.id) ||
+            Math.hypot(e.position.x - pos.x, e.position.y - pos.y) <=
+              fx.radius + arch.radius * (e.isAlpha ? 1.28 : 1)
+          ) {
+            dragIds.add(e.id);
+            arena.enemies[i] = {
+              ...e,
+              position: resolveCollision({
+                x: pos.x + aimDir.x * 0.85,
+                y: pos.y + aimDir.y * 0.85,
+              }),
+            };
+          }
         }
       }
       if (!shouldSlam) {
@@ -4081,7 +4386,7 @@ export function stepMovementRuntimeForTick(
           ...fx,
           aimDir,
           currentSpeed: nextSpeed,
-          draggedEnemyIds: [...dragIds],
+          draggedEnemyIds: shouldCarryEnemies ? [...dragIds] : [],
           elapsedSeconds: nextElapsed,
           pathPoints,
           position: pos,
@@ -4092,7 +4397,9 @@ export function stepMovementRuntimeForTick(
         });
         continue;
       }
-      // End shockwave slam + stun (stronger when charged up faster)
+      // End shockwave slam + stun (and mini explosion + status when configured)
+      const isFlameRush = fx.visualTheme === "flame";
+      const slamColor = fx.color ?? (isFlameRush ? "#f97316" : "#b45309");
       const slamRadius = fx.shockwaveRadius * (1 + speedRatio * 0.25);
       const slamScale = isHeld ? 1 + speedRatio * 0.65 : 1;
       emitDomainEvent(arena.eventBuffer, {
@@ -4103,28 +4410,65 @@ export function stepMovementRuntimeForTick(
         kind: "movement-executed",
         origin: { ...pos },
         originEntityKind: "player",
-        tags: ["movement:bull-rush", "bull-rush-slam"],
+        tags: isFlameRush
+          ? ["movement:bull-rush", "bull-rush-slam", "flame-rush"]
+          : ["movement:bull-rush", "bull-rush-slam"],
         team: "player",
       });
+      let slamLabel = speedRatio >= 0.7 ? "CRASH!" : "SLAM!";
+      if (isFlameRush) {
+        slamLabel = speedRatio >= 0.7 ? "BOOM!" : "IGNITE!";
+      }
       pushVisualCue(
         arena.visualCues,
         arena.nextCueRef,
         arena.budgets.maxVisualCues,
         {
-          color: "#b45309",
+          color: slamColor,
           durationSeconds: 0.45,
           kind: "ground-bounce-ring",
-          label: speedRatio >= 0.7 ? "CRASH!" : "SLAM!",
+          label: slamLabel,
           layer: "hit",
           origin: pos,
           radius: slamRadius,
           remainingSeconds: 0.45,
         },
       );
+      if (fx.explosionVfx) {
+        arena.activeEffects.push({
+          affinity: isFlameRush || fx.statusId === "burn" ? "ember" : null,
+          angle: 0,
+          color: slamColor,
+          durationSeconds: 0.46,
+          id: `rush-blast-${arena.nextEffectIdRef.value}`,
+          kind: "nova",
+          origin: { ...pos },
+          radius: slamRadius * 1.12,
+          remainingSeconds: 0.46,
+          visualParticleSlot: fx.explosionVfx,
+          visualSourceKey: "player-ability" as const,
+        });
+        arena.nextEffectIdRef.value += 1;
+      }
       const dmg = Math.max(
         1,
         Math.round(baseAttackDamage * fx.damageRatio * slamScale),
       );
+      const slamStatuses: ExtendedStatusId[] =
+        fx.statusId && fx.statusId !== "stun"
+          ? [fx.statusId, "stun"]
+          : ["stun"];
+      const slamStatusSpecs: CompiledPowerStatusSpec[] | undefined =
+        fx.statusId === "burn"
+          ? [
+              {
+                durationSeconds: 3,
+                id: "burn",
+                magnitude: Math.max(1, Math.round(baseAttackDamage * 0.16)),
+                stacks: 1,
+              },
+            ]
+          : undefined;
       const hitIds = arena.enemies
         .filter((e) => {
           const arch = ENEMY_ARCHETYPES[e.kind];
@@ -4142,7 +4486,8 @@ export function stepMovementRuntimeForTick(
           critChance: 0,
           critMultiplier: 1,
           depth: 0,
-          impactStatuses: ["stun"],
+          impactStatuses: slamStatuses,
+          ...(slamStatusSpecs ? { impactStatusSpecs: slamStatusSpecs } : {}),
           knockbackDir: aimDir,
           knockbackDist: 0.85 + speedRatio * 0.65,
           origin: pos,
@@ -4282,20 +4627,77 @@ export function stepMovementRuntimeForTick(
     }
 
     if (fx.kind === "cyclone") {
-      const nextElapsed = Math.min(
-        fx.durationSeconds,
-        fx.elapsedSeconds + dtSeconds,
-      );
-      const t = nextElapsed / fx.durationSeconds;
-      const pos: GridPoint = {
-        x: fx.from.x + (fx.to.x - fx.from.x) * t,
-        y: fx.from.y + (fx.to.y - fx.from.y) * t,
-      };
+      const nextElapsed = fx.elapsedSeconds + dtSeconds;
+      const isHeld = Boolean(fx.heldMode);
+      const maxDuration = isHeld
+        ? (fx.maxHoldDurationSeconds ?? fx.durationSeconds)
+        : fx.durationSeconds;
+      const clampedElapsed = Math.min(maxDuration, nextElapsed);
+      let nextDir = fx.dir;
+      let pos: GridPoint;
+      if (isHeld) {
+        const curDir = fx.dir ?? { x: 1, y: 0 };
+        nextDir = steerChargeHeading(curDir, playerMoveInput, 6.5 * dtSeconds);
+        const stepDist = (fx.speed ?? 8.5) * dtSeconds;
+        const candidate: GridPoint = {
+          x: fx.position.x + nextDir.x * stepDist,
+          y: fx.position.y + nextDir.y * stepDist,
+        };
+        const resolved = resolveCollision(candidate);
+        pos = resolveHardBoundary
+          ? resolveHardBoundary(fx.position, resolved)
+          : resolved;
+      } else {
+        const t = clampedElapsed / Math.max(0.001, maxDuration);
+        pos = {
+          x: fx.from.x + (fx.to.x - fx.from.x) * t,
+          y: fx.from.y + (fx.to.y - fx.from.y) * t,
+        };
+      }
       playerPositionOverride = pos;
+      // Continuously pull nearby enemies into the fire tornado's swirling path
+      if (fx.pullRadius && fx.pullStrength && fx.pullStrength > 0) {
+        const pullR = fx.pullRadius;
+        const maxPullStep = fx.pullStrength * dtSeconds;
+        for (let i = 0; i < arena.enemies.length; i += 1) {
+          const enemy = arena.enemies[i];
+          if (!enemy) continue;
+          const dx = pos.x - enemy.position.x;
+          const dy = pos.y - enemy.position.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist <= 0.45 || dist > pullR) continue;
+          const falloff = 1 - Math.min(0.45, (dist / pullR) * 0.45);
+          const pullDist = Math.min(dist - 0.4, maxPullStep * falloff);
+          if (pullDist <= 0.001) continue;
+          const candidate = {
+            x: enemy.position.x + (dx / dist) * pullDist,
+            y: enemy.position.y + (dy / dist) * pullDist,
+          };
+          const resolved = resolveCollision(candidate);
+          const nextPos = resolveHardBoundary
+            ? resolveHardBoundary(enemy.position, resolved)
+            : resolved;
+          arena.enemies[i] = { ...enemy, position: nextPos };
+        }
+      }
+      const tickInterval = Math.max(0.06, fx.tickIntervalSeconds ?? 0.18);
       let nextAcc = fx.tickAccumulator + dtSeconds;
-      if (nextAcc >= 0.18) {
-        nextAcc -= 0.18;
+      if (nextAcc >= tickInterval) {
+        nextAcc -= tickInterval;
         const dmg = Math.max(1, Math.round(baseAttackDamage * fx.damageRatio));
+        const impactStatuses = fx.statusEffect ? [fx.statusEffect.kind] : [];
+        const impactStatusSpecs = fx.statusEffect
+          ? [
+              {
+                durationSeconds: fx.statusEffect.durationSeconds,
+                id: fx.statusEffect.kind,
+                magnitude: Math.max(
+                  1,
+                  Math.round(baseAttackDamage * fx.statusEffect.magnitude),
+                ),
+              },
+            ]
+          : undefined;
         const hitIds = arena.enemies
           .filter((e) => {
             const arch = ENEMY_ARCHETYPES[e.kind];
@@ -4312,9 +4714,10 @@ export function stepMovementRuntimeForTick(
             critChance: 0,
             critMultiplier: 1,
             depth: 0,
-            impactStatuses: [],
+            impactStatuses,
+            ...(impactStatusSpecs ? { impactStatusSpecs } : {}),
             knockbackDir: { x: 0, y: 0 },
-            knockbackDist: 0.15,
+            knockbackDist: fx.pullStrength ? 0 : 0.15,
             origin: pos,
             originEntityKind: "player",
             rawDamage: dmg,
@@ -4326,13 +4729,58 @@ export function stepMovementRuntimeForTick(
           });
         }
       }
-      if (nextElapsed < fx.durationSeconds) {
+      const minHold = fx.minHoldDurationSeconds ?? 0.25;
+      const shouldEnd = isHeld
+        ? clampedElapsed >= maxDuration ||
+          (Boolean(fx.releaseRequested) && clampedElapsed >= minHold)
+        : clampedElapsed >= maxDuration;
+      let nextEchoAcc = fx.echoAccumulator ?? 0;
+      if (isHeld && fx.echoIntervalSeconds && fx.echoIntervalSeconds > 0) {
+        nextEchoAcc += dtSeconds;
+        if (nextEchoAcc >= fx.echoIntervalSeconds) {
+          nextEchoAcc -= fx.echoIntervalSeconds;
+          emitDomainEvent(arena.eventBuffer, {
+            actorId: "player",
+            castId: `cyclone-${fx.id}`,
+            depth: 0,
+            kind: "movement-executed",
+            origin: { ...pos },
+            originEntityKind: "player",
+            tags: ["movement:cyclone", "cyclone-wisp"],
+            team: "player",
+          });
+        }
+      }
+      if (!shouldEnd) {
+        let nextTrail = fx.trailPoints;
+        if (isHeld) {
+          const prev = fx.trailPoints ?? [{ ...fx.from }];
+          const last = prev[prev.length - 1];
+          if (!last || Math.hypot(pos.x - last.x, pos.y - last.y) >= 0.45) {
+            nextTrail = [...prev, { ...pos }].slice(-14);
+          }
+        }
         survivingEffects.push({
           ...fx,
-          angle: fx.angle + dtSeconds * 16,
-          elapsedSeconds: nextElapsed,
+          angle:
+            fx.angle + dtSeconds * (fx.visualTheme === "solar-wheel" ? 22 : 16),
+          ...(nextDir ? { dir: nextDir } : {}),
+          ...(fx.echoIntervalSeconds !== undefined
+            ? { echoAccumulator: nextEchoAcc }
+            : {}),
+          elapsedSeconds: clampedElapsed,
           position: pos,
           tickAccumulator: nextAcc,
+          ...(nextTrail ? { trailPoints: nextTrail } : {}),
+        });
+      } else if (
+        fx.deferredCooldownAbilityId &&
+        typeof fx.deferredCooldownSeconds === "number" &&
+        fx.deferredCooldownSeconds > 0
+      ) {
+        completedCooldowns.push({
+          abilityId: fx.deferredCooldownAbilityId,
+          cooldownSeconds: fx.deferredCooldownSeconds,
         });
       }
       continue;
@@ -4654,6 +5102,131 @@ export function stepMovementRuntimeForTick(
 
     if (fx.kind === "delayed-warp") {
       const nextElapsed = fx.elapsedSeconds + dtSeconds;
+      if (fx.visualTheme === "magma-pull") {
+        const spitDuration = Math.max(0.08, fx.spitDurationSeconds ?? 0.32);
+        const pullDuration = Math.max(0.06, fx.pullDurationSeconds ?? 0.16);
+        const totalDuration = spitDuration + pullDuration;
+        const accentColor = fx.color ?? "#ea580c";
+        const travelDx = fx.arrivalPos.x - fx.originPos.x;
+        const travelDy = fx.arrivalPos.y - fx.originPos.y;
+        const travelLen = Math.hypot(travelDx, travelDy);
+        const travelDir =
+          travelLen > 0.01
+            ? { x: travelDx / travelLen, y: travelDy / travelLen }
+            : { x: 1, y: 0 };
+        const dmg = Math.max(1, Math.round(baseAttackDamage * fx.damageRatio));
+        const knockbackDist = fx.knockbackDist ?? 2.2;
+        const impactStatus = (fx.statusId ?? "burn") as ExtendedStatusId;
+        const hitSet = new Set(fx.hitEnemyIds ?? []);
+
+        // Phase 1: spit the magma ball outward, knocking enemies back and burning them
+        const prevBall = fx.ballPosition ?? fx.originPos;
+        const spitT = Math.min(1, nextElapsed / spitDuration);
+        const spitEase = 1 - (1 - spitT) ** 2;
+        const nextBall: GridPoint = {
+          x: fx.originPos.x + travelDx * spitEase,
+          y: fx.originPos.y + travelDy * spitEase,
+        };
+        if (fx.elapsedSeconds < spitDuration) {
+          for (const enemy of arena.enemies) {
+            if (hitSet.has(enemy.id)) continue;
+            const arch = ENEMY_ARCHETYPES[enemy.kind];
+            const eRadius = arch.radius * (enemy.isAlpha ? 1.28 : 1);
+            if (
+              pointToSegmentDistance(enemy.position, prevBall, nextBall) >
+              fx.radius + eRadius
+            ) {
+              continue;
+            }
+            hitSet.add(enemy.id);
+            resolveAuthoritativeEnemyHit(arena, {
+              actorId: "player",
+              castId: `magma-pull-${fx.id}`,
+              critChance: 0,
+              critMultiplier: 1,
+              depth: 0,
+              impactStatuses: [impactStatus],
+              knockbackDir: travelDir,
+              knockbackDist,
+              origin: nextBall,
+              originEntityKind: "player",
+              rawDamage: dmg,
+              resolveCollision,
+              rng,
+              tags: ["movement:delayed-warp", "magma-pull-spit"],
+              targetEnemyId: enemy.id,
+              team: "player",
+            });
+          }
+        }
+
+        // Phase 2: rapidly pull the player into the magma ball
+        if (nextElapsed >= spitDuration) {
+          const pullStart = fx.pullStartPos ?? playerPos;
+          const pullT = Math.min(
+            1,
+            (nextElapsed - spitDuration) / pullDuration,
+          );
+          const pullEase = pullT * pullT;
+          const desiredPull: GridPoint = {
+            x: pullStart.x + (fx.arrivalPos.x - pullStart.x) * pullEase,
+            y: pullStart.y + (fx.arrivalPos.y - pullStart.y) * pullEase,
+          };
+          const pulled = sweepPointWithCollision(
+            pullStart,
+            desiredPull,
+            resolveCollision,
+          );
+          playerPositionOverride = pulled.position;
+
+          if (nextElapsed >= totalDuration) {
+            pushVisualCue(
+              arena.visualCues,
+              arena.nextCueRef,
+              arena.budgets.maxVisualCues,
+              {
+                color: accentColor,
+                durationSeconds: 0.42,
+                kind: "ground-bounce-ring",
+                label: "Magma Pull!",
+                layer: "hit",
+                origin: pulled.position,
+                radius: fx.radius * 1.35,
+                remainingSeconds: 0.42,
+              },
+            );
+            emitDomainEvent(arena.eventBuffer, {
+              actorId: "player",
+              castId: `magma-pull-${fx.id}`,
+              depth: 0,
+              kind: "movement-executed",
+              origin: { ...pulled.position },
+              originEntityKind: "player",
+              tags: ["movement:delayed-warp", "magma-pull-arrived"],
+              team: "player",
+            });
+            continue;
+          }
+
+          survivingEffects.push({
+            ...fx,
+            ballPosition: fx.arrivalPos,
+            elapsedSeconds: nextElapsed,
+            hitEnemyIds: [...hitSet],
+            pullStartPos: pullStart,
+          });
+          continue;
+        }
+
+        survivingEffects.push({
+          ...fx,
+          ballPosition: nextBall,
+          elapsedSeconds: nextElapsed,
+          hitEnemyIds: [...hitSet],
+        });
+        continue;
+      }
+
       if (nextElapsed < fx.durationSeconds) {
         survivingEffects.push({ ...fx, elapsedSeconds: nextElapsed });
         continue;

@@ -360,6 +360,9 @@ export type MeleeMultiStrikePattern = "cone" | "cross" | "flurry" | "ring";
 /** Maximum stacks for stacking Poison DoT (modeled after Hades Hangover). */
 export const MAX_POISON_STACKS = 5;
 
+/** Maximum stacks for stacking Burn DoT (e.g. Wildfire Phantom hops). */
+export const MAX_BURN_STACKS = 10;
+
 /** Buildup gauge threshold (0..100) that triggers full Confusion on an enemy. */
 export const CONFUSION_BUILDUP_THRESHOLD = 100;
 
@@ -373,6 +376,8 @@ export interface MeleeStatusApplication {
   kind: MeleeStatusEffectId;
   /** DPS for burn/bleed/poison, slow ratio for chill, buildup (0..100) for confusion, or unused for stun. */
   magnitude: number;
+  /** When `true` on burn, stacks additively up to `MAX_BURN_STACKS` instead of only taking `max`. */
+  stack?: boolean;
 }
 
 /** Composable modifier applied to a base close-up melee skill spec. */

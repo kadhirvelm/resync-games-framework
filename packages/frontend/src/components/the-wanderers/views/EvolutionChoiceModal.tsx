@@ -1,4 +1,6 @@
 "use client";
+/** @jsxRuntime automatic */
+/** @jsxImportSource react */
 
 import {
   Check,
@@ -289,15 +291,33 @@ export function buildEvolutionStatChips(spec: EvolutionTierSpec): string[] {
 }
 
 /**
+ * Computes the default evolution loadout choice, equipping the offered class
+ * ability in the newly unlocked hotbar slot and the offered movement ability
+ * in `SPACE` so players opt out only if they want to keep their current gear.
+ * @param tier - Evolution tier being claimed
+ * @param hasMovementAbility - Whether the selected evolution offers a movement ability
+ * @returns Default class-slot and movement selection state
+ */
+export function getDefaultEvolutionLoadoutChoice(
+  tier: ActiveEvolutionTier,
+  hasMovementAbility: boolean,
+): { classAbilitySlot: HotbarSlotIndex; equipMovement: boolean } {
+  return {
+    classAbilitySlot: getHotbarSlotForEvolutionTier(tier),
+    equipMovement: hasMovementAbility,
+  };
+}
+
+/**
  * Two-column Evolution inspection & loadout modal:
  * - Left pane: the evolved character stage + orb medallion with full stat
  *   upgrades & passive details directly underneath.
  * - Right pane: draggable offered Class Ability and Movement cards at the top,
  *   your current 4 Hotbar slots (`LMB`/`RMB`/`Q`/`E`) + `SPACE` movement slot
- *   below as drop targets, and the **Evolve** button at the bottom. Players drag
- *   only what they want to equip — or leave slots untouched to forgo the offered
- *   ability/movement and keep their current loadout while still claiming the
- *   evolution's form and stat upgrades.
+ *   below as drop targets, and the **Evolve** button at the bottom. Both the
+ *   offered ability (in the newly unlocked slot) and offered movement (in
+ *   `SPACE`) default to equipped; players can drag to reassign, click a slot
+ *   (or `×`), toggle the movement card, or click **Keep Current** to opt out.
  * @param props - Current hero state, equipped loadout snapshot, optional focused orb, and callbacks
  * @returns Accessible two-column evolution modal
  */
@@ -356,11 +376,14 @@ export function EvolutionChoiceModal({
     candidateCards[0]?.key ??
     null;
 
-  const newlyUnlockedSlot = getHotbarSlotForEvolutionTier(nextTier);
+  const defaultLoadout = getDefaultEvolutionLoadoutChoice(nextTier, true);
+  const newlyUnlockedSlot = defaultLoadout.classAbilitySlot;
   const [selectedKey, setSelectedKey] = useState<string | null>(initialKey);
   const [assignedClassSlot, setAssignedClassSlot] =
-    useState<HotbarSlotIndex | null>(newlyUnlockedSlot);
-  const [equipMovement, setEquipMovement] = useState(false);
+    useState<HotbarSlotIndex | null>(defaultLoadout.classAbilitySlot);
+  const [equipMovement, setEquipMovement] = useState(
+    defaultLoadout.equipMovement,
+  );
   const [draggingKind, setDraggingKind] = useState<DragPayloadKind | null>(
     null,
   );
@@ -375,9 +398,9 @@ export function EvolutionChoiceModal({
   useEffect(() => {
     setSelectedKey(initialKey);
     setAssignedClassSlot(newlyUnlockedSlot);
-    setEquipMovement(false);
+    setEquipMovement(defaultLoadout.equipMovement);
     setArmedAbilityClick(false);
-  }, [initialKey, newlyUnlockedSlot]);
+  }, [defaultLoadout.equipMovement, initialKey, newlyUnlockedSlot]);
 
   useEffect(() => {
     return () => {
@@ -398,7 +421,7 @@ export function EvolutionChoiceModal({
   const handleSelectPathTab = (key: string) => {
     setSelectedKey(key);
     setAssignedClassSlot(newlyUnlockedSlot);
-    setEquipMovement(false);
+    setEquipMovement(defaultLoadout.equipMovement);
     setArmedAbilityClick(false);
   };
 
@@ -467,6 +490,8 @@ export function EvolutionChoiceModal({
 
   if (!selectedCard || !selectedSpec) return null;
 
+  const isMovementEquipped =
+    equipMovement && Boolean(selectedSpec.movementAbility);
   const statChipDetails = buildEvolutionStatChipDetails(selectedSpec);
   const hoveredPerk = hoveredPerkLabel
     ? (statChipDetails.find((c) => c.label === hoveredPerkLabel) ?? null)
@@ -764,7 +789,7 @@ export function EvolutionChoiceModal({
               <span className={evoStyles.sectionLabel}>
                 Your Equipped Abilities
               </span>
-              {assignedClassSlot !== null || equipMovement ? (
+              {assignedClassSlot !== null || isMovementEquipped ? (
                 <button
                   className={evoStyles.resetLoadoutBtn}
                   onClick={() => {
@@ -782,8 +807,9 @@ export function EvolutionChoiceModal({
 
             <p className={evoStyles.keepHint}>
               Unlocks <strong>{HOTBAR_SLOT_LABELS[newlyUnlockedSlot]}</strong>!
-              Place the offered ability in any unlocked slot, or click × to
-              leave it open for a weapon. Skills you keep scale with your level.
+              The new ability and movement are equipped by default — drag to
+              reassign or click × to keep what you have. Skills you keep scale
+              with your level.
             </p>
 
             <div className={evoStyles.loadoutRow}>
@@ -970,14 +996,14 @@ export function EvolutionChoiceModal({
               {/* SPACE Movement Drop Slot */}
               <button
                 className={`${evoStyles.dropSlot} ${evoStyles.spaceDropSlot}`}
-                data-assigned={equipMovement}
+                data-assigned={isMovementEquipped}
                 data-drop-over={hoveredSpaceSlot}
                 data-drop-ready={
                   draggingKind === "movement" &&
                   Boolean(selectedSpec.movementAbility)
                 }
                 onClick={() => {
-                  if (equipMovement) {
+                  if (isMovementEquipped) {
                     setEquipMovement(false);
                   }
                 }}
@@ -995,7 +1021,7 @@ export function EvolutionChoiceModal({
                 }}
                 onDrop={handleDropOnSpaceSlot}
                 title={
-                  equipMovement
+                  isMovementEquipped
                     ? "Click to revert and keep previous movement"
                     : "Drop offered movement onto SPACE"
                 }
@@ -1003,7 +1029,7 @@ export function EvolutionChoiceModal({
               >
                 <div className={evoStyles.dropSlotTop}>
                   <span className={evoStyles.keycap}>SPACE</span>
-                  {equipMovement ? (
+                  {isMovementEquipped ? (
                     <span aria-hidden="true" className={evoStyles.slotUndoBtn}>
                       <X size={11} />
                     </span>
@@ -1011,7 +1037,7 @@ export function EvolutionChoiceModal({
                 </div>
 
                 <div className={evoStyles.dropSlotBody}>
-                  {equipMovement && selectedSpec.movementAbility ? (
+                  {isMovementEquipped && selectedSpec.movementAbility ? (
                     <>
                       {offeredMovementIconUrl ? (
                         /* biome-ignore lint/performance/noImgElement: direct static movement icon */

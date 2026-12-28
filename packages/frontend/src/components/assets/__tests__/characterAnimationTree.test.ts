@@ -34,7 +34,7 @@ describe("characterAnimationTree", () => {
       makeAsset("wanderers-ember-titan", "Fire Lv.20 · Cinder Titan"),
       makeAsset(
         "wanderers-ember-inferno",
-        "Fire Lv.30 · Inferno Behemoth (from Cinder Titan)",
+        "Fire Lv.30 · Inferno Maw (from Cinder Titan)",
       ),
       makeAsset("wanderers-ember-pyro", "Fire Lv.20 · Pyre Caller"),
       makeAsset(

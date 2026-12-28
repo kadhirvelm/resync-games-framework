@@ -61,7 +61,7 @@ const PICKUP_DESCRIPTIONS: Readonly<
     subtitle: "Fire Lv.30 Apex orb · from Pyre Caller",
   },
   evolutionOrbEmberInferno: {
-    label: "Inferno Behemoth Orb",
+    label: "Inferno Maw Orb",
     subtitle: "Fire Lv.30 Apex orb · from Cinder Titan",
   },
   evolutionOrbEmberMeteor: {

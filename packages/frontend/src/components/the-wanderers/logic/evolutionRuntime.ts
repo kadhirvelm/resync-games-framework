@@ -1,6 +1,6 @@
 import { getEvolutionCompanionVisualSet } from "../data/companionVisualSet";
 import type { AffinityPath } from "../data/regionContent";
-import type { AbilityEffect } from "./abilities";
+import type { AbilityEffect, BluefireCurseConfig } from "./abilities";
 import { clamp, normalizeDir } from "./combatUtils";
 import type { CompanionInstance } from "./companions";
 import {
@@ -9,6 +9,7 @@ import {
   ECHO_EXPIRY_RADIUS,
   ECHO_EXPIRY_SCALE,
   ECHO_LIFETIME_SECONDS,
+  type EvolutionBluefireCurse,
   type EvolutionCue,
   type EvolutionSproutEmpower,
   type EvolutionStatus,
@@ -23,6 +24,43 @@ import {
 import type { ProjectileModifier } from "./rangedProjectiles";
 
 export { ECHO_LIFETIME_SECONDS, FROST_PYLON_MAX_LIFETIME_SECONDS };
+
+import {
+  type ActiveChainPhantom,
+  pickChainPhantomTarget,
+  stepChainPhantoms,
+} from "./chainPhantoms";
+import {
+  type ActiveEvolutionAbilityCharge,
+  aimEvolutionAbilityCharge,
+  beginEvolutionAbilityCharge,
+  cancelEvolutionAbilityCharge,
+  computeEvolutionChargedShotStats,
+  getEvolutionAbilityChargeSpec,
+  releaseEvolutionAbilityCharge,
+} from "./evolutionAbilityCharge";
+import {
+  type ActivePillarFormation,
+  createPillarFormation,
+  MAX_ACTIVE_PILLAR_FORMATIONS,
+  stepPillarFormations,
+} from "./pillarFormation";
+import {
+  type ActiveSkyBarrage,
+  createSkyBarrage,
+  MAX_ACTIVE_SKY_BARRAGES,
+  stepSkyBarrages,
+} from "./skyBarrage";
+
+export {
+  type ActiveEvolutionAbilityCharge,
+  aimEvolutionAbilityCharge,
+  beginEvolutionAbilityCharge,
+  cancelEvolutionAbilityCharge,
+  computeEvolutionChargedShotStats,
+  getEvolutionAbilityChargeSpec,
+  releaseEvolutionAbilityCharge,
+};
 
 import type {
   ActiveAttackEffect,
@@ -44,6 +82,23 @@ import {
   createRuneCitadel,
   MAX_ACTIVE_CITADELS,
 } from "./runeCitadel";
+import {
+  type ActiveFallenStar,
+  type ActiveStarfallHop,
+  createFallenStar,
+  FALLEN_STAR_DURATION_SECONDS,
+  findNearestFallenStar,
+  MAX_ACTIVE_FALLEN_STARS,
+  STARFALL_CALL_DISTANCE,
+  STARFALL_CALL_STAR_DROP_SECONDS,
+  STARFALL_HOP_CALL_COOLDOWN_SECONDS,
+  STARFALL_HOP_FLIGHT_SECONDS,
+  STARFALL_HOP_REDUCED_COOLDOWN_SECONDS,
+  STARFALL_MIN_SEPARATION,
+  STARFALL_STAR_SEARCH_MAX_DIST,
+  STARFALL_STAR_SEARCH_MIN_DIST,
+  stepFallenStars,
+} from "./starfallStars";
 import type { GridPoint } from "./wandererSimulation";
 import { computeDefenseScaledBarrier } from "./weaponGems/scaling";
 
@@ -101,6 +156,8 @@ export interface PendingEvolutionBeat {
   anchor: "point" | "self" | "target";
   castOrigin: GridPoint;
   color: string;
+  /** Number of Echoes consumed at cast time (used by `fire-phantoms`). */
+  consumedEchoCount?: number;
   cue?: EvolutionCue;
   delaySeconds: number;
   /** Fires at the nearest enemy instead of along the aim. */
@@ -121,19 +178,45 @@ export interface PendingMovementArrival {
   affinity: AffinityPath;
   aim: GridPoint;
   color: string;
+  /** Launch origin captured for directional swoops like Phoenix Flight. */
+  from?: GridPoint;
   steps: readonly EvolutionStep[];
 }
 
+/** Active short burst recast window for manual `flicker-strike` (e.g. Wildfire Flash). */
+export interface ActiveFlickerBurst {
+  abilityId: string;
+  color: string;
+  cooldownSeconds: number;
+  damageRatio: number;
+  hopsRemaining: number;
+  maxHopRange: number;
+  maxHops: number;
+  remainingSeconds: number;
+  visitedEnemyIds: string[];
+  windowSeconds: number;
+}
+
+/** A living miniature Wildfire Phantom hopping from enemy to enemy (backed by {@link ActiveChainPhantom}). */
+export type ActiveFirePhantom = ActiveChainPhantom;
+
 /** Transient evolution skill state carried on `GameplayState`. */
 export interface EvolutionRuntimeState {
+  activeCharge?: ActiveEvolutionAbilityCharge;
+  basaltCrowns?: ActivePillarFormation[];
   beats: PendingEvolutionBeat[];
   citadels?: ActiveRuneCitadel[];
   echoes: EvolutionEcho[];
+  fallenStars?: ActiveFallenStar[];
+  firePhantoms?: ActiveFirePhantom[];
+  firestorms?: ActiveSkyBarrage[];
+  flickerBurst?: ActiveFlickerBurst;
   /** Previous simulation-tick player position used to detect dash paths through Frost Pylons. */
   lastPlayerPos?: GridPoint;
   nextEchoId: number;
   obeliskForm?: ActiveObeliskForm;
   pendingMovementArrival?: PendingMovementArrival;
+  starfallHop?: ActiveStarfallHop;
 }
 
 const EMPTY_RUNTIME: EvolutionRuntimeState = {
@@ -226,15 +309,20 @@ function nearestEnemy(
  * Lists the offsets and aim directions of a step's pattern.
  * @param step - Authored step
  * @param aim - Normalized cast aim
+ * @param consumedEchoes - Count of consumed Echoes scaling `extraCountPerEcho`
  * @returns One entry per strike, in firing order
  */
 function expandPattern(
   step: EvolutionStep,
   aim: GridPoint,
+  consumedEchoes = 0,
 ): Array<{ aim: GridPoint; delay: number; offset: GridPoint }> {
   const pattern = step.pattern;
   if (!pattern) return [{ aim, delay: 0, offset: { x: 0, y: 0 } }];
   const stagger = pattern.stagger ?? 0;
+  const count =
+    pattern.count +
+    Math.max(0, consumedEchoes * (pattern.extraCountPerEcho ?? 0));
   if (pattern.kind === "line-fan") {
     const branches = Math.max(1, pattern.branches ?? 3);
     const spread = pattern.spreadRad ?? 1.04;
@@ -245,7 +333,7 @@ function expandPattern(
       const branchAngle =
         branches > 1 ? (b / (branches - 1) - 0.5) * spread : 0;
       const dir = rotate(aim, branchAngle);
-      for (let index = 0; index < pattern.count; index += 1) {
+      for (let index = 0; index < count; index += 1) {
         const reach = startDist + index * pattern.radius;
         entries.push({
           aim: dir,
@@ -256,17 +344,16 @@ function expandPattern(
     }
     return entries;
   }
-  return Array.from({ length: pattern.count }, (_, index) => {
+  return Array.from({ length: count }, (_, index) => {
     const delay = index * stagger;
     if (pattern.kind === "line") {
       const reach = index * pattern.radius;
       return { aim, delay, offset: { x: aim.x * reach, y: aim.y * reach } };
     }
-    let angle = (index / pattern.count) * Math.PI * 2;
+    let angle = (index / count) * Math.PI * 2;
     if (pattern.kind === "fan") {
       const spread = pattern.spreadRad ?? 1.2;
-      angle =
-        pattern.count > 1 ? (index / (pattern.count - 1) - 0.5) * spread : 0;
+      angle = count > 1 ? (index / (count - 1) - 0.5) * spread : 0;
     }
     const dir = rotate(aim, angle);
     return {
@@ -400,6 +487,86 @@ function claimBeatSproutFx(
 }
 
 /**
+ * Scales a `zone` or `haste` strike by the number of matching Echoes consumed
+ * on cast.
+ * @param strike - Authored strike definition
+ * @param consumedCount - Number of live matching Echoes consumed into the cast
+ * @returns Scaled strike, or the original strike when unchanged
+ */
+function applyConsumedEchoesToStrike(
+  strike: EvolutionStrike,
+  consumedCount: number,
+): EvolutionStrike {
+  if (consumedCount <= 0) {
+    return strike;
+  }
+  if (strike.kind === "zone" && strike.consumeEchoes) {
+    const {
+      durationSecondsPerEcho,
+      radiusPerEcho,
+      statusPowerPerEcho = 0,
+      tickPerEcho = 0,
+    } = strike.consumeEchoes;
+    return {
+      ...strike,
+      radius: strike.radius + consumedCount * radiusPerEcho,
+      seconds: strike.seconds + consumedCount * durationSecondsPerEcho,
+      status:
+        strike.status && statusPowerPerEcho !== 0
+          ? {
+              ...strike.status,
+              power: strike.status.power + consumedCount * statusPowerPerEcho,
+            }
+          : strike.status,
+      tick: strike.tick + consumedCount * tickPerEcho,
+    };
+  }
+  if (strike.kind === "haste" && strike.consumeEchoes) {
+    const { durationSecondsPerEcho, ratioPerEcho } = strike.consumeEchoes;
+    return {
+      ...strike,
+      ratio: strike.ratio + consumedCount * ratioPerEcho,
+      seconds: strike.seconds + consumedCount * durationSecondsPerEcho,
+    };
+  }
+  if (strike.kind === "volley" && strike.consumeEchoes) {
+    const { radiusPerEcho, scalePerEcho } = strike.consumeEchoes;
+    const extendedBehaviors = strike.extendedBehaviors?.map((beh) =>
+      beh.kind === "delayed-explosion"
+        ? {
+            ...beh,
+            radius: beh.radius + consumedCount * radiusPerEcho * 1.85,
+          }
+        : beh,
+    );
+    return {
+      ...strike,
+      ...(extendedBehaviors ? { extendedBehaviors } : {}),
+      projectileRadius:
+        (strike.projectileRadius ?? 0.45) + consumedCount * radiusPerEcho,
+      scale: strike.scale + consumedCount * scalePerEcho,
+    };
+  }
+  if (strike.kind === "pillar-formation") {
+    return {
+      ...strike,
+      basePillars:
+        strike.basePillars + consumedCount * strike.extraPillarsPerEcho,
+    };
+  }
+  if (strike.kind === "ward" && strike.consumeEchoes) {
+    const { durationSecondsPerEcho = 0, healthRatioPerEcho = 0 } =
+      strike.consumeEchoes;
+    return {
+      ...strike,
+      healthRatio: strike.healthRatio + consumedCount * healthRatioPerEcho,
+      seconds: strike.seconds + consumedCount * durationSecondsPerEcho,
+    };
+  }
+  return strike;
+}
+
+/**
  * Queues every step of an evolution skill and spends the Echoes it uses.
  * When `sprout` is provided and at least one matching Echo is live, the
  * nearest Echo empowers all non-`echoes` steps once (capped once per cast).
@@ -472,7 +639,20 @@ export function queueEvolutionSteps(
           vfx: sprout.vfx,
         }
       : undefined;
-  const usesEchoes = steps.some((step) => step.at === "echoes");
+  const consumesEchoes = steps.some(
+    (step) =>
+      ((step.strike.kind === "zone" ||
+        step.strike.kind === "haste" ||
+        step.strike.kind === "volley" ||
+        step.strike.kind === "ward") &&
+        Boolean(step.strike.consumeEchoes)) ||
+      step.strike.kind === "pillar-formation" ||
+      step.strike.kind === "chain-phantoms" ||
+      step.strike.kind === "sky-barrage" ||
+      Boolean(step.pattern?.extraCountPerEcho),
+  );
+  const usesEchoes =
+    steps.some((step) => step.at === "echoes") || consumesEchoes;
   const echoCandidates = runtime.echoes.filter(
     (echo) =>
       echo.affinity === affinity &&
@@ -495,19 +675,28 @@ export function queueEvolutionSteps(
     const points = isEchoStep
       ? remoteSpent.map((echo) => echo.position)
       : [castPoint];
-    const anchor =
-      step.at === "self" || step.at === "target" ? step.at : "point";
+    const isEchoStarfall =
+      isEchoStep &&
+      step.strike.kind === "burst" &&
+      Boolean(step.strike.plantBeacon);
+    let anchor: "point" | "self" | "target" = "point";
+    if (isEchoStarfall || step.at === "target") {
+      anchor = "target";
+    } else if (step.at === "self") {
+      anchor = "self";
+    }
     const repeats = step.repeat ?? { count: 1, every: 0 };
     const shouldEmpowerStep =
       Boolean(sprout && sproutSeed) &&
       (!isEchoStep || step.strike.kind === "mend");
-    const strike =
+    const baseStrike =
       shouldEmpowerStep && sprout
         ? applySproutEmpowerToStrike(step.strike, sprout)
         : step.strike;
+    const strike = applyConsumedEchoesToStrike(baseStrike, remoteSpent.length);
     for (const [pointIndex, point] of points.entries()) {
       const sourceEcho = isEchoStep ? remoteSpent[pointIndex] : undefined;
-      for (const slot of expandPattern(step, aim)) {
+      for (const slot of expandPattern(step, aim, remoteSpent.length)) {
         let beatAim = slot.aim;
         if (
           isEchoStep &&
@@ -531,6 +720,11 @@ export function queueEvolutionSteps(
           }
         }
         for (let i = 0; i < repeats.count; i += 1) {
+          const spinAngle = (step.pattern?.spinRad ?? 0) * i;
+          const beatOffset =
+            spinAngle !== 0 ? rotate(slot.offset, spinAngle) : slot.offset;
+          const spunAim =
+            spinAngle !== 0 ? rotate(beatAim, spinAngle) : beatAim;
           const beatSproutFx = claimBeatSproutFx(
             isEchoStep,
             point,
@@ -542,14 +736,23 @@ export function queueEvolutionSteps(
           );
           beats.push({
             affinity,
-            aim: beatAim,
+            aim: spunAim,
             anchor,
             castOrigin: isEchoStep ? { ...point } : { ...origin },
             color,
+            ...(strike.kind === "chain-phantoms" ||
+            strike.kind === "sky-barrage" ||
+            (strike.kind === "zone" && Boolean(strike.consumeEchoes))
+              ? { consumedEchoCount: remoteSpent.length }
+              : {}),
             cue: step.cue,
-            delaySeconds: (step.delay ?? 0) + slot.delay + i * repeats.every,
+            delaySeconds:
+              (step.delay ?? 0) +
+              slot.delay +
+              i * repeats.every +
+              (isEchoStarfall ? pointIndex * 0.15 : 0),
             fromEcho: isEchoStep,
-            offset: slot.offset,
+            offset: beatOffset,
             onKill: step.onKill,
             point: { ...point },
             ...(step.shake ? { shake: step.shake } : {}),
@@ -754,6 +957,35 @@ function scaleStatus(
 }
 
 /**
+ * Scales an authored `EvolutionBluefireCurse` rider into runtime damage numbers.
+ * @param curse - Authored blue-fire curse rider
+ * @param stats - Current derived player stats
+ * @param potency - Level-based evolution skill potency
+ * @returns Runtime `BluefireCurseConfig` scaled from Attack
+ */
+function scaleBluefireCurse(
+  curse: EvolutionBluefireCurse,
+  stats: DerivedCharacterStats,
+  potency: number,
+): BluefireCurseConfig {
+  return {
+    damagePerSecond: Math.max(
+      1,
+      Math.round(stats.attackDamage * curse.damagePerSecondRatio * potency),
+    ),
+    generations: curse.generations,
+    maxSkulls: curse.maxSkulls,
+    seconds: curse.seconds,
+    skullBoltDamage: Math.max(
+      1,
+      Math.round(stats.attackDamage * curse.skullBoltScale * potency),
+    ),
+    skullLifetimeSeconds: curse.skullLifetimeSeconds,
+    spreadRadius: curse.spreadRadius,
+  };
+}
+
+/**
  * Converts a strike into the shared ability effect that carries it out.
  * @param beat - Queued beat
  * @param stats - Current player stats
@@ -769,6 +1001,15 @@ function strikeToEffect(
   switch (strike.kind) {
     case "burst":
       return {
+        ...(strike.deathCurse
+          ? {
+              bluefireCurse: scaleBluefireCurse(
+                strike.deathCurse,
+                stats,
+                potency,
+              ),
+            }
+          : {}),
         color: beat.color,
         damageScale: strike.scale * potency,
         fallbackPushDir: strike.pushFromCenter ? beat.aim : undefined,
@@ -813,6 +1054,9 @@ function strikeToEffect(
       };
     case "zone":
       return {
+        ...(strike.burnRadiusMultiplier !== undefined
+          ? { burnRadiusMultiplier: strike.burnRadiusMultiplier }
+          : {}),
         color: beat.color,
         damagePerTick: Math.max(
           1,
@@ -845,6 +1089,11 @@ function strikeToEffect(
           : {}),
         pullPerTick: strike.pull,
         radius: strike.radius,
+        ...(strike.radiusEase ? { radiusEase: strike.radiusEase } : {}),
+        ...(beat.consumedEchoCount && beat.consumedEchoCount > 0
+          ? { ringEchoCount: beat.consumedEchoCount }
+          : {}),
+        ...(strike.scorchTrail ? { scorchTrail: strike.scorchTrail } : {}),
         statusEffect: scaleStatus(strike.status, stats, potency),
         tickIntervalSeconds: strike.every,
         velocity: strike.drift
@@ -904,6 +1153,7 @@ function scaleVolley(
   scale: number,
   options?: {
     billiardLaunchSpeed?: number;
+    bluefireCurse?: BluefireCurseConfig;
     boulderFriction?: number;
     eruptDurationSeconds?: number;
     explosionVfx?: EvolutionVfxSlot;
@@ -957,6 +1207,9 @@ function scaleVolley(
         ...shot,
         ...(options?.billiardLaunchSpeed !== undefined
           ? { billiardLaunchSpeed: options.billiardLaunchSpeed }
+          : {}),
+        ...(options?.bluefireCurse
+          ? { bluefireCurse: options.bluefireCurse }
           : {}),
         ...(boulderCastId ? { boulderCastId } : {}),
         ...(options?.boulderFriction !== undefined
@@ -1151,11 +1404,20 @@ export function plantEcho(
 function readyMovement(gameplay: GameplayState): GameplayState {
   const id = gameplay.equippedMovementAbility?.id;
   if (!id) return gameplay;
+  const clearedBurst = gameplay.evolutionRuntime?.flickerBurst
+    ? {
+        ...gameplay.evolutionRuntime,
+        flickerBurst: undefined,
+      }
+    : gameplay.evolutionRuntime;
   const charge = gameplay.abilityCharges[id];
   if (!charge) {
     return {
       ...gameplay,
       abilityCooldowns: { ...gameplay.abilityCooldowns, [id]: 0 },
+      ...(clearedBurst !== gameplay.evolutionRuntime
+        ? { evolutionRuntime: clearedBurst }
+        : {}),
     };
   }
   return {
@@ -1167,6 +1429,134 @@ function readyMovement(gameplay: GameplayState): GameplayState {
         charges: Math.min(charge.maxCharges, charge.charges + 1),
       },
     },
+    ...(clearedBurst !== gameplay.evolutionRuntime
+      ? { evolutionRuntime: clearedBurst }
+      : {}),
+  };
+}
+
+/**
+ * Stores or clears the active manual `flicker-strike` burst recast window.
+ * @param gameplay - Current gameplay state
+ * @param burst - Active burst state, or `undefined` to clear
+ * @returns Updated gameplay state
+ */
+export function setActiveFlickerBurst(
+  gameplay: GameplayState,
+  burst: ActiveFlickerBurst | undefined,
+): GameplayState {
+  const runtime = gameplay.evolutionRuntime ?? EMPTY_RUNTIME;
+  return {
+    ...gameplay,
+    evolutionRuntime: {
+      ...runtime,
+      flickerBurst: burst,
+    },
+  };
+}
+
+/** Seconds a Wildfire Phantom lingers searching for another enemy before fizzling out. */
+
+/**
+ * Steps all living chain-hopping phantoms via the reusable {@link stepChainPhantoms}
+ * foundation, resolving bounce damage, stacking status, kill-reset rewards, and retire VFX.
+ */
+function stepActiveFirePhantoms(
+  gameplay: GameplayState,
+  dt: number,
+  playerPos: GridPoint,
+  execute: EvolutionEffectExecutor,
+  _resolveCollision: (point: GridPoint) => GridPoint,
+): { events: GameplayEvent[]; gameplay: GameplayState; heal: number } {
+  const initialPhantoms = gameplay.evolutionRuntime?.firePhantoms;
+  if (!initialPhantoms || initialPhantoms.length === 0) {
+    return { events: [], gameplay, heal: 0 };
+  }
+
+  const stepped = stepChainPhantoms(
+    initialPhantoms,
+    dt,
+    playerPos,
+    gameplay.enemies,
+  );
+  let state = gameplay;
+  let heal = 0;
+  let playedPopThisTick = false;
+  const events: GameplayEvent[] = [];
+
+  for (const hit of stepped.hits) {
+    const potency = evolutionPotency(state.level);
+    const statusMag = Math.max(
+      1,
+      Math.round(state.stats.attackDamage * hit.statusStackRatio * potency),
+    );
+    const beforeIds = new Set(state.enemies.map((e) => e.id));
+    const strikeRes = execute(
+      state,
+      {
+        color: hit.color,
+        damageScale: hit.damageScale * potency,
+        kind: "aoe-burst",
+        knockbackDist: 0.22,
+        radius: 0.72,
+        statusEffect: {
+          durationSeconds: hit.statusSeconds,
+          kind: hit.statusKind,
+          magnitude: statusMag,
+          stack: true,
+        },
+        targetEnemyId: hit.targetEnemyId,
+      },
+      hit.position,
+      { x: hit.facing, y: 0 },
+    );
+    state = strikeRes.gameplay;
+    heal += strikeRes.playerHealAmount;
+    events.push(...strikeRes.events);
+    if (!playedPopThisTick) {
+      events.push(hit.hitCue);
+      playedPopThisTick = true;
+    }
+    if (hit.onKill === "reset-movement") {
+      const afterIds = new Set(state.enemies.map((e) => e.id));
+      const killed = [...beforeIds].some((id) => !afterIds.has(id));
+      if (killed) {
+        state = readyMovement(state);
+      }
+    }
+  }
+
+  let nextEffectId = state.nextEffectId;
+  const addedEffects: ActiveAttackEffect[] = stepped.pops.map((pop) => ({
+    affinity: pop.affinity,
+    angle: 0,
+    color: pop.color,
+    durationSeconds: pop.durationSeconds,
+    id: `phantom-${pop.reason}-${nextEffectId++}`,
+    kind: "nova",
+    origin: pop.position,
+    radius: pop.radius,
+    remainingSeconds: pop.durationSeconds,
+    visualParticleSlot: pop.vfx,
+  }));
+
+  const runtime = state.evolutionRuntime ?? EMPTY_RUNTIME;
+  return {
+    events,
+    gameplay: {
+      ...state,
+      activeEffects:
+        addedEffects.length > 0
+          ? [...state.activeEffects, ...addedEffects]
+          : state.activeEffects,
+      evolutionRuntime: {
+        ...runtime,
+        firePhantoms:
+          stepped.phantoms.length > 0 ? stepped.phantoms : undefined,
+      },
+      nextEffectId,
+    },
+    heal,
   };
 }
 
@@ -1205,11 +1595,17 @@ export function applyBriarGuillotineNearbyKillRefresh(
   gameplay: GameplayState,
   playerPos: GridPoint,
 ): GameplayState {
-  if (!hasBriarGuillotineEquipped(gameplay)) return gameplay;
   if (!gameplay.equippedMovementAbility) return gameplay;
   if (previousEnemies.length <= gameplay.enemies.length) return gameplay;
 
   const survivors = new Set(gameplay.enemies.map((enemy) => enemy.id));
+  // Wildfire Flash resets both cooldown and hop count on any kill
+  if (gameplay.equippedMovementAbility.id === "evo-move-ember-blitz") {
+    const anySlain = previousEnemies.some((enemy) => !survivors.has(enemy.id));
+    if (anySlain) return readyMovement(gameplay);
+  }
+  if (!hasBriarGuillotineEquipped(gameplay)) return gameplay;
+
   const nearbySlain = previousEnemies.some((enemy) => {
     if (survivors.has(enemy.id)) return false;
     const dist = Math.hypot(
@@ -1293,6 +1689,96 @@ function fireBeat(
     }
   }
   const { strike } = beat;
+  if (strike.kind === "chain-phantoms") {
+    const runtime = state.evolutionRuntime ?? EMPTY_RUNTIME;
+    const count =
+      strike.baseCount + (beat.consumedEchoCount ?? 0) * strike.extraPerEcho;
+    const existing = runtime.firePhantoms ?? [];
+    const spawned: ActiveFirePhantom[] = [];
+    const claimedCounts = new Map<string, number>();
+    let nextId = runtime.nextEchoId;
+    const vfx = beat.vfx ?? "evo-wildfire-phantom";
+    const popVfx = strike.popVfx ?? "evo-cinder";
+    const baseAngle = Math.atan2(aim.y, aim.x);
+
+    for (let i = 0; i < count; i += 1) {
+      const fanAngle =
+        baseAngle + ((i - (count - 1) / 2) * Math.PI * 2) / Math.max(3, count);
+      const target = pickChainPhantomTarget(
+        state.enemies,
+        point,
+        strike.searchRadius,
+        undefined,
+        claimedCounts,
+      );
+      if (target) {
+        claimedCounts.set(target.id, (claimedCounts.get(target.id) ?? 0) + 1);
+      }
+      const fallbackSpot = resolveCollision({
+        x: point.x + Math.cos(fanAngle) * 2.1,
+        y: point.y + Math.sin(fanAngle) * 1.65,
+      });
+      const hopTo = target ? { ...target.position } : fallbackSpot;
+      const dist = Math.hypot(hopTo.x - point.x, hopTo.y - point.y);
+      spawned.push({
+        affinity: beat.affinity,
+        burnSeconds: strike.statusSeconds,
+        burnStackRatio: strike.statusStackRatio,
+        color: beat.color,
+        damageScale: strike.scale,
+        facing: hopTo.x >= point.x ? 1 : -1,
+        hitCue: strike.hitCue,
+        hopArcHeight: Math.min(2.2, 1.05 + dist * 0.22),
+        hopDuration: Math.max(0.26, dist / Math.max(4, strike.hopSpeed)),
+        hopElapsed: 0,
+        hopFrom: { ...point },
+        hopSpeed: strike.hopSpeed,
+        hopsRemaining: strike.hops,
+        hopTo,
+        id: `chain-phantom-${nextId++}`,
+        onKill: beat.onKill,
+        pauseSeconds: 0,
+        popVfx,
+        position: { ...point },
+        remainingSeconds: strike.lifetimeSeconds,
+        searchRadius: strike.searchRadius,
+        statusKind: strike.statusKind,
+        targetEnemyId: target?.id,
+        trail: [{ h: 0, x: point.x, y: point.y }],
+        vfx,
+        visualHeight: 0,
+      });
+    }
+
+    const burstRingId = `phantom-cast-${state.nextEffectId}`;
+    state = {
+      ...state,
+      activeEffects: [
+        ...state.activeEffects,
+        {
+          affinity: beat.affinity,
+          angle: 0,
+          color: beat.color,
+          durationSeconds: 0.38,
+          id: burstRingId,
+          kind: "nova",
+          origin: { ...point },
+          radius: 1.85,
+          remainingSeconds: 0.38,
+          visualParticleSlot: popVfx,
+        },
+      ],
+      evolutionRuntime: {
+        ...runtime,
+        firePhantoms: [...existing, ...spawned].slice(-14),
+        nextEchoId: nextId,
+      },
+      nextEffectId: state.nextEffectId + 1,
+      screenShakeIntensity: Math.max(state.screenShakeIntensity, 4.5),
+      screenShakeSeconds: Math.max(state.screenShakeSeconds, 0.16),
+    };
+    return { events, gameplay: state, heal: 0 };
+  }
   if (strike.kind === "summon") {
     const potency = evolutionPotency(state.level);
     const scaledStatus = scaleStatus(strike.status, state.stats, potency);
@@ -1300,7 +1786,10 @@ function fireBeat(
       1,
       Math.round(state.stats.attackDamage * strike.scale * potency),
     );
-    const maxHealth = Math.max(40, Math.round(state.stats.maxHealth * 0.45));
+    const isSkull = strike.archetypeId === "bluefire-skull";
+    const maxHealth = isSkull
+      ? Math.max(30, Math.round(state.stats.maxHealth * 0.28))
+      : Math.max(40, Math.round(state.stats.maxHealth * 0.45));
     const visualSet = getEvolutionCompanionVisualSet(strike.archetypeId);
     const existingOthers = state.companions.filter(
       (comp) => comp.archetypeId !== strike.archetypeId,
@@ -1324,39 +1813,39 @@ function fireBeat(
       const id = `comp-${strike.archetypeId}-${nextEffectId}`;
       nextEffectId += 1;
       spawned.push({
-        accentColor: "#bef264",
+        accentColor: isSkull ? "#0ea5e9" : "#bef264",
         affinity: beat.affinity,
         archetypeId: strike.archetypeId,
-        attackCooldownRemaining: 0.18 + i * 0.06,
+        attackCooldownRemaining: isSkull ? 0.25 : 0.18 + i * 0.06,
         attackFlashSeconds: 0,
-        attackStyle: "melee-bite",
-        bodyColor: "#4d7c0f",
+        attackStyle: isSkull ? "ranged-bolt" : "melee-bite",
+        bodyColor: isSkull ? "#38bdf8" : "#4d7c0f",
         buffs: [],
-        combatRole: "melee",
+        combatRole: isSkull ? "ranged" : "melee",
         dismissOnDeath: true,
         facing: Math.cos(angle) >= 0 ? 1 : -1,
         health: maxHealth,
         id,
         isTemporary: true,
         maxLifetimeSeconds: strike.lifetimeSeconds,
-        name: "Grove Leshy",
+        name: isSkull ? "Bluefire Skull" : "Grove Leshy",
         ownerPlayerId: "player",
         position: spawnPos,
-        radius: 0.46,
+        radius: isSkull ? 0.44 : 0.46,
         rangedModifiers: [],
         remainingLifetimeSeconds: strike.lifetimeSeconds,
         reviveRemainingSeconds: 0,
         slotIndex: existingSame.length + i,
         stats: {
           aggroRadius: 11,
-          attackCooldownSeconds: 0.72,
+          attackCooldownSeconds: isSkull ? 0.95 : 0.72,
           attackDamage: biteDamage,
-          attackRange: 1.45,
+          attackRange: isSkull ? 8.5 : 1.45,
           critChance: 0.08,
           critMultiplier: 1.5,
-          knockbackDistance: 0.25,
+          knockbackDistance: isSkull ? 0.2 : 0.25,
           maxHealth,
-          moveSpeed: 5.8,
+          moveSpeed: isSkull ? 6.4 : 5.8,
           reviveSeconds: 0,
         },
         statusEffects: scaledStatus ? [scaledStatus] : [],
@@ -1402,6 +1891,91 @@ function fireBeat(
     return {
       events,
       gameplay: plantEcho(state, beat.affinity, safePoint, strike.pylon),
+      heal: 0,
+    };
+  }
+  if (strike.kind === "lob") {
+    const landingPos = resolveCollision(point);
+    const flightSeconds = Math.max(0.1, strike.flightSeconds);
+    const peakHeight = Math.max(0.4, strike.peakHeight ?? 1.85);
+    const runtime = state.evolutionRuntime ?? EMPTY_RUNTIME;
+    const followUpBeats: PendingEvolutionBeat[] = [
+      {
+        affinity: beat.affinity,
+        aim,
+        anchor: "point",
+        castOrigin: { ...playerPos },
+        color: beat.color,
+        cue: "evo-erupt",
+        delaySeconds: flightSeconds,
+        fromEcho: false,
+        offset: { x: 0, y: 0 },
+        onKill: beat.onKill,
+        point: landingPos,
+        strike: {
+          kind: "burst",
+          push: strike.knockbackDist ?? 0.85,
+          radius: strike.impactRadius,
+          scale: strike.impactScale,
+          status: strike.status,
+        },
+        vfx: strike.impactVfx ?? "evo-meteor",
+      },
+    ];
+    if (strike.landingZone) {
+      const lz = strike.landingZone;
+      followUpBeats.push({
+        affinity: beat.affinity,
+        aim,
+        anchor: "point",
+        castOrigin: { ...playerPos },
+        color: beat.color,
+        delaySeconds: flightSeconds,
+        fromEcho: false,
+        offset: { x: 0, y: 0 },
+        point: landingPos,
+        strike: {
+          every: lz.every,
+          kind: "zone",
+          radius: lz.radius,
+          seconds: lz.seconds,
+          status: lz.status,
+          tick: lz.tick,
+          zone: lz.zone,
+        },
+        vfx: lz.vfx ?? "evo-lava-pool",
+      });
+    }
+    const arcEffect: ActiveAttackEffect = {
+      affinity: beat.affinity,
+      angle: Math.atan2(landingPos.y - playerPos.y, landingPos.x - playerPos.x),
+      arc: {
+        from: { ...playerPos },
+        peakHeight,
+        to: { ...landingPos },
+      },
+      color: beat.color,
+      durationSeconds: flightSeconds,
+      id: `evo-lob-${state.nextEffectId}`,
+      kind: "nova",
+      origin: { ...landingPos },
+      radius: strike.impactRadius,
+      remainingSeconds: flightSeconds,
+      visualParticleSlot:
+        strike.visualSlot ?? beat.vfx ?? "evo-pyre-cannonball",
+      visualSourceKey: "player-ability",
+    };
+    return {
+      events,
+      gameplay: {
+        ...state,
+        activeEffects: [...state.activeEffects, arcEffect],
+        evolutionRuntime: {
+          ...runtime,
+          beats: [...runtime.beats, ...followUpBeats].slice(-MAX_PENDING_BEATS),
+        },
+        nextEffectId: state.nextEffectId + 1,
+      },
       heal: 0,
     };
   }
@@ -1493,6 +2067,140 @@ function fireBeat(
     return { events, gameplay: nextState, heal: 0 };
   }
   const potency = evolutionPotency(state.level);
+  if (strike.kind === "sky-barrage") {
+    const runtime = state.evolutionRuntime ?? EMPTY_RUNTIME;
+    const consumed = beat.consumedEchoCount ?? 0;
+    const storm = createSkyBarrage({
+      affinity: beat.affinity,
+      baseFireballs: strike.baseCount,
+      baseIntervalSeconds: strike.baseIntervalSeconds,
+      baseRadius: strike.baseRadius,
+      center: strike.followCaster === false ? point : playerPos,
+      circleVfx: strike.circleVfx ?? beat.vfx,
+      color: beat.color,
+      consumedEchoCount: consumed,
+      durationSeconds: strike.durationSeconds,
+      extraFireballsPerEcho: strike.extraCountPerEcho,
+      extraRadiusPerEcho: strike.extraRadiusPerEcho,
+      fireballScale: strike.projectileScale,
+      followCaster: strike.followCaster ?? true,
+      id: `sky-barrage-${state.nextEffectId}`,
+      impactCue: strike.impactCue,
+      impactRadius: strike.impactRadius,
+      impactVfx: strike.impactVfx,
+      intervalReductionPerEcho: strike.intervalReductionPerEcho,
+      minIntervalSeconds: strike.minIntervalSeconds,
+      projectileVfx: strike.projectileVfx,
+      seed: state.nextEffectId * 97 + consumed * 31 + runtime.nextEchoId * 17,
+      status: strike.status,
+    });
+    const attackSpeedRatio =
+      (strike.attackSpeedRatio ?? 0) +
+      consumed * (strike.attackSpeedRatioPerEcho ?? 0);
+    const nextDefenseState =
+      attackSpeedRatio > 0 && (strike.attackSpeedSeconds ?? 0) > 0
+        ? {
+            ...state.playerDefenseState,
+            tempAttackSpeedRatio: Math.max(
+              state.playerDefenseState.tempAttackSpeedRatio ?? 0,
+              attackSpeedRatio,
+            ),
+            tempAttackSpeedRemainingSeconds: Math.max(
+              state.playerDefenseState.tempAttackSpeedRemainingSeconds ?? 0,
+              strike.attackSpeedSeconds ?? 0,
+            ),
+          }
+        : state.playerDefenseState;
+    const nextState: GameplayState = {
+      ...state,
+      activeEffects: [
+        ...state.activeEffects,
+        {
+          affinity: beat.affinity,
+          angle: 0,
+          color: beat.color,
+          durationSeconds: 0.55,
+          id: `sky-barrage-cast-${state.nextEffectId}`,
+          kind: "nova",
+          origin: { ...storm.center },
+          radius: storm.radius * 0.58,
+          remainingSeconds: 0.55,
+          visualParticleSlot: strike.impactVfx ?? beat.vfx,
+          visualSourceKey: "player-ability",
+        },
+      ],
+      evolutionRuntime: {
+        ...runtime,
+        firestorms: [...(runtime.firestorms ?? []), storm].slice(
+          -MAX_ACTIVE_SKY_BARRAGES,
+        ),
+      },
+      nextEffectId: state.nextEffectId + 1,
+      playerDefenseState: nextDefenseState,
+      screenShakeIntensity: Math.max(
+        state.screenShakeIntensity,
+        beat.shake?.intensity ?? 4.2,
+      ),
+      screenShakeSeconds: Math.max(
+        state.screenShakeSeconds,
+        beat.shake?.seconds ?? 0.18,
+      ),
+    };
+    return { events, gameplay: nextState, heal: 0 };
+  }
+  if (strike.kind === "pillar-formation") {
+    const runtime = state.evolutionRuntime ?? EMPTY_RUNTIME;
+    const crown = createPillarFormation({
+      affinity: beat.affinity,
+      center: point,
+      color: beat.color,
+      durationSeconds: strike.seconds,
+      fireballScale: strike.projectileScale,
+      fireIntervalSeconds: strike.fireIntervalSeconds,
+      fireRange: strike.fireRange,
+      id: `pillar-formation-${state.nextEffectId}`,
+      pillarCount: strike.basePillars,
+      pillarVfx: strike.pillarVfx ?? beat.vfx,
+      projectileVfx: strike.projectileVfx,
+      shotCue: strike.shotCue,
+      status: strike.status,
+    });
+    const nextState: GameplayState = {
+      ...state,
+      activeEffects: [
+        ...state.activeEffects,
+        {
+          affinity: beat.affinity,
+          angle: 0,
+          color: beat.color,
+          durationSeconds: 0.45,
+          id: `pillar-formation-cast-${state.nextEffectId}`,
+          kind: "nova",
+          origin: { ...point },
+          radius: 2.2,
+          remainingSeconds: 0.45,
+          visualParticleSlot: "ember-nova-ring",
+          visualSourceKey: "player-ability",
+        },
+      ],
+      evolutionRuntime: {
+        ...runtime,
+        basaltCrowns: [...(runtime.basaltCrowns ?? []), crown].slice(
+          -MAX_ACTIVE_PILLAR_FORMATIONS,
+        ),
+      },
+      nextEffectId: state.nextEffectId + 1,
+      screenShakeIntensity: Math.max(
+        state.screenShakeIntensity,
+        beat.shake?.intensity ?? 4.5,
+      ),
+      screenShakeSeconds: Math.max(
+        state.screenShakeSeconds,
+        beat.shake?.seconds ?? 0.16,
+      ),
+    };
+    return { events, gameplay: nextState, heal: 0 };
+  }
   if (strike.kind === "citadel") {
     const rawBarrier = Math.round(state.stats.maxHealth * strike.healthRatio);
     const scaledBarrier = computeDefenseScaledBarrier(rawBarrier, state.stats);
@@ -1539,8 +2247,41 @@ function fireBeat(
   }
   const effect = strikeToEffect(beat, state.stats, potency);
   if (!effect) return { events, gameplay: state, heal: 0 };
-  const result = execute(state, effect, point, aim);
+  let impactPoint = point;
+  if (
+    strike.kind === "burst" &&
+    strike.plantBeacon &&
+    (strike.plantBeacon.scatterRadius ?? 0) > 0
+  ) {
+    impactPoint = pickSpreadStarfallPoint(
+      point,
+      state.evolutionRuntime?.fallenStars ?? [],
+      strike.plantBeacon.scatterRadius ?? 0,
+      state.nextEffectId,
+      resolveCollision,
+    );
+  }
+  const result = execute(state, effect, impactPoint, aim);
   let next = result.gameplay;
+  if (strike.kind === "burst" && strike.plantBeacon) {
+    next = plantFallenStarWithCrater(
+      next,
+      impactPoint,
+      strike.plantBeacon.durationSeconds ?? FALLEN_STAR_DURATION_SECONDS,
+      1.0,
+      strike.plantBeacon,
+    );
+    const fragRes = spawnStarfallFragmentRing(next, impactPoint, aim, execute, {
+      burnScale: 0.08,
+      count: 4,
+      damageScale: 0.18,
+      knockbackMultiplier: 0.7,
+      projectileRadius: 0.38,
+      rangeMultiplier: 0.62,
+      speedMultiplier: 1.15,
+    });
+    next = fragRes.gameplay;
+  }
   if (beat.shake) {
     next = {
       ...next,
@@ -1554,6 +2295,15 @@ function fireBeat(
   if (strike.kind === "volley") {
     next = scaleVolley(state, next, strike.scale * potency, {
       billiardLaunchSpeed: strike.billiardLaunchSpeed,
+      ...(strike.deathCurse
+        ? {
+            bluefireCurse: scaleBluefireCurse(
+              strike.deathCurse,
+              state.stats,
+              potency,
+            ),
+          }
+        : {}),
       boulderFriction: strike.boulderFriction,
       eruptDurationSeconds: strike.eruptDurationSeconds,
       explosionVfx: strike.explosionVfx,
@@ -1668,6 +2418,144 @@ export function applyEvolutionMovementEvents(
     ) {
       events.push("evo-monolith-launch");
     } else if (
+      ev.kind === "airborne-launched" &&
+      ev.tags.includes("visual:phoenix")
+    ) {
+      nextGameplay = plantEcho(nextGameplay, moveAffinity, ev.origin);
+      events.push("evo-phoenix-launch");
+    } else if (
+      ev.kind === "airborne-landed" &&
+      ev.tags.includes("visual:phoenix-impact")
+    ) {
+      const chargeRatio = Math.min(1, Math.max(0, ev.amount ?? 0));
+      const potency = evolutionPotency(nextGameplay.level);
+      const tickDamage = Math.max(
+        1,
+        Math.round(nextGameplay.stats.attackDamage * 0.11 * potency),
+      );
+      const burnDamage = Math.max(
+        1,
+        Math.round(nextGameplay.stats.attackDamage * 0.12 * potency),
+      );
+      const trailDuration = 3.5;
+      const trailRadius = 1.65 + chargeRatio * 0.35;
+      const activeLeap = nextGameplay.powerLab?.activeLeap;
+      const aimVec = activeLeap?.aimDir ?? { x: 1, y: 0 };
+      const trailAngle = Math.atan2(aimVec.y, aimVec.x);
+      const patch = {
+        angle: trailAngle,
+        color: "#f97316",
+        damagePerTick: tickDamage,
+        durationSeconds: trailDuration,
+        id: `phoenix-trail-impact-${nextGameplay.evolutionRuntime?.nextEchoId ?? 0}-${ev.origin.x.toFixed(1)}-${ev.origin.y.toFixed(1)}`,
+        kind: "flame" as const,
+        ownerTeam: "player" as const,
+        position: { ...ev.origin },
+        radius: trailRadius,
+        remainingSeconds: trailDuration,
+        statusEffect: {
+          durationSeconds: 3.5,
+          kind: "burn" as const,
+          magnitude: burnDamage,
+          source: "player-melee" as const,
+        },
+        tickAccumulator: 0,
+        tickIntervalSeconds: 0.45,
+        visualParticleSlot: "evo-phoenix-fire-trail",
+        visualSourceKey: "player-ability",
+      };
+      nextGameplay = {
+        ...nextGameplay,
+        groundHazards: [...nextGameplay.groundHazards, patch],
+        playerInvulnSeconds: Math.max(nextGameplay.playerInvulnSeconds, 0.25),
+        screenShakeIntensity: Math.max(
+          nextGameplay.screenShakeIntensity,
+          10.5 + chargeRatio * 7,
+        ),
+        screenShakeSeconds: Math.max(
+          nextGameplay.screenShakeSeconds,
+          0.32 + chargeRatio * 0.16,
+        ),
+      };
+      events.push("evo-phoenix-land");
+    } else if (
+      ev.kind === "movement-executed" &&
+      ev.tags.includes("visual:phoenix-trail")
+    ) {
+      const chargeRatio = Math.min(1, Math.max(0, ev.amount ?? 0));
+      const potency = evolutionPotency(nextGameplay.level);
+      const tickDamage = Math.max(
+        1,
+        Math.round(nextGameplay.stats.attackDamage * 0.1 * potency),
+      );
+      const burnDamage = Math.max(
+        1,
+        Math.round(nextGameplay.stats.attackDamage * 0.12 * potency),
+      );
+      const trailDuration = 3.5;
+      const activeLeap = nextGameplay.powerLab?.activeLeap;
+      const aimVec = activeLeap?.aimDir ?? { x: 1, y: 0 };
+      const trailAngle = Math.atan2(aimVec.y, aimVec.x);
+      const patch = {
+        angle: trailAngle,
+        color: "#fb923c",
+        damagePerTick: tickDamage,
+        durationSeconds: trailDuration,
+        id: `phoenix-trail-${ev.castId ?? "seg"}-${nextGameplay.groundHazards.length}-${ev.origin.x.toFixed(1)}`,
+        kind: "flame" as const,
+        ownerTeam: "player" as const,
+        position: { ...ev.origin },
+        radius: 1.45 + chargeRatio * 0.3,
+        remainingSeconds: trailDuration,
+        statusEffect: {
+          durationSeconds: 3,
+          kind: "burn" as const,
+          magnitude: burnDamage,
+          source: "player-melee" as const,
+        },
+        tickAccumulator: 0,
+        tickIntervalSeconds: 0.45,
+        visualParticleSlot: "evo-phoenix-fire-trail",
+        visualSourceKey: "player-ability",
+      };
+      nextGameplay = {
+        ...nextGameplay,
+        groundHazards: [...nextGameplay.groundHazards, patch],
+      };
+    } else if (
+      ev.kind === "airborne-landed" &&
+      ev.tags.includes("visual:phoenix-finish")
+    ) {
+      const chargeRatio = Math.min(1, Math.max(0, ev.amount ?? 0));
+      const landingWispCount = Math.min(
+        4,
+        Math.max(1, 1 + Math.round(chargeRatio * 3)),
+      );
+      nextGameplay = setPendingMovementArrival(
+        {
+          ...nextGameplay,
+          playerInvulnSeconds: Math.max(nextGameplay.playerInvulnSeconds, 0.22),
+          screenShakeIntensity: Math.max(
+            nextGameplay.screenShakeIntensity,
+            5 + chargeRatio * 4,
+          ),
+          screenShakeSeconds: Math.max(
+            nextGameplay.screenShakeSeconds,
+            0.18 + chargeRatio * 0.1,
+          ),
+        },
+        undefined,
+      );
+      for (let i = 0; i < landingWispCount; i += 1) {
+        const angle = (i / landingWispCount) * Math.PI * 2;
+        const offset = landingWispCount > 1 ? 0.65 : 0;
+        nextGameplay = plantEcho(nextGameplay, moveAffinity, {
+          x: ev.origin.x + Math.cos(angle) * offset,
+          y: ev.origin.y + Math.sin(angle) * offset,
+        });
+      }
+      events.push("evo-phoenix");
+    } else if (
       ev.kind === "airborne-landed" &&
       ev.tags.includes("visual:monolith")
     ) {
@@ -1770,6 +2658,12 @@ export function applyEvolutionMovementEvents(
       events.push("evo-crag-detonate");
     } else if (
       ev.kind === "movement-executed" &&
+      ev.tags.includes("cyclone-wisp")
+    ) {
+      nextGameplay = plantEcho(nextGameplay, moveAffinity, ev.origin);
+      events.push("evo-move-ember");
+    } else if (
+      ev.kind === "movement-executed" &&
       ev.tags.includes("roll-detonate") &&
       nextGameplay.evolutionRuntime?.pendingMovementArrival
     ) {
@@ -1779,13 +2673,27 @@ export function applyEvolutionMovementEvents(
       };
     } else if (
       ev.kind === "movement-executed" &&
-      ev.tags.includes("bull-rush-slam") &&
-      nextGameplay.evolutionRuntime?.pendingMovementArrival
+      ev.tags.includes("bull-rush-slam")
     ) {
-      nextGameplay = {
-        ...flushPendingMovementArrival(nextGameplay, ev.origin),
-        playerInvulnSeconds: Math.max(nextGameplay.playerInvulnSeconds, 0.16),
-      };
+      if (nextGameplay.evolutionRuntime?.pendingMovementArrival) {
+        nextGameplay = {
+          ...flushPendingMovementArrival(nextGameplay, ev.origin),
+          playerInvulnSeconds: Math.max(nextGameplay.playerInvulnSeconds, 0.16),
+        };
+      }
+      if (ev.tags.includes("flame-rush")) {
+        events.push("evo-warlord-blast");
+      }
+    } else if (
+      ev.kind === "movement-executed" &&
+      ev.tags.includes("backstep-bomb-detonate")
+    ) {
+      events.push("evo-meteor");
+    } else if (
+      ev.kind === "movement-executed" &&
+      ev.tags.includes("magma-pull-arrived")
+    ) {
+      events.push("evo-erupt");
     }
   }
 
@@ -2248,6 +3156,7 @@ export function stepEvolutionRuntime(
   events: GameplayEvent[];
   gameplay: GameplayState;
   heal: number;
+  playerPositionOverride?: GridPoint;
   resetDodgeCooldown: boolean;
 } {
   let workingGameplay = gameplay;
@@ -2255,7 +3164,15 @@ export function stepEvolutionRuntime(
   const initialRuntime = workingGameplay.evolutionRuntime;
   if (
     !initialRuntime ||
-    (initialRuntime.beats.length === 0 && initialRuntime.echoes.length === 0)
+    (initialRuntime.beats.length === 0 &&
+      initialRuntime.echoes.length === 0 &&
+      !initialRuntime.activeCharge &&
+      !initialRuntime.flickerBurst &&
+      (initialRuntime.firePhantoms?.length ?? 0) === 0 &&
+      (initialRuntime.firestorms?.length ?? 0) === 0 &&
+      (initialRuntime.basaltCrowns?.length ?? 0) === 0 &&
+      (initialRuntime.fallenStars?.length ?? 0) === 0 &&
+      !initialRuntime.starfallHop)
   ) {
     return { events: [], gameplay, heal: 0, resetDodgeCooldown: false };
   }
@@ -2387,16 +3304,197 @@ export function stepEvolutionRuntime(
     };
   });
 
+  const events: GameplayEvent[] = [];
+  let nextActiveCharge = runtime.activeCharge;
+  let finalEchoes = resting;
+  if (nextActiveCharge) {
+    const nextElapsed = Math.min(
+      nextActiveCharge.spec.maxChargeSeconds,
+      nextActiveCharge.elapsedSeconds + dt,
+    );
+    let nextAbsorbAt = nextActiveCharge.nextEchoAbsorbSeconds;
+    let absorbedCount = nextActiveCharge.absorbedEchoCount;
+    let nextPullAt = nextActiveCharge.nextPullSeconds;
+    if (nextActiveCharge.spec.absorbEchoes && nextElapsed >= nextAbsorbAt) {
+      const idx = finalEchoes.findIndex(
+        (echo) => echo.affinity === nextActiveCharge?.affinity,
+      );
+      if (idx >= 0) {
+        finalEchoes = finalEchoes.filter((_, i) => i !== idx);
+        absorbedCount += 1;
+        nextAbsorbAt =
+          nextElapsed +
+          (nextActiveCharge.spec.echoAbsorbIntervalSeconds ?? 0.16);
+        if (nextActiveCharge.spec.absorbCue) {
+          events.push(nextActiveCharge.spec.absorbCue);
+        }
+      }
+    }
+    if (
+      nextActiveCharge.spec.mode === "inhale-burst" &&
+      nextPullAt !== undefined &&
+      nextElapsed >= nextPullAt
+    ) {
+      const pullInterval =
+        nextActiveCharge.spec.inhalePullIntervalSeconds ?? 0.22;
+      nextPullAt = nextElapsed + pullInterval;
+      const pullBeat: PendingEvolutionBeat = {
+        affinity: nextActiveCharge.affinity,
+        aim: nextActiveCharge.aimDir,
+        anchor: "self",
+        castOrigin: { ...playerPos },
+        color: nextActiveCharge.color,
+        delaySeconds: 0,
+        fromEcho: false,
+        offset: { x: 0, y: 0 },
+        point: { ...playerPos },
+        strike: {
+          kind: "burst",
+          push: nextActiveCharge.spec.inhalePullPush ?? -1.1,
+          radius: nextActiveCharge.spec.inhalePullRadius ?? 7.4,
+          scale: nextActiveCharge.spec.inhalePullScale ?? 0.05,
+        },
+      };
+      due.push(pullBeat);
+    }
+    nextActiveCharge = {
+      ...nextActiveCharge,
+      absorbedEchoCount: absorbedCount,
+      elapsedSeconds: nextElapsed,
+      nextEchoAbsorbSeconds: nextAbsorbAt,
+      nextPullSeconds: nextPullAt,
+    };
+  }
+
+  let nextFlickerBurst = runtime.flickerBurst;
+  let nextCooldowns = workingGameplay.abilityCooldowns;
+  if (nextFlickerBurst) {
+    const remainingBurst = nextFlickerBurst.remainingSeconds - dt;
+    if (remainingBurst <= 0) {
+      nextCooldowns = {
+        ...nextCooldowns,
+        [nextFlickerBurst.abilityId]: Math.max(
+          nextCooldowns[nextFlickerBurst.abilityId] ?? 0,
+          nextFlickerBurst.cooldownSeconds,
+        ),
+      };
+      nextFlickerBurst = undefined;
+    } else {
+      nextFlickerBurst = {
+        ...nextFlickerBurst,
+        remainingSeconds: remainingBurst,
+      };
+    }
+  }
+
+  const crownStep = stepPillarFormations(
+    runtime.basaltCrowns ?? [],
+    dt,
+    workingGameplay.enemies,
+  );
+  for (const shot of crownStep.shots) {
+    const shotStatus = shot.status ?? {
+      kind: "burn",
+      power: 0.08,
+      seconds: 2.5,
+    };
+    due.push({
+      affinity: shot.affinity,
+      aim: shot.aim,
+      anchor: "point",
+      castOrigin: shot.from,
+      color: shot.color,
+      cue: shot.shotCue ?? "evo-basalt-fireball",
+      delaySeconds: 0,
+      fromEcho: false,
+      offset: { x: 0, y: 0 },
+      point: shot.from,
+      strike: {
+        kind: "volley",
+        modifiers: [
+          { kind: "speed", multiplier: 1.35 },
+          {
+            effect: {
+              durationSeconds: shotStatus.seconds,
+              kind: shotStatus.kind,
+              magnitude: Math.max(
+                1,
+                Math.round(
+                  workingGameplay.stats.attackDamage * shotStatus.power,
+                ),
+              ),
+            },
+            kind: "status",
+          },
+        ],
+        projectileRadius: 0.28,
+        scale: shot.scale,
+        visualSlot: shot.projectileVfx ?? "evo-cinder",
+      },
+    });
+  }
+
+  const stormStep = stepSkyBarrages(
+    runtime.firestorms ?? [],
+    dt,
+    playerPos,
+    workingGameplay.enemies,
+  );
+  for (const impact of stormStep.impacts) {
+    const impactStatus =
+      impact.status ??
+      (impact.burnRatio > 0 && impact.burnSeconds > 0
+        ? {
+            kind: "burn" as const,
+            power: impact.burnRatio,
+            seconds: impact.burnSeconds,
+          }
+        : undefined);
+    due.push({
+      affinity: impact.affinity,
+      aim: { x: 1, y: 0 },
+      anchor: "point",
+      castOrigin: impact.point,
+      color: impact.color,
+      cue: impact.impactCue ?? "evo-archmage-impact",
+      delaySeconds: 0,
+      fromEcho: false,
+      offset: { x: 0, y: 0 },
+      point: impact.point,
+      shake: { intensity: 2.1, seconds: 0.08 },
+      strike: {
+        kind: "burst",
+        push: 0.35,
+        radius: impact.radius,
+        scale: impact.scale,
+        status: impactStatus,
+      },
+      vfx: impact.impactVfx ?? "evo-archmage-burst",
+    });
+  }
+
+  const starStep = stepFallenStars(runtime.fallenStars ?? [], dt);
+  let nextFallenStars = starStep.stars;
+  let nextStarfallHop = runtime.starfallHop;
+  let playerPositionOverride: GridPoint | undefined;
+
   let next: GameplayState = {
     ...workingGameplay,
+    abilityCooldowns: nextCooldowns,
     evolutionRuntime: {
       ...runtime,
+      activeCharge: nextActiveCharge,
+      basaltCrowns: crownStep.crowns,
       beats: waiting,
-      echoes: resting,
+      echoes: finalEchoes,
+      fallenStars: nextFallenStars.length > 0 ? nextFallenStars : undefined,
+      firestorms:
+        stormStep.firestorms.length > 0 ? stormStep.firestorms : undefined,
+      flickerBurst: nextFlickerBurst,
       lastPlayerPos: { ...playerPos },
+      starfallHop: nextStarfallHop,
     },
   };
-  const events: GameplayEvent[] = [];
   let heal = 0;
   for (const beat of due) {
     const result = fireBeat(next, beat, playerPos, execute, resolveCollision);
@@ -2404,5 +3502,568 @@ export function stepEvolutionRuntime(
     heal += result.heal;
     events.push(...result.events);
   }
-  return { events, gameplay: next, heal, resetDodgeCooldown };
+  // Keep any fallen stars newly planted by due beats this tick.
+  nextFallenStars = next.evolutionRuntime?.fallenStars ?? [];
+  nextStarfallHop = next.evolutionRuntime?.starfallHop;
+
+  if (nextStarfallHop) {
+    const hopStep = stepActiveStarfallHop(
+      next,
+      nextStarfallHop,
+      nextFallenStars,
+      dt,
+      playerPos,
+      execute,
+    );
+    next = hopStep.gameplay;
+    heal += hopStep.heal;
+    events.push(...hopStep.events);
+    playerPositionOverride = hopStep.playerPositionOverride;
+  }
+
+  if ((next.evolutionRuntime?.firePhantoms?.length ?? 0) > 0) {
+    const phantomStep = stepActiveFirePhantoms(
+      next,
+      dt,
+      playerPos,
+      execute,
+      resolveCollision,
+    );
+    next = phantomStep.gameplay;
+    heal += phantomStep.heal;
+    events.push(...phantomStep.events);
+  }
+  return {
+    events,
+    gameplay: next,
+    heal,
+    ...(playerPositionOverride ? { playerPositionOverride } : {}),
+    resetDodgeCooldown,
+  };
+}
+
+/**
+ * Picks a wide, collision-safe landing spot for a crashing Starfall star that
+ * stays well separated from existing live stars so craters never stack.
+ */
+function pickSpreadStarfallPoint(
+  center: GridPoint,
+  existingStars: readonly ActiveFallenStar[],
+  scatterRadius: number,
+  seed: number,
+  resolveCollision: (point: GridPoint) => GridPoint,
+): GridPoint {
+  const minDistToStars = (pt: GridPoint): number => {
+    if (existingStars.length === 0) return Number.POSITIVE_INFINITY;
+    let minD = Number.POSITIVE_INFINITY;
+    for (const s of existingStars) {
+      const d = Math.hypot(pt.x - s.position.x, pt.y - s.position.y);
+      if (d < minD) minD = d;
+    }
+    return minD;
+  };
+
+  // First star lands cleanly near the target if no other star is already there.
+  if (minDistToStars(center) >= STARFALL_MIN_SEPARATION) {
+    return resolveCollision({ x: center.x, y: center.y });
+  }
+
+  // Test evenly spaced angles across expanding rings so constellations stay crisp and wide.
+  const baseAngle = seed * 2.3999632;
+  const radii = [
+    scatterRadius * 0.85,
+    scatterRadius * 1.05,
+    scatterRadius * 1.3,
+    scatterRadius * 1.55,
+  ];
+  let bestPoint = resolveCollision({
+    x: center.x + Math.cos(baseAngle) * scatterRadius,
+    y: center.y + Math.sin(baseAngle) * scatterRadius,
+  });
+  let bestMinDist = minDistToStars(bestPoint);
+
+  for (const r of radii) {
+    for (let i = 0; i < 12; i += 1) {
+      const angle = baseAngle + (i / 12) * Math.PI * 2;
+      const candidate = resolveCollision({
+        x: center.x + Math.cos(angle) * r,
+        y: center.y + Math.sin(angle) * r,
+      });
+      // Ignore candidates that walls pushed back onto the center/existing stars.
+      const clearDist = minDistToStars(candidate);
+      if (clearDist >= STARFALL_MIN_SEPARATION) {
+        return candidate;
+      }
+      if (clearDist > bestMinDist) {
+        bestMinDist = clearDist;
+        bestPoint = candidate;
+      }
+    }
+  }
+  return bestPoint;
+}
+
+/**
+ * Emits a 360° ring of burning golden star-fragment projectiles from `point`.
+ * Shared by `Starfall` (`E`) star impacts and `Meteor Streak` (`Space`) hop landings.
+ */
+function spawnStarfallFragmentRing(
+  gameplay: GameplayState,
+  point: GridPoint,
+  aim: GridPoint,
+  execute: EvolutionEffectExecutor,
+  options: {
+    burnScale: number;
+    count: number;
+    damageScale: number;
+    knockbackMultiplier: number;
+    projectileRadius: number;
+    rangeMultiplier: number;
+    speedMultiplier: number;
+  },
+): { gameplay: GameplayState; playerHealAmount: number } {
+  const potency = evolutionPotency(gameplay.level);
+  const result = execute(
+    gameplay,
+    {
+      kind: "ranged-cast",
+      modifiers: [
+        { kind: "weapon", weaponKind: "arcane-bolt" },
+        {
+          count: options.count,
+          kind: "multi-shot",
+          pattern: "ring",
+          spreadRad: 0,
+        },
+        { kind: "speed", multiplier: options.speedMultiplier },
+        { kind: "range", multiplier: options.rangeMultiplier },
+        {
+          effect: {
+            durationSeconds: 3,
+            kind: "burn",
+            magnitude: Math.max(
+              1,
+              Math.round(
+                gameplay.stats.attackDamage * options.burnScale * potency,
+              ),
+            ),
+          },
+          kind: "status",
+        },
+      ],
+    },
+    point,
+    aim,
+  );
+  return {
+    gameplay: scaleVolley(
+      gameplay,
+      result.gameplay,
+      options.damageScale * potency,
+      {
+        knockbackMultiplier: options.knockbackMultiplier,
+        projectileRadius: options.projectileRadius,
+        visualSlot: "evo-starfall-comet",
+      },
+    ),
+    playerHealAmount: result.playerHealAmount,
+  };
+}
+
+/**
+ * Spawns a cracked ground crater decal and embeds a 10s Fallen Star at `point`.
+ * @param gameplay - Current gameplay state
+ * @param point - World coordinate where the star slammed into the ground
+ * @param durationSeconds - Active ground duration (default 10s)
+ * @param scale - Visual scale multiplier
+ * @returns Updated gameplay state with the new star and crater decal
+ */
+function plantFallenStarWithCrater(
+  gameplay: GameplayState,
+  point: GridPoint,
+  durationSeconds = FALLEN_STAR_DURATION_SECONDS,
+  scale = 1,
+  beacon?: { craterVfx?: EvolutionVfxSlot; visualSlot?: EvolutionVfxSlot },
+): GameplayState {
+  const runtime = gameplay.evolutionRuntime ?? EMPTY_RUNTIME;
+  const idNum = gameplay.nextEffectId;
+  const craterVfx = beacon?.craterVfx ?? "evo-starfall-crater";
+  const star = createFallenStar({
+    craterVfx,
+    durationSeconds,
+    id: `fallen-star-${idNum}`,
+    position: point,
+    scale,
+    seed: idNum,
+    visualSlot: beacon?.visualSlot ?? "evo-starfall-star",
+  });
+  const stars = [...(runtime.fallenStars ?? []), star].slice(
+    -MAX_ACTIVE_FALLEN_STARS,
+  );
+  const craterEffect: ActiveAttackEffect = {
+    affinity: "ember",
+    angle: star.rotationRad,
+    color: "#f59e0b",
+    durationSeconds: 1.5,
+    id: `starfall-crater-${idNum}`,
+    kind: "nova",
+    origin: { ...point },
+    radius: 1.85 * scale,
+    remainingSeconds: 1.5,
+    visualParticleSlot: craterVfx,
+    visualSourceKey: "player-ability",
+  };
+  return {
+    ...gameplay,
+    activeEffects: [...gameplay.activeEffects, craterEffect],
+    evolutionRuntime: {
+      ...runtime,
+      fallenStars: stars,
+    },
+    nextEffectId: idNum + 1,
+  };
+}
+
+/**
+ * Starts Starfall Striker's `Meteor Streak` (`Space`):
+ * - If an active Fallen Star is within range, immediately hops to the nearest
+ *   star on a much reduced cooldown (`0.9s`).
+ * - Otherwise, calls a fresh star crashing down ahead (`0.36s`), slams it
+ *   into cracked stone, and hops onto it (`0.28s`) on a longer cooldown (`3.2s`).
+ * @param gameplay - Current gameplay state
+ * @param origin - Player world position at cast time
+ * @param aim - Cast direction vector
+ * @param abilityId - Movement ability ID for cooldown assignment
+ * @param cooldownMultiplier - Active cooldown multiplier (`1` default)
+ * @param resolveCollision - World collision clamp for called star target
+ * @param cursorWorld - Optional live mouse world position to pick the star closest to cursor
+ * @returns Updated state, emitted audio cues, and chosen cooldown duration
+ */
+export function startStarfallHop(
+  gameplay: GameplayState,
+  origin: GridPoint,
+  aim: GridPoint,
+  abilityId: string,
+  cooldownMultiplier = 1,
+  resolveCollision: (point: GridPoint) => GridPoint = (p) => p,
+  cursorWorld?: GridPoint,
+): {
+  calledNewStar: boolean;
+  cooldownSeconds: number;
+  events: GameplayEvent[];
+  gameplay: GameplayState;
+} {
+  const runtime = gameplay.evolutionRuntime ?? EMPTY_RUNTIME;
+  const dir = normalizeDir(aim);
+  const nearest = findNearestFallenStar(runtime.fallenStars, origin, {
+    cursor: cursorWorld,
+    maxDistance: STARFALL_STAR_SEARCH_MAX_DIST,
+    minDistance: STARFALL_STAR_SEARCH_MIN_DIST,
+  });
+  const safeMult =
+    Number.isFinite(cooldownMultiplier) && cooldownMultiplier > 0
+      ? cooldownMultiplier
+      : 1;
+  const idNum = gameplay.nextEffectId;
+
+  if (nearest) {
+    const cooldownSeconds = STARFALL_HOP_REDUCED_COOLDOWN_SECONDS * safeMult;
+    const dist = Math.hypot(
+      nearest.position.x - origin.x,
+      nearest.position.y - origin.y,
+    );
+    const hop: ActiveStarfallHop = {
+      aim: dir,
+      calledNewStar: false,
+      cooldownSeconds,
+      from: { ...origin },
+      id: `starfall-hop-${idNum}`,
+      landingDamageScale: 0.42,
+      landingRadius: 2.0,
+      launchSoundEmitted: false,
+      peakHeight: Math.min(3.0, Math.max(1.6, dist * 0.36)),
+      phase: "hopping",
+      phaseDurationSeconds: STARFALL_HOP_FLIGHT_SECONDS,
+      starId: nearest.id,
+      target: { ...nearest.position },
+      timerSeconds: STARFALL_HOP_FLIGHT_SECONDS,
+    };
+    const nextStars = (runtime.fallenStars ?? []).map((s) =>
+      s.id === nearest.id ? { ...s, pulseTimer: 0.55 } : s,
+    );
+    return {
+      calledNewStar: false,
+      cooldownSeconds,
+      events: ["evo-starfall-hop"],
+      gameplay: {
+        ...gameplay,
+        abilityCooldowns: {
+          ...gameplay.abilityCooldowns,
+          [abilityId]: cooldownSeconds,
+        },
+        evolutionRuntime: {
+          ...runtime,
+          fallenStars: nextStars,
+          starfallHop: hop,
+        },
+        nextEffectId: idNum + 1,
+        playerInvulnSeconds: Math.max(
+          gameplay.playerInvulnSeconds,
+          STARFALL_HOP_FLIGHT_SECONDS + 0.12,
+        ),
+      },
+    };
+  }
+
+  const cooldownSeconds = STARFALL_HOP_CALL_COOLDOWN_SECONDS * safeMult;
+  const target = resolveCollision({
+    x: origin.x + dir.x * STARFALL_CALL_DISTANCE,
+    y: origin.y + dir.y * STARFALL_CALL_DISTANCE,
+  });
+  const hop: ActiveStarfallHop = {
+    aim: dir,
+    calledNewStar: true,
+    cooldownSeconds,
+    from: { ...origin },
+    id: `starfall-hop-${idNum}`,
+    landingDamageScale: 0.45,
+    landingRadius: 2.2,
+    launchSoundEmitted: false,
+    peakHeight: 2.35,
+    phase: "calling-star",
+    phaseDurationSeconds: STARFALL_CALL_STAR_DROP_SECONDS,
+    target,
+    timerSeconds: STARFALL_CALL_STAR_DROP_SECONDS,
+  };
+  return {
+    calledNewStar: true,
+    cooldownSeconds,
+    events: ["evo-move-ember"],
+    gameplay: {
+      ...gameplay,
+      abilityCooldowns: {
+        ...gameplay.abilityCooldowns,
+        [abilityId]: cooldownSeconds,
+      },
+      evolutionRuntime: {
+        ...runtime,
+        starfallHop: hop,
+      },
+      nextEffectId: idNum + 1,
+      playerInvulnSeconds: Math.max(
+        gameplay.playerInvulnSeconds,
+        STARFALL_CALL_STAR_DROP_SECONDS + STARFALL_HOP_FLIGHT_SECONDS + 0.15,
+      ),
+    },
+  };
+}
+
+/** Advances an active Starfall Striker `Meteor Streak` hop through star-drop and leap landing. */
+function stepActiveStarfallHop(
+  gameplay: GameplayState,
+  hop: ActiveStarfallHop,
+  fallenStars: readonly ActiveFallenStar[],
+  dt: number,
+  playerPos: GridPoint,
+  execute: EvolutionEffectExecutor,
+): {
+  events: GameplayEvent[];
+  gameplay: GameplayState;
+  heal: number;
+  playerPositionOverride?: GridPoint;
+} {
+  const events: GameplayEvent[] = [];
+  let next = gameplay;
+  let heal = 0;
+  const runtime = next.evolutionRuntime ?? EMPTY_RUNTIME;
+  const nextTimer = hop.timerSeconds - dt;
+  if (!hop.launchSoundEmitted) {
+    events.push(
+      hop.phase === "calling-star" ? "evo-move-ember" : "evo-starfall-hop",
+    );
+  }
+  const activeHop: ActiveStarfallHop = hop.launchSoundEmitted
+    ? hop
+    : { ...hop, launchSoundEmitted: true };
+
+  if (activeHop.phase === "calling-star") {
+    if (nextTimer > 0) {
+      return {
+        events,
+        gameplay: {
+          ...next,
+          evolutionRuntime: {
+            ...runtime,
+            starfallHop: { ...activeHop, timerSeconds: nextTimer },
+          },
+          playerInvulnSeconds: Math.max(next.playerInvulnSeconds, 0.1),
+        },
+        heal,
+      };
+    }
+
+    // Star slammed down! Deal crash damage + burn, crack the earth, plant the 10s Fallen Star.
+    const potency = evolutionPotency(next.level);
+    const slamResult = execute(
+      next,
+      {
+        color: "#f97316",
+        damageScale: 0.42 * potency,
+        kind: "aoe-burst",
+        knockbackDist: 0.55,
+        radius: 2.0,
+        statusEffect: {
+          durationSeconds: 3,
+          kind: "burn",
+          magnitude: Math.max(
+            1,
+            Math.round(next.stats.attackDamage * 0.1 * potency),
+          ),
+        },
+        visualSlot: "evo-starfall-comet",
+      },
+      hop.target,
+      hop.aim,
+    );
+    next = slamResult.gameplay;
+    heal += slamResult.playerHealAmount;
+    events.push("evo-starfall-impact", ...slamResult.events);
+    next = plantFallenStarWithCrater(
+      next,
+      hop.target,
+      FALLEN_STAR_DURATION_SECONDS,
+      1.12,
+    );
+    const nextStars = [...(next.evolutionRuntime?.fallenStars ?? fallenStars)];
+    const createdStar = nextStars[nextStars.length - 1];
+    const nextHop: ActiveStarfallHop = {
+      ...activeHop,
+      from: { ...playerPos },
+      launchSoundEmitted: true,
+      phase: "hopping",
+      phaseDurationSeconds: STARFALL_HOP_FLIGHT_SECONDS,
+      starId: createdStar?.id,
+      timerSeconds: STARFALL_HOP_FLIGHT_SECONDS,
+    };
+    return {
+      events: [...events, "evo-starfall-hop"],
+      gameplay: {
+        ...next,
+        evolutionRuntime: {
+          ...(next.evolutionRuntime ?? EMPTY_RUNTIME),
+          fallenStars: nextStars,
+          starfallHop: nextHop,
+        },
+        playerInvulnSeconds: Math.max(
+          next.playerInvulnSeconds,
+          STARFALL_HOP_FLIGHT_SECONDS + 0.12,
+        ),
+        screenShakeIntensity: Math.max(next.screenShakeIntensity, 4.2),
+        screenShakeSeconds: Math.max(next.screenShakeSeconds, 0.16),
+      },
+      heal,
+    };
+  }
+
+  // phase === "hopping"
+  const duration = Math.max(0.05, hop.phaseDurationSeconds);
+  const clampedRemaining = Math.max(0, nextTimer);
+  const rawProgress = 1 - clampedRemaining / duration;
+  const eased =
+    rawProgress < 0.5
+      ? 2 * rawProgress * rawProgress
+      : 1 - (-2 * rawProgress + 2) ** 2 / 2;
+  const pos: GridPoint = {
+    x: hop.from.x + (hop.target.x - hop.from.x) * eased,
+    y: hop.from.y + (hop.target.y - hop.from.y) * eased,
+  };
+
+  if (nextTimer > 0) {
+    return {
+      events,
+      gameplay: {
+        ...next,
+        evolutionRuntime: {
+          ...runtime,
+          starfallHop: { ...activeHop, timerSeconds: clampedRemaining },
+        },
+        playerInvulnSeconds: Math.max(next.playerInvulnSeconds, 0.1),
+      },
+      heal,
+      playerPositionOverride: pos,
+    };
+  }
+
+  // Touchdown on the fallen star!
+  const potency = evolutionPotency(next.level);
+  const landResult = execute(
+    next,
+    {
+      color: "#fbbf24",
+      damageScale: hop.landingDamageScale * potency,
+      kind: "aoe-burst",
+      knockbackDist: 0.45,
+      radius: hop.landingRadius,
+      statusEffect: {
+        durationSeconds: 2.8,
+        kind: "burn",
+        magnitude: Math.max(
+          1,
+          Math.round(next.stats.attackDamage * 0.08 * potency),
+        ),
+      },
+      visualSlot: "ember-nova-ring",
+    },
+    hop.target,
+    hop.aim,
+  );
+  next = landResult.gameplay;
+  heal += landResult.playerHealAmount;
+  events.push(...landResult.events);
+
+  // Explode a radial ring of 6 burning star fragments outward from the star on touchdown.
+  const fragmentResult = spawnStarfallFragmentRing(
+    next,
+    hop.target,
+    hop.aim,
+    execute,
+    {
+      burnScale: 0.1,
+      count: 6,
+      damageScale: 0.24,
+      knockbackMultiplier: 0.85,
+      projectileRadius: 0.44,
+      rangeMultiplier: 0.72,
+      speedMultiplier: 1.25,
+    },
+  );
+  next = fragmentResult.gameplay;
+  heal += fragmentResult.playerHealAmount;
+
+  const landedStars = (next.evolutionRuntime?.fallenStars ?? fallenStars).map(
+    (star) => (star.id === hop.starId ? { ...star, pulseTimer: 0.6 } : star),
+  );
+  next = {
+    ...next,
+    evolutionRuntime: {
+      ...(next.evolutionRuntime ?? EMPTY_RUNTIME),
+      fallenStars: landedStars.length > 0 ? landedStars : undefined,
+      starfallHop: undefined,
+    },
+    screenShakeIntensity: Math.max(next.screenShakeIntensity, 2.8),
+    screenShakeSeconds: Math.max(next.screenShakeSeconds, 0.11),
+  };
+
+  // Ignite orbiting Wisps on arrival (1 on quick hop, 2 when calling a fresh star).
+  const wispCount = hop.calledNewStar ? 2 : 1;
+  for (let i = 0; i < wispCount; i += 1) {
+    next = plantEcho(next, "ember", hop.target);
+  }
+
+  return {
+    events,
+    gameplay: next,
+    heal,
+    playerPositionOverride: { ...hop.target },
+  };
 }

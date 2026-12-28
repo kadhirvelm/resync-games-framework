@@ -297,8 +297,42 @@ const SURFACE_ACOUSTICS: Record<GroundSurface, SurfaceAcoustics> = {
   },
 };
 
+/** Evolution cues with dedicated Web Audio synth voices in `playEffectSynthFallback`. */
+const BESPOKE_SYNTH_AUDIO_IDS: ReadonlySet<TheWanderersAudioId> = new Set([
+  THE_WANDERERS_AUDIO_IDS.evoArchmageDrift,
+  THE_WANDERERS_AUDIO_IDS.evoArchmageImpact,
+  THE_WANDERERS_AUDIO_IDS.evoArchmageStorm,
+  THE_WANDERERS_AUDIO_IDS.evoBasaltCrownRise,
+  THE_WANDERERS_AUDIO_IDS.evoBasaltFireball,
+  THE_WANDERERS_AUDIO_IDS.evoBoulderClack,
+  THE_WANDERERS_AUDIO_IDS.evoBoulderCrumble,
+  THE_WANDERERS_AUDIO_IDS.evoCataclysmBurst,
+  THE_WANDERERS_AUDIO_IDS.evoCataclysmInhale,
+  THE_WANDERERS_AUDIO_IDS.evoCragCharge,
+  THE_WANDERERS_AUDIO_IDS.evoCragDetonate,
+  THE_WANDERERS_AUDIO_IDS.evoCragStomp,
+  THE_WANDERERS_AUDIO_IDS.evoMonolithCharge,
+  THE_WANDERERS_AUDIO_IDS.evoMonolithCrash,
+  THE_WANDERERS_AUDIO_IDS.evoMonolithLaunch,
+  THE_WANDERERS_AUDIO_IDS.evoPhoenixLand,
+  THE_WANDERERS_AUDIO_IDS.evoPhoenixLaunch,
+  THE_WANDERERS_AUDIO_IDS.evoSolarSun,
+  THE_WANDERERS_AUDIO_IDS.evoStarfallHop,
+  THE_WANDERERS_AUDIO_IDS.evoStarfallImpact,
+  THE_WANDERERS_AUDIO_IDS.evoTectonicBurst,
+  THE_WANDERERS_AUDIO_IDS.evoTectonicTear,
+  THE_WANDERERS_AUDIO_IDS.evoWarlordBlast,
+  THE_WANDERERS_AUDIO_IDS.evoWarlordStampede,
+  THE_WANDERERS_AUDIO_IDS.evoWildfireBurst,
+  THE_WANDERERS_AUDIO_IDS.evoWildfireFlash,
+  THE_WANDERERS_AUDIO_IDS.evoWildfirePhantomHit,
+]);
+
 /** Provide a matching existing synth voice while Workshop assets are loading or offline. */
 function combatFallback(id: TheWanderersAudioId): TheWanderersAudioId {
+  if (BESPOKE_SYNTH_AUDIO_IDS.has(id)) {
+    return id;
+  }
   if (id.startsWith("impact-")) return THE_WANDERERS_AUDIO_IDS.enemyHit;
   if (id.startsWith("evo-move-")) return THE_WANDERERS_AUDIO_IDS.dodge;
   if (id.endsWith("-plant")) return THE_WANDERERS_AUDIO_IDS.weaponRangedThrow;
@@ -1472,6 +1506,84 @@ function playEffectSynthFallback(
     return;
   }
 
+  if (id === THE_WANDERERS_AUDIO_IDS.evoPhoenixLaunch) {
+    // Blazing phoenix wingbeat ignition + soaring rising ember rush
+    const kick = ctx.createOscillator();
+    kick.type = "triangle";
+    kick.frequency.setValueAtTime(140 * pitchMultiplier, now);
+    kick.frequency.exponentialRampToValueAtTime(
+      420 * pitchMultiplier,
+      now + 0.34,
+    );
+    const kickGain = ctx.createGain();
+    kickGain.gain.setValueAtTime(0.001, now);
+    kickGain.gain.exponentialRampToValueAtTime(0.24 * gainScale, now + 0.025);
+    kickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    kick.connect(kickGain).connect(ctx.destination);
+    kick.start(now);
+    kick.stop(now + 0.45);
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.56,
+      360 * pitchMultiplier,
+      2400 * pitchMultiplier,
+      1.1,
+      0.28 * gainScale,
+    );
+    playWarmHarmonicNote(
+      ctx,
+      680 * pitchMultiplier,
+      now + 0.04,
+      0.28,
+      0.08 * gainScale,
+      2100,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.evoPhoenixLand) {
+    // Punchy fiery touchdown boom transitioning into a roaring forward flame slide jet
+    const sub = ctx.createOscillator();
+    sub.type = "sine";
+    sub.frequency.setValueAtTime(155 * pitchMultiplier, now);
+    sub.frequency.exponentialRampToValueAtTime(
+      34 * pitchMultiplier,
+      now + 0.42,
+    );
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.exponentialRampToValueAtTime(0.42 * gainScale, now + 0.01);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+    sub.connect(subGain).connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.52);
+    // Impact flame burst
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.42,
+      1650 * pitchMultiplier,
+      220 * pitchMultiplier,
+      0.8,
+      0.34 * gainScale,
+    );
+    // Roaring forward slide jet
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now + 0.06,
+      0.78,
+      920 * pitchMultiplier,
+      340 * pitchMultiplier,
+      1.3,
+      0.26 * gainScale,
+    );
+    return;
+  }
+
   if (id === THE_WANDERERS_AUDIO_IDS.evoMonolithLaunch) {
     // Massive rock push-off thud + roaring skyward wind rush
     const kick = ctx.createOscillator();
@@ -1719,6 +1831,447 @@ function playEffectSynthFallback(
       440 * pitchMultiplier,
       1.0,
       0.14 * gainScale,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.evoCataclysmInhale) {
+    // Deep volcanic vacuum inhale building heavy low-end rumble tension
+    const sub = ctx.createOscillator();
+    sub.type = "sawtooth";
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(110 * pitchMultiplier, now);
+    lp.frequency.exponentialRampToValueAtTime(
+      340 * pitchMultiplier,
+      now + 1.15,
+    );
+    sub.frequency.setValueAtTime(42 * pitchMultiplier, now);
+    sub.frequency.exponentialRampToValueAtTime(
+      76 * pitchMultiplier,
+      now + 1.15,
+    );
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.exponentialRampToValueAtTime(0.24 * gainScale, now + 0.18);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 1.25);
+    sub.connect(lp).connect(subGain).connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 1.28);
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      1.12,
+      220 * pitchMultiplier,
+      980 * pitchMultiplier,
+      0.7,
+      0.16 * gainScale,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.evoArchmageDrift) {
+    // Arcane flame blink whoosh + shimmering golden rune chime + sizzling ember trail
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.34,
+      2200 * pitchMultiplier,
+      360 * pitchMultiplier,
+      0.95,
+      0.26 * gainScale,
+    );
+    const chime = ctx.createOscillator();
+    chime.type = "triangle";
+    chime.frequency.setValueAtTime(660 * pitchMultiplier, now);
+    chime.frequency.exponentialRampToValueAtTime(
+      990 * pitchMultiplier,
+      now + 0.14,
+    );
+    const chimeGain = ctx.createGain();
+    chimeGain.gain.setValueAtTime(0.001, now);
+    chimeGain.gain.exponentialRampToValueAtTime(0.14 * gainScale, now + 0.01);
+    chimeGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    chime.connect(chimeGain).connect(ctx.destination);
+    chime.start(now);
+    chime.stop(now + 0.26);
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.evoArchmageStorm) {
+    // Resonant golden arcane gong swelling into a roaring overhead firestorm vortex
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.95,
+      420 * pitchMultiplier,
+      1950 * pitchMultiplier,
+      0.7,
+      0.34 * gainScale,
+    );
+    const gong = ctx.createOscillator();
+    gong.type = "sawtooth";
+    gong.frequency.setValueAtTime(146 * pitchMultiplier, now);
+    gong.frequency.exponentialRampToValueAtTime(
+      110 * pitchMultiplier,
+      now + 0.65,
+    );
+    const gongFilter = ctx.createBiquadFilter();
+    gongFilter.type = "lowpass";
+    gongFilter.frequency.setValueAtTime(950, now);
+    gongFilter.frequency.exponentialRampToValueAtTime(240, now + 0.72);
+    const gongGain = ctx.createGain();
+    gongGain.gain.setValueAtTime(0.001, now);
+    gongGain.gain.exponentialRampToValueAtTime(0.24 * gainScale, now + 0.03);
+    gongGain.gain.exponentialRampToValueAtTime(0.001, now + 0.78);
+    gong.connect(gongFilter).connect(gongGain).connect(ctx.destination);
+    gong.start(now);
+    gong.stop(now + 0.8);
+    const halo = ctx.createOscillator();
+    halo.type = "sine";
+    halo.frequency.setValueAtTime(587 * pitchMultiplier, now);
+    halo.frequency.exponentialRampToValueAtTime(
+      880 * pitchMultiplier,
+      now + 0.42,
+    );
+    const haloGain = ctx.createGain();
+    haloGain.gain.setValueAtTime(0.001, now);
+    haloGain.gain.exponentialRampToValueAtTime(0.11 * gainScale, now + 0.02);
+    haloGain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+    halo.connect(haloGain).connect(ctx.destination);
+    halo.start(now);
+    halo.stop(now + 0.52);
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.evoArchmageImpact) {
+    // Punchy spinning fireball slam + crisp crackle
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.32,
+      1450 * pitchMultiplier,
+      180 * pitchMultiplier,
+      0.85,
+      0.24 * gainScale,
+    );
+    const thump = ctx.createOscillator();
+    thump.type = "sine";
+    thump.frequency.setValueAtTime(165 * pitchMultiplier, now);
+    thump.frequency.exponentialRampToValueAtTime(
+      48 * pitchMultiplier,
+      now + 0.16,
+    );
+    const thumpGain = ctx.createGain();
+    thumpGain.gain.setValueAtTime(0.001, now);
+    thumpGain.gain.exponentialRampToValueAtTime(0.28 * gainScale, now + 0.008);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+    thump.connect(thumpGain).connect(ctx.destination);
+    thump.start(now);
+    thump.stop(now + 0.21);
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.evoWildfireFlash) {
+    // Crisp blazing shinobi flash-step snap + high-velocity flame whoosh
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.24,
+      2400 * pitchMultiplier,
+      480 * pitchMultiplier,
+      1.1,
+      0.28 * gainScale,
+    );
+    const snap = ctx.createOscillator();
+    snap.type = "triangle";
+    snap.frequency.setValueAtTime(520 * pitchMultiplier, now);
+    snap.frequency.exponentialRampToValueAtTime(
+      140 * pitchMultiplier,
+      now + 0.14,
+    );
+    const snapGain = ctx.createGain();
+    snapGain.gain.setValueAtTime(0.001, now);
+    snapGain.gain.exponentialRampToValueAtTime(0.22 * gainScale, now + 0.006);
+    snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    snap.connect(snapGain).connect(ctx.destination);
+    snap.start(now);
+    snap.stop(now + 0.18);
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.evoWildfireBurst) {
+    // Radial wildfire spirit release: punchy ignition + fluttering crackling flare
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.52,
+      1800 * pitchMultiplier,
+      260 * pitchMultiplier,
+      0.85,
+      0.34 * gainScale,
+    );
+    const boom = ctx.createOscillator();
+    boom.type = "sine";
+    boom.frequency.setValueAtTime(195 * pitchMultiplier, now);
+    boom.frequency.exponentialRampToValueAtTime(
+      52 * pitchMultiplier,
+      now + 0.34,
+    );
+    const boomGain = ctx.createGain();
+    boomGain.gain.setValueAtTime(0.001, now);
+    boomGain.gain.exponentialRampToValueAtTime(0.32 * gainScale, now + 0.008);
+    boomGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    boom.connect(boomGain).connect(ctx.destination);
+    boom.start(now);
+    boom.stop(now + 0.4);
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.evoWildfirePhantomHit) {
+    // Tight bright ember snap + sizzling ricochet pop
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.16,
+      2800 * pitchMultiplier,
+      620 * pitchMultiplier,
+      1.3,
+      0.22 * gainScale,
+    );
+    const pop = ctx.createOscillator();
+    pop.type = "sine";
+    pop.frequency.setValueAtTime(380 * pitchMultiplier, now);
+    pop.frequency.exponentialRampToValueAtTime(
+      115 * pitchMultiplier,
+      now + 0.11,
+    );
+    const popGain = ctx.createGain();
+    popGain.gain.setValueAtTime(0.001, now);
+    popGain.gain.exponentialRampToValueAtTime(0.2 * gainScale, now + 0.004);
+    popGain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    pop.connect(popGain).connect(ctx.destination);
+    pop.start(now);
+    pop.stop(now + 0.15);
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.evoCataclysmBurst) {
+    // Colossal furnace eruption boom + wide fiery shockwave + fading scorched rumble
+    const sub = ctx.createOscillator();
+    sub.type = "sine";
+    sub.frequency.setValueAtTime(128 * pitchMultiplier, now);
+    sub.frequency.exponentialRampToValueAtTime(
+      26 * pitchMultiplier,
+      now + 0.85,
+    );
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.exponentialRampToValueAtTime(0.5 * gainScale, now + 0.008);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 1.05);
+    sub.connect(subGain).connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 1.1);
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.95,
+      1500 * pitchMultiplier,
+      120 * pitchMultiplier,
+      0.75,
+      0.38 * gainScale,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.evoBasaltCrownRise) {
+    const sub = ctx.createOscillator();
+    sub.type = "triangle";
+    sub.frequency.setValueAtTime(118 * pitchMultiplier, now);
+    sub.frequency.exponentialRampToValueAtTime(
+      42 * pitchMultiplier,
+      now + 0.42,
+    );
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.exponentialRampToValueAtTime(0.36 * gainScale, now + 0.015);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+    sub.connect(subGain).connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.5);
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.55,
+      820 * pitchMultiplier,
+      260 * pitchMultiplier,
+      1.1,
+      0.32 * gainScale,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.evoBasaltFireball) {
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.24,
+      1800 * pitchMultiplier,
+      540 * pitchMultiplier,
+      1.2,
+      0.28 * gainScale,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.evoWarlordStampede) {
+    const rush = ctx.createOscillator();
+    rush.type = "sawtooth";
+    rush.frequency.setValueAtTime(92 * pitchMultiplier, now);
+    rush.frequency.exponentialRampToValueAtTime(
+      148 * pitchMultiplier,
+      now + 0.35,
+    );
+    const rushGain = ctx.createGain();
+    rushGain.gain.setValueAtTime(0.001, now);
+    rushGain.gain.exponentialRampToValueAtTime(0.2 * gainScale, now + 0.02);
+    rushGain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    rush.connect(rushGain).connect(ctx.destination);
+    rush.start(now);
+    rush.stop(now + 0.45);
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.5,
+      1100 * pitchMultiplier,
+      360 * pitchMultiplier,
+      0.9,
+      0.32 * gainScale,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.evoWarlordBlast) {
+    const boom = ctx.createOscillator();
+    boom.type = "sine";
+    boom.frequency.setValueAtTime(160 * pitchMultiplier, now);
+    boom.frequency.exponentialRampToValueAtTime(
+      36 * pitchMultiplier,
+      now + 0.34,
+    );
+    const boomGain = ctx.createGain();
+    boomGain.gain.setValueAtTime(0.001, now);
+    boomGain.gain.exponentialRampToValueAtTime(0.42 * gainScale, now + 0.008);
+    boomGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    boom.connect(boomGain).connect(ctx.destination);
+    boom.start(now);
+    boom.stop(now + 0.4);
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.38,
+      1750 * pitchMultiplier,
+      240 * pitchMultiplier,
+      0.85,
+      0.36 * gainScale,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.evoStarfallImpact) {
+    const slam = ctx.createOscillator();
+    slam.type = "sine";
+    slam.frequency.setValueAtTime(190 * pitchMultiplier, now);
+    slam.frequency.exponentialRampToValueAtTime(
+      44 * pitchMultiplier,
+      now + 0.32,
+    );
+    const slamGain = ctx.createGain();
+    slamGain.gain.setValueAtTime(0.001, now);
+    slamGain.gain.exponentialRampToValueAtTime(0.36 * gainScale, now + 0.008);
+    slamGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    slam.connect(slamGain).connect(ctx.destination);
+    slam.start(now);
+    slam.stop(now + 0.4);
+    playWarmHarmonicNote(
+      ctx,
+      880 * pitchMultiplier,
+      now + 0.01,
+      0.24,
+      0.11 * gainScale,
+      2600,
+    );
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.32,
+      1500 * pitchMultiplier,
+      320 * pitchMultiplier,
+      1.0,
+      0.28 * gainScale,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.evoStarfallHop) {
+    playWarmHarmonicNote(
+      ctx,
+      740 * pitchMultiplier,
+      now,
+      0.18,
+      0.1 * gainScale,
+      2400,
+    );
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.22,
+      720 * pitchMultiplier,
+      2200 * pitchMultiplier,
+      1.3,
+      0.22 * gainScale,
+    );
+    return;
+  }
+
+  if (id === THE_WANDERERS_AUDIO_IDS.evoSolarSun) {
+    const swell = ctx.createOscillator();
+    swell.type = "triangle";
+    swell.frequency.setValueAtTime(78 * pitchMultiplier, now);
+    swell.frequency.exponentialRampToValueAtTime(
+      145 * pitchMultiplier,
+      now + 0.55,
+    );
+    const swellGain = ctx.createGain();
+    swellGain.gain.setValueAtTime(0.001, now);
+    swellGain.gain.exponentialRampToValueAtTime(0.28 * gainScale, now + 0.08);
+    swellGain.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
+    swell.connect(swellGain).connect(ctx.destination);
+    swell.start(now);
+    swell.stop(now + 0.7);
+    playFoleyNoiseBurst(
+      ctx,
+      noiseBuffer,
+      now,
+      0.7,
+      420 * pitchMultiplier,
+      1600 * pitchMultiplier,
+      0.8,
+      0.3 * gainScale,
     );
     return;
   }
@@ -2092,7 +2645,10 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
         continue;
       }
       let options = SFX_NORMALIZATION_OPTIONS;
-      if (
+      if (id === THE_WANDERERS_AUDIO_IDS.evoCataclysmInhale) {
+        // Preserve the quiet-to-loud inhale buildup instead of trimming its onset
+        options = { ...SFX_NORMALIZATION_OPTIONS, onsetDb: -42, padMs: 12 };
+      } else if (
         clip.cue === "attack" &&
         (id.startsWith("weapon-") ||
           id.startsWith("combat-") ||
@@ -2311,6 +2867,7 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
       let repeatMs = 45;
       if (impact) repeatMs = 60;
       if (id === THE_WANDERERS_AUDIO_IDS.crit) repeatMs = 90;
+      if (id === THE_WANDERERS_AUDIO_IDS.evoArchmageImpact) repeatMs = 90;
       if (id === THE_WANDERERS_AUDIO_IDS.evoTectonicBurst) repeatMs = 160;
       if (nowMs - (history[group] ?? -Infinity) < repeatMs) return;
       history[group] = nowMs;
@@ -2337,7 +2894,9 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
         currentMusicVol > 0.001 &&
         (id === THE_WANDERERS_AUDIO_IDS.levelUp ||
           id === THE_WANDERERS_AUDIO_IDS.golemRoar ||
-          id === THE_WANDERERS_AUDIO_IDS.evoMonolithCrash)
+          id === THE_WANDERERS_AUDIO_IDS.evoArchmageStorm ||
+          id === THE_WANDERERS_AUDIO_IDS.evoMonolithCrash ||
+          id === THE_WANDERERS_AUDIO_IDS.evoPhoenixLand)
       ) {
         const duckHoldSeconds =
           id === THE_WANDERERS_AUDIO_IDS.golemRoar ? 1.15 : 0.65;

@@ -420,7 +420,7 @@ const BRANCH_FORM_DATA: Record<EvolutionBranchFormId, EvolutionBranchFormData> =
     "ember-inferno": {
       accentBg: "#fee2e2",
       affinity: "ember",
-      archetypeLabel: "Behemoth",
+      archetypeLabel: "Furnace",
       baseAttackMult: 1.5,
       burnRatio: 0.62,
       characterScale: 1.32,
@@ -444,14 +444,14 @@ const BRANCH_FORM_DATA: Record<EvolutionBranchFormId, EvolutionBranchFormData> =
       mechanicalNote:
         "An unstoppable volcano given legs, shrugging off blows while the earth melts beneath it.",
       moveSpeedBonus: -0.1,
-      name: "Inferno Behemoth",
+      name: "Inferno Maw",
       perks: [
         { kind: "buff", label: "+70 HP" },
         { kind: "buff", label: "+6 DEF" },
         { kind: "buff", label: "Titan Slam" },
       ],
       scaleLabel: "Titanic (132%)",
-      tagline: "Furnace-hearted titan",
+      tagline: "Furnace-maw devourer",
       tier: 3,
       unlockLevel: 30,
     },

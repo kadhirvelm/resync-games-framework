@@ -10,9 +10,20 @@ export const GROVE_LESHY_IMAGE_PATHS = {
   idle: "/the-wanderers/companions/grove-leshy/idle.png?v=1",
 } as const;
 
+/** Root-relative asset paths for the Cinder Witchking's raised Burning Skull companion. */
+export const BLUEFIRE_SKULL_IMAGE_PATHS = {
+  attack: "/the-wanderers/companions/bluefire-skull/attack.png?v=1",
+  idle: "/the-wanderers/companions/bluefire-skull/idle.png?v=1",
+} as const;
+
 const GROVE_LESHY_PIVOT = { x: 0.5, y: 0.92 } as const;
 const GROVE_LESHY_IDLE_RENDITION_ID = "the-wanderers-grove-leshy-idle";
 const GROVE_LESHY_ATTACK_RENDITION_ID = "the-wanderers-grove-leshy-attack";
+
+const BLUEFIRE_SKULL_PIVOT = { x: 0.5, y: 0.68 } as const;
+const BLUEFIRE_SKULL_IDLE_RENDITION_ID = "the-wanderers-bluefire-skull-idle";
+const BLUEFIRE_SKULL_ATTACK_RENDITION_ID =
+  "the-wanderers-bluefire-skull-attack";
 
 /**
  * Adds the browser origin so `VisualSetMediaCache` resolves Next.js `public/`
@@ -61,6 +72,43 @@ export const GROVE_LESHY_VISUAL_SET: VisualSetDefinition = {
   ],
 };
 
+/** Renderer-neutral visual set for the Cinder Witchking's raised Burning Skull. */
+export const BLUEFIRE_SKULL_VISUAL_SET: VisualSetDefinition = {
+  allowMirrorX: true,
+  compatibilityVersion: 1,
+  defaultFacing: "right",
+  fallbackIconRenditionId: BLUEFIRE_SKULL_IDLE_RENDITION_ID,
+  id: "the-wanderers-companion-bluefire-skull",
+  name: "Bluefire Skull",
+  notes:
+    "Raised burning bluefire skull companion for Cinder Witchking (Bluefire Curse).",
+  schemaVersion: 1,
+  slots: [
+    {
+      allowMirrorX: true,
+      clipName: "idle",
+      facing: "right",
+      frames: [{ durationMs: 120, height: 256, width: 256, x: 0, y: 0 }],
+      layer: "actor",
+      loop: true,
+      pivot: BLUEFIRE_SKULL_PIVOT,
+      renditionId: BLUEFIRE_SKULL_IDLE_RENDITION_ID,
+      slotId: "idle",
+    },
+    {
+      allowMirrorX: true,
+      clipName: "attack",
+      facing: "right",
+      frames: [{ durationMs: 180, height: 256, width: 256, x: 0, y: 0 }],
+      layer: "actor",
+      loop: false,
+      pivot: BLUEFIRE_SKULL_PIVOT,
+      renditionId: BLUEFIRE_SKULL_ATTACK_RENDITION_ID,
+      slotId: "attack",
+    },
+  ],
+};
+
 /**
  * Resolves the renderer-neutral visual set for a summoned evolution companion archetype.
  * @param archetypeId - Companion archetype identifier
@@ -71,6 +119,9 @@ export function getEvolutionCompanionVisualSet(
 ): VisualSetDefinition | undefined {
   if (archetypeId === "grove-leshy") {
     return GROVE_LESHY_VISUAL_SET;
+  }
+  if (archetypeId === "bluefire-skull") {
+    return BLUEFIRE_SKULL_VISUAL_SET;
   }
   return undefined;
 }
@@ -85,15 +136,29 @@ export function preloadEvolutionCompanionArt(
   archetypeId: string,
   cache: VisualSetMediaCache = wanderersMediaCache,
 ): void {
-  if (archetypeId !== "grove-leshy") return;
-  const idleUrl = withOrigin(GROVE_LESHY_IMAGE_PATHS.idle);
-  const attackUrl = withOrigin(GROVE_LESHY_IMAGE_PATHS.attack);
-  cache.registerRendition(GROVE_LESHY_IDLE_RENDITION_ID, {
-    publicUrl: idleUrl,
-  });
-  cache.registerRendition(GROVE_LESHY_ATTACK_RENDITION_ID, {
-    publicUrl: attackUrl,
-  });
-  cache.getImage(idleUrl);
-  cache.getImage(attackUrl);
+  if (archetypeId === "grove-leshy") {
+    const idleUrl = withOrigin(GROVE_LESHY_IMAGE_PATHS.idle);
+    const attackUrl = withOrigin(GROVE_LESHY_IMAGE_PATHS.attack);
+    cache.registerRendition(GROVE_LESHY_IDLE_RENDITION_ID, {
+      publicUrl: idleUrl,
+    });
+    cache.registerRendition(GROVE_LESHY_ATTACK_RENDITION_ID, {
+      publicUrl: attackUrl,
+    });
+    cache.getImage(idleUrl);
+    cache.getImage(attackUrl);
+    return;
+  }
+  if (archetypeId === "bluefire-skull") {
+    const idleUrl = withOrigin(BLUEFIRE_SKULL_IMAGE_PATHS.idle);
+    const attackUrl = withOrigin(BLUEFIRE_SKULL_IMAGE_PATHS.attack);
+    cache.registerRendition(BLUEFIRE_SKULL_IDLE_RENDITION_ID, {
+      publicUrl: idleUrl,
+    });
+    cache.registerRendition(BLUEFIRE_SKULL_ATTACK_RENDITION_ID, {
+      publicUrl: attackUrl,
+    });
+    cache.getImage(idleUrl);
+    cache.getImage(attackUrl);
+  }
 }

@@ -57,6 +57,7 @@ import {
 } from "../meleeSkills";
 import {
   canPhaseThroughObstacles,
+  computeTransformDashPosition,
   consumeStoredMomentum,
   stepRewindBufferByElapsedTime,
 } from "../movementMechanics";
@@ -2923,9 +2924,23 @@ export function stepPowerLabTick(
       })),
     },
   );
+  let formDashOverride: GridPoint | null = null;
+  if (formStep.form.transformDash) {
+    formDashOverride = computeTransformDashPosition(
+      formStep.form.transformDash,
+    );
+  } else if (
+    runtime.movementForm.transformDash &&
+    formStep.form.transformRemainingSeconds > 0
+  ) {
+    formDashOverride = { ...runtime.movementForm.transformDash.to };
+  }
   const finalPositionOverride = formStep.relocated
     ? formStep.position
-    : (comboPosOverride ?? moveStep.playerPositionOverride);
+    : (comboPosOverride ??
+      moveStep.playerPositionOverride ??
+      formDashOverride ??
+      undefined);
 
   // Prune projectileRuntime entries whose projectiles have expired (keep newly spawned combo shots!)
   const liveProjIds = new Set([
@@ -3635,10 +3650,15 @@ export function stepDeterministicCombat(
       (fx) => fx.kind !== "backstep-bombs" && fx.kind !== "delayed-warp",
     ),
   );
+  const hasActiveTransformDash = Boolean(
+    runtime.movementForm.transformDash &&
+      runtime.movementForm.transformRemainingSeconds > 0,
+  );
   if (
     !runtime.activeLeap?.active &&
     !runtime.activeBurrow?.active &&
-    !hasLockingMoveEffect
+    !hasLockingMoveEffect &&
+    !hasActiveTransformDash
   ) {
     wanderer = stepWanderer(
       wanderer,

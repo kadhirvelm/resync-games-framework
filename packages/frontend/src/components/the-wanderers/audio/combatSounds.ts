@@ -142,6 +142,21 @@ export function computePartySoundVolume(
   return maxVolume * (1 - distance / range);
 }
 
+/** Explicit cast-sound overrides for evolution movements with bespoke or delayed cues. */
+const MOVEMENT_CAST_SOUND_OVERRIDES: Partial<
+  Record<string, { id: TheWanderersAudioId; pitchJitter: number }>
+> = {
+  "evo-move-ember-archmage": { id: ids.evoArchmageDrift, pitchJitter: 0.06 },
+  "evo-move-ember-blitz": { id: ids.evoWildfireFlash, pitchJitter: 0.08 },
+  "evo-move-ember-caldera": { id: ids.evoCinderPop, pitchJitter: 0.06 },
+  "evo-move-ember-inferno": { id: ids.evoMoveEmber, pitchJitter: 0.05 },
+  "evo-move-ember-obsidian": { id: ids.evoWarlordStampede, pitchJitter: 0.04 },
+  "evo-move-ember-sovereign": { id: ids.evoMoveEmber, pitchJitter: 0.05 },
+  "evo-move-ember-titan": { id: ids.evoMagma, pitchJitter: 0.05 },
+  "evo-move-verdant-obsidian": { id: ids.evoCragCharge, pitchJitter: 0.04 },
+  "evo-move-verdant-titan": { id: ids.evoMonolithCharge, pitchJitter: 0.04 },
+};
+
 /**
  * Play the dash sound, unless an evolution movement brings its own.
  * @param abilityId - Equipped movement ability ID
@@ -151,12 +166,11 @@ export function playMovementCastSound(
   abilityId: string | undefined,
   play?: Play,
 ): void {
-  if (abilityId === "evo-move-verdant-titan") {
-    play?.(ids.evoMonolithCharge, { pitchJitter: 0.04 });
-    return;
-  }
-  if (abilityId === "evo-move-verdant-obsidian") {
-    play?.(ids.evoCragCharge, { pitchJitter: 0.04 });
+  const override = abilityId
+    ? MOVEMENT_CAST_SOUND_OVERRIDES[abilityId]
+    : undefined;
+  if (override) {
+    play?.(override.id, { pitchJitter: override.pitchJitter });
     return;
   }
   const skill = findEvolutionSkillByAbilityId(abilityId);

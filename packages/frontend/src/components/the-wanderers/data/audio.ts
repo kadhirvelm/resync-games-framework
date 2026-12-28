@@ -21,12 +21,19 @@ export const THE_WANDERERS_AUDIO_IDS = {
   dodgeReady: "dodge-ready",
   enemyHit: "enemy-hit",
   enemyKilled: "enemy-killed",
+  evoArchmageDrift: "evo-archmage-drift",
+  evoArchmageImpact: "evo-archmage-impact",
+  evoArchmageStorm: "evo-archmage-storm",
   evoAurora: "evo-aurora",
+  evoBasaltCrownRise: "evo-basalt-crown-rise",
+  evoBasaltFireball: "evo-basalt-fireball",
   evoBlizzard: "evo-blizzard",
   evoBoulderClack: "evo-boulder-clack",
   evoBoulderCrumble: "evo-boulder-crumble",
   evoBramble: "evo-bramble",
   evoBriarAmbush: "evo-briar-ambush",
+  evoCataclysmBurst: "evo-cataclysm-burst",
+  evoCataclysmInhale: "evo-cataclysm-inhale",
   evoCinderPlant: "evo-cinder-plant",
   evoCinderPop: "evo-cinder-pop",
   evoCitadelWard: "evo-citadel-ward",
@@ -53,16 +60,26 @@ export const THE_WANDERERS_AUDIO_IDS = {
   evoObeliskShatter: "evo-obelisk-shatter",
   evoPetals: "evo-petals",
   evoPhoenix: "evo-phoenix",
+  evoPhoenixLand: "evo-phoenix-land",
+  evoPhoenixLaunch: "evo-phoenix-launch",
   evoQuake: "evo-quake",
   evoReap: "evo-reap",
   evoSeedBloom: "evo-seed-bloom",
   evoSeedPlant: "evo-seed-plant",
   evoShards: "evo-shards",
+  evoSolarSun: "evo-solar-sun",
   evoSpores: "evo-spores",
   evoStagCharge: "evo-stag-charge",
+  evoStarfallHop: "evo-starfall-hop",
+  evoStarfallImpact: "evo-starfall-impact",
   evoSun: "evo-sun",
   evoTectonicBurst: "evo-tectonic-burst",
   evoTectonicTear: "evo-tectonic-tear",
+  evoWarlordBlast: "evo-warlord-blast",
+  evoWarlordStampede: "evo-warlord-stampede",
+  evoWildfireBurst: "evo-wildfire-burst",
+  evoWildfireFlash: "evo-wildfire-flash",
+  evoWildfirePhantomHit: "evo-wildfire-phantom-hit",
   evoWorldtree: "evo-worldtree",
   finisher: "combat-finisher",
   footstepDirt: "footstep-dirt",
@@ -199,9 +216,100 @@ const combatSpecs = [
   {
     cue: "attack",
     design:
+      "0.7s non-looping stylized fantasy RPG blink one-shot: snappy magical fire teleport whoosh with shimmering golden arcane chime and crackling embers left sizzling on the ground.",
+    id: THE_WANDERERS_AUDIO_IDS.evoArchmageDrift,
+    volume: 0.56,
+  },
+  {
+    cue: "attack",
+    design:
+      "1.4s non-looping stylized fantasy RPG ultimate cast one-shot: deep resonant golden rune gong bursting into a sweeping roaring arcane firestorm vortex overhead.",
+    id: THE_WANDERERS_AUDIO_IDS.evoArchmageStorm,
+    volume: 0.68,
+  },
+  {
+    cue: "attack",
+    design:
+      "0.65s non-looping stylized fantasy RPG meteor impact one-shot: sharp whistling fireball descent slamming cleanly into stone with a crisp booming fiery explosion and crackle.",
+    id: THE_WANDERERS_AUDIO_IDS.evoArchmageImpact,
+    volume: 0.52,
+  },
+  {
+    cue: "attack",
+    design:
+      "0.9s non-looping stylized fantasy RPG combat one-shot: a blazing cosmic star whistling down from the sky and slamming cleanly into stone ground with a resonant golden chime, rock crunch, and ember sizzle.",
+    id: THE_WANDERERS_AUDIO_IDS.evoStarfallImpact,
+    volume: 0.62,
+  },
+  {
+    cue: "attack",
+    design:
+      "0.55s non-looping stylized fantasy RPG dash one-shot: a nimble cosmic comet hero launching and snapping onto a glowing grounded star with an airy fiery whoosh and bright golden sparkle chime.",
+    id: THE_WANDERERS_AUDIO_IDS.evoStarfallHop,
+    volume: 0.58,
+  },
+  {
+    cue: "attack",
+    design:
       "Heavy stone slab cracking up through the ground with wet lava spatter, 0.8s",
     id: THE_WANDERERS_AUDIO_IDS.evoMagma,
     volume: 0.78,
+  },
+  {
+    cue: "attack",
+    design:
+      "1.3s non-looping fantasy RPG spell cast one-shot: a royal crown of towering volcanic basalt spires erupting violently upward from cracked earth in rapid staggered succession! Massive booming obsidian stone crack and deep tectonic thud at 0.00 for the tall center spire, followed by crisp cascading basalt monolith scrapes rising out of molten gravel, glowing ember hiss, and a warm resonant dark-mineral harmonic ring settling cleanly by 1.3s. Weighty, heroic, regal, no voice, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoBasaltCrownRise,
+    volume: 0.82,
+  },
+  {
+    cue: "attack",
+    design:
+      "0.55s non-looping crisp fantasy RPG combat one-shot: a carved volcanic basalt spire firing a compact superheated fireball straight from its glowing ember core! Tight snappy molten stone pop and pressurized flame whoosh launch with bright crackling sparks trailing off cleanly by 0.55s so rapid repeated volleys never sound muddy. Punchy, focused, clean mid-high transient, no voice, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoBasaltFireball,
+    volume: 0.56,
+  },
+  {
+    cue: "attack",
+    design:
+      "0.95s non-looping fantasy RPG dash sound effect: an obsidian warlord igniting in roaring flames and blasting forward into a relentless blazing stampede! Explosive ignition flare and heavy volcanic hoof-slam takeoff at 0.00, surging into a fierce wide rush of roaring fire wind, crackling sparks, and grinding hot basalt gravel speeding forward, fading cleanly by 0.95s. Aggressive, heroic, fiery, no voice, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoWarlordStampede,
+    volume: 0.78,
+  },
+  {
+    cue: "attack",
+    design:
+      "0.85s non-looping fantasy RPG impact explosion one-shot: a flaming charge slamming to a halt in a sharp fiery mini explosion that ignites nearby enemies! Tight punchy bass thump and crispy magma blast snap at 0.00, bright spreading burst of roaring fire and sizzling flying embers decaying quickly to silence by 0.85s. Crisp, impactful, fiery, clean low end, no long reverb, no voice, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoWarlordBlast,
+    volume: 0.8,
+  },
+  {
+    cue: "attack",
+    design:
+      "0.42s non-looping crisp action RPG dash sound effect: a blazing shinobi wildfire flash-step teleport! Sharp electric-blue flame snap and fast whip-crack whoosh vanishing into hot crackling embers by 0.42s. Supersonic, agile, fierce, tight transient, clean tail, no voice, no ambience, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoWildfireFlash,
+    volume: 0.72,
+  },
+  {
+    cue: "attack",
+    design:
+      "0.85s non-looping fantasy RPG spell cast one-shot: consuming orbiting fire wisps and unleashing a pack of living wildfire spirits! Punchy fiery ignition pop and crisp electric-blue flame whoosh bursting radially into fluttering whistling spark trails decaying cleanly by 0.85s. Dynamic, lively, fierce, no long reverb, no voice, no ambience, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoWildfireBurst,
+    volume: 0.78,
+  },
+  {
+    cue: "impact",
+    design:
+      "0.32s non-looping crisp action RPG combat hit one-shot: a small living wildfire spirit bouncing off an enemy and stacking a burn! Tight bright ember snap, sizzling spark crackle, and playful fiery ricochet pop fading cleanly by 0.32s so rapid repeated bounces never sound muddy. Punchy, focused, clean mid-high transient, no voice, no ambience, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoWildfirePhantomHit,
+    volume: 0.56,
+  },
+  {
+    cue: "attack",
+    design:
+      "1.3s non-looping fantasy RPG combat sound effect: a giant blazing miniature sun igniting and surging forward! Deep warm sub-bass ignition whoosh at 0.00 expanding rapidly into a massive, full-bodied roar of intense furnace fire and rushing solar flame, laced with crisp crackling plasma embers fading cleanly by 1.3s. Weighty, fiery, awe-inspiring, dry open-air mix. Strictly fire and wind only — no bells, no chimes, no choir, no shimmer, no metallic tones, no voice, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoSolarSun,
+    volume: 0.62,
   },
   {
     cue: "attack",
@@ -355,6 +463,20 @@ const combatSpecs = [
   {
     cue: "attack",
     design:
+      "Deep 1.4s non-looping fantasy RPG sound effect, close-miked and dry: a colossal magma behemoth taking a huge roaring inhale, sucking swirling fire and air violently inward! Low subterranean volcanic rumble swelling steadily in intensity fused with a rushing backward wind vacuum and crackling ember hiss rising in tension toward a massive release. No voice, no music, no chimes.",
+    id: THE_WANDERERS_AUDIO_IDS.evoCataclysmInhale,
+    volume: 0.78,
+  },
+  {
+    cue: "attack",
+    design:
+      "Massive 1.6s non-looping fantasy RPG explosion sound effect: a volcanic behemoth unleashing an enormous burning cataclysm blast in every direction! Instant chest-rattling sub-bass boom and sharp magma eruption crack at 0.00, roaring wide wall of rushing flames and scattering embers, settling into a deep sizzling scorched-earth rumble fading cleanly by 1.6s. Bold, weighty, punchy, no voice, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoCataclysmBurst,
+    volume: 0.8,
+  },
+  {
+    cue: "attack",
+    design:
       "Short 0.85s non-looping fantasy RPG sound effect, close-miked and dry: a living obsidian mountain swelling larger as it charges up a giant rolling boulder dash! Deep subterranean magma rumble rising steadily in pitch and intensity with gritty grinding basalt rock slabs pressing outward, taut rising energy, no voice, no music, no chimes.",
     id: THE_WANDERERS_AUDIO_IDS.evoCragCharge,
     volume: 0.44,
@@ -372,6 +494,20 @@ const combatSpecs = [
       "Short 0.9s non-looping fantasy RPG sound effect, close-miked and dry: a massive boulder creature crouching down to charge up a giant leap, low rumbling bedrock tremor rising slowly in tension with gritty stone slabs grinding softly together, crisp subtle crystal hum climbing slightly at the end. No voice, no music, no chimes.",
     id: THE_WANDERERS_AUDIO_IDS.evoMonolithCharge,
     volume: 0.42,
+  },
+  {
+    cue: "attack",
+    design:
+      "Crisp 0.9s non-looping fantasy RPG sound effect: a hero leaps skyward and ignites into a roaring phoenix! Instant explosive whoosh of blazing wings flapping upward fused with a bright soaring harmonic ember shimmer and fierce wind rush rising in pitch, punchy and majestic, fading cleanly by 0.9s. No voice, no words, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoPhoenixLaunch,
+    volume: 0.62,
+  },
+  {
+    cue: "attack",
+    design:
+      "Weighty 1.2s non-looping fantasy RPG impact and slide sound effect: a blazing phoenix dives straight down from the sky, crashes hard into the ground with a deep punchy fiery thud and sub-bass boom at 0.00, then immediately slides forward skimming the earth in a fierce roaring jet of crackling flames and rushing embers tapering off cleanly by 1.2s. Bold, visceral, no voice, no music.",
+    id: THE_WANDERERS_AUDIO_IDS.evoPhoenixLand,
+    volume: 0.72,
   },
   {
     cue: "attack",

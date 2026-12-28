@@ -2,6 +2,7 @@ import {
   POWER_RECIPE_SCHEMA_VERSION,
   type PowerRecipe,
 } from "@resync-game-framework/api";
+import type { MeleeStatusEffectId } from "../../meleeSkills";
 import {
   type ActiveMovementEffect,
   activatePhaseForm,
@@ -84,10 +85,17 @@ export interface MovementExecutionRequest {
     behindOffset?: number;
     bombRadius?: number;
     bonusDamageMultiplier?: number;
+    carryEnemies?: number;
     cloneDurationSeconds?: number;
     color?: string;
+    contactBurnDamageRatio?: number;
+    contactBurnSeconds?: number;
     cooldownRefundSeconds?: number;
     damagePerTick?: number;
+    damageRatio?: number;
+    dashDelaySeconds?: number;
+    dashDistance?: number;
+    dashDurationSeconds?: number;
     distance?: number;
     durationSeconds?: number;
     element?: MovementTrailSegment["element"];
@@ -99,17 +107,22 @@ export interface MovementExecutionRequest {
     eruptRadius?: number;
     explodeDamageRatio?: number;
     explodeRadius?: number;
+    explosionVfx?: string;
+    forward?: number;
     holdToCharge?: number;
     hops?: number;
     hpRestoreRatio?: number;
     invulnerabilityExtensionSeconds?: number;
     knockbackDist?: number;
+    label?: string;
+    leapDurationSeconds?: number;
     manaRefund?: number;
     maxBlastRadius?: number;
     maxChargeSeconds?: number;
     maxDamageRatio?: number;
     maxDistance?: number;
     maxDurationSeconds?: number;
+    holdToChannel?: number;
     maxHoldDurationSeconds?: number;
     maxHopRange?: number;
     maxHpRestore?: number;
@@ -125,15 +138,21 @@ export interface MovementExecutionRequest {
     passRadius?: number;
     peakHeight?: number;
     powerPerUnit?: number;
+    pullDurationSeconds?: number;
     radius?: number;
     shockwaveRadius?: number;
     slamDamageRatio?: number;
     slamRadius?: number;
     speed?: number;
     speedMultiplier?: number;
+    pullRadius?: number;
+    pullStrength?: number;
+    spitDurationSeconds?: number;
     statusId?: string;
     stopGap?: number;
+    tickIntervalSeconds?: number;
     transformKind?: MovementTransformKind;
+    visualSlot?: string;
     visualTheme?: string;
     windowSeconds?: number;
   };
@@ -629,7 +648,11 @@ export function executeMovementMechanic(
       const distance = Math.max(0.5, params.distance ?? 4.0);
       const isHoldToCharge = Boolean(params.holdToCharge);
       const visualTheme =
-        params.visualTheme === "monolith" ? "monolith" : undefined;
+        params.visualTheme === "monolith"
+          ? "monolith"
+          : params.visualTheme === "phoenix"
+            ? "phoenix"
+            : undefined;
       const desired = computeBlinkDestination(from, aim, distance);
       // Leaps jump over interior hazards/gaps, so validate the final landing surface strictly.
       const landing = resolveTeleportLanding(from, desired, {
@@ -1322,13 +1345,75 @@ export function executeMovementMechanic(
       const visualTheme =
         typeof params.visualTheme === "string" ? params.visualTheme : undefined;
       const isBeastShift = visualTheme === "beast-shift";
+      const isWispWalk = visualTheme === "wisp-walk";
+      const dashDist =
+        typeof params.dashDistance === "number" && params.dashDistance > 0
+          ? params.dashDistance
+          : 0;
+      const aimLen = Math.hypot(aim.x, aim.y) || 1;
+      const normAim = { x: aim.x / aimLen, y: aim.y / aimLen };
+      const dashLanding =
+        dashDist > 0
+          ? resolveWallPhaseTeleport(
+              from,
+              {
+                x: from.x + normAim.x * dashDist,
+                y: from.y + normAim.y * dashDist,
+              },
+              {
+                ...ctx,
+                phaseActive: true,
+              },
+            )
+          : undefined;
+      const dashState = dashLanding
+        ? {
+            delayRemainingSeconds: Math.max(0, params.dashDelaySeconds ?? 0.08),
+            durationSeconds: Math.max(0.08, params.dashDurationSeconds ?? 0.24),
+            elapsedSeconds: 0,
+            from: { ...from },
+            to: { ...dashLanding.position },
+          }
+        : undefined;
+      const contactBurn =
+        typeof params.contactBurnSeconds === "number" &&
+        params.contactBurnSeconds > 0
+          ? {
+              cooldownSeconds: 0.45,
+              damagePerSecondRatio: Math.max(
+                0.04,
+                params.contactBurnDamageRatio ?? 0.16,
+              ),
+              durationSeconds: params.contactBurnSeconds,
+              hitCooldowns: {},
+            }
+          : undefined;
       const nextForm = activateTransformationForm(
         baseForm,
         kind,
         params.durationSeconds,
         params.speedMultiplier,
         visualTheme,
+        {
+          ...(contactBurn ? { contactBurn } : {}),
+          ...(dashState ? { dash: dashState } : {}),
+        },
       );
+      let cueColor = MOVEMENT_MECHANIC_CATALOG.transformation.color;
+      let cueLabel = `Form: ${kind}`;
+      let cueDuration = 0.45;
+      let cueRadius = 1.0;
+      if (isBeastShift) {
+        cueColor = "#84cc16";
+        cueLabel = "Beast Shift";
+        cueDuration = 0.55;
+        cueRadius = 1.55;
+      } else if (isWispWalk) {
+        cueColor = "#38bdf8";
+        cueLabel = "Wisp Walk";
+        cueDuration = 0.58;
+        cueRadius = 1.9;
+      }
       return {
         blocked: false,
         clamped: false,
@@ -1354,16 +1439,14 @@ export function executeMovementMechanic(
         to: from,
         visualCues: [
           {
-            color: isBeastShift
-              ? "#84cc16"
-              : MOVEMENT_MECHANIC_CATALOG.transformation.color,
-            durationSeconds: isBeastShift ? 0.55 : 0.45,
+            color: cueColor,
+            durationSeconds: cueDuration,
             kind: "field-ring",
-            label: isBeastShift ? "Beast Shift" : `Form: ${kind}`,
+            label: cueLabel,
             layer: "cast",
             origin: from,
-            radius: isBeastShift ? 1.55 : 1.0,
-            remainingSeconds: isBeastShift ? 0.55 : 0.45,
+            radius: cueRadius,
+            remainingSeconds: cueDuration,
           },
         ],
       };
@@ -1371,8 +1454,9 @@ export function executeMovementMechanic(
 
     case "backstep": {
       const distance = Math.max(1.0, params.distance ?? 3.6);
-      const backAim = { x: -aim.x, y: -aim.y };
-      const desired = computeBlinkDestination(from, backAim, distance);
+      const isForward = Boolean(params.forward);
+      const leapAim = isForward ? aim : { x: -aim.x, y: -aim.y };
+      const desired = computeBlinkDestination(from, leapAim, distance);
       const landing = resolveTeleportLanding(from, desired, {
         ...ctx,
         occupied: undefined,
@@ -1387,6 +1471,25 @@ export function executeMovementMechanic(
       ];
       const bombRadius = Math.max(0.5, params.bombRadius ?? 1.5);
       const fuse = Math.max(0.2, params.durationSeconds ?? 0.55);
+      const leapDuration =
+        typeof params.leapDurationSeconds === "number" &&
+        params.leapDurationSeconds > 0
+          ? params.leapDurationSeconds
+          : undefined;
+      const leapState =
+        leapDuration !== undefined
+          ? createLeapState(from, landing.position, {
+              aimDir: leapAim,
+              durationSeconds: leapDuration,
+              peakHeight: params.peakHeight ?? 1.35,
+              slamDamageRatio: 0,
+              slamRadius: 0,
+            })
+          : undefined;
+      const bombColor =
+        params.color ?? MOVEMENT_MECHANIC_CATALOG.backstep.color;
+      const bombLabel =
+        params.label ?? (isForward ? "Pyre Bomb" : "Shock Bomb");
       return {
         blocked: landing.blocked,
         blockedReason: landing.blockedReason,
@@ -1405,24 +1508,35 @@ export function executeMovementMechanic(
         executed: true,
         fieldCrossings: [],
         from,
+        ...(leapState ? { leapState } : {}),
         mechanic: "backstep",
         phaseBypassed: landing.phaseBypassed,
         spawnedEffect: {
           bombs,
-          damageRatio: 0.85,
+          color: bombColor,
+          damageRatio: params.damageRatio ?? 0.85,
+          ...(params.explosionVfx ? { explosionVfx: params.explosionVfx } : {}),
           id,
           kind: "backstep-bombs",
+          label: bombLabel,
+          maxFuseSeconds: fuse,
           radius: bombRadius,
           remainingSeconds: fuse,
+          ...(typeof params.statusId === "string"
+            ? { statusId: params.statusId as "burn" | "shock" }
+            : {}),
+          ...(typeof params.visualSlot === "string"
+            ? { visualSlot: params.visualSlot }
+            : {}),
         },
         surface: landing.surface,
         to: landing.position,
         visualCues: [
           {
-            color: MOVEMENT_MECHANIC_CATALOG.backstep.color,
+            color: bombColor,
             durationSeconds: 0.3,
             kind: "trail-segment",
-            label: "Retreat Leap",
+            label: isForward ? "Flashpoint Leap" : "Retreat Leap",
             layer: "trail",
             origin: from,
             radius: 0.35,
@@ -1464,6 +1578,17 @@ export function executeMovementMechanic(
           : (params.minHoldDurationSeconds ?? 0.38),
       );
       const shockwaveRadius = Math.max(0.8, params.shockwaveRadius ?? 2.5);
+      const carryEnemies = params.carryEnemies !== 0;
+      const visualTheme = params.visualTheme;
+      const rushColor =
+        params.color ??
+        (visualTheme === "flame"
+          ? "#f97316"
+          : MOVEMENT_MECHANIC_CATALOG["bull-rush"].color);
+      const rushStatusId =
+        typeof params.statusId === "string"
+          ? (params.statusId as MeleeStatusEffectId | "shock")
+          : undefined;
       return {
         blocked: landing.blocked,
         blockedReason: landing.blockedReason,
@@ -1476,7 +1601,9 @@ export function executeMovementMechanic(
           {
             kind: "movement-executed",
             origin: from,
-            tags: ["movement:bull-rush", "drag"],
+            tags: carryEnemies
+              ? ["movement:bull-rush", "drag"]
+              : ["movement:bull-rush"],
           },
         ],
         executed: true,
@@ -1488,11 +1615,14 @@ export function executeMovementMechanic(
           accelPerSecond,
           aimDir,
           baseSpeed,
+          carryEnemies,
+          color: rushColor,
           currentSpeed: baseSpeed,
           damageRatio: 1.1,
           draggedEnemyIds: [],
           durationSeconds: duration,
           elapsedSeconds: 0,
+          ...(params.explosionVfx ? { explosionVfx: params.explosionVfx } : {}),
           from,
           heldMode: true,
           id,
@@ -1506,16 +1636,18 @@ export function executeMovementMechanic(
           releaseRequested: false,
           shockwaveRadius,
           speedRatio: 0,
+          ...(rushStatusId ? { statusId: rushStatusId } : {}),
           to: landing.position,
+          ...(visualTheme ? { visualTheme } : {}),
         },
         surface: landing.surface,
         to: landing.position,
         visualCues: [
           {
-            color: MOVEMENT_MECHANIC_CATALOG["bull-rush"].color,
+            color: rushColor,
             durationSeconds: 0.28,
             kind: "field-ring",
-            label: "Charge!",
+            label: visualTheme === "flame" ? "Stampede!" : "Charge!",
             layer: "cast",
             origin: from,
             radius: 0.85,
@@ -1571,6 +1703,41 @@ export function executeMovementMechanic(
       });
       const duration = Math.max(0.3, params.durationSeconds ?? 1.0);
       const radius = Math.max(0.8, params.radius ?? 1.85);
+      const heldMode = Number(params.holdToChannel ?? 0) > 0;
+      const aimLen = Math.hypot(aim.x, aim.y) || 1;
+      const initialDir = { x: aim.x / aimLen, y: aim.y / aimLen };
+      const maxHoldDurationSeconds = heldMode
+        ? Math.max(0.5, params.maxHoldDurationSeconds ?? duration)
+        : undefined;
+      const minHoldDurationSeconds = heldMode
+        ? Math.max(0.12, params.minHoldDurationSeconds ?? 0.25)
+        : undefined;
+      const speed = heldMode ? Math.max(3, params.speed ?? 8.5) : undefined;
+      const damageRatio =
+        typeof params.damageRatio === "number" && params.damageRatio > 0
+          ? params.damageRatio
+          : 0.45;
+      const tickIntervalSeconds =
+        typeof params.tickIntervalSeconds === "number" &&
+        params.tickIntervalSeconds > 0
+          ? params.tickIntervalSeconds
+          : 0.18;
+      const pullRadius =
+        typeof params.pullRadius === "number" && params.pullRadius > 0
+          ? params.pullRadius
+          : undefined;
+      const pullStrength =
+        typeof params.pullStrength === "number" && params.pullStrength > 0
+          ? params.pullStrength
+          : undefined;
+      const visualTheme =
+        typeof params.visualTheme === "string" ? params.visualTheme : undefined;
+      const statusEffect =
+        visualTheme === "solar-wheel"
+          ? { durationSeconds: 2.4, kind: "burn" as const, magnitude: 0.18 }
+          : undefined;
+      const echoIntervalSeconds =
+        heldMode && visualTheme === "solar-wheel" ? 0.65 : undefined;
       return {
         blocked: landing.blocked,
         blockedReason: landing.blockedReason,
@@ -1593,16 +1760,34 @@ export function executeMovementMechanic(
         phaseBypassed: false,
         spawnedEffect: {
           angle: 0,
-          damageRatio: 0.45,
-          durationSeconds: duration,
+          damageRatio,
+          ...(heldMode ? { dir: initialDir, heldMode: true } : {}),
+          durationSeconds: maxHoldDurationSeconds ?? duration,
+          ...(echoIntervalSeconds !== undefined
+            ? { echoAccumulator: 0, echoIntervalSeconds }
+            : {}),
           elapsedSeconds: 0,
           from,
           id,
           kind: "cyclone",
+          ...(maxHoldDurationSeconds !== undefined
+            ? { maxHoldDurationSeconds }
+            : {}),
+          ...(minHoldDurationSeconds !== undefined
+            ? { minHoldDurationSeconds }
+            : {}),
           position: from,
+          ...(pullRadius !== undefined ? { pullRadius } : {}),
+          ...(pullStrength !== undefined ? { pullStrength } : {}),
           radius,
-          tickAccumulator: 0.18,
+          ...(heldMode ? { releaseRequested: false } : {}),
+          ...(speed !== undefined ? { speed } : {}),
+          ...(statusEffect ? { statusEffect } : {}),
+          tickAccumulator: tickIntervalSeconds,
+          ...(tickIntervalSeconds !== 0.18 ? { tickIntervalSeconds } : {}),
           to: landing.position,
+          ...(heldMode ? { trailPoints: [{ ...from }] } : {}),
+          ...(visualTheme ? { visualTheme } : {}),
         },
         surface: landing.surface,
         to: landing.position,
@@ -1692,13 +1877,42 @@ export function executeMovementMechanic(
 
     case "delayed-warp": {
       const distance = Math.max(1.0, params.distance ?? 4.6);
+      const visualTheme =
+        params.visualTheme === "magma-pull" ? "magma-pull" : undefined;
       const desired = computeBlinkDestination(from, aim, distance);
-      const landing = resolveWallPhaseTeleport(from, desired, {
-        ...ctx,
-        occupied: undefined,
-      });
-      const duration = Math.max(0.15, params.durationSeconds ?? 0.55);
+      const landing =
+        visualTheme === "magma-pull"
+          ? resolveMovementRay(from, desired, { ...ctx, occupied: undefined })
+          : resolveWallPhaseTeleport(from, desired, {
+              ...ctx,
+              occupied: undefined,
+            });
+      const isMagmaPull = visualTheme === "magma-pull";
+      const spitDurationSeconds = isMagmaPull
+        ? Math.max(0.1, Number(params.spitDurationSeconds ?? 0.32))
+        : undefined;
+      const pullDurationSeconds = isMagmaPull
+        ? Math.max(0.08, Number(params.pullDurationSeconds ?? 0.16))
+        : undefined;
+      const duration = isMagmaPull
+        ? (spitDurationSeconds ?? 0.32) + (pullDurationSeconds ?? 0.16)
+        : Math.max(0.15, params.durationSeconds ?? 0.55);
       const radius = Math.max(0.6, params.radius ?? 1.9);
+      const knockbackDist =
+        params.knockbackDist !== undefined
+          ? Math.max(0, Number(params.knockbackDist))
+          : undefined;
+      const damageRatio =
+        params.damageRatio !== undefined
+          ? Math.max(0, Number(params.damageRatio))
+          : 1.0;
+      const color = typeof params.color === "string" ? params.color : undefined;
+      const statusId =
+        typeof params.statusId === "string"
+          ? (params.statusId as MeleeStatusEffectId | "shock")
+          : undefined;
+      const visualSlot =
+        typeof params.visualSlot === "string" ? params.visualSlot : undefined;
       return {
         blocked: landing.blocked,
         blockedReason: landing.blockedReason,
@@ -1718,22 +1932,30 @@ export function executeMovementMechanic(
         phaseBypassed: landing.phaseBypassed,
         spawnedEffect: {
           arrivalPos: landing.position,
-          damageRatio: 1.0,
+          ...(isMagmaPull ? { ballPosition: from, hitEnemyIds: [] } : {}),
+          ...(color ? { color } : {}),
+          damageRatio,
           durationSeconds: duration,
           elapsedSeconds: 0,
           id,
           kind: "delayed-warp",
+          ...(knockbackDist !== undefined ? { knockbackDist } : {}),
           originPos: from,
+          ...(pullDurationSeconds !== undefined ? { pullDurationSeconds } : {}),
           radius,
+          ...(spitDurationSeconds !== undefined ? { spitDurationSeconds } : {}),
+          ...(statusId ? { statusId } : {}),
+          ...(visualSlot ? { visualSlot } : {}),
+          ...(visualTheme ? { visualTheme } : {}),
         },
-        surface: landing.surface,
+        surface: ctx.collision.getSurface(landing.position),
         to: from,
         visualCues: [
           {
-            color: MOVEMENT_MECHANIC_CATALOG["delayed-warp"].color,
+            color: color ?? MOVEMENT_MECHANIC_CATALOG["delayed-warp"].color,
             durationSeconds: 0.35,
             kind: "field-ring",
-            label: "Warp Mark",
+            label: isMagmaPull ? "Magma Ball" : "Warp Mark",
             layer: "cast",
             origin: landing.position,
             radius: radius * 0.65,
@@ -1784,14 +2006,21 @@ export function executeMovementMechanic(
         to: landing.position,
         visualCues: [
           {
-            color: MOVEMENT_MECHANIC_CATALOG[req.mechanic].color,
-            durationSeconds: 0.32,
+            color:
+              params.visualTheme === "comet-dash"
+                ? "#f97316"
+                : (params.color ??
+                  MOVEMENT_MECHANIC_CATALOG[req.mechanic].color),
+            durationSeconds: params.visualTheme === "comet-dash" ? 0.48 : 0.32,
             kind: "trail-segment",
-            label: MOVEMENT_MECHANIC_CATALOG[req.mechanic].label,
+            label:
+              params.visualTheme === "comet-dash"
+                ? "Comet Dash"
+                : MOVEMENT_MECHANIC_CATALOG[req.mechanic].label,
             layer: "trail",
             origin: from,
             radius: params.radius ?? 0.5,
-            remainingSeconds: 0.32,
+            remainingSeconds: params.visualTheme === "comet-dash" ? 0.48 : 0.32,
             target: landing.position,
           },
         ],

@@ -273,6 +273,8 @@ function resolveEnemyFill(enemy: EnemyInstance, bodyColor: string): string {
   if (enemy.chillRemainingSeconds > 0) return "#7dd3fc";
   if (enemy.poisonRemainingSeconds > 0 && enemy.poisonStacks > 0)
     return "#86efac";
+  if (enemy.bluefireCurse && enemy.bluefireCurse.remainingSeconds > 0)
+    return "#7dd3fc";
   if (enemy.myceliumInfection && enemy.myceliumInfection.remainingSeconds > 0)
     return "#d8b4fe";
   if (enemy.confusionRemainingSeconds > 0) return "#d8b4fe";
@@ -503,14 +505,16 @@ function drawEnemyStatusVfx(
 ): void {
   const cy = sp.y - r * 0.55;
 
-  // Burn: 3 flickering flame licks rising around the silhouette
+  // Burn: flickering flame licks rising around the silhouette (scaled by burnStacks)
   if (enemy.burnRemainingSeconds > 0) {
+    const burnStacks = Math.max(1, enemy.burnStacks ?? 1);
+    const lickCount = Math.min(6, 2 + Math.ceil(burnStacks * 0.6));
     ctx.save();
-    for (let i = 0; i < 3; i += 1) {
-      const phase = (timeSeconds * 3.4 + i * 0.37) % 1;
+    for (let i = 0; i < lickCount; i += 1) {
+      const phase = (timeSeconds * 3.4 + i * 0.31) % 1;
       const fx = sp.x + Math.sin(timeSeconds * 6 + i * 2.1) * r * 0.68;
       const fy = sp.y - r * 0.15 - phase * r * 1.15;
-      const flameH = (1 - phase * 0.55) * 9;
+      const flameH = (1 - phase * 0.55) * (9 + Math.min(4, burnStacks * 0.4));
       ctx.globalAlpha = (1 - phase) * 0.9;
       ctx.fillStyle = i % 2 === 0 ? "#f97316" : "#facc15";
       ctx.strokeStyle = "#7c2d12";
@@ -522,6 +526,20 @@ function drawEnemyStatusVfx(
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+    }
+    if (burnStacks > 1) {
+      const badgeX = sp.x + r * 0.72;
+      const badgeY = sp.y - r * 1.05;
+      ctx.globalAlpha = 0.95;
+      ctx.font = "900 10px var(--font-inter), system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const label = `×${burnStacks}`;
+      ctx.strokeStyle = "#431407";
+      ctx.lineWidth = 3;
+      ctx.strokeText(label, badgeX, badgeY);
+      ctx.fillStyle = "#fde047";
+      ctx.fillText(label, badgeX, badgeY);
     }
     ctx.restore();
   }
@@ -567,6 +585,43 @@ function drawEnemyStatusVfx(
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Bluefire Curse: eerie cyan-and-obsidian flame halo & rising cursed blue embers
+  if (enemy.bluefireCurse && enemy.bluefireCurse.remainingSeconds > 0) {
+    const pulse = 0.8 + Math.sin(timeSeconds * 6.5 + sp.x * 0.08) * 0.2;
+    const auraRx = r * 1.15 * pulse;
+    const auraRy = r * 0.58 * pulse;
+    ctx.save();
+    const aura = ctx.createRadialGradient(
+      sp.x,
+      sp.y + r * 0.16,
+      r * 0.1,
+      sp.x,
+      sp.y + r * 0.16,
+      auraRx,
+    );
+    aura.addColorStop(0, "rgba(224, 242, 254, 0.36)");
+    aura.addColorStop(0.5, "rgba(56, 189, 248, 0.32)");
+    aura.addColorStop(1, "rgba(15, 23, 42, 0)");
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.ellipse(sp.x, sp.y + r * 0.16, auraRx, auraRy, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (let i = 0; i < 4; i += 1) {
+      const phase = (timeSeconds * 1.85 + i * 0.25) % 1;
+      const mx = sp.x + Math.sin(timeSeconds * 4.2 + i * 1.9) * r * 0.65;
+      const my = sp.y - phase * r * 1.4;
+      const mAlpha = Math.sin(phase * Math.PI) * 0.88;
+      ctx.globalAlpha = mAlpha;
+      ctx.fillStyle =
+        i % 3 === 0 ? "#0f172a" : i % 3 === 1 ? "#38bdf8" : "#e0f2fe";
+      ctx.beginPath();
+      ctx.arc(mx, my, 3.8 + (i % 2) * 1.8, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.restore();
   }
@@ -2724,9 +2779,10 @@ export function drawCompanion(
   const sp = worldToScreen(companion.position, camera, width, height);
   const ppu = camera.pixelsPerUnit * camera.zoom;
   const fusedScale = companion.isFused ? 1.28 : 1;
-  const tempScale = companion.isTemporary ? 0.72 : 1;
   const isGroveLeshy = companion.archetypeId === "grove-leshy";
-  const lifeFadeWindow = isGroveLeshy ? 0.65 : 0;
+  const isBluefireSkull = companion.archetypeId === "bluefire-skull";
+  const tempScale = isBluefireSkull ? 0.92 : companion.isTemporary ? 0.72 : 1;
+  const lifeFadeWindow = isGroveLeshy || isBluefireSkull ? 0.65 : 0;
   let lifeFade = 1;
   if (
     lifeFadeWindow > 0 &&
@@ -2735,7 +2791,8 @@ export function drawCompanion(
   ) {
     lifeFade = Math.max(0, companion.remainingLifetimeSeconds / lifeFadeWindow);
   }
-  const lifeFadeScale = isGroveLeshy ? 1 - (1 - lifeFade) * 0.2 : 1;
+  const lifeFadeScale =
+    isGroveLeshy || isBluefireSkull ? 1 - (1 - lifeFade) * 0.2 : 1;
   const r = companion.radius * ppu * fusedScale * tempScale * lifeFadeScale;
   const isRanged = companion.combatRole === "ranged";
   const bob = isRanged
@@ -2831,9 +2888,14 @@ export function drawCompanion(
   if (isGroveLeshy) {
     preloadEvolutionCompanionArt("grove-leshy");
   }
+  if (isBluefireSkull) {
+    preloadEvolutionCompanionArt("bluefire-skull");
+  }
   let ringColor = "rgba(34, 197, 94, 0.72)";
   if (companion.isFused) {
     ringColor = "rgba(250, 204, 21, 0.9)";
+  } else if (isBluefireSkull) {
+    ringColor = "rgba(56, 189, 248, 0.9)";
   } else if (isGroveLeshy) {
     ringColor = "rgba(132, 204, 22, 0.85)";
   } else if (isRanged) {

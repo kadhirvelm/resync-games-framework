@@ -4,26 +4,41 @@ export {
   drawEnemy,
   drawTeammate,
 } from "./canvas/actorsRenderer";
-export { drawCharacterEvolutionFlair } from "./canvas/characterFlairRenderer";
+export {
+  drawCharacterEvolutionFlair,
+  drawSwiftWindForeground,
+} from "./canvas/characterFlairRenderer";
 export {
   drawActiveAuras,
+  drawArchmageFirestormsGround,
+  drawArchmageFirestormsOverhead,
   drawAttackEffects,
+  drawBasaltCrownPillar,
+  drawBasaltCrownsGround,
   drawChargeIndicator,
   drawCombatShards,
   drawEnemyProjectiles,
+  drawEvolutionAbilityCharge,
   drawEvolutionEchoes,
+  drawEvolutionFirePhantoms,
+  drawFallenStar,
+  drawFallenStarsGround,
+  drawFlickerBurstIndicator,
   drawFloatingTexts,
   drawGroundHazards,
   drawMonolithLeapGroundOverlay,
   drawMonolithLeapSkyIndicator,
   drawObeliskForm,
   drawPerfectDodgeEmpowerRing,
+  drawPhoenixSwoopForm,
   drawPlayerHurtVignette,
   drawPlayerProjectiles,
   drawRuneCitadelPillar,
   drawRuneCitadelsGround,
   drawRuneCitadelsPillars,
   drawRuneCitadelWallEdge,
+  drawSolarOverwhelmAura,
+  drawStarfallHopOverlay,
   drawWorldtreeCanopy,
 } from "./canvas/combatVfxRenderer";
 export { drawNpc } from "./canvas/npcsRenderer";
@@ -31,6 +46,7 @@ export {
   drawBeamChargeTelegraph,
   drawBeastShiftForm,
   drawPowerLabVisualCues,
+  drawWispWalkForm,
 } from "./canvas/powerLabVfxRenderer";
 export {
   computeSpriteDrawGeometry,

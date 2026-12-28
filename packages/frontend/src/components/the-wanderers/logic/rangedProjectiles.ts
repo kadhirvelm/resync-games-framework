@@ -259,11 +259,24 @@ export interface RangedAttackSpec {
 /** Flight phase for a live player projectile. */
 export type PlayerProjectilePhase = "orbit" | "outbound" | "returning";
 
+/** Contagious blue-fire curse payload attached to bursts and evolution projectiles. */
+export interface BluefireCurseConfig {
+  damagePerSecond: number;
+  generations: number;
+  maxSkulls: number;
+  seconds: number;
+  skullBoltDamage: number;
+  skullLifetimeSeconds: number;
+  spreadRadius: number;
+}
+
 /** Live player-thrown projectile active in the world simulation. */
 export interface PlayerProjectile {
   affinity: AffinityPath | null;
   angle: number;
   baseSpeed: number;
+  /** Optional contagious blue-fire curse applied on hit. */
+  bluefireCurse?: BluefireCurseConfig;
   /** Per-boulder cooldowns (seconds) preventing billiard re-collision jitter. */
   billiardHitCooldowns?: Record<string, number>;
   /** Launch speed when this boulder is struck like a billiard ball. */
@@ -357,6 +370,8 @@ export interface ProjectileTarget {
 /** Hit event emitted by `stepPlayerProjectiles` for the gameplay loop to resolve damage. */
 export interface ProjectileHit {
   affinity: AffinityPath | null;
+  /** Optional contagious blue-fire curse carried by the projectile. */
+  bluefireCurse?: BluefireCurseConfig;
   castId?: string;
   damage: number;
   enemyId: string;
@@ -2115,6 +2130,9 @@ export function stepPlayerProjectiles(
               ownerActorId: proj.ownerActorId,
               projectileId: `${proj.id}:sat-${sh.orbIndex}`,
               sourceKind: "satellite",
+              ...(proj.bluefireCurse
+                ? { bluefireCurse: proj.bluefireCurse }
+                : {}),
               statusEffects: proj.statusEffects,
             });
           }
@@ -2160,18 +2178,21 @@ export function stepPlayerProjectiles(
       );
       let waitingInOrbitThisTick = false;
       if (orbitSeeker && proj.homing) {
+        const excludedIds = orbitSeeker.returnToOrbitAfterHit
+          ? Object.keys(hitCooldowns)
+          : hitEnemyIds;
         const target =
           findNearestTarget(
             centerPos,
             targets,
             proj.homing.acquireRadius,
-            hitEnemyIds,
+            excludedIds,
           ) ??
           findNearestTarget(
             playerPos,
             targets,
             proj.homing.acquireRadius,
-            hitEnemyIds,
+            excludedIds,
           );
         if (target) {
           isOrbitWaiting = false;
@@ -2198,7 +2219,10 @@ export function stepPlayerProjectiles(
             x: playerPos.x + Math.cos(orbitAngle) * orbitSeeker.orbitRadius,
             y: playerPos.y + Math.sin(orbitAngle) * orbitSeeker.orbitRadius,
           };
-          const blend = Math.min(1, dt * 8.5);
+          const blend = Math.min(
+            1,
+            dt * (orbitSeeker.returnToOrbitAfterHit ? 6.8 : 8.5),
+          );
           const nextX = centerPos.x + (desiredPos.x - centerPos.x) * blend;
           const nextY = centerPos.y + (desiredPos.y - centerPos.y) * blend;
           velocity =
@@ -2464,6 +2488,9 @@ export function stepPlayerProjectiles(
               ownerActorId: proj.ownerActorId,
               projectileId: `${proj.id}:sat-${sh.orbIndex}`,
               sourceKind: "satellite",
+              ...(proj.bluefireCurse
+                ? { bluefireCurse: proj.bluefireCurse }
+                : {}),
               statusEffects: proj.statusEffects,
             });
           }
@@ -2582,6 +2609,38 @@ export function stepPlayerProjectiles(
             ownerActorId: proj.ownerActorId,
             projectileId: proj.id,
             sourceKind: "projectile",
+            ...(proj.bluefireCurse
+              ? { bluefireCurse: proj.bluefireCurse }
+              : {}),
+            statusEffects: proj.statusEffects,
+          });
+          firePayloadHook(extState, "on-impact", swept.hitPoint);
+          continue;
+        }
+
+        const orbitReturnCfg = proj.extendedBehaviors?.find(
+          (b) => b.kind === "orbit-seeker" && b.returnToOrbitAfterHit,
+        );
+        if (orbitReturnCfg && orbitReturnCfg.kind === "orbit-seeker") {
+          if (hitCooldowns[target.id]) continue;
+          hitCooldowns[target.id] = orbitReturnCfg.rehitCooldownSeconds ?? 0.85;
+          hits.push({
+            affinity: proj.affinity,
+            castId: proj.castId,
+            damage,
+            enemyId: target.id,
+            hitPoint: { ...swept.hitPoint },
+            knockbackDir: normalizeDir(velocity),
+            knockbackDist:
+              (0.35 + proj.chargeRatio * 0.25) *
+              (proj.knockbackMultiplier ?? 1),
+            originEntityKind: proj.originEntityKind,
+            ownerActorId: proj.ownerActorId,
+            projectileId: proj.id,
+            sourceKind: "projectile",
+            ...(proj.bluefireCurse
+              ? { bluefireCurse: proj.bluefireCurse }
+              : {}),
             statusEffects: proj.statusEffects,
           });
           firePayloadHook(extState, "on-impact", swept.hitPoint);
@@ -2603,6 +2662,7 @@ export function stepPlayerProjectiles(
           ownerActorId: proj.ownerActorId,
           projectileId: proj.id,
           sourceKind: "projectile",
+          ...(proj.bluefireCurse ? { bluefireCurse: proj.bluefireCurse } : {}),
           statusEffects: proj.statusEffects,
         });
 
@@ -2665,6 +2725,9 @@ export function stepPlayerProjectiles(
               recall: null,
               speed: childSpeed,
               split: null,
+              ...(proj.bluefireCurse
+                ? { bluefireCurse: proj.bluefireCurse }
+                : {}),
               statusEffects: proj.statusEffects,
               trail: [{ ...swept.hitPoint }],
               velocity: {

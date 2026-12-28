@@ -155,6 +155,39 @@ describe("cleanupWhiteCutout", () => {
     expect(alphaAt(result.output, width, 101, 77)).toBe(255);
   });
 
+  test("removes oversized halo above head while keeping belted lower belly opaque", () => {
+    const width = 120;
+    const height = 140;
+    const src = new Uint8Array(width * height * 4);
+    // Main upper torso above belt (largest component)
+    drawBox(src, width, 34, 42, 86, 94, [252, 250, 246, 255]);
+    // Oversized pure-white halo pocket above head (second largest component)
+    drawBox(
+      src,
+      width,
+      30,
+      10,
+      90,
+      34,
+      [255, 255, 255, 255],
+      [210, 178, 96, 255],
+    );
+    // Belt band separating torso from lower belly
+    fillRect(src, width, 34, 95, 86, 101, [92, 62, 34, 255]);
+    // Smaller lower belly directly under the belt (must remain opaque)
+    drawBox(src, width, 38, 102, 82, 120, [253, 250, 245, 255]);
+
+    const result = cleanupWhiteCutoutRgba(src, width, height, {
+      defringePasses: 1,
+      preserveSparkles: true,
+      preset: "single-body-character",
+    });
+
+    expect(alphaAt(result.output, width, 60, 22)).toBe(0);
+    expect(alphaAt(result.output, width, 60, 68)).toBe(255);
+    expect(alphaAt(result.output, width, 60, 111)).toBe(255);
+  });
+
   test("processes multi-frame horizontal sprite strips independently per frame", async () => {
     const cellW = 120;
     const height = 120;
