@@ -2,9 +2,11 @@ import type {
   WanderersActiveRunSnapshot,
   WanderersMetaFlags,
   WanderersMetaWallet,
-  WanderersZone,
 } from "@resync-game-framework/api";
-import { WANDERERS_PROGRESSION_SCHEMA_VERSION } from "@resync-game-framework/api";
+import {
+  WANDERERS_PROGRESSION_SCHEMA_VERSION,
+  WANDERERS_ZONE_SPAWNS,
+} from "@resync-game-framework/api";
 import { THE_WANDERERS_TOWN_STRUCTURE_VISUALS } from "../data/materialVisualSet";
 import {
   THE_WANDERERS_BLACKSMITH_PORTRAIT_SRC,
@@ -62,6 +64,7 @@ import {
   unlockRelicsInFlags,
 } from "./metaProgression";
 import { createNpcInstance, type NpcDefinition, type NpcInstance } from "./npc";
+import { resolveSavedTowerPosition } from "./playerMap";
 import {
   getAllRadialFloorDoorways,
   type RoomDoorwaySegment,
@@ -94,13 +97,13 @@ import {
 } from "./worldMap";
 
 /** Default spawn point for the wanderer inside Haven Town. */
-export const HOME_TOWN_SPAWN: GridPoint = { x: 0, y: -2 };
+export const HOME_TOWN_SPAWN: GridPoint = { ...WANDERERS_ZONE_SPAWNS.home };
 
 /** Spawn point right in front of the Awakening Cave mouth on the west side of Haven Town. */
 export const HOME_TOWN_CAVE_EXIT_SPAWN: GridPoint = { x: -7.2, y: -0.2 };
 
 /** Default spawn point for the wanderer when entering the far-left Sanctum of the Wilds. */
-export const WILDS_ORIGIN_SPAWN: GridPoint = { x: -233, y: 0 };
+export const WILDS_ORIGIN_SPAWN: GridPoint = { ...WANDERERS_ZONE_SPAWNS.wilds };
 
 /** World coordinate for the far-right Victory Return Home Portal behind the Astral Threshold Final Boss. */
 export const WILDS_EXIT_PORTAL_POS: GridPoint = { x: 277.5, y: 0 };
@@ -1784,6 +1787,7 @@ export function serializeActiveRunSnapshot(
       quantity: Math.max(1, Math.round(p.quantity || 1)),
     })),
     mana: Math.max(0, Math.round(wanderer.mana)),
+    mapId: "tower",
     pendingEvolutionChoice: gameplay.pendingEvolutionChoice,
     pickedUpBoostSpawnIds,
     pickedUpItemSpawnIds,
@@ -1891,17 +1895,6 @@ export function hydrateActiveRunSnapshot(
     (id): id is BoostAbilityId => id === "ink-nova",
   );
 
-  const clampedPos: GridPoint = {
-    x: Math.max(
-      bounds.minX + 0.5,
-      Math.min(bounds.maxX - 0.5, snapshot.position.x),
-    ),
-    y: Math.max(
-      bounds.minY + 0.5,
-      Math.min(bounds.maxY - 0.5, snapshot.position.y),
-    ),
-  };
-
   const rawArsenal = snapshot.weaponArsenal;
   const restoredArsenal: WeaponArsenalState | undefined =
     rawArsenal &&
@@ -1913,6 +1906,12 @@ export function hydrateActiveRunSnapshot(
   const defeatedEncounterIds = baseGameplay.enemies
     .filter((e) => defeatedSet.has(e.id) && typeof e.encounterId === "string")
     .map((e) => e.encounterId as string);
+
+  const savedPos = resolveSavedTowerPosition(snapshot, defeatedEncounterIds);
+  const clampedPos: GridPoint = {
+    x: Math.max(bounds.minX + 0.5, Math.min(bounds.maxX - 0.5, savedPos.x)),
+    y: Math.max(bounds.minY + 0.5, Math.min(bounds.maxY - 0.5, savedPos.y)),
+  };
 
   const remaining = snapshot.remainingWildsPickupIds
     ? new Set(snapshot.remainingWildsPickupIds)
@@ -2162,13 +2161,4 @@ export function hydrateActiveRunSnapshot(
 
   const fog = decodeFogMaskHex(snapshot.exploredMaskHex, bounds, clampedPos);
   return { fog, gameplay, wanderer };
-}
-
-/**
- * Returns the default spawn coordinate for a given zone.
- * @param zone - Target zone (`"home"` or `"wilds"`)
- * @returns Starting world point
- */
-export function getDefaultSpawnForZone(zone: WanderersZone): GridPoint {
-  return zone === "home" ? { ...HOME_TOWN_SPAWN } : { ...WILDS_ORIGIN_SPAWN };
 }

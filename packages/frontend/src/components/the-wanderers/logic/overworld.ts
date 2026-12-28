@@ -1,4 +1,7 @@
-import type { WanderersMetaFlags } from "@resync-game-framework/api";
+import {
+  WANDERERS_ZONE_SPAWNS,
+  type WanderersMetaFlags,
+} from "@resync-game-framework/api";
 import { getEnemyVisualSet } from "../data/enemyVisualSet";
 import { THE_WANDERERS_WARDEN_HOLT_PORTRAIT_SRC } from "../data/npcVisualSet";
 import {
@@ -145,7 +148,7 @@ export const OVERWORLD_TOWNS: Readonly<
     accentColor: "#e89c3d",
     id: "haven",
     name: "Haven Town",
-    spawn: { x: 0, y: -2 },
+    spawn: { ...WANDERERS_ZONE_SPAWNS.home },
     tagline: "First Spire Sanctuary",
     towerName: "Haven Spire (Tower I)",
   },
@@ -1570,7 +1573,7 @@ export function findTriggeredRoadExit(
     if (!inRadius && !walkedPastEast && !walkedPastWest) continue;
 
     const action = npc.definition.interactions[0];
-    if (!action || action.kind !== "custom") continue;
+    if (action?.kind !== "custom") continue;
 
     if (action.actionTag === ACTION_ENTER_OVERWORLD_WILDS) {
       const fromTown =

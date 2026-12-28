@@ -42,7 +42,7 @@ export interface WanderersCoopSyncPayload {
    * Zone `player.position` belongs to. Haven Town coordinates overlap Frostspire
    * Reach, so the server drops frames built in a zone the room already left.
    */
-  zone?: WanderersCoopZone;
+  zone: WanderersCoopZone;
 }
 
 /** Broadcast frame delivered to co-op room peers after validation. */

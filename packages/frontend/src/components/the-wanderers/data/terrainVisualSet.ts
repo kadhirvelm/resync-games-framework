@@ -657,3 +657,21 @@ export function subscribeMossrootTerrainLoad(listener: () => void): () => void {
     loadListeners.delete(listener);
   };
 }
+
+/** Starts the destination terrain and returns the actual renderer images, including pending tiles. */
+export function areaTerrainImages(floor?: number): HTMLImageElement[] {
+  getSanctumTerrainImages();
+  getTowerTerrainImages();
+  const groups: unknown[] = [cachedSanctumImages, cachedTowerImages];
+  if (floor === 1) {
+    getMossrootTerrainImages();
+    groups.push(cachedImages);
+  }
+  if (floor === 2) {
+    getFrostTerrainImages();
+    groups.push(cachedFrostImages);
+  }
+  return groups
+    .flatMap((group) => Object.values(group ?? {}).flat())
+    .filter(Boolean);
+}

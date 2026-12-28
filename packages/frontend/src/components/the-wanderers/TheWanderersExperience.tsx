@@ -2,11 +2,13 @@
 
 import {
   type ContentReleaseManifest,
+  getWanderersCoopSpawn,
   isServiceError,
   normalizeGameRoomId,
   type WanderersCompactSnapshot,
   type WanderersMetaFlags,
   type WanderersProgressionRecord,
+  type WanderersServerRoomState,
   type WanderersZone,
 } from "@resync-game-framework/api";
 import {
@@ -31,52 +33,30 @@ import { useClientServiceCallers } from "@/services/clientServiceCallers";
 import { useWanderersRoom } from "@/services/multiplayer/useWanderersRoom";
 import {
   collectRelayablePartyCues,
-  computePartySoundVolume,
   playCombatEventSounds,
-  playEnemyAction,
   playLivePowerCastSounds,
   playMovementCastSound,
-  playPartySound,
-  playTeammateHitSound,
 } from "./audio/combatSounds";
-import { useTheWanderersAudio } from "./audio/useTheWanderersAudio";
 import {
-  ensureAbilityVisualSetsRegistered,
-  getAbilityIconSrc,
-} from "./data/abilityVisualSet";
+  captureCoopSoundBaseline,
+  playCoopFrameSounds,
+} from "./audio/coopFrameSounds";
+import { useTheWanderersAudio } from "./audio/useTheWanderersAudio";
+import { getAbilityIconSrc } from "./data/abilityVisualSet";
 import { THE_WANDERERS_AUDIO_IDS } from "./data/audio";
-import { ensureBarrierShieldVfxLoaded } from "./data/barrierVisualSet";
-import { ensureChargeVfxLoaded } from "./data/chargeVisualSet";
-import { ensureEnemyVisualSetsRegistered } from "./data/enemyVisualSet";
 import { preloadEvolutionSkillArt } from "./data/evolutionSkillArt";
-import { preloadEvolutionVfxImages } from "./data/evolutionVfxSet";
 import {
   ensureBranchHeroVisualSetRegistered,
-  ensureHeroVisualSetRegistered,
   getHeroPortraitForEvolution,
   getHeroVisualSetForEvolution,
 } from "./data/heroVisualSet";
-import { ensureMaterialAndTownVisualSetsRegistered } from "./data/materialVisualSet";
 import {
-  ensureMovementVisualSetsRegistered,
   getMovementIconSrc,
   resolveMovementAbilityIconUrl,
   THE_WANDERERS_MOVEMENT_ICONS,
 } from "./data/movementVisualSet";
-import { ensureNpcVisualSetsRegistered } from "./data/npcVisualSet";
-import { ensurePickupVisualSetsRegistered } from "./data/pickupVisualSet";
 import type { AffinityPath } from "./data/regionContent";
-import { ensureSwiftWindVfxLoaded } from "./data/swiftVisualSet";
-import {
-  getFrostTerrainImages,
-  getMossrootTerrainImages,
-  getSanctumTerrainImages,
-  getTowerTerrainImages,
-} from "./data/terrainVisualSet";
-import {
-  ensureWeaponVisualSetsRegistered,
-  resolveAbilityWeaponIconUrl,
-} from "./data/weaponVisualSet";
+import { resolveAbilityWeaponIconUrl } from "./data/weaponVisualSet";
 import {
   ACTION_BUTTON_INDICES,
   type ActionBindingsConfig,
@@ -93,6 +73,12 @@ import {
 import { buildAdminRoomTeleportState } from "./logic/adminFloorMap";
 import { findActiveBossIntro } from "./logic/bossIntroCutscene";
 import { buildWanderersReleaseOverlay } from "./logic/contentStudio";
+import {
+  type CoopRunInfo,
+  describeCoopRun,
+  isSameCoopRun,
+  resolveCoopRecoveryPosition,
+} from "./logic/coop/run";
 import type { CoopPartyMember } from "./logic/coopMultiplayer";
 import {
   applyCoopRecoverySnapshot,
@@ -100,8 +86,6 @@ import {
   type CoopWildsSession,
   createCoopWildsSession,
   extractLocalPlayerRecoveryState,
-  getCoopHomeSpawnPoint,
-  getCoopOriginSpawnPoint,
   isPerPlayerBossDrop,
   notifyCoopAdminLevelChange,
   projectCoopPartyHud,
@@ -244,6 +228,13 @@ import {
   WILDS_FROM_HAVEN_SPAWN,
 } from "./logic/overworld";
 import {
+  getPlayerMapFlags,
+  getSavableLocation,
+  getSingleRegionName,
+  type PlayerMapId,
+  resolvePlayerMapId,
+} from "./logic/playerMap";
+import {
   advanceStartupPhase,
   confirmStartupDestination,
   createInitialStartupLoadState,
@@ -345,6 +336,7 @@ import { BossIntroCutsceneOverlay } from "./views/BossIntroCutsceneOverlay";
 import { BossLabModal } from "./views/bossLab";
 import { CharacterSheetModal } from "./views/CharacterSheetModal";
 import { CoopLobbyModal } from "./views/CoopLobbyModal";
+import { areaAssetTasks, areaKey } from "./views/canvas/areaAssets";
 import { EnterWildsModal } from "./views/EnterWildsModal";
 import { EvolutionChoiceModal } from "./views/EvolutionChoiceModal";
 import {
@@ -558,6 +550,33 @@ function createManualStartState(
     mode: "paused",
     position: { ...spawn },
     target: { ...spawn },
+  };
+}
+
+/** Everything that changes together when the player arrives on a map. */
+interface PlayerMapMove {
+  /** Values that differ from a fresh start, such as restored health. */
+  actor?: Partial<WandererState>;
+  /** Restored fog; new maps start with only the arrival point revealed. */
+  fog?: ReturnType<typeof createFogOfWar>;
+  gameplay: GameplayState;
+  mapId: PlayerMapId;
+  position: GridPoint;
+  /** Required by the Awakening Cave, meaningless elsewhere. */
+  tutorial?: TutorialState;
+}
+
+/**
+ * Copies a run's health and mana limits onto a fresh actor.
+ * @param stats - Derived stats of the run being entered
+ * @returns Actor fields for a fully rested player
+ */
+function restedActor(stats: GameplayState["stats"]): Partial<WandererState> {
+  return {
+    health: stats.maxHealth,
+    mana: stats.maxMana,
+    maxHealth: stats.maxHealth,
+    maxMana: stats.maxMana,
   };
 }
 
@@ -872,7 +891,7 @@ function AbilitySlotIcon({
  * @param props - Library exit callback triggered from the Escape menu
  * @returns The interactive sketchbook playground
  */
-export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
+export function TheWanderersExperience(_props: GameExperienceEntryProps) {
   const { clientServiceCallers } = useClientServiceCallers();
   const homeWorld = useMemo(() => generateHomeTownWorld(), []);
   const overworldWildsWorld = useMemo(() => generateOverworldWildsWorld(), []);
@@ -1111,20 +1130,6 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     () => buildWanderersReleaseOverlay(activeRelease),
     [activeRelease],
   );
-  useEffect(() => {
-    ensureHeroVisualSetRegistered();
-    ensureWeaponVisualSetsRegistered();
-    ensureMovementVisualSetsRegistered();
-    ensureAbilityVisualSetsRegistered();
-    ensurePickupVisualSetsRegistered();
-    ensureMaterialAndTownVisualSetsRegistered();
-    preloadEvolutionVfxImages();
-    ensureEnemyVisualSetsRegistered();
-    ensureNpcVisualSetsRegistered();
-    ensureBarrierShieldVfxLoaded();
-    ensureSwiftWindVfxLoaded();
-    ensureChargeVfxLoaded();
-  }, []);
   const releaseOverlayRef = useRef(releaseOverlay);
   releaseOverlayRef.current = releaseOverlay;
   const audio = useTheWanderersAudio();
@@ -1194,6 +1199,8 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
   const [startupState, setStartupState] = useState<StartupLoadState>(() =>
     createInitialStartupLoadState(initialCoopRoomCodeRef.current !== null),
   );
+  const areaLoad = useRef<{ key: string; ready: boolean } | null>(null);
+  const [assetProgress, setAssetProgress] = useState(0);
   const startupPhaseRef = useRef<StartupLoadPhase>(startupState.phase);
   startupPhaseRef.current = startupState.phase;
   const confirmStartupLocation = useCallback(
@@ -1209,7 +1216,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
   const roomRosterRef = useRef<ReadonlyArray<{ id: string; name: string }>>([]);
   const activeRoomIdRef = useRef<string | null>(initialCoopRoomCodeRef.current);
   const localRecoveryPendingRef = useRef(false);
-  const activeCoopRunIdRef = useRef<string | null>(null);
+  const activeCoopRunRef = useRef<CoopRunInfo | null>(null);
   const pendingSoloRecordRef = useRef<WanderersProgressionRecord | null>(null);
   const handlePlayerNameChange = useCallback((rawName: string) => {
     const capped = rawName.slice(0, 40);
@@ -1227,17 +1234,84 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       coopSessionRef.current.localPlayerName = trimmed;
     }
   }, []);
-  const solo = useRef<{
-    actor: WandererState;
-    fog: ReturnType<typeof createFogOfWar>;
-    game: GameplayState;
-    zone: WanderersZone;
-  } | null>(null);
+  const [hud, setHud] = useState<WandererHudSnapshot>(() =>
+    createInitialHud(
+      getExploredPercent(fogRef.current),
+      "Haven Town Square",
+      HOME_TOWN_SPAWN,
+    ),
+  );
+  const worldsByMapId = useMemo<
+    Readonly<Record<PlayerMapId, typeof homeWorld>>
+  >(
+    () => ({
+      "awakening-cave": tutorialWorld,
+      bramblewick: bramblewickWorld,
+      haven: homeWorld,
+      tower: wildsWorld,
+      "wild-road": overworldWildsWorld,
+    }),
+    [
+      bramblewickWorld,
+      homeWorld,
+      overworldWildsWorld,
+      tutorialWorld,
+      wildsWorld,
+    ],
+  );
+  /** Map the live refs belong to; briefly ahead of the rendered `mapId`. */
+  const getLiveMapId = useCallback(
+    () =>
+      resolvePlayerMapId({
+        inTutorial: tutorialRef.current !== null,
+        overworldScreen: overworldScreenRef.current,
+        zone: zoneRef.current,
+      }),
+    [],
+  );
+  /**
+   * Puts the player on a map. Every map change goes through here, because map
+   * coordinates overlap: changing the position, zone, fog or camera without the
+   * others leaves the player standing somewhere they never went.
+   */
+  const movePlayerToMap = useCallback(
+    (move: PlayerMapMove) => {
+      const { gameplay, mapId: nextMapId, position } = move;
+      areaLoad.current = null;
+      const nextWorld = worldsByMapId[nextMapId];
+      const flags = getPlayerMapFlags(nextMapId);
+      const fog =
+        move.fog ??
+        createFogOfWar(nextWorld.bounds, position, DEFAULT_FOG_REVEAL_RADIUS);
+      const tutorial = flags.inTutorial ? (move.tutorial ?? null) : null;
+      gameplayRef.current = gameplay;
+      stateRef.current = {
+        ...createManualStartState(nextWorld.bounds, position),
+        ...move.actor,
+      };
+      fogRef.current = fog;
+      cameraRef.current = createInitialCamera(position);
+      zoneRef.current = flags.zone;
+      setZone(flags.zone);
+      overworldScreenRef.current = flags.overworldScreen;
+      setOverworldScreen(flags.overworldScreen);
+      tutorialRef.current = tutorial;
+      setTutorialState(tutorial);
+      if (!tutorial) setTutorialOutroOpen(false);
+      setHud(
+        createInitialHud(
+          getExploredPercent(fog),
+          getSingleRegionName(nextMapId) ?? getRegionName(position, nextWorld),
+          position,
+        ),
+      );
+    },
+    [worldsByMapId],
+  );
   const coopSessionRef = useRef<CoopWildsSession | null>(null);
   const coopTeammatesRef = useRef<CoopPartyMember[]>([]);
   const coopHasLivingRef = useRef(false);
   const coopPartySignatureRef = useRef("");
-  const activeCoopSeedRef = useRef<number | undefined>(undefined);
   const coopTowerVotesSigRef = useRef("");
   const [coopTowerVotes, setCoopTowerVotes] = useState<string[]>([]);
   const [coopPartyMembers, setCoopPartyMembers] = useState<CoopPartyMember[]>(
@@ -1277,16 +1351,14 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         snapshot,
         localPlayer.id,
       );
-      const hasLiveCoopRecord = Boolean(snapshot.coopPlayers?.[localPlayer.id]);
-      const cachedPos =
-        snapshot.roomState.zone === "home"
-          ? null
-          : readSavedCoopPosition(
-              activeRoomIdRef.current ?? initialCoopRoomCodeRef.current ?? "",
-              snapshot.roomState.runId,
-            );
-      // Roster positions are server spawn placeholders, not saved locations.
-      const candidatePos = hasLiveCoopRecord ? recovered?.position : cachedPos;
+      const candidatePos = resolveCoopRecoveryPosition(
+        snapshot,
+        localPlayer.id,
+        readSavedCoopPosition(
+          activeRoomIdRef.current ?? initialCoopRoomCodeRef.current ?? "",
+          snapshot.roomState.runId,
+        ),
+      );
       if (candidatePos) {
         const safePos = resolveWorldPosition(
           candidatePos,
@@ -1359,154 +1431,118 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     },
     [homeWorld, localPlayer.id, wildsWorld],
   );
-  const enterOnlineHome = useCallback(
-    (
-      partySize: number,
-      seed?: number,
-      seatIndex = 0,
-      runId?: string | null,
-    ) => {
-      solo.current ??= {
-        actor: stateRef.current,
-        fog: fogRef.current,
-        game: gameplayRef.current,
-        zone: zoneRef.current,
-      };
+  /** Builds a fresh local copy of a co-op run and places the player in it. */
+  const enterCoopRun = useCallback(
+    (run: CoopRunInfo) => {
+      // Practice gear from an unfinished tutorial must not follow the player.
+      const previous = beforeCave.current ?? gameplayRef.current;
+      beforeCave.current = null;
       const metaFlags = {
         ...(progressionRef.current?.metaFlags ?? {}),
-        ...(gameplayRef.current.worldFlags ?? {}),
+        ...(previous.worldFlags ?? {}),
       };
       const metaWallet = {
         ...(progressionRef.current?.metaWallet ?? {}),
-        ...(gameplayRef.current.wallet ?? {}),
+        ...(previous.wallet ?? {}),
       };
-      const townGame = createHomeTownGameplayState(
-        metaFlags,
-        metaWallet,
-        progressionRef.current?.runsCompleted ?? 0,
-        DEFAULT_WANDERER_CONFIG,
-        gameplayRef.current.backpack,
-      );
-      const spawnPt = getCoopHomeSpawnPoint(seatIndex);
-      overworldScreenRef.current = "none";
-      setOverworldScreen("none");
-      tutorialRef.current = null;
-      setTutorialState(null);
-      setTutorialOutroOpen(false);
+      const entersTower = run.zone === "wilds";
+      const gameplay = entersTower
+        ? sanitizeWildsSpawnPositions(
+            createWildsGameplayState(
+              run.partySize,
+              releaseOverlayRef.current,
+              metaFlags,
+              metaWallet,
+              DEFAULT_WANDERER_CONFIG,
+              previous.backpack,
+              run.seed,
+            ),
+            wildsWorld,
+          )
+        : createHomeTownGameplayState(
+            metaFlags,
+            metaWallet,
+            progressionRef.current?.runsCompleted ?? 0,
+            DEFAULT_WANDERER_CONFIG,
+            previous.backpack,
+          );
+      if (entersTower) {
+        saveWeaponArsenalToStorage(undefined);
+        handleResetActionSlotOrder();
+      }
       setEvolutionOpen(false);
       setEvolutionCutscene(null);
       setRelicRevealQueue([]);
       setReturnHomeFlow(null);
       setSummitCutsceneState(null);
-      gameplayRef.current = townGame;
-      stateRef.current = createManualStartState(homeWorld.bounds, spawnPt);
+      movePlayerToMap({
+        actor: entersTower ? restedActor(gameplay.stats) : undefined,
+        gameplay,
+        mapId: entersTower ? "tower" : "haven",
+        position: getWanderersCoopSpawn(run.zone, run.seatIndex),
+      });
       coopSessionRef.current = createCoopWildsSession(
         localPlayer.id,
         localPlayer.name,
-        townGame,
+        gameplay,
         Date.now(),
       );
       coopTeammatesRef.current = [];
-      coopHasLivingRef.current = partySize > 1;
+      coopHasLivingRef.current = run.partySize > 1;
       coopPartySignatureRef.current = "";
-      activeCoopRunIdRef.current = runId ?? null;
-      activeCoopSeedRef.current = seed;
+      activeCoopRunRef.current = run;
       syncCoopTowerVotes([]);
       setCoopPartyMembers([]);
-      zoneRef.current = "home";
-      setZone("home");
-      fogRef.current = createFogOfWar(
-        homeWorld.bounds,
-        spawnPt,
-        DEFAULT_FOG_REVEAL_RADIUS,
-      );
-      cameraRef.current = createInitialCamera(spawnPt);
-    },
-    [homeWorld.bounds, localPlayer.id, localPlayer.name, syncCoopTowerVotes],
-  );
-  const enterOnlineWilds = useCallback(
-    (
-      partySize: number,
-      seed?: number,
-      seatIndex = 0,
-      runId?: string | null,
-    ) => {
-      solo.current ??= {
-        actor: stateRef.current,
-        fog: fogRef.current,
-        game: gameplayRef.current,
-        zone: zoneRef.current,
-      };
-      const metaFlags = {
-        ...(progressionRef.current?.metaFlags ?? {}),
-        ...(gameplayRef.current.worldFlags ?? {}),
-      };
-      const metaWallet = {
-        ...(progressionRef.current?.metaWallet ?? {}),
-        ...(gameplayRef.current.wallet ?? {}),
-      };
-      const nextGame = sanitizeWildsSpawnPositions(
-        createWildsGameplayState(
-          Math.max(1, partySize),
-          releaseOverlayRef.current,
-          metaFlags,
-          metaWallet,
-          DEFAULT_WANDERER_CONFIG,
-          gameplayRef.current.backpack,
-          seed,
-        ),
-        wildsWorld,
-      );
-      saveWeaponArsenalToStorage(undefined);
-      handleResetActionSlotOrder();
-      const spawnPt = getCoopOriginSpawnPoint(seatIndex);
-      overworldScreenRef.current = "none";
-      setOverworldScreen("none");
-      tutorialRef.current = null;
-      setTutorialState(null);
-      setTutorialOutroOpen(false);
-      setEvolutionOpen(false);
-      setEvolutionCutscene(null);
-      setRelicRevealQueue([]);
-      setReturnHomeFlow(null);
-      setSummitCutsceneState(null);
-      gameplayRef.current = nextGame;
-      stateRef.current = {
-        ...createManualStartState(wildsWorld.bounds, spawnPt),
-        health: nextGame.stats.maxHealth,
-        mana: nextGame.stats.maxMana,
-        maxHealth: nextGame.stats.maxHealth,
-        maxMana: nextGame.stats.maxMana,
-      };
-      coopSessionRef.current = createCoopWildsSession(
-        localPlayer.id,
-        localPlayer.name,
-        nextGame,
-        Date.now(),
-      );
-      coopTeammatesRef.current = [];
-      coopHasLivingRef.current = partySize > 1;
-      coopPartySignatureRef.current = "";
-      activeCoopRunIdRef.current = runId ?? null;
-      activeCoopSeedRef.current = seed;
-      syncCoopTowerVotes([]);
-      setCoopPartyMembers([]);
-      zoneRef.current = "wilds";
-      setZone("wilds");
-      fogRef.current = createFogOfWar(
-        wildsWorld.bounds,
-        spawnPt,
-        DEFAULT_FOG_REVEAL_RADIUS,
-      );
-      cameraRef.current = createInitialCamera(spawnPt);
     },
     [
       handleResetActionSlotOrder,
       localPlayer.id,
       localPlayer.name,
+      movePlayerToMap,
       syncCoopTowerVotes,
       wildsWorld,
     ],
+  );
+  /** Set while a leave request is pending, when the room still sends updates. */
+  const isLeavingRoomRef = useRef(false);
+  /** Drops all local co-op state; the player's position is left untouched. */
+  const clearCoopRun = useCallback(() => {
+    coopSessionRef.current = null;
+    coopTeammatesRef.current = [];
+    coopHasLivingRef.current = false;
+    coopPartySignatureRef.current = "";
+    activeCoopRunRef.current = null;
+    localRecoveryPendingRef.current = false;
+    syncCoopTowerVotes([]);
+    setCoopPartyMembers([]);
+  }, [syncCoopTowerVotes]);
+  /** Closes town dialogs that make no sense once the party is in the Tower. */
+  const closeTownDialogs = useCallback(() => {
+    setEnterWildsConfirmOpen(false);
+    setChestOpen(false);
+    setNpcModalOpen(false);
+    setNpcStatusMessage(null);
+    setSanctumLoadoutTab(null);
+    setMetaWorkshopMode(null);
+    setMerchantOpen(false);
+    setMetaStatusMessage(null);
+    closeJournal();
+  }, [closeJournal]);
+  /**
+   * Follows the server into its current run and zone.
+   * @returns Whether the player was moved, so saved state must be recovered
+   */
+  const followServerRun = useCallback(
+    (roomState: WanderersServerRoomState): boolean => {
+      if (isLeavingRoomRef.current) return false;
+      const run = describeCoopRun(roomState, localPlayer.id);
+      const current = coopSessionRef.current ? activeCoopRunRef.current : null;
+      if (isSameCoopRun(current, run)) return false;
+      enterCoopRun(run);
+      if (run.zone === "wilds") closeTownDialogs();
+      return true;
+    },
+    [closeTownDialogs, enterCoopRun, localPlayer.id],
   );
   const isHostRef = useRef(false);
   const multiplayer = useWanderersRoom({
@@ -1516,28 +1552,14 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       if (frame.towerVotePlayerIds !== undefined) {
         syncCoopTowerVotes(frame.towerVotePlayerIds);
       }
-      if (frame.zone === "wilds" && zoneRef.current === "home") {
-        const roster = roomRosterRef.current;
-        const partySize = Math.max(1, frame.partySize ?? roster.length);
-        const seatIndex = Math.max(
-          0,
-          roster.findIndex((p) => p.id === localPlayer.id),
-        );
-        enterOnlineWilds(
-          partySize,
-          activeCoopSeedRef.current,
-          seatIndex,
-          activeCoopRunIdRef.current,
-        );
-        setEnterWildsConfirmOpen(false);
-        setChestOpen(false);
-        setNpcModalOpen(false);
-        setNpcStatusMessage(null);
-        setSanctumLoadoutTab(null);
-        setMetaWorkshopMode(null);
-        setMerchantOpen(false);
-        setMetaStatusMessage(null);
-        closeJournal();
+      const activeRun = activeCoopRunRef.current;
+      if (frame.zone === "wilds" && activeRun?.zone === "home") {
+        enterCoopRun({
+          ...activeRun,
+          partySize: Math.max(1, frame.partySize ?? activeRun.partySize),
+          zone: "wilds",
+        });
+        closeTownDialogs();
         audio.playEffect(THE_WANDERERS_AUDIO_IDS.waypoint, {
           pitchJitter: 0.03,
           volumeScale: 0.9,
@@ -1546,30 +1568,9 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       }
       const inHomeTown = zoneRef.current === "home";
       const prevGame = gameplayRef.current;
-      const prevHealth = stateRef.current.health;
-      const prevRunStatus = prevGame.runStatus;
-      const prevLevel = prevGame.level;
-      const prevItemsLen = prevGame.collectedItems.length;
-      const prevBackpack = prevGame.backpack;
-      const prevEffectsLen = prevGame.activeEffects.length;
-      const prevPeerActivity =
-        frame.player.id !== localPlayer.id
-          ? session.remotePlayers[frame.player.id]?.state.activity
-          : undefined;
-      const freshEvents = inHomeTown
-        ? []
-        : frame.events.filter(
-            (ev) => !session.processedEventSet.has(ev.eventId),
-          );
-      const alreadyCreditedKills = new Set<string>();
-      for (const ev of freshEvents) {
-        if (
-          ev.kind === "enemy-killed" &&
-          session.creditedEnemyKills.has(ev.enemyId)
-        ) {
-          alreadyCreditedKills.add(ev.enemyId);
-        }
-      }
+      const soundBaseline = inHomeTown
+        ? null
+        : captureCoopSoundBaseline(session, prevGame, stateRef.current, frame);
       const applied = applyIncomingCoopFrame(
         session,
         prevGame,
@@ -1590,111 +1591,13 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       );
       gameplayRef.current = applied.gameplay;
       stateRef.current = applied.wanderer;
-      if (!inHomeTown) {
-        const listener = stateRef.current.position;
-        let teammateRevivedVolume: number | null = null;
-        for (const ev of freshEvents) {
-          if (ev.kind === "enemy-action" && !isHostRef.current) {
-            playEnemyAction(ev, listener, audio.playEffect);
-          } else if (ev.kind === "party-sound" || ev.kind === "vfx-cast") {
-            playPartySound(ev, listener, audio.playEffect);
-          } else if (ev.kind === "enemy-killed") {
-            if (!alreadyCreditedKills.has(ev.enemyId)) {
-              playPartySound(ev, listener, audio.playEffect);
-            }
-          } else if (
-            ev.kind === "damage-enemy" &&
-            ev.attackerId !== localPlayer.id
-          ) {
-            const struck = prevGame.enemies.find((e) => e.id === ev.enemyId);
-            if (struck) {
-              playTeammateHitSound(
-                struck,
-                Boolean(ev.isCrit),
-                listener,
-                audio.playEffect,
-              );
-            }
-          } else if (
-            ev.kind === "player-revived" &&
-            ev.targetPlayerId !== localPlayer.id
-          ) {
-            const targetPeer = session.remotePlayers[ev.targetPlayerId];
-            teammateRevivedVolume = computePartySoundVolume(
-              targetPeer?.state.position,
-              listener,
-              0.7,
-              26,
-            );
-          }
-        }
-        if (applied.wanderer.health < prevHealth) {
-          audio.playEffect(THE_WANDERERS_AUDIO_IDS.playerHurt, {
-            pitchJitter: 0.06,
-          });
-        }
-        if (applied.gameplay.level > prevLevel) {
-          audio.playEffect(THE_WANDERERS_AUDIO_IDS.levelUp, {
-            pitchJitter: 0.02,
-            volumeScale: 1,
-          });
-        } else if (
-          prevRunStatus === "downed" &&
-          applied.gameplay.runStatus === "playing"
-        ) {
-          audio.playEffect(THE_WANDERERS_AUDIO_IDS.levelUp, {
-            pitchJitter: 0.03,
-          });
-        } else if (teammateRevivedVolume !== null) {
-          audio.playEffect(THE_WANDERERS_AUDIO_IDS.levelUp, {
-            pitchJitter: 0.03,
-            remote: true,
-            volumeScale: teammateRevivedVolume,
-          });
-        }
-        const sharedPickupAdded =
-          applied.gameplay.collectedItems.length > prevItemsLen ||
-          applied.gameplay.backpack !== prevBackpack;
-        if (sharedPickupAdded) {
-          audio.playEffect(THE_WANDERERS_AUDIO_IDS.itemPickup, {
-            pitchJitter: 0.06,
-            remote: true,
-            volumeScale: 0.72,
-          });
-        }
-        if (applied.gameplay.activeEffects.length > prevEffectsLen) {
-          const evoFx = applied.gameplay.activeEffects
-            .slice(prevEffectsLen)
-            .find((eff) => eff.id.startsWith("coop-evo-"));
-          const evoVol = evoFx
-            ? computePartySoundVolume(evoFx.origin, listener, 0.75, 26)
-            : null;
-          if (evoVol !== null) {
-            audio.playEffect(THE_WANDERERS_AUDIO_IDS.levelUp, {
-              pitchJitter: 0.03,
-              remote: true,
-              volumeScale: evoVol,
-            });
-          }
-        }
-        if (
-          frame.player.id !== localPlayer.id &&
-          prevPeerActivity !== undefined &&
-          prevPeerActivity !== "dodging" &&
-          frame.player.activity === "dodging"
-        ) {
-          const dodgeVol = computePartySoundVolume(
-            frame.player.position,
-            listener,
-          );
-          if (dodgeVol !== null) {
-            audio.playEffect(THE_WANDERERS_AUDIO_IDS.dodge, {
-              pitchJitter: 0.06,
-              remote: true,
-              volumeScale: dodgeVol,
-            });
-          }
-        }
+      if (soundBaseline) {
+        playCoopFrameSounds(soundBaseline, applied, {
+          frame,
+          isHost: isHostRef.current,
+          play: audio.playEffect,
+          session,
+        });
       }
       // Peers send dozens of frames per second; only re-render the shell when
       // something the party strip shows has changed.
@@ -1722,11 +1625,6 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       roomRosterRef.current = room?.players ?? [];
       activeRoomIdRef.current = room?.id ?? null;
       if (room) {
-        if (tutorialRef.current) {
-          tutorialRef.current = null;
-          setTutorialState(null);
-          setTutorialOutroOpen(false);
-        }
         syncCoopRoomCodeToUrlAndStorage(room.id);
         const activeIds = new Set(room.players.map((p) => p.id));
         setCoopPartyMembers((prev) =>
@@ -1737,154 +1635,80 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         return;
       }
       syncCoopRoomCodeToUrlAndStorage(null);
-      const hadActiveCoopRun = Boolean(coopSessionRef.current);
-      const saved = solo.current;
-      solo.current = null;
-      coopSessionRef.current = null;
-      coopTeammatesRef.current = [];
-      coopHasLivingRef.current = false;
-      coopPartySignatureRef.current = "";
-      activeCoopRunIdRef.current = null;
-      activeCoopSeedRef.current = undefined;
-      localRecoveryPendingRef.current = false;
-      syncCoopTowerVotes([]);
-      setCoopPartyMembers([]);
-
-      if (hadActiveCoopRun) {
-        const coopGame = gameplayRef.current;
-        const wasInWilds = zoneRef.current === "wilds";
-        const metaFlags = unlockRelicsInFlags(
+      const hadActiveCoopRun = coopSessionRef.current !== null;
+      clearCoopRun();
+      if (!hadActiveCoopRun) return;
+      const coopGame = gameplayRef.current;
+      const wasInWilds = zoneRef.current === "wilds";
+      const metaFlags = unlockRelicsInFlags(
+        {
+          ...(progressionRef.current?.metaFlags ?? {}),
+          ...(coopGame.worldFlags ?? {}),
+        },
+        wasInWilds ? coopGame.collectedItems.map((i) => i.id) : [],
+      );
+      const metaWallet = {
+        ...(progressionRef.current?.metaWallet ?? {}),
+        ...(coopGame.wallet ?? {}),
+      };
+      const completed = coopGame.runStatus === "victory";
+      const nextRunsCompleted =
+        (progressionRef.current?.runsCompleted ?? 0) + (completed ? 1 : 0);
+      const townGameplay = createHomeTownGameplayState(
+        metaFlags,
+        metaWallet,
+        nextRunsCompleted,
+        DEFAULT_WANDERER_CONFIG,
+        coopGame.backpack,
+      );
+      if (townGameplay.backpack) {
+        saveContainerToStorage(PACK_STORAGE_KEY, townGameplay.backpack);
+      }
+      saveWeaponArsenalToStorage(undefined);
+      handleResetActionSlotOrder();
+      movePlayerToMap({
+        gameplay: townGameplay,
+        mapId: "haven",
+        position: HOME_TOWN_SPAWN,
+      });
+      if (activeSlotIdRef.current && buildActiveSlotSnapshotRef.current) {
+        const slotSnapshot = buildActiveSlotSnapshotRef.current(
+          activeSlotIdRef.current,
           {
-            ...(progressionRef.current?.metaFlags ?? {}),
-            ...(coopGame.worldFlags ?? {}),
-          },
-          wasInWilds ? coopGame.collectedItems.map((i) => i.id) : [],
-        );
-        const metaWallet = {
-          ...(progressionRef.current?.metaWallet ?? {}),
-          ...(coopGame.wallet ?? {}),
-        };
-        const completed = coopGame.runStatus === "victory";
-        const nextRunsCompleted =
-          (progressionRef.current?.runsCompleted ?? 0) + (completed ? 1 : 0);
-        const townGameplay = createHomeTownGameplayState(
-          metaFlags,
-          metaWallet,
-          nextRunsCompleted,
-          DEFAULT_WANDERER_CONFIG,
-          coopGame.backpack,
-        );
-        if (townGameplay.backpack) {
-          saveContainerToStorage(PACK_STORAGE_KEY, townGameplay.backpack);
-        }
-        saveWeaponArsenalToStorage(undefined);
-        handleResetActionSlotOrder();
-        gameplayRef.current = townGameplay;
-        stateRef.current = createManualStartState(
-          homeWorld.bounds,
-          HOME_TOWN_SPAWN,
-        );
-        fogRef.current = createFogOfWar(
-          homeWorld.bounds,
-          HOME_TOWN_SPAWN,
-          DEFAULT_FOG_REVEAL_RADIUS,
-        );
-        zoneRef.current = "home";
-        setZone("home");
-        cameraRef.current = createInitialCamera(HOME_TOWN_SPAWN);
-        if (activeSlotIdRef.current && buildActiveSlotSnapshotRef.current) {
-          const slotSnapshot = buildActiveSlotSnapshotRef.current(
-            activeSlotIdRef.current,
-            {
-              activeRunSnapshot: null,
-              backpack: townGameplay.backpack,
-              currentZone: "home",
-              metaFlags,
-              metaWallet,
-              playerX: HOME_TOWN_SPAWN.x,
-              playerY: HOME_TOWN_SPAWN.y,
-              regionName: "Haven Town Square",
-              runsCompleted: nextRunsCompleted,
-              weaponArsenal: undefined,
-            },
-          );
-          saveSaveSlot(slotSnapshot);
-          progressionRef.current = slotSnapshot.progression;
-        }
-        void clientServiceCallers.wanderersProgression
-          .returnHome({
-            bossesDefeated: coopGame.runStats.bossDefeated ? 1 : 0,
-            completed,
-            enemiesDefeated: coopGame.runStats.enemiesDefeated,
-            homeSpawnX: HOME_TOWN_SPAWN.x,
-            homeSpawnY: HOME_TOWN_SPAWN.y,
-            levelReached: coopGame.level,
+            activeRunSnapshot: null,
+            backpack: townGameplay.backpack,
+            currentZone: "home",
             metaFlags,
             metaWallet,
-          })
-          .then((res) => {
-            if (!isServiceError(res) && !activeSlotIdRef.current) {
-              progressionRef.current = res;
-            }
-          });
-        return;
-      }
-
-      if (!saved) return;
-      gameplayRef.current = saved.game;
-      stateRef.current = saved.actor;
-      fogRef.current = saved.fog;
-      zoneRef.current = saved.zone;
-      setZone(saved.zone);
-      cameraRef.current = createInitialCamera(saved.actor.position);
-    },
-    onRunStarted: (snapshot) => {
-      const nextRunId = snapshot?.roomState.runId ?? null;
-      const targetZone: WanderersZone = snapshot?.roomState.zone ?? "wilds";
-      syncCoopTowerVotes(snapshot?.roomState.towerVotePlayerIds ?? []);
-      const alreadyInitialized =
-        coopSessionRef.current !== null &&
-        nextRunId !== null &&
-        activeCoopRunIdRef.current === nextRunId &&
-        zoneRef.current === targetZone;
-      if (!alreadyInitialized) {
-        const memberIds = Object.keys(snapshot?.roomState.members ?? {});
-        const partySize = Math.max(
-          1,
-          snapshot?.roomState.partySize ?? memberIds.length,
+            playerX: HOME_TOWN_SPAWN.x,
+            playerY: HOME_TOWN_SPAWN.y,
+            regionName: "Haven Town Square",
+            runsCompleted: nextRunsCompleted,
+            weaponArsenal: undefined,
+          },
         );
-        const seatIndex = Math.max(0, memberIds.indexOf(localPlayer.id));
-        localRecoveryPendingRef.current = false;
-        if (targetZone === "home") {
-          enterOnlineHome(
-            partySize,
-            snapshot?.roomState.seed,
-            seatIndex,
-            nextRunId,
-          );
-          if (snapshot?.coopPlayers?.[localPlayer.id]) {
-            applyLocalRecoveryFromSnapshot(snapshot);
-          }
-        } else {
-          enterOnlineWilds(
-            partySize,
-            snapshot?.roomState.seed,
-            seatIndex,
-            nextRunId,
-          );
-          if (snapshot && coopSessionRef.current) {
-            gameplayRef.current = applyCoopRecoverySnapshot(
-              coopSessionRef.current,
-              gameplayRef.current,
-              snapshot,
-              isHostRef.current,
-            );
-            if (snapshot.coopPlayers?.[localPlayer.id]) {
-              applyLocalRecoveryFromSnapshot(snapshot);
-            }
-          }
-        }
+        saveSaveSlot(slotSnapshot);
+        progressionRef.current = slotSnapshot.progression;
       }
+      void clientServiceCallers.wanderersProgression
+        .returnHome({
+          bossesDefeated: coopGame.runStats.bossDefeated ? 1 : 0,
+          completed,
+          enemiesDefeated: coopGame.runStats.enemiesDefeated,
+          homeSpawnX: HOME_TOWN_SPAWN.x,
+          homeSpawnY: HOME_TOWN_SPAWN.y,
+          levelReached: coopGame.level,
+          metaFlags,
+          metaWallet,
+        })
+        .then((res) => {
+          if (!isServiceError(res) && !activeSlotIdRef.current) {
+            progressionRef.current = res;
+          }
+        });
+    },
+    // `onSnapshot` has already entered the run by the time this fires.
+    onRunStarted: () => {
       setEnterWildsConfirmOpen(false);
       setCoopOpen(false);
       setMenuOpen(false);
@@ -1896,109 +1720,45 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     },
     onSnapshot: (snapshot) => {
       if (snapshot.roomState.mode !== "coop-wilds") return;
-      const nextRunId = snapshot.roomState.runId ?? null;
-      const targetZone: WanderersZone = snapshot.roomState.zone ?? "wilds";
-      syncCoopTowerVotes(snapshot.roomState.towerVotePlayerIds ?? []);
-      const zoneChanged = zoneRef.current !== targetZone;
-      const shouldRecoverLocal =
-        !coopSessionRef.current ||
-        localRecoveryPendingRef.current ||
-        zoneChanged ||
-        (nextRunId !== null && activeCoopRunIdRef.current !== nextRunId);
-      if (
-        !coopSessionRef.current ||
-        zoneChanged ||
-        (nextRunId !== null && activeCoopRunIdRef.current !== nextRunId)
-      ) {
-        const memberIds = Object.keys(snapshot.roomState.members);
-        const seatIndex = Math.max(0, memberIds.indexOf(localPlayer.id));
-        if (targetZone === "home") {
-          enterOnlineHome(
-            Math.max(1, snapshot.roomState.partySize ?? memberIds.length),
-            snapshot.roomState.seed,
-            seatIndex,
-            nextRunId,
-          );
-        } else {
-          enterOnlineWilds(
-            Math.max(1, snapshot.roomState.partySize ?? memberIds.length),
-            snapshot.roomState.seed,
-            seatIndex,
-            nextRunId,
-          );
-          setEnterWildsConfirmOpen(false);
-          setChestOpen(false);
-          setNpcModalOpen(false);
-          setNpcStatusMessage(null);
-          setSanctumLoadoutTab(null);
-          setMetaWorkshopMode(null);
-          setMerchantOpen(false);
-          setMetaStatusMessage(null);
-          closeJournal();
-        }
-      }
-      if (coopSessionRef.current) {
-        if (targetZone === "wilds") {
-          gameplayRef.current = applyCoopRecoverySnapshot(
-            coopSessionRef.current,
-            gameplayRef.current,
-            snapshot,
-            isHostRef.current,
-          );
-        }
-        if (shouldRecoverLocal) {
-          localRecoveryPendingRef.current = false;
-          if (
-            snapshot.coopPlayers?.[localPlayer.id] ||
-            targetZone === "wilds"
-          ) {
-            applyLocalRecoveryFromSnapshot(snapshot);
-          }
-        }
-        const regionName =
-          targetZone === "home"
-            ? "Haven Town Square"
-            : getRegionName(stateRef.current.position, wildsWorld);
-        confirmStartupLocation(
-          resolveStartupDestination({
-            isCoop: true,
-            position: stateRef.current.position,
-            regionName,
-            zone: targetZone,
-          }),
+      syncCoopTowerVotes(snapshot.roomState.towerVotePlayerIds);
+      const moved = followServerRun(snapshot.roomState);
+      const session = coopSessionRef.current;
+      if (!session) return;
+      const { zone: snapshotZone } = describeCoopRun(
+        snapshot.roomState,
+        localPlayer.id,
+      );
+      if (snapshotZone === "wilds") {
+        gameplayRef.current = applyCoopRecoverySnapshot(
+          session,
+          gameplayRef.current,
+          snapshot,
+          isHostRef.current,
         );
       }
+      if (moved || localRecoveryPendingRef.current) {
+        localRecoveryPendingRef.current = false;
+        applyLocalRecoveryFromSnapshot(snapshot);
+      }
+      confirmStartupLocation(
+        resolveStartupDestination({
+          isCoop: true,
+          position: stateRef.current.position,
+          regionName:
+            snapshotZone === "home"
+              ? "Haven Town Square"
+              : getRegionName(stateRef.current.position, wildsWorld),
+          zone: snapshotZone,
+        }),
+      );
     },
     onStateReconciled: (net) => {
       const room = net.roomState;
-      if (!room?.runId) return;
-      const targetZone: WanderersZone = room.zone ?? "wilds";
-      syncCoopTowerVotes(room.towerVotePlayerIds ?? []);
-      if (
-        !coopSessionRef.current ||
-        zoneRef.current !== targetZone ||
-        activeCoopRunIdRef.current !== room.runId
-      ) {
-        // `onStateReconciled` often arrives before `onSnapshot` after refresh;
-        // mark local recovery pending so the incoming snapshot restores saved position.
+      if (!room?.runId || room.mode !== "coop-wilds") return;
+      syncCoopTowerVotes(room.towerVotePlayerIds);
+      if (followServerRun(room)) {
+        // Room state can arrive before the snapshot holding the saved position.
         localRecoveryPendingRef.current = true;
-        const memberIds = Object.keys(room.members);
-        const seatIndex = Math.max(0, memberIds.indexOf(localPlayer.id));
-        if (targetZone === "home") {
-          enterOnlineHome(
-            Math.max(1, room.partySize ?? memberIds.length),
-            room.seed,
-            seatIndex,
-            room.runId,
-          );
-        } else {
-          enterOnlineWilds(
-            Math.max(1, room.partySize ?? memberIds.length),
-            room.seed,
-            seatIndex,
-            room.runId,
-          );
-        }
       }
       if (room.phase === "wiped" && gameplayRef.current.runStatus !== "dead") {
         gameplayRef.current = { ...gameplayRef.current, runStatus: "dead" };
@@ -2088,55 +1848,32 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           wildsWorld.bounds,
           WILDS_ORIGIN_SPAWN,
         );
-        if (record.activeRunSnapshot) {
-          const restored = hydrateActiveRunSnapshot(
-            record.activeRunSnapshot,
-            baseWilds,
-            baseWanderer,
-            wildsWorld.bounds,
-          );
-          gameplayRef.current = restored.gameplay;
-          stateRef.current = restored.wanderer;
-          fogRef.current = restored.fog;
-          cameraRef.current = createInitialCamera(restored.wanderer.position);
-        } else {
-          const safePos = resolveWorldPosition(
-            { x: record.playerX, y: record.playerY },
-            wildsWorld,
-          );
-          gameplayRef.current = baseWilds;
-          stateRef.current = createManualStartState(wildsWorld.bounds, safePos);
-          fogRef.current = createFogOfWar(
-            wildsWorld.bounds,
-            safePos,
-            DEFAULT_FOG_REVEAL_RADIUS,
-          );
-          cameraRef.current = createInitialCamera(safePos);
-        }
+        // Without a run snapshot nothing proves the position is a Tower one.
+        const restored = record.activeRunSnapshot
+          ? hydrateActiveRunSnapshot(
+              record.activeRunSnapshot,
+              baseWilds,
+              baseWanderer,
+              wildsWorld.bounds,
+            )
+          : { fog: undefined, gameplay: baseWilds, wanderer: baseWanderer };
+        movePlayerToMap({
+          actor: restored.wanderer,
+          fog: restored.fog,
+          gameplay: syncTowerRoomDoorNpcs(restored.gameplay),
+          mapId: "tower",
+          position: restored.wanderer.position,
+        });
         if (gameplayRef.current.evolutionFormId) {
           ensureBranchHeroVisualSetRegistered(
             gameplayRef.current.evolutionFormId,
           );
         }
-        gameplayRef.current = syncTowerRoomDoorNpcs(gameplayRef.current);
-        const restoredRegionName = getRegionName(
-          stateRef.current.position,
-          wildsWorld,
-        );
-        zoneRef.current = "wilds";
-        setZone("wilds");
-        setHud(
-          createInitialHud(
-            getExploredPercent(fogRef.current),
-            restoredRegionName,
-            stateRef.current.position,
-          ),
-        );
         confirmStartupLocation(
           resolveStartupDestination({
             isCoop: false,
             position: stateRef.current.position,
-            regionName: restoredRegionName,
+            regionName: getRegionName(stateRef.current.position, wildsWorld),
             zone: "wilds",
           }),
         );
@@ -2146,8 +1883,6 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           record.runsCompleted,
         );
         setOverworldUnlocked(unlocked);
-        overworldScreenRef.current = "none";
-        setOverworldScreen("none");
         const safeHomePos = resolveWorldPosition(
           { x: record.playerX, y: record.playerY },
           homeWorld,
@@ -2159,30 +1894,15 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           DEFAULT_WANDERER_CONFIG,
           preservedPack,
         );
-        gameplayRef.current = unlocked
-          ? attachHavenEastExitNpcs(baseHomeGameplay)
-          : baseHomeGameplay;
         saveWeaponArsenalToStorage(undefined);
         handleResetActionSlotOrder();
-        stateRef.current = createManualStartState(
-          homeWorld.bounds,
-          safeHomePos,
-        );
-        fogRef.current = createFogOfWar(
-          homeWorld.bounds,
-          safeHomePos,
-          DEFAULT_FOG_REVEAL_RADIUS,
-        );
-        cameraRef.current = createInitialCamera(safeHomePos);
-        zoneRef.current = "home";
-        setZone("home");
-        setHud(
-          createInitialHud(
-            getExploredPercent(fogRef.current),
-            "Haven Town Square",
-            safeHomePos,
-          ),
-        );
+        movePlayerToMap({
+          gameplay: unlocked
+            ? attachHavenEastExitNpcs(baseHomeGameplay)
+            : baseHomeGameplay,
+          mapId: "haven",
+          position: safeHomePos,
+        });
         confirmStartupLocation(
           resolveStartupDestination({
             isCoop: false,
@@ -2201,6 +1921,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       confirmStartupLocation,
       handleResetActionSlotOrder,
       homeWorld,
+      movePlayerToMap,
       wildsWorld,
     ],
   );
@@ -2300,36 +2021,51 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       window.removeEventListener("beforeunload", savePos);
     };
   }, [multiplayer.room?.id, multiplayer.serverState?.runId]);
-  const activeTeammatesRef = coopSessionRef.current
-    ? coopTeammatesRef
-    : multiplayer.teammatesRef;
-  const activeHasLivingRef = coopSessionRef.current
-    ? coopHasLivingRef
-    : multiplayer.hasLivingTeammatesRef;
   const online =
     multiplayer.isOnlineRoom && multiplayer.serverState?.runId
       ? multiplayer
       : undefined;
-  const world = tutorialState
-    ? tutorialWorld
-    : overworldScreen === "wilds"
-      ? overworldWildsWorld
-      : overworldScreen === "bramblewick"
-        ? bramblewickWorld
-        : zone === "wilds"
-          ? wildsWorld
-          : homeWorld;
-  const [hud, setHud] = useState<WandererHudSnapshot>(() =>
-    createInitialHud(
-      getExploredPercent(fogRef.current),
-      "Haven Town Square",
-      HOME_TOWN_SPAWN,
-    ),
-  );
+  const mapId = resolvePlayerMapId({
+    inTutorial: tutorialState !== null,
+    overworldScreen,
+    zone,
+  });
+  const world = worldsByMapId[mapId];
   useEffect(() => {
     if (startupState.phase === "locating") return;
     audio.setMusicRegion(hud.regionName);
   }, [audio.setMusicRegion, hud.regionName, startupState.phase]);
+
+  /** Gate the first draw, including automatic stairs, interaction stairs and reconnects. */
+  const canDrawArea = useCallback(
+    (map: PlayerMapId, position: GridPoint) => {
+      if (showTitleScreen || startupPhaseRef.current === "locating")
+        return false;
+      const key = areaKey(map, position.x);
+      if (areaLoad.current?.key === key) return areaLoad.current.ready;
+      areaLoad.current = { key, ready: false };
+      const regionName =
+        getSingleRegionName(map) ?? getRegionName(position, wildsWorld);
+      const destination = resolveStartupDestination({
+        isCoop: Boolean(coopSessionRef.current),
+        position,
+        regionName,
+        zone: getPlayerMapFlags(map).zone,
+      });
+      if (map !== "tower" && map !== "haven") {
+        Object.assign(destination, {
+          eyebrow: "THE WANDERERS",
+          regionName,
+          subtitle: "Preparing the area…",
+          title: regionName,
+        });
+      }
+      setAssetProgress(0);
+      setStartupState({ destination, phase: "loading", rejoiningCoop: false });
+      return false;
+    },
+    [showTitleScreen, wildsWorld],
+  );
 
   // Startup / refresh loading curtain lifecycle:
   // 1) Guard against stalled network while locating
@@ -2357,46 +2093,55 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     }
 
     if (startupState.phase === "loading") {
-      if (startupState.destination?.zone === "wilds") {
-        getTowerTerrainImages();
-        getSanctumTerrainImages();
-        getMossrootTerrainImages();
-        getFrostTerrainImages();
-      }
-      if (gameplayRef.current.evolutionFormId) {
-        ensureBranchHeroVisualSetRegistered(
-          gameplayRef.current.evolutionFormId,
-        );
-      }
-
+      const request = areaLoad.current;
+      if (
+        !startupState.destination ||
+        !request ||
+        request.ready ||
+        showTitleScreen
+      )
+        return;
+      const map = getLiveMapId();
+      const x = stateRef.current.position.x;
+      if (request.key !== areaKey(map, x)) return;
+      const party = Object.values(coopSessionRef.current?.remotePlayers ?? {});
+      const tasks = areaAssetTasks(
+        map,
+        x,
+        gameplayRef.current,
+        party.map((peer) => peer.state.evolutionFormId),
+      );
       let cancelled = false;
-      let framesPainted = false;
-      let minElapsed = false;
-      let frameA = 0;
-      let frameB = 0;
-
-      const tryReveal = () => {
-        if (cancelled || !framesPainted || !minElapsed) return;
-        setStartupState((prev) => advanceStartupPhase(prev, "revealing"));
+      let completed = 0;
+      let paint = 0;
+      const current = () => !cancelled && areaLoad.current === request;
+      const progress = () => {
+        completed++;
+        if (current())
+          setAssetProgress(Math.floor((100 * completed) / tasks.length));
       };
-
-      frameA = window.requestAnimationFrame(() => {
-        frameB = window.requestAnimationFrame(() => {
-          framesPainted = true;
-          tryReveal();
+      const decoded = Promise.all(
+        tasks.map((task) => task.then(progress, progress)),
+      );
+      let minimum = 0;
+      const dwell = new Promise<void>((resolve) => {
+        minimum = window.setTimeout(resolve, STARTUP_LOADING_MIN_MS);
+      });
+      // Slow downloads must not reveal the floor early. Failed files settle individually.
+      void Promise.all([decoded, dwell]).then(() => {
+        if (!current()) return;
+        request.ready = true;
+        paint = requestAnimationFrame(() => {
+          paint = requestAnimationFrame(() => {
+            if (current())
+              setStartupState((prev) => advanceStartupPhase(prev, "revealing"));
+          });
         });
       });
-
-      const settleTimer = window.setTimeout(() => {
-        minElapsed = true;
-        tryReveal();
-      }, STARTUP_LOADING_MIN_MS);
-
       return () => {
         cancelled = true;
-        window.cancelAnimationFrame(frameA);
-        window.cancelAnimationFrame(frameB);
-        window.clearTimeout(settleTimer);
+        window.clearTimeout(minimum);
+        cancelAnimationFrame(paint);
       };
     }
 
@@ -2409,7 +2154,9 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
   }, [
     confirmStartupLocation,
     homeWorld,
-    startupState.destination?.zone,
+    getLiveMapId,
+    showTitleScreen,
+    startupState.destination,
     startupState.phase,
     wildsWorld,
   ]);
@@ -2492,9 +2239,10 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     ): WanderersSaveSlot => {
       const nowIso = new Date().toISOString();
       const existing = loadSaveSlot(slotId);
-      const currentZone = override?.currentZone ?? zoneRef.current;
       const g = gameplayRef.current;
       const s = stateRef.current;
+      const location = getSavableLocation(getLiveMapId(), s.position);
+      const currentZone = override?.currentZone ?? location.zone;
       const activeRunSnapshot =
         override && "activeRunSnapshot" in override
           ? (override.activeRunSnapshot ?? null)
@@ -2512,8 +2260,8 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         metaFlags: override?.metaFlags ?? g.worldFlags ?? {},
         metaWallet: override?.metaWallet ?? g.wallet ?? {},
         playerId: prevProg?.playerId ?? localPlayer.id,
-        playerX: override?.playerX ?? Math.round(s.position.x * 100) / 100,
-        playerY: override?.playerY ?? Math.round(s.position.y * 100) / 100,
+        playerX: override?.playerX ?? location.position.x,
+        playerY: override?.playerY ?? location.position.y,
         runsCompleted: override?.runsCompleted ?? prevProg?.runsCompleted ?? 0,
         runsStarted: override?.runsStarted ?? prevProg?.runsStarted ?? 0,
         schemaVersion: prevProg?.schemaVersion ?? 1,
@@ -2543,7 +2291,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         weaponArsenal,
       };
     },
-    [localPlayer.id, wildsWorld],
+    [getLiveMapId, localPlayer.id, wildsWorld],
   );
   buildActiveSlotSnapshotRef.current = buildActiveSlotSnapshot;
 
@@ -2590,9 +2338,12 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       if (!force && sig === lastSavedSigRef.current) return;
       lastSavedSigRef.current = sig;
 
-      const currentZone = zoneRef.current;
       const g = gameplayRef.current;
       const s = stateRef.current;
+      const { position: savedPosition, zone: currentZone } = getSavableLocation(
+        getLiveMapId(),
+        s.position,
+      );
       const activeRunSnapshot =
         currentZone === "wilds" && g.runStatus !== "dead"
           ? serializeActiveRunSnapshot(g, s, fogRef.current)
@@ -2604,8 +2355,8 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           currentZone,
           metaFlags: g.worldFlags ?? {},
           metaWallet: g.wallet ?? {},
-          playerX: Math.round(s.position.x * 100) / 100,
-          playerY: Math.round(s.position.y * 100) / 100,
+          playerX: savedPosition.x,
+          playerY: savedPosition.y,
         });
         saveSaveSlot(slotSnapshot);
         progressionRef.current = slotSnapshot.progression;
@@ -2617,8 +2368,8 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         currentZone,
         metaFlags: g.worldFlags ?? {},
         metaWallet: g.wallet ?? {},
-        playerX: Math.round(s.position.x * 100) / 100,
-        playerY: Math.round(s.position.y * 100) / 100,
+        playerX: savedPosition.x,
+        playerY: savedPosition.y,
       });
       if (!isServiceError(result)) {
         progressionRef.current = result;
@@ -2628,6 +2379,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       buildActiveSlotSnapshot,
       buildCheckpointSignature,
       clientServiceCallers,
+      getLiveMapId,
       online,
       showTitleScreen,
     ],
@@ -2635,7 +2387,6 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
 
   const handleEnterWilds = useCallback(() => {
     if (online) return;
-    const partySize = multiplayer.room ? multiplayer.room.players.length : 1;
     const metaFlags = {
       ...(progressionRef.current?.metaFlags ?? {}),
       ...(gameplayRef.current.worldFlags ?? {}),
@@ -2646,7 +2397,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     };
     const nextGameplay = sanitizeWildsSpawnPositions(
       createWildsGameplayState(
-        partySize,
+        1,
         releaseOverlayRef.current,
         metaFlags,
         metaWallet,
@@ -2657,24 +2408,12 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     );
     saveWeaponArsenalToStorage(undefined);
     handleResetActionSlotOrder();
-    const nextWanderer: WandererState = {
-      ...createManualStartState(wildsWorld.bounds, WILDS_ORIGIN_SPAWN),
-      health: nextGameplay.stats.maxHealth,
-      mana: nextGameplay.stats.maxMana,
-      maxHealth: nextGameplay.stats.maxHealth,
-      maxMana: nextGameplay.stats.maxMana,
-    };
-    const nextFog = createFogOfWar(
-      wildsWorld.bounds,
-      WILDS_ORIGIN_SPAWN,
-      DEFAULT_FOG_REVEAL_RADIUS,
-    );
-    gameplayRef.current = nextGameplay;
-    stateRef.current = nextWanderer;
-    cameraRef.current = createInitialCamera(WILDS_ORIGIN_SPAWN);
-    fogRef.current = nextFog;
-    zoneRef.current = "wilds";
-    setZone("wilds");
+    movePlayerToMap({
+      actor: restedActor(nextGameplay.stats),
+      gameplay: nextGameplay,
+      mapId: "tower",
+      position: WILDS_ORIGIN_SPAWN,
+    });
 
     setEvolutionOpen(false);
     setRelicRevealQueue([]);
@@ -2683,13 +2422,6 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     setNpcModalOpen(false);
     setNpcStatusMessage(null);
     setMenuOpen(false);
-    setHud(
-      createInitialHud(
-        getExploredPercent(nextFog),
-        "Origin Clearing",
-        WILDS_ORIGIN_SPAWN,
-      ),
-    );
     audio.playEffect(THE_WANDERERS_AUDIO_IDS.dodgeReady, {
       pitchJitter: 0.05,
       volumeScale: 0.9,
@@ -2697,8 +2429,8 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
 
     const initialSnapshot = serializeActiveRunSnapshot(
       nextGameplay,
-      nextWanderer,
-      nextFog,
+      stateRef.current,
+      fogRef.current,
     );
     lastSavedSigRef.current = "";
     if (activeSlotIdRef.current) {
@@ -2735,7 +2467,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     clientServiceCallers,
     closeJournal,
     handleResetActionSlotOrder,
-    multiplayer.room,
+    movePlayerToMap,
     online,
     wildsWorld,
   ]);
@@ -2747,8 +2479,8 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
    */
   const handleTeleportToRoom = useCallback(
     (roomId: string) => {
-      const wasInWilds = zoneRef.current === "wilds";
-      if (online && !wasInWilds) {
+      const wasInTower = getLiveMapId() === "tower";
+      if (online && !wasInTower) {
         gameplayRef.current = {
           ...gameplayRef.current,
           toast: {
@@ -2770,7 +2502,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         roomId,
         doorAwareWorld,
         gameplayRef.current,
-        { preserveCurrentRun: wasInWilds || Boolean(online) },
+        { preserveCurrentRun: wasInTower || Boolean(online) },
       );
       if (!result) return;
       const { gameplay: nextGameplay, room, spawnPoint } = result;
@@ -2780,32 +2512,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       const prevWanderer = stateRef.current;
       const maxHealth = nextGameplay.stats.maxHealth;
       const maxMana = nextGameplay.stats.maxMana;
-      const nextWanderer: WandererState = wasInWilds
-        ? {
-            ...prevWanderer,
-            activity: "idle",
-            dodgeBufferRemainingSeconds: 0,
-            dodgeRemainingSeconds: 0,
-            health: Math.min(maxHealth, prevWanderer.health),
-            lungeRemainingSeconds: 0,
-            mana: Math.min(maxMana, prevWanderer.mana),
-            maxHealth,
-            maxMana,
-            mode: "paused",
-            position: spawnPoint,
-            target: spawnPoint,
-            trail: [spawnPoint],
-            velocity: { x: 0, y: 0 },
-          }
-        : {
-            ...createManualStartState(wildsWorld.bounds, spawnPoint),
-            facing: prevWanderer.facing,
-            health: Math.min(maxHealth, Math.max(1, prevWanderer.health)),
-            mana: Math.min(maxMana, Math.max(0, prevWanderer.mana)),
-            maxHealth,
-            maxMana,
-          };
-      const nextFog = wasInWilds
+      const nextFog = wasInTower
         ? fogRef.current
         : createFogOfWar(
             wildsWorld.bounds,
@@ -2814,15 +2521,22 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           );
       revealFogAt(nextFog, spawnPoint, DEFAULT_FOG_REVEAL_RADIUS);
       revealFogAt(nextFog, room.center, 16);
-      gameplayRef.current = nextGameplay;
+      movePlayerToMap({
+        actor: {
+          facing: prevWanderer.facing,
+          health: Math.min(maxHealth, Math.max(1, prevWanderer.health)),
+          mana: Math.min(maxMana, Math.max(0, prevWanderer.mana)),
+          maxHealth,
+          maxMana,
+        },
+        fog: nextFog,
+        gameplay: nextGameplay,
+        mapId: "tower",
+        position: spawnPoint,
+      });
       if (coopSessionRef.current) {
         coopSessionRef.current.lastObservedGameplay = nextGameplay;
       }
-      stateRef.current = nextWanderer;
-      cameraRef.current = createInitialCamera(spawnPoint);
-      fogRef.current = nextFog;
-      zoneRef.current = "wilds";
-      setZone("wilds");
       setEvolutionOpen(false);
       closeJournal();
       setNpcModalOpen(false);
@@ -2835,7 +2549,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         volumeScale: 0.9,
       });
     },
-    [audio, closeJournal, online, wildsWorld],
+    [audio, closeJournal, getLiveMapId, movePlayerToMap, online, wildsWorld],
   );
 
   const handleReturnHome = useCallback(
@@ -2867,16 +2581,12 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         (progressionRef.current?.runsCompleted ?? 0) + (completed ? 1 : 0);
 
       // Clear co-op refs before leaving so onRoomChanged(null) won't overwrite Haven Town state
-      solo.current = null;
-      coopSessionRef.current = null;
-      coopTeammatesRef.current = [];
-      coopHasLivingRef.current = false;
-      coopPartySignatureRef.current = "";
-      activeCoopRunIdRef.current = null;
-      localRecoveryPendingRef.current = false;
-      setCoopPartyMembers([]);
+      clearCoopRun();
       if (wasOnline) {
-        void multiplayer.leaveRoom();
+        isLeavingRoomRef.current = true;
+        void multiplayer.leaveRoom().finally(() => {
+          isLeavingRoomRef.current = false;
+        });
       }
 
       // Returning home keeps only your Pack & Coins; Weapons, Gems, Level, Evolution & Relics reset
@@ -2892,8 +2602,6 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       };
       const nextUnlocked = isOverworldUnlocked(nextFlags, nextRunsCompleted);
       setOverworldUnlocked(nextUnlocked);
-      overworldScreenRef.current = "none";
-      setOverworldScreen("none");
       const rawTownGameplay = createHomeTownGameplayState(
         nextFlags,
         metaWallet,
@@ -2916,22 +2624,11 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
             },
           }
         : populatedTown;
-      const townWanderer = createManualStartState(
-        homeWorld.bounds,
-        HOME_TOWN_SPAWN,
-      );
-      const townFog = createFogOfWar(
-        homeWorld.bounds,
-        HOME_TOWN_SPAWN,
-        DEFAULT_FOG_REVEAL_RADIUS,
-      );
-
-      gameplayRef.current = townGameplay;
-      stateRef.current = townWanderer;
-      cameraRef.current = createInitialCamera(HOME_TOWN_SPAWN);
-      fogRef.current = townFog;
-      zoneRef.current = "home";
-      setZone("home");
+      movePlayerToMap({
+        gameplay: townGameplay,
+        mapId: "haven",
+        position: HOME_TOWN_SPAWN,
+      });
 
       setEvolutionOpen(false);
       setRelicRevealQueue([]);
@@ -2947,13 +2644,6 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       }
       saveWeaponArsenalToStorage(undefined);
       handleResetActionSlotOrder();
-      setHud(
-        createInitialHud(
-          getExploredPercent(townFog),
-          "Haven Town Square",
-          HOME_TOWN_SPAWN,
-        ),
-      );
       audio.playEffect(THE_WANDERERS_AUDIO_IDS.waypoint, {
         pitchJitter: 0.04,
         volumeScale: 0.9,
@@ -2996,10 +2686,11 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     [
       audio,
       buildActiveSlotSnapshot,
+      clearCoopRun,
       clientServiceCallers,
       closeJournal,
       handleResetActionSlotOrder,
-      homeWorld.bounds,
+      movePlayerToMap,
       multiplayer,
     ],
   );
@@ -3022,38 +2713,19 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         gameplayRef.current.backpack,
         DEFAULT_WANDERER_CONFIG,
       );
-      const wildsActor = createManualStartState(
-        overworldWildsWorld.bounds,
-        spawn,
-      );
-      const wildsFog = createFogOfWar(
-        overworldWildsWorld.bounds,
-        spawn,
-        DEFAULT_FOG_REVEAL_RADIUS,
-      );
-      gameplayRef.current = wildsGame;
-      stateRef.current = wildsActor;
-      cameraRef.current = createInitialCamera(spawn);
-      fogRef.current = wildsFog;
-      overworldScreenRef.current = "wilds";
-      setOverworldScreen("wilds");
-      zoneRef.current = "wilds";
-      setZone("wilds");
+      movePlayerToMap({
+        gameplay: wildsGame,
+        mapId: "wild-road",
+        position: spawn,
+      });
       setMenuOpen(false);
       setNpcModalOpen(false);
-      setHud(
-        createInitialHud(
-          getExploredPercent(wildsFog),
-          "Whispering Meadow",
-          spawn,
-        ),
-      );
       audio.playEffect(THE_WANDERERS_AUDIO_IDS.waypoint, {
         pitchJitter: 0.05,
         volumeScale: 0.9,
       });
     },
-    [audio, overworldWildsWorld.bounds],
+    [audio, movePlayerToMap],
   );
 
   /** Enters standalone Haven Town from the west exit of the Whispering Meadow road. */
@@ -3073,32 +2745,13 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         gameplayRef.current.backpack,
       ),
     );
-    const townActor = createManualStartState(
-      homeWorld.bounds,
-      HAVEN_FROM_WILDS_SPAWN,
-    );
-    const townFog = createFogOfWar(
-      homeWorld.bounds,
-      HAVEN_FROM_WILDS_SPAWN,
-      DEFAULT_FOG_REVEAL_RADIUS,
-    );
-    gameplayRef.current = townGameplay;
-    stateRef.current = townActor;
-    cameraRef.current = createInitialCamera(HAVEN_FROM_WILDS_SPAWN);
-    fogRef.current = townFog;
-    overworldScreenRef.current = "none";
-    setOverworldScreen("none");
-    zoneRef.current = "home";
-    setZone("home");
+    movePlayerToMap({
+      gameplay: townGameplay,
+      mapId: "haven",
+      position: HAVEN_FROM_WILDS_SPAWN,
+    });
     setMenuOpen(false);
     setNpcModalOpen(false);
-    setHud(
-      createInitialHud(
-        getExploredPercent(townFog),
-        "Haven Town Square",
-        HAVEN_FROM_WILDS_SPAWN,
-      ),
-    );
     if (progressionRef.current) {
       progressionRef.current = { ...progressionRef.current, metaFlags: flags };
     }
@@ -3106,7 +2759,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       pitchJitter: 0.04,
       volumeScale: 0.9,
     });
-  }, [audio, homeWorld.bounds]);
+  }, [audio, movePlayerToMap]);
 
   /** Enters standalone Bramblewick safe town from the east exit of the Wild Road. */
   const handleEnterBramblewick = useCallback(
@@ -3121,32 +2774,15 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         overridePack ?? gameplayRef.current.backpack,
         DEFAULT_WANDERER_CONFIG,
       );
-      gameplayRef.current = overrideToast
-        ? { ...result.gameplay, toast: overrideToast }
-        : result.gameplay;
-      stateRef.current = createManualStartState(
-        bramblewickWorld.bounds,
-        BRAMBLEWICK_SPAWN,
-      );
-      cameraRef.current = createInitialCamera(BRAMBLEWICK_SPAWN);
-      fogRef.current = createFogOfWar(
-        bramblewickWorld.bounds,
-        BRAMBLEWICK_SPAWN,
-        DEFAULT_FOG_REVEAL_RADIUS,
-      );
-      overworldScreenRef.current = "bramblewick";
-      setOverworldScreen("bramblewick");
-      zoneRef.current = "home";
-      setZone("home");
+      movePlayerToMap({
+        gameplay: overrideToast
+          ? { ...result.gameplay, toast: overrideToast }
+          : result.gameplay,
+        mapId: "bramblewick",
+        position: BRAMBLEWICK_SPAWN,
+      });
       setMenuOpen(false);
       setNpcModalOpen(false);
-      setHud(
-        createInitialHud(
-          getExploredPercent(fogRef.current),
-          "Bramblewick Square",
-          BRAMBLEWICK_SPAWN,
-        ),
-      );
       if (progressionRef.current) {
         progressionRef.current = {
           ...progressionRef.current,
@@ -3171,7 +2807,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         volumeScale: 0.95,
       });
     },
-    [audio, bramblewickWorld.bounds, buildActiveSlotSnapshot],
+    [audio, buildActiveSlotSnapshot, movePlayerToMap],
   );
 
   /** Handles dying on the Whispering Meadow wild road: loses Pack & wakes in previous town. */
@@ -3205,28 +2841,11 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         penalty.emptyBackpack,
       ),
     );
-    gameplayRef.current = { ...townGameplay, toast: deathToast };
-    stateRef.current = createManualStartState(
-      homeWorld.bounds,
-      HOME_TOWN_SPAWN,
-    );
-    cameraRef.current = createInitialCamera(HOME_TOWN_SPAWN);
-    fogRef.current = createFogOfWar(
-      homeWorld.bounds,
-      HOME_TOWN_SPAWN,
-      DEFAULT_FOG_REVEAL_RADIUS,
-    );
-    overworldScreenRef.current = "none";
-    setOverworldScreen("none");
-    zoneRef.current = "home";
-    setZone("home");
-    setHud(
-      createInitialHud(
-        getExploredPercent(fogRef.current),
-        "Haven Town Square",
-        HOME_TOWN_SPAWN,
-      ),
-    );
+    movePlayerToMap({
+      gameplay: { ...townGameplay, toast: deathToast },
+      mapId: "haven",
+      position: HOME_TOWN_SPAWN,
+    });
     if (activeSlotIdRef.current) {
       saveSaveSlot(
         buildActiveSlotSnapshot(activeSlotIdRef.current, {
@@ -3244,12 +2863,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       pitchJitter: 0.05,
       volumeScale: 0.9,
     });
-  }, [
-    audio,
-    buildActiveSlotSnapshot,
-    handleEnterBramblewick,
-    homeWorld.bounds,
-  ]);
+  }, [audio, buildActiveSlotSnapshot, handleEnterBramblewick, movePlayerToMap]);
 
   /** Admin helper to immediately open or close Haven Town's East Gate exit. */
   const handleToggleOverworld = useCallback(() => {
@@ -3264,8 +2878,6 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       [OVERWORLD_FLAG_UNLOCKED]: nextUnlocked,
     };
     setOverworldUnlocked(nextUnlocked);
-    overworldScreenRef.current = "none";
-    setOverworldScreen("none");
     const safePos = resolveWorldPosition(stateRef.current.position, homeWorld);
     const baseTown = createHomeTownGameplayState(
       nextFlags,
@@ -3274,7 +2886,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       DEFAULT_WANDERER_CONFIG,
       gameplayRef.current.backpack,
     );
-    gameplayRef.current = nextUnlocked
+    const nextTown = nextUnlocked
       ? {
           ...attachHavenEastExitNpcs(baseTown),
           toast: {
@@ -3286,23 +2898,12 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           },
         }
       : baseTown;
-    stateRef.current = createManualStartState(homeWorld.bounds, safePos);
-    fogRef.current = createFogOfWar(
-      homeWorld.bounds,
-      safePos,
-      DEFAULT_FOG_REVEAL_RADIUS,
-    );
-    cameraRef.current = createInitialCamera(safePos);
-    zoneRef.current = "home";
-    setZone("home");
+    movePlayerToMap({
+      gameplay: nextTown,
+      mapId: "haven",
+      position: safePos,
+    });
     setMenuOpen(false);
-    setHud(
-      createInitialHud(
-        getExploredPercent(fogRef.current),
-        "Haven Town Square",
-        safePos,
-      ),
-    );
     if (activeSlotIdRef.current) {
       const slotSnapshot = buildActiveSlotSnapshot(activeSlotIdRef.current, {
         activeRunSnapshot: null,
@@ -3315,7 +2916,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       saveSaveSlot(slotSnapshot);
       progressionRef.current = slotSnapshot.progression;
     }
-  }, [buildActiveSlotSnapshot, homeWorld, overworldUnlocked]);
+  }, [buildActiveSlotSnapshot, homeWorld, movePlayerToMap, overworldUnlocked]);
 
   /** Opens the Moonlighter-style Return Home confirmation dialog (or jumps straight into the portal transition). */
   const requestReturnHome = useCallback(
@@ -3372,23 +2973,6 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           const id = window.setTimeout(resolve, ms);
           mapTransitionTimersRef.current.push(id);
         });
-      const preloadImages = (urls: string[], maxWaitMs: number) =>
-        Promise.race([
-          Promise.all(
-            urls.map(
-              (src) =>
-                new Promise<void>((resolve) => {
-                  const img = new window.Image();
-                  img.onload = () => resolve();
-                  img.onerror = () => resolve();
-                  img.src = src;
-                  if (img.complete) resolve();
-                }),
-            ),
-          ),
-          waitMs(maxWaitMs),
-        ]);
-
       setMapTransition({
         destination,
         stageText: destination.subtitle,
@@ -3401,42 +2985,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         await waitMs(260);
         if (roadTransitionRunIdRef.current !== runId) return;
 
-        // 2. Preload destination terrain & sprite assets off the critical walk loop
-        setMapTransition((curr) =>
-          curr
-            ? {
-                ...curr,
-                stageText:
-                  destination.kind === "wilds"
-                    ? "Loading meadow terrain & creatures…"
-                    : "Loading town grounds…",
-              }
-            : null,
-        );
-        const assetUrls: string[] = [
-          "/the-wanderers/terrain/sanctum/ground-tile.webp",
-          "/the-wanderers/terrain/sanctum/path-tile.webp",
-        ];
-        if (destination.kind === "wilds") {
-          assetUrls.push(
-            "/the-wanderers/enemies/moss-slime/idle-strip.png",
-            "/the-wanderers/enemies/alpha-bramble-sprite/idle-strip.png",
-            "/the-wanderers/pickups/healing-fountain.png",
-          );
-        } else if (destination.kind === "haven") {
-          assetUrls.push(
-            "/the-wanderers/town/blacksmith-tent.png?v=3",
-            "/the-wanderers/town/gemologist-tent.png?v=3",
-            "/the-wanderers/town/merchant-tent.png?v=3",
-          );
-        }
-        await preloadImages(assetUrls, 700);
-        if (roadTransitionRunIdRef.current !== runId) return;
-
-        // 3. Swap world & gameplay state while paused behind the curtain
-        setMapTransition((curr) =>
-          curr ? { ...curr, stageText: "Preparing terrain chunks…" } : null,
-        );
+        // The destination takes over the curtain until the renderer's own assets decode.
         if (destination.kind === "wilds") {
           handleEnterOverworldWilds(destination.fromTown);
         } else if (destination.kind === "haven") {
@@ -3446,13 +2995,9 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         }
         roadTransitionCooldownUntilRef.current = Date.now() + 1400;
 
-        // 4. Wait 3 animation frames so GridPlaneCanvas primes visible chunks cleanly
-        await waitFrame();
         await waitFrame();
         await waitFrame();
         if (roadTransitionRunIdRef.current !== runId) return;
-
-        // 5. Fade out smoothly and resume gameplay
         setMapTransition((curr) => (curr ? { ...curr, visible: false } : null));
         await waitMs(280);
         if (roadTransitionRunIdRef.current !== runId) return;
@@ -3782,37 +3327,17 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     (isReplay: boolean) => {
       if (tutorialRef.current || coopSessionRef.current) return;
       beforeCave.current = gameplayRef.current;
-      const nextTutorial = createInitialTutorialState(isReplay);
-      const nextGameplay = createTutorialGameplayState();
-      const nextWanderer = createManualStartState(
-        tutorialWorld.bounds,
-        TUTORIAL_SPAWN,
-      );
-      const nextFog = createFogOfWar(
-        tutorialWorld.bounds,
-        TUTORIAL_SPAWN,
-        DEFAULT_FOG_REVEAL_RADIUS,
-      );
-      tutorialRef.current = nextTutorial;
-      setTutorialState(nextTutorial);
-      gameplayRef.current = nextGameplay;
-      stateRef.current = nextWanderer;
-      cameraRef.current = createInitialCamera(TUTORIAL_SPAWN);
-      fogRef.current = nextFog;
-      zoneRef.current = "wilds";
-      setZone("wilds");
+      movePlayerToMap({
+        gameplay: createTutorialGameplayState(),
+        mapId: "awakening-cave",
+        position: TUTORIAL_SPAWN,
+        tutorial: createInitialTutorialState(isReplay),
+      });
       setMenuOpen(false);
       closeJournal();
       setEvolutionOpen(false);
       setChestOpen(false);
       setNpcModalOpen(false);
-      setHud(
-        createInitialHud(
-          getExploredPercent(nextFog),
-          "Awakening Cave",
-          TUTORIAL_SPAWN,
-        ),
-      );
       progressionHydratedRef.current = true;
       confirmStartupLocation(
         resolveStartupDestination({
@@ -3823,7 +3348,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         }),
       );
     },
-    [closeJournal, confirmStartupLocation, tutorialWorld.bounds],
+    [closeJournal, confirmStartupLocation, movePlayerToMap],
   );
 
   const finishTutorial = useCallback(
@@ -3839,9 +3364,6 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       const metaWallet = original.wallet ?? {};
       const runsCompleted = progressionRef.current?.runsCompleted ?? 0;
       const preservedPack = getBackpackState(original);
-      tutorialRef.current = null;
-      setTutorialState(null);
-      setTutorialOutroOpen(false);
       setEvolutionCutscene(null);
 
       const townGameplay = createHomeTownGameplayState(
@@ -3852,35 +3374,19 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         preservedPack,
       );
       const exitSpawn = HOME_TOWN_CAVE_EXIT_SPAWN;
-      const townWanderer = {
-        ...createManualStartState(homeWorld.bounds, exitSpawn),
-        facing: 1 as const,
-      };
-      const townFog = createFogOfWar(
-        homeWorld.bounds,
-        exitSpawn,
-        DEFAULT_FOG_REVEAL_RADIUS,
-      );
       saveWeaponArsenalToStorage(undefined);
       handleResetActionSlotOrder();
-      gameplayRef.current = townGameplay;
-      stateRef.current = townWanderer;
-      cameraRef.current = createInitialCamera(exitSpawn);
-      fogRef.current = townFog;
-      zoneRef.current = "home";
-      setZone("home");
+      movePlayerToMap({
+        actor: { facing: 1 },
+        gameplay: townGameplay,
+        mapId: "haven",
+        position: exitSpawn,
+      });
       setMenuOpen(false);
       closeJournal();
       setEvolutionOpen(false);
       setNpcModalOpen(false);
       setNpcStatusMessage(null);
-      setHud(
-        createInitialHud(
-          getExploredPercent(townFog),
-          "Haven Town Square",
-          exitSpawn,
-        ),
-      );
       if (activeSlotIdRef.current) {
         const snapshot = buildActiveSlotSnapshot(activeSlotIdRef.current, {
           activeRunSnapshot: null,
@@ -3919,7 +3425,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       buildActiveSlotSnapshot,
       closeJournal,
       handleResetActionSlotOrder,
-      homeWorld.bounds,
+      movePlayerToMap,
     ],
   );
 
@@ -3966,6 +3472,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       setSaveSlotEntries(listSaveSlotSummaries());
       setShowTitleScreen(false);
       setMenuOpen(false);
+      areaLoad.current = null;
       setStartupState(createInitialStartupLoadState(false));
       const shouldRunTutorial =
         !existing ||
@@ -4008,10 +3515,14 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       saveSaveSlot(slotSnapshot);
       progressionRef.current = slotSnapshot.progression;
     }
-    tutorialRef.current = null;
-    beforeCave.current = null;
-    setTutorialState(null);
-    setTutorialOutroOpen(false);
+    if (tutorialRef.current) {
+      movePlayerToMap({
+        gameplay: beforeCave.current ?? createHomeTownGameplayState(),
+        mapId: "haven",
+        position: HOME_TOWN_SPAWN,
+      });
+      beforeCave.current = null;
+    }
     writeActiveSaveSlotId(null);
     activeSlotIdRef.current = null;
     progressionHydratedRef.current = false;
@@ -4030,7 +3541,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     setReturnHomeFlow(null);
     setSaveSlotEntries(listSaveSlotSummaries());
     setShowTitleScreen(true);
-  }, [buildActiveSlotSnapshot, closeJournal, online]);
+  }, [buildActiveSlotSnapshot, closeJournal, movePlayerToMap, online]);
 
   // Hydrate active save slot on refresh, or migrate legacy progress into Slot 1 on the title screen
   useEffect(() => {
@@ -5237,7 +4748,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     targetWeaponId: string,
     targetSocket: WeaponGemSocketIndex,
   ) => {
-    if (!pending || pending.kind !== "weapon") return;
+    if (pending?.kind !== "weapon") return;
     const result = extractAndInstallGemFromWeaponDrop(
       gameplayRef.current,
       stateRef.current.position,
@@ -5339,7 +4850,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
     [actionBindings, inventoryGame, inventoryPosition, pending],
   );
   const packDrop = useMemo<PackDropTarget | undefined>(() => {
-    if (!pending || pending.kind !== "gem") return undefined;
+    if (pending?.kind !== "gem") return undefined;
     const check = canPackStoreGem(inventoryGame, pending.def);
     const allBlocked = placements.every((placement) =>
       Boolean(placement.blocked),
@@ -5434,6 +4945,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         actionKeybinds={actionBindings.keybinds}
         actionSlotOrder={actionBindings.slotOrder}
         cameraRef={cameraRef}
+        canDrawArea={canDrawArea}
         characterImageSrc={characterSrc}
         config={DEFAULT_WANDERER_CONFIG}
         coopSessionRef={coopSessionRef}
@@ -5441,9 +4953,10 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         customTerrainLayers={releaseOverlay?.customTerrainLayers}
         fogRef={fogRef}
         gameplayRef={gameplayRef}
-        hasLivingTeammatesRef={activeHasLivingRef}
+        getLiveMapId={getLiveMapId}
+        hasLivingTeammatesRef={coopHasLivingRef}
         hudMovementAimRef={hudMovementAimRef}
-        liveZoneRef={zoneRef}
+        mapId={mapId}
         menuOpen={anyModalOpen}
         onCollectLoot={collectWorldLoot}
         onHudUpdate={setHud}
@@ -5464,7 +4977,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
         }
         showCoordinates={false}
         stateRef={stateRef}
-        teammatesRef={activeTeammatesRef}
+        teammatesRef={coopTeammatesRef}
         tutorialRef={tutorialRef}
         viewportSizeRef={viewportSizeRef}
         world={world}
@@ -5513,8 +5026,8 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
                         <span className={styles.partyCardName}>
                           {player.name}
                           {member?.level ? ` · Lv.${member.level}` : ""}
-                          {zone === "wilds" && member
-                            ? ` · ${getTowerFloorForX(member.position.x).shortLabel}`
+                          {mapId === "tower" && livePeer
+                            ? ` · ${getTowerFloorForX(livePeer.position.x).shortLabel}`
                             : ""}
                           {downed ? " · DOWNED" : ""}
                         </span>
@@ -6175,7 +5688,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           onNavigate={handleNavigate}
           regionName={hud.regionName}
           stateRef={stateRef}
-          teammatesRef={activeTeammatesRef}
+          teammatesRef={coopTeammatesRef}
           viewportSizeRef={viewportSizeRef}
           world={world}
         />
@@ -7724,6 +7237,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
       {/* Initial Mount / Refresh Loading Curtain */}
       {showTitleScreen ? null : (
         <WanderersLoadingScreen
+          assetProgress={assetProgress}
           heroPortraitSrc={getHeroPortraitForEvolution(
             hud.affinityPath,
             hud.evolutionFormId,
@@ -7731,7 +7245,7 @@ export function TheWanderersExperience({ onExit }: GameExperienceEntryProps) {
           state={startupState}
         />
       )}
-      {tutorialState?.introOpen && !showTitleScreen ? (
+      {tutorialState?.introOpen && !showTitleScreen && !isStartupLoading ? (
         <TutorialIntroOverlay
           onComplete={() => {
             const next = { ...tutorialState, introOpen: false };

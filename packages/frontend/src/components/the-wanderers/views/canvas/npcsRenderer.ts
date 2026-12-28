@@ -304,7 +304,7 @@ function drawInteractableSprite(
  * Resolves the hand-drawn stone block archway frame sprite from the shared LRU
  * cache, returning `null` until decoded so procedural fallback stays seamless.
  */
-function getPortalArchFrameImage(): CanvasImageSource | null {
+export function getPortalArchFrameImage(): CanvasImageSource | null {
   const origin =
     typeof window !== "undefined" &&
     window.location?.origin &&

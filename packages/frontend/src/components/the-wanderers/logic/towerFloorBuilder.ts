@@ -368,11 +368,13 @@ export function auditRadialFloorPlan(
     if (!walkable[startIdx]) return { reachedGoal: false, visitedRooms };
     const queue: number[] = [startIdx];
     visited[startIdx] = 1;
-    if (cellRoomIds[startIdx]) visitedRooms.add(cellRoomIds[startIdx]!);
+    const startRoomId = cellRoomIds[startIdx];
+    if (startRoomId) visitedRooms.add(startRoomId);
     let reachedGoal = false;
 
     for (let head = 0; head < queue.length; head += 1) {
-      const cur = queue[head]!;
+      const cur = queue[head];
+      if (cur === undefined) continue;
       if (cur === goalIdx) reachedGoal = true;
       const cr = Math.floor(cur / cols);
       const cc = cur % cols;

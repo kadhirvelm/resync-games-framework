@@ -506,7 +506,7 @@ export class WanderersRoomClient {
     events?: WanderersCoopSyncPayload["events"];
     player: WanderersCoopSyncPayload["player"];
     world?: WanderersCoopSyncPayload["world"];
-    zone?: WanderersCoopSyncPayload["zone"];
+    zone: WanderersCoopSyncPayload["zone"];
   }): Promise<WanderersCommandAck> {
     const roomId = this.room?.id;
     const runId = this.state.roomState?.runId ?? this.room?.gameState?.runId;

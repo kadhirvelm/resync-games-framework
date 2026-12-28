@@ -503,11 +503,15 @@ export class TerrainChunkCache {
           continue;
         }
 
+        const firstPoint = pathItem.points[0];
+        if (!firstPoint) continue;
         ctx.beginPath();
-        const first = toPx(pathItem.points[0]!);
+        const first = toPx(firstPoint);
         ctx.moveTo(first.x, first.y);
         for (let i = 1; i < pathItem.points.length; i += 1) {
-          const pt = toPx(pathItem.points[i]!);
+          const rawPt = pathItem.points[i];
+          if (!rawPt) continue;
+          const pt = toPx(rawPt);
           ctx.lineTo(pt.x, pt.y);
         }
         ctx.strokeStyle = pathPattern ?? "#e6d8ba";

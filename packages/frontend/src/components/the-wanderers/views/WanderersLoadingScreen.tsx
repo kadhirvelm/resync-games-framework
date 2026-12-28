@@ -11,6 +11,7 @@ import {
 import styles from "./WanderersLoadingScreen.module.scss";
 
 interface WanderersLoadingScreenProps {
+  assetProgress: number;
   /** Hero portrait URL (defaults to the base Egg Hero or confirmed evolution portrait). */
   heroPortraitSrc: string;
   /** Current startup loading state machine snapshot. */
@@ -30,6 +31,7 @@ type LoaderAccentStyle = CSSProperties & {
  * @returns Fullscreen loading overlay, or `null` once ready
  */
 export function WanderersLoadingScreen({
+  assetProgress,
   heroPortraitSrc,
   state,
 }: WanderersLoadingScreenProps) {
@@ -46,7 +48,8 @@ export function WanderersLoadingScreen({
     destination?.title ??
     (rejoiningCoop ? "Finding your party…" : "Locating your Wanderer…");
   const subtitle = destination?.subtitle ?? "Checking where you left off";
-  const progressPercent = getStartupProgressPercent(phase);
+  const progressPercent =
+    phase === "loading" ? assetProgress : getStartupProgressPercent(phase);
   const locationConfirmed = phase !== "locating";
   const worldLoaded = phase === "revealing";
 
@@ -104,7 +107,7 @@ export function WanderersLoadingScreen({
           </span>
           <span className={`${styles.step} ${areaStepClass}`}>
             <span className={styles.stepDot} />
-            Loading area
+            Loading area{phase === "loading" ? ` · ${assetProgress}%` : ""}
           </span>
         </div>
       </div>

@@ -47,7 +47,7 @@ function affinityFromSkillKey(key: string): AffinityPath {
 export function getEvolutionAbilityChargeSpec(
   abilityId: string | undefined,
 ): EvolutionAbilityChargeSpec | undefined {
-  if (!abilityId || !abilityId.startsWith("evo-class-")) return undefined;
+  if (!abilityId?.startsWith("evo-class-")) return undefined;
   return findEvolutionSkillByAbilityId(abilityId)?.pair.ability.charge;
 }
 

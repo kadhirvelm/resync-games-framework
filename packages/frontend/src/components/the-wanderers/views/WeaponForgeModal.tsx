@@ -1501,18 +1501,16 @@ export function WeaponForgeModal({
                 </>
               )
             ) : activeSlotAbility ? (
-              <>
-                <AbilityDescriptionBlock
-                  metrics={computeEvolutionKeywordMetrics(
-                    activeSlotAbility.id,
-                    gameplay,
-                  )}
-                  parts={resolveEvolutionAbilityDescriptionParts(
-                    activeSlotAbility.id,
-                    activeSlotAbility.description,
-                  )}
-                />
-              </>
+              <AbilityDescriptionBlock
+                metrics={computeEvolutionKeywordMetrics(
+                  activeSlotAbility.id,
+                  gameplay,
+                )}
+                parts={resolveEvolutionAbilityDescriptionParts(
+                  activeSlotAbility.id,
+                  activeSlotAbility.description,
+                )}
+              />
             ) : isMovementSelected ? (
               activeMovementSocketGem && selectedSocket !== null ? (
                 <>
@@ -1549,25 +1547,23 @@ export function WeaponForgeModal({
                   ) : null}
                 </>
               ) : (
-                <>
-                  <AbilityDescriptionBlock
-                    metrics={computeEvolutionKeywordMetrics(
-                      movementAbility?.id,
-                      gameplay,
-                    )}
-                    parts={
-                      movementAbility
-                        ? resolveEvolutionAbilityDescriptionParts(
-                            movementAbility.id,
-                            movementAbility.description,
-                          )
-                        : {
-                            summary:
-                              "Snappy evasive burst with brief invulnerability frames. Dodging right through an enemy attack triggers Perfect Dodge (+25 MP and +35% next-hit empower).",
-                          }
-                    }
-                  />
-                </>
+                <AbilityDescriptionBlock
+                  metrics={computeEvolutionKeywordMetrics(
+                    movementAbility?.id,
+                    gameplay,
+                  )}
+                  parts={
+                    movementAbility
+                      ? resolveEvolutionAbilityDescriptionParts(
+                          movementAbility.id,
+                          movementAbility.description,
+                        )
+                      : {
+                          summary:
+                            "Snappy evasive burst with brief invulnerability frames. Dodging right through an enemy attack triggers Perfect Dodge (+25 MP and +35% next-hit empower).",
+                        }
+                  }
+                />
               )
             ) : (
               <p className={forgeStyles.inspectorDesc}>

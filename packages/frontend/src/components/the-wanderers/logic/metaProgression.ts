@@ -850,8 +850,7 @@ export function sellAllTreasuresToMerchant(
   for (let i = 0; i < nextPack.slots.length; i += 1) {
     const slot = nextPack.slots[i];
     if (
-      !slot ||
-      slot.definition.category !== "valuable" ||
+      slot?.definition.category !== "valuable" ||
       slot.definition.sellable === false
     ) {
       continue;
@@ -876,8 +875,7 @@ export function sellAllTreasuresToMerchant(
     for (let i = 0; i < nextStash.slots.length; i += 1) {
       const slot = nextStash.slots[i];
       if (
-        !slot ||
-        slot.definition.category !== "valuable" ||
+        slot?.definition.category !== "valuable" ||
         slot.definition.sellable === false
       ) {
         continue;
@@ -1154,7 +1152,10 @@ export function buildSanctumStarterWeapon(
   const meta = getMetaProgressionState(flags);
   const base =
     getWeaponBaseById(meta.startingWeaponId) ??
-    getWeaponBaseById(STARTER_WEAPON_BASE_ID)!;
+    getWeaponBaseById(STARTER_WEAPON_BASE_ID);
+  if (!base) {
+    throw new Error(`Missing starter weapon base: ${STARTER_WEAPON_BASE_ID}`);
+  }
   return makeWeaponInstanceFromBase(base, meta.startingGemIds, "wpn-1");
 }
 

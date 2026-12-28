@@ -1,6 +1,7 @@
 import {
   type ContentRoleKind,
   createSeededRng,
+  getWanderersCoopSpawn,
   isFinitePoint,
   isRoleCoopSupported,
   normalizePoint,
@@ -169,28 +170,28 @@ const ENEMY_BASE_STATS: Record<
   sprite: { damage: 8, health: 34, speed: 3.1 },
 };
 
-/** Safe Sanctum origin spawn matching `WILDS_ORIGIN_SPAWN` in the frontend. */
-const COOP_WILDS_ORIGIN_SPAWN: WanderersPoint = { x: -233, y: 0 };
-
-const SPAWN_OFFSETS: readonly WanderersPoint[] = [
+/** Start positions inside the compact `arena` map, which is centered on `(0, 0)`. */
+const ARENA_SPAWNS: readonly WanderersPoint[] = [
   { x: -2, y: 0 },
   { x: 2, y: 0 },
   { x: -2, y: -2 },
   { x: 2, y: -2 },
 ];
 
+/**
+ * Picks a new actor's start position on the map the room is playing.
+ * @param roomState - Room mode and zone
+ * @param seatIndex - Zero-based position in the roster
+ * @returns Spawn point on that map
+ */
 function getInitialActorSpawn(
-  mode: WanderersServerRoomState["mode"],
-  index: number,
+  roomState: Pick<WanderersServerRoomState, "mode" | "zone">,
+  seatIndex: number,
 ): WanderersPoint {
-  const offset = SPAWN_OFFSETS[index] ?? { x: index * 2, y: 0 };
-  if (mode === "coop-wilds") {
-    return {
-      x: COOP_WILDS_ORIGIN_SPAWN.x + offset.x,
-      y: COOP_WILDS_ORIGIN_SPAWN.y + offset.y,
-    };
+  if (roomState.mode === "coop-wilds") {
+    return getWanderersCoopSpawn(roomState.zone ?? "home", seatIndex);
   }
-  return offset;
+  return { ...(ARENA_SPAWNS[seatIndex] ?? { x: seatIndex * 2, y: 0 }) };
 }
 
 const STATUS_FEATURE_PREFIX = "status:";
@@ -696,7 +697,7 @@ export function createWanderersRunState(options: {
     const actor = createActorRuntime(
       player.id,
       player.name,
-      getInitialActorSpawn(mode, index),
+      getInitialActorSpawn({ mode, zone: options.initialZone }, index),
     );
     actors[player.id] = actor;
     members[player.id] = toActorSummary(actor);
@@ -908,7 +909,7 @@ export function ensureActorInRun(
   const actor = createActorRuntime(
     player.id,
     player.name,
-    getInitialActorSpawn(state.roomState.mode, index),
+    getInitialActorSpawn(state.roomState, index),
   );
   state.actors[player.id] = actor;
   if (!state.credits.actorStats[player.id]) {

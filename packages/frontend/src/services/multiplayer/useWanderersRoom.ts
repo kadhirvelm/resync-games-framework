@@ -184,7 +184,7 @@ export interface UseWanderersRoomResult {
     events?: WanderersCoopSyncPayload["events"];
     player: WanderersCoopSyncPayload["player"];
     world?: WanderersCoopSyncPayload["world"];
-    zone?: WanderersCoopSyncPayload["zone"];
+    zone: WanderersCoopSyncPayload["zone"];
   }) => Promise<WanderersCommandAck>;
   /** React snapshot of remote party members for HUD strips. */
   teammates: CoopPartyMember[];
@@ -744,7 +744,7 @@ export function useWanderersRoom(
       events?: WanderersCoopSyncPayload["events"];
       player: WanderersCoopSyncPayload["player"];
       world?: WanderersCoopSyncPayload["world"];
-      zone?: WanderersCoopSyncPayload["zone"];
+      zone: WanderersCoopSyncPayload["zone"];
     }) => {
       const activeClient = clientRef.current;
       if (!activeClient) {

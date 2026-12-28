@@ -537,3 +537,8 @@ function drawMouseLeftClickGlyph(
   c.stroke();
   c.restore();
 }
+
+/** Starts all cave paintings, including those beyond the first gate. */
+export function cavePaintings(): HTMLImageElement[] {
+  return ["room", "river", "shrine", "bridge"].map(cavePlate);
+}
