@@ -13,6 +13,7 @@ import { type GridPoint, type WandererState } from "../wandererSimulation";
 import {
   type CapturedEnemyAoe,
   captureCoopGameplayDiff,
+  captureCoopVisualDiff,
   flushLocalGameplayDiff,
 } from "./gameplayDiff";
 import { applyHostWorldCheckpoint, isStaleWorld } from "./guestWorld";
@@ -57,17 +58,26 @@ export function observeAndStepCoopTick(
   hasLivingTeammates: boolean;
   teammates: CoopPartyMember[];
 } {
-  if (!options.inHomeTown && session.lastObservedGameplay) {
-    captureCoopGameplayDiff(
-      session,
-      session.lastObservedGameplay,
-      currentGame,
-      {
-        capturedEnemyAoes: options.capturedEnemyAoes,
-        isHost: options.isHost,
-        nowMs: options.nowMs,
-      },
-    );
+  if (session.lastObservedGameplay) {
+    if (options.inHomeTown) {
+      captureCoopVisualDiff(
+        session,
+        session.lastObservedGameplay,
+        currentGame,
+        options.nowMs,
+      );
+    } else {
+      captureCoopGameplayDiff(
+        session,
+        session.lastObservedGameplay,
+        currentGame,
+        {
+          capturedEnemyAoes: options.capturedEnemyAoes,
+          isHost: options.isHost,
+          nowMs: options.nowMs,
+        },
+      );
+    }
   }
   const nowMs = options.nowMs ?? performance.now();
   session.lastObservedAtMs = nowMs;
@@ -120,6 +130,14 @@ export function applyIncomingCoopFrame(
 ): { gameplay: GameplayState; wanderer: WandererState } {
   if (!inHomeTown) {
     flushLocalGameplayDiff(session, game, isHost);
+  } else if (session.lastObservedGameplay) {
+    // Casts made since the last tick would otherwise vanish into the new baseline.
+    captureCoopVisualDiff(
+      session,
+      session.lastObservedGameplay,
+      game,
+      session.lastObservedAtMs,
+    );
   }
   let workingGame = game;
   let workingActor = actor;
@@ -173,7 +191,33 @@ export function applyIncomingCoopFrame(
         localRevivingThisPeer
           ? Math.max(existing.state.reviveProgress, frame.player.reviveProgress)
           : frame.player.reviveProgress;
+      const preservedVisuals =
+        frame.player.visualsKeep && !frame.player.visuals
+          ? existing?.state.visuals
+          : frame.player.visuals;
+      const visualsReceivedAtMs =
+        frame.player.visualsKeep && !frame.player.visuals
+          ? (existing?.visualsReceivedAtMs ?? existing?.receivedAtMs)
+          : frame.player.visuals
+            ? arrivedAtMs
+            : undefined;
+      const lostHealth =
+        existing !== undefined &&
+        frame.player.status === "alive" &&
+        frame.player.health < existing.state.health;
+      const hurtFlashUntilMs = lostHealth
+        ? arrivedAtMs + 220
+        : existing?.hurtFlashUntilMs;
+      const hasIncomingCast = frame.events.some(
+        (ev) => ev.kind === "vfx-cast" && ev.actorId === frame.player.id,
+      );
+      const attackUntilMs = hasIncomingCast
+        ? arrivedAtMs + 180
+        : existing?.attackUntilMs;
       session.remotePlayers[frame.player.id] = {
+        attackUntilMs,
+        hurtFlashUntilMs,
+        receivedAtMs: arrivedAtMs,
         renderPosition: nextRenderPos,
         state: ignoreStaleDowned
           ? {
@@ -181,8 +225,16 @@ export function applyIncomingCoopFrame(
               health: existing.state.health,
               reviveProgress: 0,
               status: "alive",
+              visuals: preservedVisuals,
+              visualsKeep: undefined,
             }
-          : { ...frame.player, reviveProgress: nextReviveProgress },
+          : {
+              ...frame.player,
+              reviveProgress: nextReviveProgress,
+              visuals: preservedVisuals,
+              visualsKeep: undefined,
+            },
+        visualsReceivedAtMs,
       };
 
       // Broadcast hand-drawn in-world Evolution burst VFX when a teammate evolves!
@@ -237,11 +289,62 @@ export function applyIncomingCoopFrame(
           ],
           nextEffectId: fxId + 2,
         };
+      } else if (
+        existing !== undefined &&
+        frame.player.level > existing.state.level
+      ) {
+        const fxId = workingGame.nextEffectId;
+        workingGame = {
+          ...workingGame,
+          activeEffects: [
+            ...workingGame.activeEffects,
+            {
+              affinity: frame.player.affinityPath,
+              angle: 0,
+              color: "#facc15",
+              durationSeconds: 0.55,
+              id: `coop-lvl-${frame.player.id}-${fxId}`,
+              kind: "levelup",
+              origin: { ...nextRenderPos },
+              radius: 2.2,
+              remainingSeconds: 0.55,
+            },
+          ],
+          floatingTexts: [
+            ...workingGame.floatingTexts,
+            {
+              color: "#facc15",
+              durationSeconds: 1.15,
+              emphasis: "heavy",
+              id: `coop-lvl-txt-${frame.player.id}-${fxId + 1}`,
+              point: { x: nextRenderPos.x, y: nextRenderPos.y + 0.6 },
+              remainingSeconds: 1.15,
+              text: `${frame.player.name} LV.${frame.player.level}!`,
+            },
+          ],
+          nextEffectId: fxId + 2,
+        };
       }
     }
   }
 
   if (inHomeTown) {
+    for (const ev of frame.events) {
+      if (ev.kind !== "vfx-cast" && ev.kind !== "party-sound") continue;
+      if (!markEventProcessed(session, ev.eventId)) continue;
+      const applied = applySingleCoopEvent(
+        {
+          actor: workingActor,
+          game: workingGame,
+          isHost,
+          resolveCollision,
+          session,
+        },
+        ev,
+      );
+      workingGame = applied.gameplay;
+      workingActor = applied.wanderer;
+    }
     session.lastObservedGameplay = workingGame;
     return { gameplay: workingGame, wanderer: workingActor };
   }

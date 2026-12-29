@@ -4071,7 +4071,10 @@ export function stepGameplayLoop(
     if (owner && !shotRuntime[id]) shotRuntime[id] = owner;
   }
   const directHits = rangedStep.hits.filter(
-    (h) => h.sourceKind !== "satellite",
+    (h) =>
+      h.sourceKind !== "satellite" &&
+      // Copies of a teammate's shot are only drawn; their owner reports the damage.
+      !h.projectileId.startsWith("coop-proj-"),
   );
   const powerLabHits = directHits.filter((h) => shotRuntime[h.projectileId]);
   const standardRangedHits = directHits.filter(

@@ -2,6 +2,7 @@
 
 import type { WanderersZone } from "@resync-game-framework/api";
 import {
+  BookOpen,
   Compass,
   Crown,
   Gamepad2,
@@ -32,12 +33,19 @@ import {
   validateActionKeyCode,
 } from "../logic/actionBindings";
 import {
+  type CompendiumCategory,
+  type CompendiumState,
+  createEmptyCompendiumState,
+  summarizeCompendiumProgress,
+} from "../logic/compendium";
+import {
   type EvolutionTier,
   getPreviousEvolutionTarget,
   hasUnpickedEvolutionMilestone,
 } from "../logic/gameplayLoop";
 import { formatTowerRegionLabel } from "../logic/worldMap";
 import { AdminFloorMap } from "./AdminFloorMap";
+import { CompendiumModal } from "./CompendiumModal";
 import styles from "./PauseMenuModal.module.scss";
 
 /** Props for the Wanderers Escape/Pause menu dialog. */
@@ -46,6 +54,8 @@ interface PauseMenuModalProps {
   actionKeybinds?: ActionKeybindTuple;
   /** Display names of whatever skill/weapon is currently on each of the 5 buttons. */
   actionSlotSummaries?: readonly string[];
+  /** Persisted Compendium progress for the active save slot. */
+  compendium?: CompendiumState;
   /** Current evolution tier (`0..3`) for computing the previous evolution target. */
   evolutionTier?: EvolutionTier;
   /** Whether the player is currently inside the Awakening Sanctuary tutorial. */
@@ -60,6 +70,10 @@ interface PauseMenuModalProps {
   onLevelDownToPreviousEvolution?: () => void;
   /** Callback to level straight up to the next evolution milestone (10 / 20 / 30) and spawn Evolution Gems. */
   onLevelToNextEvolution?: () => void;
+  /** Callback to clear all `"NEW"` badges in the Compendium. */
+  onMarkAllCompendiumViewed?: (category?: CompendiumCategory) => void;
+  /** Callback to clear the `"NEW"` badge on one inspected Compendium entry. */
+  onMarkCompendiumViewed?: (entryId: string) => void;
   /** Callback to open the Boss Lab modal (`F4`). */
   onOpenBossLab: () => void;
   /** Callback to open the 1–4 player Co-op lobby. */
@@ -275,6 +289,7 @@ function resolveInitialAdminFloor(regionName: string): 1 | 2 | 3 {
 export function PauseMenuModal({
   actionKeybinds = DEFAULT_ACTION_KEYBINDS,
   actionSlotSummaries,
+  compendium,
   evolutionTier = 0,
   inTutorial = false,
   level,
@@ -282,6 +297,8 @@ export function PauseMenuModal({
   muted,
   onLevelDownToPreviousEvolution,
   onLevelToNextEvolution,
+  onMarkAllCompendiumViewed,
+  onMarkCompendiumViewed,
   onOpenBossLab,
   onOpenCoop,
   onOpenEnemyLab,
@@ -309,7 +326,11 @@ export function PauseMenuModal({
     evolutionTier,
   );
   const [activeTab, setActiveTab] = useState<PauseTabId>("gameplay");
+  const bookButton = useRef<HTMLButtonElement>(null);
+  const [compendiumOpen, setCompendiumOpen] = useState(false);
   const [floorMapOpen, setFloorMapOpen] = useState(false);
+  const resolvedCompendium = compendium ?? createEmptyCompendiumState();
+  const compendiumSummary = summarizeCompendiumProgress(resolvedCompendium);
   const [listeningBtn, setListeningBtn] = useState<ActionButtonIndex | null>(
     null,
   );
@@ -405,7 +426,16 @@ export function PauseMenuModal({
     };
   }, [listeningBtn, onRebindActionButton]);
 
+  /** Restore focus after leaving the field guide. */
+  function closeBook() {
+    setCompendiumOpen(false);
+    requestAnimationFrame(() => bookButton.current?.focus());
+  }
   function handleDismiss() {
+    if (compendiumOpen) {
+      closeBook();
+      return;
+    }
     if (floorMapOpen) {
       setFloorMapOpen(false);
       return;
@@ -421,7 +451,7 @@ export function PauseMenuModal({
   return (
     <dialog
       aria-labelledby="wanderers-menu-title"
-      className={`${styles.dialog} ${floorMapOpen ? styles.dialogWide : ""}`}
+      className={`${styles.dialog} ${floorMapOpen || compendiumOpen ? styles.dialogWide : ""}`}
       onCancel={(event) => {
         event.preventDefault();
         handleDismiss();
@@ -429,19 +459,29 @@ export function PauseMenuModal({
       ref={dialog}
     >
       <button
-        aria-label={floorMapOpen ? "Back to Admin" : "Close menu"}
+        aria-label={compendiumOpen ? "Back to Menu" : "Close menu"}
         className={styles.dismiss}
         onClick={handleDismiss}
         tabIndex={-1}
         type="button"
       />
+      {compendiumOpen ? (
+        <CompendiumModal
+          compendium={resolvedCompendium}
+          onBack={closeBook}
+          onClose={onResume}
+          onMarkAllViewed={(cat) => onMarkAllCompendiumViewed?.(cat)}
+          onMarkViewed={(id) => onMarkCompendiumViewed?.(id)}
+        />
+      ) : null}
       {floorMapOpen ? (
         <AdminFloorMap
           initialFloorNumber={resolveInitialAdminFloor(regionName)}
           onClose={() => setFloorMapOpen(false)}
           onTeleportToRoom={onTeleportToRoom}
         />
-      ) : (
+      ) : null}
+      {!compendiumOpen && !floorMapOpen && (
         <div className={styles.modal}>
           <PauseMenuStage
             activeTab={activeTab}
@@ -511,6 +551,26 @@ export function PauseMenuModal({
                       pause online co-op.
                     </p>
                   ) : null}
+
+                  {!inTutorial && (
+                    <button
+                      className={styles.actionBtn}
+                      onClick={() => setCompendiumOpen(true)}
+                      ref={bookButton}
+                      type="button"
+                    >
+                      <BookOpen />
+                      Compendium
+                      {compendiumSummary.unviewed > 0 ? (
+                        <span className={styles.newBadge}>
+                          {compendiumSummary.unviewed} new
+                        </span>
+                      ) : null}
+                      <small>
+                        {compendiumSummary.recorded}/{compendiumSummary.total}
+                      </small>
+                    </button>
+                  )}
 
                   {!inTutorial && (
                     <button

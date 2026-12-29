@@ -39,13 +39,19 @@ export type CoopMemberLifeStatus = "alive" | "downed";
 
 /** JSON-safe synchronized snapshot for one party member (< 250 bytes). */
 export interface CoopPartyMember {
+  /** Base sprite multiplier before temporary movement effects. */
+  characterScale?: number;
   activity?: "dodging" | "idle" | "walking";
   affinityPath: AffinityPath | null;
+  /** True briefly after a remote cast arrives so the teammate plays a lunge pose. */
+  attacking?: boolean;
   color: string;
   evolutionFormId?: string | null;
   evolutionTier?: 0 | 1 | 2 | 3;
   facing: -1 | 1;
   health: number;
+  /** True briefly after a remote HP drop so the teammate flashes red locally. */
+  hurtFlash?: boolean;
   id: string;
   level: number;
   maxHealth: number;

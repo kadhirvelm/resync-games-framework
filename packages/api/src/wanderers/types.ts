@@ -429,11 +429,26 @@ export type WanderersRunMode = "arena" | "coop-wilds";
 /** Active world zone for a `coop-wilds` room (`"home"` = Haven Town outside world, `"wilds"` = inside the Tower). */
 export type WanderersCoopZone = "home" | "wilds";
 
+/** Compact live evolution Echo (Ember Wisp, Frost Crystal Pylon, Earth Seed) synced to peers. */
+export interface WanderersCoopEchoState {
+  affinity: "ember" | "frost" | "verdant";
+  health?: number;
+  id: string;
+  maxHealth?: number;
+  maxLifetimeSeconds?: number;
+  position: WanderersPoint;
+  remainingSeconds: number;
+}
+
 /** Live state for one co-op player across the full Wilds open world. */
 export interface WanderersCoopPlayerState {
+  /** Derived level and evolution size, independent of the sender's camera. */
+  characterScale?: number;
   activity: "dodging" | "idle" | "walking";
   affinityPath: "ember" | "frost" | "verdant" | null;
   dodgeRemainingSeconds: number;
+  /** Active Evolution Echoes (Seeds, Wisps, Crystal Pylons) owned by this player. */
+  echoes?: WanderersCoopEchoState[];
   /** Optional branching evolution form ID selected at Lv. 10 or Lv. 15. */
   evolutionFormId?: string | null;
   evolutionTier: 0 | 1 | 2 | 3;
@@ -450,9 +465,21 @@ export interface WanderersCoopPlayerState {
   /** Sender's monotonic clock when the frame was built; paces peer playback. */
   sentAtMs?: number;
   seq: number;
+  /** Equipped evolution skill IDs, so peers can load their art before a cast. */
+  skillIds?: string[];
   status: "alive" | "downed";
   velocity: WanderersPoint;
+  /** Lasting effects around this player. Peers only draw them, never simulate them. */
+  visuals?: Record<string, unknown>;
+  /**
+   * When `true`, `visuals` is unchanged since this player's previous frame;
+   * receivers keep the last snapshot and continue advancing its timers/physics locally.
+   */
+  visualsKeep?: boolean;
 }
+
+/** Largest serialized `visuals` snapshot the server relays with a player frame. */
+export const WANDERERS_COOP_MAX_VISUALS_CHARS = 32 * 1024;
 
 /** Compact live state for one enemy or multi-phase boss in the Wilds. */
 export interface WanderersCoopEnemyState {
@@ -661,7 +688,14 @@ export type WanderersCoopEvent =
       angle: number;
       beamTarget?: WanderersPoint;
       beamWidth?: number;
+      /** Flight path of a lobbed burst. */
+      arc?: { from: WanderersPoint; peakHeight: number; to: WanderersPoint };
       color: string;
+      /** Whether the burst closes in instead of spreading out. */
+      contracts?: boolean;
+      durationSeconds?: number;
+      /** Caster's effect ID; renderers pick some artwork by its prefix. */
+      effectId?: string;
       effectKind: "beam" | "nova" | "projectile" | "slash";
       eventId: string;
       homing?: boolean;
@@ -669,6 +703,10 @@ export type WanderersCoopEvent =
       origin: WanderersPoint;
       radius: number;
       range?: number;
+      singleSpriteScale?: number;
+      /** Projectile speed in world units per second. */
+      speed?: number;
+      sweepDirection?: -1 | 1;
       /** Hand-drawn ability art slot, so teammates see the same burst. */
       visualSlot?: string;
       variant?: "combo-1" | "combo-2" | "dash-strike" | "finisher";

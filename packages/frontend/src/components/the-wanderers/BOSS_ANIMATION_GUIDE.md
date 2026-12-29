@@ -153,6 +153,7 @@ The shared cache (`DEFAULT_MEDIA_CACHE_MAX_BYTES`) is **`224 MiB`**.
 - [ ] When adding a new clip or signature attack, update `enemyVisualSet.test.ts` (strip list + lazy rendition count) and `bossLab.test.ts` (`ALL_BOSS_SIGNATURE_ATTACKS` count).
 - [ ] Separate user particle PNGs live under `particles/` and are not baked into body strips.
 - [ ] Boss appears with all clip tabs in **Blueprint Workshop → Enemy animations**.
+- [ ] **Compendium bestiary parity**: Bosses, Alphas (`isAlpha: true`), and seeded variants (`dealWildsEnemies`) auto-register in the Compendium — bind `visualSetKey` on the spawn in `data/regionContent.ts` for the portrait, and optionally add `compendiumNote` / `compendiumCounterplay` right on the spawn (falls back to `FIELD_NOTES` / behavior copy automatically; no hardcoded counts to bump in `__tests__/compendium.test.ts`).
 - [ ] Verify:
   - `cd packages/frontend && bun run check`
   - `cd packages/frontend && bun test src/components/the-wanderers/__tests__ src/components/assets/__tests__`

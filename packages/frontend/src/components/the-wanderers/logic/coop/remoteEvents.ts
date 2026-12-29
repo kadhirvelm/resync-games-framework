@@ -10,6 +10,11 @@ import {
   grantSharedKillXp,
   isBossDormant,
 } from "../gameplayLoop";
+import { createInitialPowerLabRuntime } from "../powerLab/dispatcher";
+import {
+  RANGED_WEAPON_CATALOG,
+  type RangedWeaponKind,
+} from "../rangedProjectiles";
 import { type GridPoint, type WandererState } from "../wandererSimulation";
 import { rollWildsSpoils } from "../wildsLoot";
 import {
@@ -455,6 +460,11 @@ function applyPlayerRevived(
   return { gameplay: game, wanderer: actor };
 }
 
+/** Accept only known weapon keys before selecting a remote shot's sprite. */
+function isRangedWeapon(key: string | undefined): key is RangedWeaponKind {
+  return !!key && Object.hasOwn(RANGED_WEAPON_CATALOG, key);
+}
+
 /** Shows a teammate's attack; its damage arrives separately. */
 function showTeammateCast(
   { actor, game, session }: CoopEventContext,
@@ -464,6 +474,11 @@ function showTeammateCast(
     return { gameplay: game, wanderer: actor };
   }
   if (ev.effectKind === "slash" || ev.effectKind === "nova") {
+    const fallbackSeconds = ev.variant === "finisher" ? 0.3 : 0.24;
+    const durationSeconds = Math.max(
+      0.05,
+      Math.min(12, ev.durationSeconds ?? fallbackSeconds),
+    );
     return {
       gameplay: {
         ...game,
@@ -472,14 +487,18 @@ function showTeammateCast(
           {
             affinity: ev.affinity,
             angle: ev.angle,
+            arc: ev.arc,
             color: ev.color,
-            durationSeconds: ev.variant === "finisher" ? 0.3 : 0.24,
-            id: `coop-vfx-${ev.eventId}`,
+            contracts: ev.contracts,
+            durationSeconds,
+            // Keeps the caster's prefix, which selects some of the artwork.
+            id: `${ev.effectId ?? ""}coop-vfx-${ev.eventId}`,
             kind: ev.effectKind,
             origin: { ...ev.origin },
             radius: ev.radius,
-            remainingSeconds: ev.variant === "finisher" ? 0.3 : 0.24,
-            sweepDirection: 1,
+            remainingSeconds: durationSeconds,
+            singleSpriteScale: ev.singleSpriteScale,
+            sweepDirection: ev.sweepDirection ?? 1,
             variant: ev.variant,
             ...(ev.visualSlot
               ? {
@@ -495,7 +514,7 @@ function showTeammateCast(
     };
   }
   if (ev.effectKind === "projectile") {
-    const speed = 13.5;
+    const speed = Math.max(0.1, ev.speed ?? 13.5);
     const range = ev.range ?? 9.5;
     return {
       gameplay: {
@@ -538,27 +557,30 @@ function showTeammateCast(
               x: Math.cos(ev.angle) * speed,
               y: Math.sin(ev.angle) * speed,
             },
+            weaponKind: isRangedWeapon(ev.weaponKind)
+              ? ev.weaponKind
+              : undefined,
           },
         ],
       },
       wanderer: actor,
     };
   }
-  if (ev.effectKind === "beam" && ev.beamTarget && game.powerLab) {
-    const filteredCues = game.powerLab.visualCues.filter(
-      (c) => c.id !== `coop-beam-${ev.actorId}`,
-    );
+  if (ev.effectKind === "beam" && ev.beamTarget) {
+    const lab = game.powerLab ?? createInitialPowerLabRuntime();
+    const beamId = `coop-beam-${ev.actorId}-${ev.effectId ?? "main"}`;
+    const filteredCues = lab.visualCues.filter((cue) => cue.id !== beamId);
     return {
       gameplay: {
         ...game,
         powerLab: {
-          ...game.powerLab,
+          ...lab,
           visualCues: [
             ...filteredCues,
             {
               color: ev.color,
               durationSeconds: 0.16,
-              id: `coop-beam-${ev.actorId}`,
+              id: beamId,
               kind: "beam",
               layer: "travel",
               origin: { ...ev.origin },

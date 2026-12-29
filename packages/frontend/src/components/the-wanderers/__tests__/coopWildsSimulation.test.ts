@@ -549,7 +549,7 @@ describe("Co-op Full Wilds 60fps Simulation & Synchronization Audit", () => {
     const artSeen = new Set<string>();
     sim.stepFrames(90, 1 / 60, () => {
       for (const effect of host.game.activeEffects) {
-        if (effect.id.startsWith("coop-vfx-") && effect.visualParticleSlot) {
+        if (effect.id.includes("coop-vfx-") && effect.visualParticleSlot) {
           artSeen.add(effect.visualParticleSlot);
         }
       }

@@ -83,6 +83,7 @@ const MAX_EVOLUTION_VOICES = 3;
 /** Allowlisted player sound cues relayed across co-op peers. */
 const RELAYABLE_PARTY_CUES: ReadonlySet<string> = new Set([
   ...EVOLUTION_CUES,
+  ids.burrow,
   ids.dodge,
   ids.nova,
   ids.parry,
@@ -161,27 +162,32 @@ const MOVEMENT_CAST_SOUND_OVERRIDES: Partial<
  * Play the dash sound, unless an evolution movement brings its own.
  * @param abilityId - Equipped movement ability ID
  * @param play - Effect player
+ * @returns The audio cue played (so co-op callers can relay it), or `null`
  */
 export function playMovementCastSound(
   abilityId: string | undefined,
   play?: Play,
-): void {
+): TheWanderersAudioId | null {
   const override = abilityId
     ? MOVEMENT_CAST_SOUND_OVERRIDES[abilityId]
     : undefined;
   if (override) {
     play?.(override.id, { pitchJitter: override.pitchJitter });
-    return;
+    return override.id;
   }
   const skill = findEvolutionSkillByAbilityId(abilityId);
   if (skill?.pair.movement.params?.visualTheme === "quake") {
     play?.(ids.burrow, { pitchJitter: 0.06, volumeScale: 1.15 });
-    return;
+    return ids.burrow;
   }
   const hasOwnSound = skill?.pair.movement.steps.some(
     (step) => step.cue && !step.delay,
   );
-  if (!hasOwnSound) play?.(ids.dodge, { pitchJitter: 0.06 });
+  if (!hasOwnSound) {
+    play?.(ids.dodge, { pitchJitter: 0.06 });
+    return ids.dodge;
+  }
+  return null;
 }
 
 /** Play the swing even on a miss, but only the strongest contact per simulation batch. */
@@ -337,6 +343,24 @@ export function playPartySound(
   if (event.effectKind === "nova") return;
   if (event.effectKind === "beam") {
     play(ids.weaponBeamCast, { remote: true, volumeScale: volumeScale * 0.5 });
+    return;
+  }
+  if (event.effectKind === "slash") {
+    const heavy =
+      event.variant === "finisher" || event.variant === "dash-strike";
+    play(heavy ? ids.finisher : ids.punch, {
+      pitchJitter: heavy ? 0.05 : 0.1,
+      remote: true,
+      volumeScale,
+    });
+    return;
+  }
+  if (event.effectKind === "projectile") {
+    play(ids.weaponRangedArcane, {
+      pitchJitter: 0.08,
+      remote: true,
+      volumeScale,
+    });
   }
 }
 

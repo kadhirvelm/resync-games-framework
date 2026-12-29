@@ -130,6 +130,10 @@ export type EnemyPackRole =
 export interface WorldEnemySpawn {
   /** Radius of the sacred arena circle that must be entered to awaken a boss. */
   arenaRadius?: number;
+  /** Optional Compendium counterplay/veteran field note unlocked after mastery. */
+  compendiumCounterplay?: string;
+  /** Optional Compendium field-guide description shown once defeated. */
+  compendiumNote?: string;
   /** Optional encounter identifier recorded in `defeatedEncounterIds` on defeat. */
   encounterId?: string;
   /** Optional reward label announced when defeating this encounter boss. */
@@ -158,6 +162,10 @@ export interface WorldEnemySpawn {
 export interface WorldConstructEnemySpawn {
   /** Optional biome-themed accent color override. */
   accentColorOverride?: string;
+  /** Optional Compendium counterplay/veteran field note unlocked after mastery. */
+  compendiumCounterplay?: string;
+  /** Optional Compendium field-guide description shown once defeated. */
+  compendiumNote?: string;
   /** Optional ring-balanced attack damage multiplier. */
   damageScale?: number;
   /** Optional biome-themed health multiplier. */
@@ -203,6 +211,10 @@ export interface WorldConstructBossSpawn {
   accentColorOverride?: string;
   /** Radius of the sacred arena circle that must be entered to awaken the boss. */
   arenaRadius?: number;
+  /** Optional Compendium counterplay/veteran field note unlocked after mastery. */
+  compendiumCounterplay?: string;
+  /** Optional Compendium field-guide description shown once defeated. */
+  compendiumNote?: string;
   /** Optional attack damage multiplier for region boss parity. */
   damageScale?: number;
   encounterId: string;

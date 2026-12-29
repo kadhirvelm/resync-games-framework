@@ -104,10 +104,12 @@ Reuse these before inventing new plumbing:
 - [ ] **Class ability (`RMB`/`Q`/`E`)** paints an instant readable telegraph on press, then detonates in a bold multi-lane/geometric staggered cascade.
 - [ ] **3 bespoke Blueprint Workshop assets** generated, flood-fill cleaned, wired into `EVOLUTION_VFX_SLOTS` + `preloadEvolutionSkillArt`, and matching the hero portrait's palette & icon style.
 - [ ] **Ground vs. overhead layer sorting** is clean (`GROUND_ATTACK_VFX_SLOTS` for painted lines/craters, overhead for erupting spires/explosions) with procedural fallbacks.
+- [ ] **Compendium & Evolution Gem Tree parity**: form is linked under its exact Lv. 20 parent in `EVOLUTION_TIER3_BY_PARENT` (`logic/evolutions.ts`), has a unique orb PNG in `EVOLUTION_ORB_KEY_BY_FORM_ID` (`data/pickupVisualSet.ts`), and shows its portrait, 8-frame idle preview, and updated ability/movement descriptions in `CompendiumModal` / `EvolutionGemTree` (verified by `__tests__/compendium.test.ts`).
 - [ ] **Tests added** in `__tests__/evolutionSkills.test.ts` covering preload, charge/agency scaling, deferred cooldown, immediate telegraph with zero premature damage, cascade hits across lanes, Echo planting/consumption, and the 39-evolution `0.6–1.8×` balance check.
 - [ ] Verify with:
 
   ```bash
   bun run check
   bun test packages/frontend/src/components/the-wanderers/__tests__/evolutionSkills.test.ts
+  bun test packages/frontend/src/components/the-wanderers/__tests__/compendium.test.ts
   ```

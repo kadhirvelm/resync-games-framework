@@ -4393,6 +4393,53 @@ export function drawPlayerProjectiles(
         ctx.restore();
         continue;
       }
+      if (proj.visualSlot === "evo-crag-boulder" || proj.isStationaryBoulder) {
+        // Procedural magma-cracked boulder fallback while evo-crag-boulder.png decodes.
+        const r = Math.max(14, proj.radius * ppu * 0.92);
+        const spinAngle = proj.boulderSpinAngle ?? proj.angle;
+        ctx.save();
+        ctx.globalAlpha = 0.45;
+        ctx.fillStyle = "#1c1917";
+        ctx.beginPath();
+        ctx.ellipse(
+          sp.x,
+          sp.y + ppu * 0.08,
+          r * 0.95,
+          r * 0.46,
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+        ctx.restore();
+
+        ctx.translate(sp.x, centerY - r * 0.18);
+        ctx.rotate(proj.isStationaryBoulder ? 0 : spinAngle);
+        ctx.fillStyle = "#44403c";
+        ctx.strokeStyle = "#1c1917";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        for (let i = 0; i < 7; i += 1) {
+          const ang = (i / 7) * Math.PI * 2;
+          const jag = r * (i % 2 === 0 ? 1 : 0.86);
+          const vx = Math.cos(ang) * jag;
+          const vy = Math.sin(ang) * jag;
+          if (i === 0) ctx.moveTo(vx, vy);
+          else ctx.lineTo(vx, vy);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = "#f59e0b";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.45, -r * 0.15);
+        ctx.lineTo(0, r * 0.12);
+        ctx.lineTo(r * 0.42, -r * 0.25);
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
     }
 
     if (
