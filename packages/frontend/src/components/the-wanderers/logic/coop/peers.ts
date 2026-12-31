@@ -269,11 +269,20 @@ export function stepCoopPeersAndRevives(
     teammates.push({
       activity: peer.state.activity,
       affinityPath: peer.state.affinityPath,
+      attacking:
+        peer.attackUntilMs !== undefined && nowMs < peer.attackUntilMs
+          ? true
+          : undefined,
+      characterScale: peer.state.characterScale,
       color,
       evolutionFormId: peer.state.evolutionFormId ?? null,
       evolutionTier: peer.state.evolutionTier,
       facing: peer.state.facing,
       health: peer.state.health,
+      hurtFlash:
+        peer.hurtFlashUntilMs !== undefined && nowMs < peer.hurtFlashUntilMs
+          ? true
+          : undefined,
       id: peer.state.id,
       level: peer.state.level,
       maxHealth: peer.state.maxHealth,
@@ -395,6 +404,7 @@ export function projectCoopPartyHud(
     return {
       activity: peer.state.activity,
       affinityPath: peer.state.affinityPath,
+      characterScale: peer.state.characterScale,
       color:
         teammate?.color ??
         COOP_SEAT_COLORS[index % COOP_SEAT_COLORS.length] ??

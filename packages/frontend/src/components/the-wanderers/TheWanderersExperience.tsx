@@ -72,6 +72,24 @@ import {
 } from "./logic/actionBindings";
 import { buildAdminRoomTeleportState } from "./logic/adminFloorMap";
 import { findActiveBossIntro } from "./logic/bossIntroCutscene";
+import {
+  backfillCompendiumFromMetaFlags,
+  type CompendiumCategory,
+  type CompendiumRunTracker,
+  type CompendiumState,
+  createCompendiumRunTracker,
+  createEmptyCompendiumState,
+  getGemCompendiumId,
+  getWeaponCompendiumId,
+  markAllCompendiumEntriesViewed,
+  markCompendiumEntryViewed,
+  readCompendiumFromFlags,
+  recordCompendiumDiscovery,
+  recordEvolutionChosen,
+  recordEvolutionOptionsOffered,
+  syncCompendiumFromGameplay,
+  writeCompendiumToFlags,
+} from "./logic/compendium";
 import { buildWanderersReleaseOverlay } from "./logic/contentStudio";
 import {
   type CoopRunInfo,
@@ -326,6 +344,7 @@ import {
   generateSketchWorld,
   getRegionName,
   getTowerFloorForX,
+  getWorldWallSegments,
   resolveWorldPosition,
 } from "./logic/worldMap";
 import styles from "./TheWanderersExperience.module.scss";
@@ -925,6 +944,13 @@ export function TheWanderersExperience(_props: GameExperienceEntryProps) {
   const progressionRef = useRef<WanderersProgressionRecord | null>(null);
   const progressionHydratedRef = useRef(false);
   const lastSavedSigRef = useRef("");
+  const compendiumRef = useRef<CompendiumState>(createEmptyCompendiumState());
+  const [compendiumState, setCompendiumState] = useState<CompendiumState>(() =>
+    createEmptyCompendiumState(),
+  );
+  const compendiumTrackerRef = useRef<CompendiumRunTracker>(
+    createCompendiumRunTracker(),
+  );
   const viewportSizeRef = useRef({ height: 720, width: 1280 });
   const [characterSrc] = useState(DUMMY_CHARACTER_SRC);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1285,6 +1311,7 @@ export function TheWanderersExperience(_props: GameExperienceEntryProps) {
         createFogOfWar(nextWorld.bounds, position, DEFAULT_FOG_REVEAL_RADIUS);
       const tutorial = flags.inTutorial ? (move.tutorial ?? null) : null;
       gameplayRef.current = gameplay;
+      compendiumTrackerRef.current = createCompendiumRunTracker();
       stateRef.current = {
         ...createManualStartState(nextWorld.bounds, position),
         ...move.actor,
@@ -1568,9 +1595,12 @@ export function TheWanderersExperience(_props: GameExperienceEntryProps) {
       }
       const inHomeTown = zoneRef.current === "home";
       const prevGame = gameplayRef.current;
-      const soundBaseline = inHomeTown
-        ? null
-        : captureCoopSoundBaseline(session, prevGame, stateRef.current, frame);
+      const soundBaseline = captureCoopSoundBaseline(
+        session,
+        prevGame,
+        stateRef.current,
+        frame,
+      );
       const applied = applyIncomingCoopFrame(
         session,
         prevGame,
@@ -1591,14 +1621,12 @@ export function TheWanderersExperience(_props: GameExperienceEntryProps) {
       );
       gameplayRef.current = applied.gameplay;
       stateRef.current = applied.wanderer;
-      if (soundBaseline) {
-        playCoopFrameSounds(soundBaseline, applied, {
-          frame,
-          isHost: isHostRef.current,
-          play: audio.playEffect,
-          session,
-        });
-      }
+      playCoopFrameSounds(soundBaseline, applied, {
+        frame,
+        isHost: isHostRef.current,
+        play: audio.playEffect,
+        session,
+      });
       // Peers send dozens of frames per second; only re-render the shell when
       // something the party strip shows has changed.
       const party = projectCoopPartyHud(
@@ -1806,6 +1834,40 @@ export function TheWanderersExperience(_props: GameExperienceEntryProps) {
     ].join("|");
   }, []);
 
+  /** Restore the selected book even when tutorial or co-op bypasses solo hydration. */
+  const restoreBook = useCallback((flags: WanderersMetaFlags) => {
+    const book = backfillCompendiumFromMetaFlags(
+      readCompendiumFromFlags(flags),
+      flags,
+    );
+    compendiumRef.current = book;
+    setCompendiumState(book);
+  }, []);
+
+  /** Use the same closed doors and defeated gates as the Tower simulation. */
+  const scanBook = useCallback(
+    (book: CompendiumState) => {
+      const game = gameplayRef.current;
+      const walls =
+        getLiveMapId() === "tower"
+          ? getWorldWallSegments(
+              getWorldWithClosedRoomDoors(wildsWorld, game.worldFlags),
+              game.defeatedEncounterIds,
+            )
+          : undefined;
+      return syncCompendiumFromGameplay(
+        book,
+        game,
+        stateRef.current.position,
+        compendiumTrackerRef.current,
+        undefined,
+        walls,
+        coopSessionRef.current?.defeatedEnemyIds,
+      );
+    },
+    [getLiveMapId, wildsWorld],
+  );
+
   const applySoloProgressionRecord = useCallback(
     (
       record: WanderersProgressionRecord,
@@ -1914,10 +1976,29 @@ export function TheWanderersExperience(_props: GameExperienceEntryProps) {
       }
 
       progressionHydratedRef.current = true;
+
+      // Hydrate & backfill Compendium for this save slot without double-counting already-defeated enemies.
+      compendiumTrackerRef.current = createCompendiumRunTracker();
+      let hydratedCompendium = backfillCompendiumFromMetaFlags(
+        readCompendiumFromFlags(record.metaFlags),
+        record.metaFlags,
+      );
+      hydratedCompendium = scanBook(hydratedCompendium);
+      compendiumRef.current = hydratedCompendium;
+      setCompendiumState(hydratedCompendium);
+      gameplayRef.current = {
+        ...gameplayRef.current,
+        worldFlags: writeCompendiumToFlags(
+          gameplayRef.current.worldFlags,
+          hydratedCompendium,
+        ),
+      };
+
       lastSavedSigRef.current = buildCheckpointSignature();
     },
     [
       buildCheckpointSignature,
+      scanBook,
       confirmStartupLocation,
       handleResetActionSlotOrder,
       homeWorld,
@@ -2257,7 +2338,10 @@ export function TheWanderersExperience(_props: GameExperienceEntryProps) {
           prevProg?.highestLevelReached ?? 1,
           g.level,
         ),
-        metaFlags: override?.metaFlags ?? g.worldFlags ?? {},
+        metaFlags: writeCompendiumToFlags(
+          override?.metaFlags ?? g.worldFlags,
+          compendiumRef.current,
+        ),
         metaWallet: override?.metaWallet ?? g.wallet ?? {},
         playerId: prevProg?.playerId ?? localPlayer.id,
         playerX: override?.playerX ?? location.position.x,
@@ -2324,6 +2408,90 @@ export function TheWanderersExperience(_props: GameExperienceEntryProps) {
     },
     [buildActiveSlotSnapshot, online],
   );
+
+  const commitCompendiumState = useCallback(
+    (next: CompendiumState, persistNow = false) => {
+      if (next === compendiumRef.current) return;
+      compendiumRef.current = next;
+      setCompendiumState(next);
+      const nextFlags = writeCompendiumToFlags(
+        gameplayRef.current.worldFlags,
+        next,
+      );
+      gameplayRef.current = {
+        ...gameplayRef.current,
+        worldFlags: nextFlags,
+      };
+      if (progressionRef.current) {
+        progressionRef.current = {
+          ...progressionRef.current,
+          metaFlags: {
+            ...(progressionRef.current.metaFlags ?? {}),
+            ...nextFlags,
+          },
+        };
+      }
+      // Never replace a solo bookmark with the live party world.
+      const slotId = activeSlotIdRef.current;
+      if (online && slotId) {
+        const slot = loadSaveSlot(slotId);
+        if (slot) {
+          slot.progression.metaFlags = writeCompendiumToFlags(
+            slot.progression.metaFlags,
+            next,
+          );
+          saveSaveSlot(slot);
+        }
+      } else if (persistNow) {
+        persistTownMetaProgress({ metaFlags: nextFlags });
+      }
+    },
+    [online, persistTownMetaProgress],
+  );
+
+  const handleMarkCompendiumViewed = useCallback(
+    (entryId: string) => {
+      const next = markCompendiumEntryViewed(compendiumRef.current, entryId);
+      commitCompendiumState(next, true);
+    },
+    [commitCompendiumState],
+  );
+
+  const handleMarkAllCompendiumViewed = useCallback(
+    (category?: CompendiumCategory) => {
+      const next = markAllCompendiumEntriesViewed(
+        compendiumRef.current,
+        category,
+      );
+      commitCompendiumState(next, true);
+    },
+    [commitCompendiumState],
+  );
+
+  // Scan outside the frame loop; refresh immediately on opening the book.
+  useEffect(() => {
+    if (showTitleScreen) return;
+    /** Ignore tutorial props and wait for the slot before recording discoveries. */
+    function syncNow() {
+      if (tutorialRef.current || !progressionHydratedRef.current) return;
+      commitCompendiumState(scanBook(compendiumRef.current), menuOpen);
+    }
+    syncNow();
+    const timer = window.setInterval(syncNow, 300);
+    return () => window.clearInterval(timer);
+  }, [commitCompendiumState, menuOpen, scanBook, showTitleScreen]);
+
+  // Use the actual offer, never a reconstructed set of hypothetical branches.
+  useEffect(() => {
+    if (!evolutionOpen || tutorialRef.current) return;
+    const next = recordEvolutionOptionsOffered(
+      compendiumRef.current,
+      gameplayRef.current.evolutionGemPickups ?? [],
+    );
+    if (next !== compendiumRef.current) {
+      commitCompendiumState(next, true);
+    }
+  }, [commitCompendiumState, evolutionOpen]);
 
   const persistCheckpoint = useCallback(
     async (force = false) => {
@@ -3469,6 +3637,7 @@ export function TheWanderersExperience(_props: GameExperienceEntryProps) {
       setHomeStash(slot.homeStash);
       homeStashRef.current = slot.homeStash;
       progressionRef.current = slot.progression;
+      restoreBook(slot.progression.metaFlags);
       setSaveSlotEntries(listSaveSlotSummaries());
       setShowTitleScreen(false);
       setMenuOpen(false);
@@ -3493,7 +3662,7 @@ export function TheWanderersExperience(_props: GameExperienceEntryProps) {
         weaponArsenal: slot.weaponArsenal ?? undefined,
       });
     },
-    [applySoloProgressionRecord, localPlayer.id, startTutorial],
+    [applySoloProgressionRecord, localPlayer.id, startTutorial, restoreBook],
   );
 
   const handleDeleteSaveSlot = useCallback((slotId: WanderersSaveSlotId) => {
@@ -3558,6 +3727,7 @@ export function TheWanderersExperience(_props: GameExperienceEntryProps) {
         setHomeStash(slot.homeStash);
         homeStashRef.current = slot.homeStash;
         progressionRef.current = slot.progression;
+        restoreBook(slot.progression.metaFlags);
         if (coopAutoJoinPendingRef.current) {
           gameplayRef.current = {
             ...gameplayRef.current,
@@ -3732,6 +3902,7 @@ export function TheWanderersExperience(_props: GameExperienceEntryProps) {
     };
   }, [
     applySoloProgressionRecord,
+    restoreBook,
     clientServiceCallers,
     confirmStartupLocation,
     localPlayer.id,
@@ -3998,6 +4169,13 @@ export function TheWanderersExperience(_props: GameExperienceEntryProps) {
         1,
         Math.min(3, result.gameplay.evolutionTier || 1),
       ) as ActiveEvolutionTier;
+      const nextCompendium = recordEvolutionChosen(
+        compendiumRef.current,
+        resolvedAffinity,
+        resolvedTier,
+        result.gameplay.evolutionFormId,
+      );
+      commitCompendiumState(nextCompendium, true);
       const spec = getEvolutionTierSpec(
         resolvedAffinity,
         resolvedTier,
@@ -4037,7 +4215,7 @@ export function TheWanderersExperience(_props: GameExperienceEntryProps) {
         tier: resolvedTier,
       });
     },
-    [],
+    [commitCompendiumState],
   );
 
   useEffect(() => {
@@ -4346,10 +4524,17 @@ export function TheWanderersExperience(_props: GameExperienceEntryProps) {
       if (castRes.castSucceeded) {
         gameplayRef.current = castRes.gameplay;
         stateRef.current = castRes.wanderer;
-        playMovementCastSound(
+        const moveCue = playMovementCastSound(
           getEquippedMovementAbility(gameplayRef.current)?.id,
           audio.playEffect,
         );
+        if (moveCue && coopSessionRef.current) {
+          queuePartySound(
+            coopSessionRef.current,
+            moveCue,
+            stateRef.current.position,
+          );
+        }
       }
       return;
     }
@@ -5699,6 +5884,7 @@ export function TheWanderersExperience(_props: GameExperienceEntryProps) {
         <PauseMenuModal
           actionKeybinds={actionBindings.keybinds}
           actionSlotSummaries={actionSlotSummaries}
+          compendium={compendiumState}
           evolutionTier={hud.evolutionTier}
           inTutorial={Boolean(tutorialState) && !multiplayer.isOnlineRoom}
           level={hud.level}
@@ -5707,6 +5893,8 @@ export function TheWanderersExperience(_props: GameExperienceEntryProps) {
           onLevelDownToPreviousEvolution={handleLevelDownToPreviousEvolution}
           onLevelToNextEvolution={handleLevelToNextEvolution}
           online={Boolean(online)}
+          onMarkAllCompendiumViewed={handleMarkAllCompendiumViewed}
+          onMarkCompendiumViewed={handleMarkCompendiumViewed}
           onOpenBossLab={() => {
             setMenuOpen(false);
             setDebugOpen(false);
@@ -6793,7 +6981,26 @@ export function TheWanderersExperience(_props: GameExperienceEntryProps) {
               setMetaStatusMessage(res.reason ?? "Cannot craft right now.");
               return;
             }
-            gameplayRef.current = res.gameplay;
+            const craftedCompId =
+              recipe.kind === "weapon"
+                ? getWeaponCompendiumId(recipe.targetId)
+                : getGemCompendiumId(recipe.targetId);
+            const nextComp = recordCompendiumDiscovery(
+              compendiumRef.current,
+              craftedCompId,
+              new Date().toISOString(),
+              true,
+              true,
+            );
+            compendiumRef.current = nextComp;
+            setCompendiumState(nextComp);
+            gameplayRef.current = {
+              ...res.gameplay,
+              worldFlags: writeCompendiumToFlags(
+                res.gameplay.worldFlags,
+                nextComp,
+              ),
+            };
             homeStashRef.current = res.stash;
             setHomeStash(res.stash);
             saveContainerToStorage(PACK_STORAGE_KEY, res.backpack);
@@ -6801,8 +7008,8 @@ export function TheWanderersExperience(_props: GameExperienceEntryProps) {
             persistTownMetaProgress({
               backpack: res.backpack,
               homeStash: res.stash,
-              metaFlags: res.gameplay.worldFlags,
-              metaWallet: res.gameplay.wallet,
+              metaFlags: gameplayRef.current.worldFlags,
+              metaWallet: gameplayRef.current.wallet,
             });
             setMetaStatusMessage(
               recipe.kind === "weapon"

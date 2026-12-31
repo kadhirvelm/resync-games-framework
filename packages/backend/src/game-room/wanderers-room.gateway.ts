@@ -42,8 +42,13 @@ export class WanderersRoomGateway
         if (!this.isServerReady || !this.server) {
           return;
         }
+        // Guests send no world checkpoint. Their casts can live entirely on the
+        // player packet, even when the discrete event queue is empty.
         const isEphemeralPositionOnly =
-          frame.events.length === 0 && frame.world === undefined;
+          frame.events.length === 0 &&
+          frame.world === undefined &&
+          !frame.player.visuals &&
+          !frame.player.echoes?.length;
         if (excludeSocketId) {
           const target = this.server.to(roomId).except(excludeSocketId);
           const emitter =

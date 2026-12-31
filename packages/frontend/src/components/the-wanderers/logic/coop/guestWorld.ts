@@ -401,6 +401,13 @@ export function applyHostWorldCheckpoint(
     world.partyLevel,
     world.partyXp,
   );
+  if (world.openedDoorIds && world.openedDoorIds.length > 0) {
+    for (const doorId of world.openedDoorIds) {
+      if (!isRoomDoorOpen(updated.worldFlags, doorId)) {
+        updated = openTowerRoomDoor(updated, doorId).gameplay;
+      }
+    }
+  }
   if (world.partial) return updated;
 
   const liveIds = new Set(world.enemies.map((enemy) => enemy.id));
@@ -427,13 +434,6 @@ export function applyHostWorldCheckpoint(
   }
 
   let withPickups = removePickupsByIds(withBosses, session.collectedPickupIds);
-  if (world.openedDoorIds && world.openedDoorIds.length > 0) {
-    for (const doorId of world.openedDoorIds) {
-      if (!isRoomDoorOpen(withPickups.worldFlags, doorId)) {
-        withPickups = openTowerRoomDoor(withPickups, doorId).gameplay;
-      }
-    }
-  }
   for (const drop of world.droppedPickups) {
     if (
       !session.collectedPickupIds.has(drop.pickupId) &&

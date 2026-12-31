@@ -118,9 +118,13 @@ export function playCoopFrameSounds(
     });
   }
 
+  const hasPeerMovementSound = before.freshEvents.some(
+    (event) =>
+      event.kind === "party-sound" && event.actorId === frame.player.id,
+  );
   const startedDodging =
+    !hasPeerMovementSound &&
     frame.player.id !== session.localPlayerId &&
-    before.peerActivity !== undefined &&
     before.peerActivity !== "dodging" &&
     frame.player.activity === "dodging";
   const dodgeVolume = startedDodging
@@ -132,6 +136,28 @@ export function playCoopFrameSounds(
       remote: true,
       volumeScale: dodgeVolume,
     });
+  }
+
+  // Host attacks don't emit `damage-enemy`; guests infer host impacts from world HP drops.
+  if (!context.isHost && frame.world && frame.world.enemies.length > 0) {
+    const coveredEnemyIds = new Set(
+      before.freshEvents
+        .filter((event) => event.kind === "damage-enemy")
+        .map((event) => event.enemyId),
+    );
+    const beforeHpById = new Map(
+      before.game.enemies.map((enemy) => [enemy.id, enemy.health]),
+    );
+    let playedHostHits = 0;
+    for (const enemy of after.gameplay.enemies) {
+      if (playedHostHits >= 2) break;
+      if (coveredEnemyIds.has(enemy.id)) continue;
+      const prevHp = beforeHpById.get(enemy.id);
+      if (prevHp !== undefined && enemy.health < prevHp) {
+        playTeammateHitSound(enemy, false, listener, play);
+        playedHostHits += 1;
+      }
+    }
   }
 }
 

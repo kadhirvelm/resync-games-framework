@@ -9,6 +9,7 @@ import {
 import { MockRedisService } from "../../infra/redis/__tests__/mockRedis.module";
 import type { RedisService } from "../../infra/redis/redis.service";
 import { GameRoomStore } from "../game-room.store";
+import { WanderersRoomGateway } from "../wanderers-room.gateway";
 import { WanderersRoomService } from "../wanderers-room.service";
 
 const HOST = { id: "player-a", name: "Alice" };
@@ -117,6 +118,40 @@ describe("Wanderers co-op reliability", () => {
     );
   }
 
+  test("a busy socket can drop guest movement but not Seeds or visual-only casts", async () => {
+    const gateway = new WanderersRoomGateway(service);
+    const sent: WanderersCoopFrameBroadcast[] = [];
+    const target = {
+      emit: (_event: string, frame: WanderersCoopFrameBroadcast) =>
+        sent.push(frame),
+      volatile: { emit: () => undefined },
+    };
+    gateway.server = {
+      to: () => ({ except: () => target }),
+    } as unknown as typeof gateway.server;
+    await send(ALLY.id, "sock-ally");
+    await send(ALLY.id, "sock-ally", {
+      player: {
+        ...player(ALLY.id, 2),
+        echoes: [
+          {
+            affinity: "verdant",
+            id: "seed",
+            position: { x: 1, y: 2 },
+            remainingSeconds: 8,
+          },
+        ],
+      },
+    });
+    await send(ALLY.id, "sock-ally", {
+      player: {
+        ...player(ALLY.id, 3),
+        visuals: { hazards: [{ id: "patch" }] },
+      },
+    });
+    expect(sent.map((frame) => frame.player.seq)).toEqual([2, 3]);
+  });
+
   test("relays frames without waiting for a Redis checkpoint", async () => {
     let release = () => {};
     const blocked = new Promise<void>((resolve) => {
@@ -138,6 +173,36 @@ describe("Wanderers co-op reliability", () => {
     );
     expect(frames.map((frame) => frame.world?.tick)).toEqual([1, 2]);
     release();
+  });
+
+  test("relays a player's effects, dropping malformed or oversized ones", async () => {
+    const echoes = [
+      {
+        affinity: "verdant" as const,
+        id: "seed",
+        position: { x: 1, y: 1 },
+        remainingSeconds: 5,
+      },
+    ];
+    const sendVisuals = (visuals: unknown, seq: number) =>
+      send(HOST.id, "sock-host", {
+        player: {
+          ...player(HOST.id, seq),
+          echoes,
+          skillIds: ["evo-class-verdant"],
+          visuals: visuals as Record<string, unknown>,
+        },
+      });
+    await sendVisuals({ hazards: [{ id: "patch" }] }, 1);
+    await sendVisuals({ hazards: "x".repeat(40_000) }, 2);
+    await sendVisuals(["not a snapshot"], 3);
+    expect(frames.map((frame) => frame.player.visuals)).toEqual([
+      { hazards: [{ id: "patch" }] },
+      undefined,
+      undefined,
+    ]);
+    expect(frames[0]?.player.echoes).toEqual(echoes);
+    expect(frames[0]?.player.skillIds).toEqual(["evo-class-verdant"]);
   });
 
   test("a failing checkpoint never rejects live gameplay", async () => {

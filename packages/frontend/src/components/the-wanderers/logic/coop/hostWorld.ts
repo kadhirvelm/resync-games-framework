@@ -12,12 +12,20 @@ import { type EnemyInstance, type GameplayState } from "../gameplayLoop";
 import { getOpenedRoomDoorIds } from "../homeTown";
 import { type GridPoint, type WandererState } from "../wandererSimulation";
 import { type CoopWildsSession } from "./session";
+import {
+  buildCoopVisuals,
+  collectEvolutionSkillIds,
+  computeCoopVisualsSignature,
+} from "./visuals";
 
 /** Minimum spacing between host world updates; urgent events may go sooner. */
 const WORLD_SYNC_INTERVAL_MS = 55;
 
 /** Interval between complete worlds, which heal anything a partial omitted. */
-const FULL_WORLD_INTERVAL_MS = 1_000;
+const FULL_WORLD_INTERVAL_MS = 4_000;
+
+/** Interval between periodic visual heartbeats when lasting effects are stationary. */
+const VISUALS_HEARTBEAT_MS = 1_500;
 
 /** Enemies farther than this from every living player wait for a full world. */
 const ENEMY_INTEREST_RADIUS = 28;
@@ -32,6 +40,7 @@ const MAX_ENEMY_HAZARDS = 48;
  * @param game - Current local gameplay state
  * @param actor - Current local wanderer movement/vitals state
  * @param nowMs - Monotonic time of this state, which paces playback on peers
+ * @param options - Optional flags (`deferVisuals` keeps last visuals on heavy full-world ticks)
  * @returns Serializable `WanderersCoopPlayerState`
  */
 export function buildLocalCoopPlayerState(
@@ -39,6 +48,7 @@ export function buildLocalCoopPlayerState(
   game: GameplayState,
   actor: WandererState,
   nowMs = performance.now(),
+  options?: { deferVisuals?: boolean },
 ): WanderersCoopPlayerState {
   const isDowned =
     game.runStatus === "downed" ||
@@ -52,10 +62,55 @@ export function buildLocalCoopPlayerState(
   }
   const seq = session.nextSeq;
   session.nextSeq += 1;
+  const rawEchoes = game.evolutionRuntime?.echoes;
+  const echoes =
+    rawEchoes && rawEchoes.length > 0
+      ? rawEchoes.slice(0, 12).map((echo) => ({
+          affinity: echo.affinity,
+          ...(echo.health !== undefined
+            ? { health: Math.round(echo.health) }
+            : {}),
+          id: echo.id,
+          ...(echo.maxHealth !== undefined
+            ? { maxHealth: Math.round(echo.maxHealth) }
+            : {}),
+          ...(echo.maxLifetimeSeconds !== undefined
+            ? { maxLifetimeSeconds: Number(echo.maxLifetimeSeconds.toFixed(2)) }
+            : {}),
+          position: {
+            x: Number(echo.position.x.toFixed(3)),
+            y: Number(echo.position.y.toFixed(3)),
+          },
+          remainingSeconds: Number(echo.remainingSeconds.toFixed(2)),
+        }))
+      : undefined;
+  const skillIds = collectEvolutionSkillIds(game);
+  const rawVisuals = buildCoopVisuals(game);
+  let visuals: Record<string, unknown> | undefined;
+  let visualsKeep: true | undefined;
+  if (rawVisuals) {
+    const signature = computeCoopVisualsSignature(rawVisuals);
+    const unchanged =
+      signature === session.lastVisualsSignature &&
+      nowMs - session.lastVisualsSentAtMs < VISUALS_HEARTBEAT_MS;
+    const deferForBudget =
+      Boolean(options?.deferVisuals) && session.lastVisualsSignature !== null;
+    if (unchanged || deferForBudget) {
+      visualsKeep = true;
+    } else {
+      visuals = rawVisuals;
+      session.lastVisualsSignature = signature;
+      session.lastVisualsSentAtMs = nowMs;
+    }
+  } else {
+    session.lastVisualsSignature = null;
+  }
   return {
     activity,
     affinityPath: game.affinityPath,
+    characterScale: game.stats.characterScale,
     dodgeRemainingSeconds: Math.max(0, actor.dodgeRemainingSeconds),
+    ...(echoes ? { echoes } : {}),
     evolutionFormId: game.evolutionFormId ?? null,
     evolutionTier: game.evolutionTier ?? 0,
     facing: actor.facing,
@@ -75,6 +130,9 @@ export function buildLocalCoopPlayerState(
       : 0,
     sentAtMs: Math.round(nowMs),
     seq,
+    ...(skillIds ? { skillIds } : {}),
+    ...(visuals ? { visuals } : {}),
+    ...(visualsKeep ? { visualsKeep: true } : {}),
     status: isDowned ? "downed" : "alive",
     velocity: {
       x: Number(actor.velocity.x.toFixed(2)),
@@ -426,9 +484,13 @@ export function buildHostCoopWorldCheckpoint(
 
   const spawnedEnemies = collectSpawnedEnemies(session, game, partial);
   const enemyHazards = collectEnemyHazards(session, game, partial);
+  const allOpenedDoors = getOpenedRoomDoorIds(game.worldFlags).slice(-256);
   const openedDoorIds = partial
-    ? []
-    : getOpenedRoomDoorIds(game.worldFlags).slice(-256);
+    ? allOpenedDoors.filter((doorId) => !session.sentOpenedDoorIds.has(doorId))
+    : allOpenedDoors;
+  for (const doorId of openedDoorIds) {
+    session.sentOpenedDoorIds.add(doorId);
+  }
   return {
     ackedDamageSeqByActor: { ...session.ackedDamageSeqByActor },
     bossDefeated: Boolean(game.runStats.bossDefeated),

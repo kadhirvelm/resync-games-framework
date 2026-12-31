@@ -28,8 +28,16 @@ const MAX_QUEUED_EVENTS = 256;
 
 /** Smoothly interpolated remote party member tracked at 60fps. */
 export interface InterpolatedCoopPeer {
+  /** Local timestamp until which the teammate shows a brief attack lunge pose. */
+  attackUntilMs?: number;
+  /** Local timestamp until which the teammate flashes red after losing HP. */
+  hurtFlashUntilMs?: number;
+  /** Local arrival time of `state`; checks liveness and ages echoes. */
+  receivedAtMs?: number;
   renderPosition: GridPoint;
   state: WanderersCoopPlayerState;
+  /** Local arrival time of the last non-kept `state.visuals` snapshot. */
+  visualsReceivedAtMs?: number;
 }
 
 /** Timing of one received frame on its sender's clock. */
@@ -61,6 +69,10 @@ export interface CoopWildsSession {
   lastHostTotalXp: number | null;
   lastObservedAtMs: number;
   lastObservedGameplay: GameplayState | null;
+  /** Timestamp when the last full `player.visuals` snapshot was transmitted. */
+  lastVisualsSentAtMs: number;
+  /** Signature of the last transmitted `player.visuals`, enabling `visualsKeep: true`. */
+  lastVisualsSignature: string | null;
   localPlayerId: string;
   localPlayerName: string;
   lastWorldAtMs: number;
@@ -93,6 +105,7 @@ export interface CoopWildsSession {
   /** Last serialized state sent per enemy, used to skip unchanged ones. */
   sentEnemyStates: Map<string, string>;
   sentHazardIds: Set<string>;
+  sentOpenedDoorIds: Set<string>;
   sentSpawnIds: Set<string>;
 }
 
@@ -166,6 +179,8 @@ export function createCoopWildsSession(
     lastHostTotalXp: null,
     lastObservedAtMs: 0,
     lastObservedGameplay: initialGameplay,
+    lastVisualsSentAtMs: Number.NEGATIVE_INFINITY,
+    lastVisualsSignature: null,
     lastWorldAtMs: Number.NEGATIVE_INFINITY,
     lastWorldHostId: null,
     lastWorldTick: 0,
@@ -187,6 +202,7 @@ export function createCoopWildsSession(
     remotePlayers: {},
     sentEnemyStates: new Map(),
     sentHazardIds: new Set(),
+    sentOpenedDoorIds: new Set(),
     sentSpawnIds: new Set(),
   };
 }

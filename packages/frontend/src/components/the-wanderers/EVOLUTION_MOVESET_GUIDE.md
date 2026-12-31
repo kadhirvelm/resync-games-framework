@@ -163,6 +163,12 @@ Follow `APEX_EVOLUTION_JUICE_GUIDE.md` §3 for the full Workshop generation work
 3. **Chunky Cel-Shaded Icons (`256×256` RGBA)**: Match `weapons/punch/icon.png`, `movement/dodge.png`, and `abilities/evolution/verdant-1.png`. Register custom movement icons in `EVOLUTION_MOVEMENT_ICON_OVERRIDES` (`data/movementVisualSet.ts`).
 4. **Audio Cues**: Register any new `evo-*` cues in `EVOLUTION_CUES` (`evolutionSkillDefs/types.ts`) and `THE_WANDERERS_AUDIO_SPECS` (`data/audio.ts`).
 5. **Media Cache Headroom**: Verify `visualSetResolver.test.ts` stays green (`DEFAULT_MEDIA_CACHE_MAX_BYTES = 256 MiB`) so combat strips never evict mid-fight.
+6. **Compendium & Evolution Gem Tree**: New/edited evolutions appear automatically in **Escape → Compendium → Evolutions** (and **Gems → Gem trees**) from `EVOLUTION_CLASS_CATALOG`, `EVOLUTION_BRANCH_ORDER`, and `EVOLUTION_TIER3_BY_PARENT` (`logic/evolutions.ts`). Ensure every form has:
+   - Its lineage parent/child IDs wired cleanly (`1 → 3 → 9` per element — no orphan or shared Tier-3 forms).
+   - A unique evolution orb sprite registered in `EVOLUTION_ORB_KEY_BY_FORM_ID` (`data/pickupVisualSet.ts`) so sighted/recorded gem tree nodes show distinct art.
+   - Its portrait and 8-frame `idle-strip.png` registered in `data/heroVisualSet.ts` for the live stage preview.
+   - Accurate `name`, `tagline`, `mechanicalNote`, `description`, `classAbility`, and `movementAbility` copy (used directly by the Compendium inspector and spoiler-safe search).
+   - **Never hardcode or infer unvisited offers** into the Compendium — only actual `evolutionGemPickups` or chosen evolutions unlock tree nodes.
 
 ---
 
@@ -194,6 +200,7 @@ Run after every form or batch of forms:
 bun run lint:fix
 bun run check
 cd packages/frontend && bun test src/components/the-wanderers/__tests__/evolutionSkills.test.ts
+cd packages/frontend && bun test src/components/the-wanderers/__tests__/compendium.test.ts
 cd packages/frontend && bun test src/components/the-wanderers/__tests__
 bun test scripts/__tests__/agentRouting.test.ts
 ```

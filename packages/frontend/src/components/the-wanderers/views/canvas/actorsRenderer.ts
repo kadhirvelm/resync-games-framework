@@ -62,6 +62,7 @@ import {
 } from "../bossBodyShapes";
 import { drawExtendedEnemyShape } from "../enemyBodyShapes";
 import { drawWorldLabel } from "./canvasHelpers";
+import { heroSpriteSize } from "./heroSize";
 import { drawVisualSetSlot, type VisualMotionState } from "./visualSetResolver";
 
 /**
@@ -2586,6 +2587,7 @@ export function drawTeammate(
   width: number,
   height: number,
   timeSeconds: number,
+  bodyScale = teammate.characterScale ?? 1,
 ): void {
   const sp = worldToScreen(teammate.position, camera, width, height);
   const ppu = camera.pixelsPerUnit * camera.zoom;
@@ -2644,16 +2646,25 @@ export function drawTeammate(
     }
   }
 
+  const bodyPpu = ppu * bodyScale;
   // Contact shadow & seat color ring
   ctx.fillStyle = "rgba(38, 51, 73, 0.2)";
   ctx.beginPath();
-  ctx.ellipse(sp.x, sp.y + 2, ppu * 0.38, ppu * 0.16, 0, 0, Math.PI * 2);
+  ctx.ellipse(
+    sp.x,
+    sp.y + 2,
+    bodyPpu * 0.38,
+    bodyPpu * 0.16,
+    0,
+    0,
+    Math.PI * 2,
+  );
   ctx.fill();
 
   ctx.strokeStyle = isDowned ? "#dc2626" : teammate.color;
   ctx.lineWidth = 2.6;
   ctx.beginPath();
-  ctx.ellipse(sp.x, sp.y + 2, ppu * 0.44, ppu * 0.2, 0, 0, Math.PI * 2);
+  ctx.ellipse(sp.x, sp.y + 2, bodyPpu * 0.44, bodyPpu * 0.2, 0, 0, Math.PI * 2);
   ctx.stroke();
 
   // Hand-drawn animated hero visual set (including Lv. 20 / Lv. 30 branch forms)
@@ -2664,12 +2675,14 @@ export function drawTeammate(
     teammate.affinityPath,
     teammate.evolutionFormId,
   );
-  const spriteSize = Math.max(66, Math.min(118, ppu * 1.44));
+  const spriteSize = heroSpriteSize(ppu, bodyScale);
   let slotName = "idle";
-  if (isDowned) {
+  if (isDowned || teammate.hurtFlash) {
     slotName = "hit";
   } else if (teammate.activity === "dodging") {
     slotName = "dodge";
+  } else if (teammate.attacking) {
+    slotName = "attack";
   } else if (isWalking || teammate.activity === "walking") {
     slotName = "walk";
   }
@@ -2680,24 +2693,43 @@ export function drawTeammate(
     elapsedMs: timeSeconds * 1000,
     facingDirX: teammate.facing,
     ppu,
-    rotationRad: isDowned ? Math.PI * 0.32 : 0,
+    rotationRad: isDowned
+      ? Math.PI * 0.32
+      : teammate.attacking
+        ? teammate.facing * 0.08
+        : 0,
     scaleWorldUnits: spriteSize / Math.max(1, ppu),
     screenX: sp.x,
     screenY: sp.y,
     timeSeconds,
   });
+  if (drewHero && teammate.hurtFlash && !isDowned) {
+    ctx.globalAlpha = 0.36;
+    ctx.fillStyle = "#ef4444";
+    ctx.beginPath();
+    ctx.ellipse(
+      sp.x,
+      sp.y - spriteSize * 0.42,
+      spriteSize * 0.32,
+      spriteSize * 0.38,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+  }
   ctx.restore();
 
   if (!drewHero) {
     ctx.save();
     if (isDowned) ctx.globalAlpha = 0.6;
-    ctx.translate(sp.x, sp.y - (isDowned ? 4 : 18));
+    ctx.translate(sp.x, sp.y - (isDowned ? 4 : 18) * bodyScale);
     if (isDowned) ctx.rotate(Math.PI * 0.35);
     ctx.fillStyle = teammate.color;
     ctx.strokeStyle = "#263349";
     ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.arc(0, 0, ppu * 0.28, 0, Math.PI * 2);
+    ctx.arc(0, 0, bodyPpu * 0.28, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 

@@ -6,6 +6,7 @@ import {
   getWanderersCoopSpawn,
   isFinitePoint,
   normalizeGameRoomId,
+  WANDERERS_COOP_MAX_VISUALS_CHARS,
   WANDERERS_GAME_ID,
   WANDERERS_MAX_PLAYERS,
   type WanderersAdminActionPayload,
@@ -101,6 +102,35 @@ interface ActiveWanderersRoom {
  * `GameRoomStore` while owning run generation, command deduplication, combat
  * ticks, elemental reactions, downed/revive guards, wipe, and victory.
  */
+/**
+ * Keeps a player's skill IDs small and well formed.
+ * @param skillIds - Untrusted IDs from the client
+ * @returns Up to 8 IDs, or `undefined` when there are none
+ */
+function sanitizeCoopSkillIds(skillIds: unknown): string[] | undefined {
+  if (!Array.isArray(skillIds)) return undefined;
+  const ids = skillIds
+    .filter((id): id is string => typeof id === "string" && id.length <= 64)
+    .slice(0, 8);
+  return ids.length > 0 ? ids : undefined;
+}
+
+/**
+ * Drops a visual snapshot that is malformed or too large to relay every frame.
+ * @param visuals - Untrusted snapshot from the client
+ * @returns The snapshot, or `undefined` when it must not be relayed
+ */
+function sanitizeCoopVisuals(
+  visuals: unknown,
+): Record<string, unknown> | undefined {
+  if (!visuals || typeof visuals !== "object" || Array.isArray(visuals)) {
+    return undefined;
+  }
+  return JSON.stringify(visuals).length <= WANDERERS_COOP_MAX_VISUALS_CHARS
+    ? (visuals as Record<string, unknown>)
+    : undefined;
+}
+
 @Injectable()
 export class WanderersRoomService implements OnModuleDestroy {
   private readonly logger = new Logger(WanderersRoomService.name);
@@ -645,8 +675,30 @@ export class WanderersRoomService implements OnModuleDestroy {
     if (!clampedPos) {
       return failAck("INVALID_REQUEST", "Co-op position must be finite.");
     }
+    const sanitizedEchoes = Array.isArray(payload.player.echoes)
+      ? payload.player.echoes
+          .slice(0, 12)
+          .filter(
+            (echo) =>
+              echo &&
+              typeof echo.id === "string" &&
+              (echo.affinity === "ember" ||
+                echo.affinity === "frost" ||
+                echo.affinity === "verdant") &&
+              Number.isFinite(echo.position?.x) &&
+              Number.isFinite(echo.position?.y) &&
+              Number.isFinite(echo.remainingSeconds) &&
+              echo.remainingSeconds > 0,
+          )
+      : undefined;
     const sanitizedPlayer: WanderersCoopPlayerState = {
       ...payload.player,
+      ...(sanitizedEchoes && sanitizedEchoes.length > 0
+        ? { echoes: sanitizedEchoes }
+        : { echoes: undefined }),
+      characterScale: Number.isFinite(payload.player.characterScale)
+        ? Math.min(4, Math.max(0.25, payload.player.characterScale ?? 1))
+        : undefined,
       facing: payload.player.facing === -1 ? -1 : 1,
       health: Math.max(0, Number(payload.player.health) || 0),
       id: auth.member.id,
@@ -666,13 +718,24 @@ export class WanderersRoomService implements OnModuleDestroy {
       sentAtMs: Number.isFinite(payload.player.sentAtMs)
         ? payload.player.sentAtMs
         : undefined,
+      skillIds: sanitizeCoopSkillIds(payload.player.skillIds),
       status: payload.player.status === "downed" ? "downed" : "alive",
       velocity: {
         x: Math.max(-40, Math.min(40, Number(payload.player.velocity?.x) || 0)),
         y: Math.max(-40, Math.min(40, Number(payload.player.velocity?.y) || 0)),
       },
+      visuals: sanitizeCoopVisuals(payload.player.visuals),
+      ...(payload.player.visualsKeep && !payload.player.visuals
+        ? { visualsKeep: true }
+        : { visualsKeep: undefined }),
     };
-    entry.coopPlayers.set(auth.member.id, sanitizedPlayer);
+    // Effects are momentary: relay them, but keep them out of recovery snapshots.
+    entry.coopPlayers.set(auth.member.id, {
+      ...sanitizedPlayer,
+      echoes: undefined,
+      visuals: undefined,
+      visualsKeep: undefined,
+    });
 
     const actor = entry.state.actors[auth.member.id];
     if (actor) {

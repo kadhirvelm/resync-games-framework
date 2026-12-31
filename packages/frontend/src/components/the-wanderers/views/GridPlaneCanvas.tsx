@@ -10,11 +10,16 @@ import {
   playLivePowerCastSounds,
   playMovementCastSound,
 } from "../audio/combatSounds";
+import {
+  createCoopFootstepTracker,
+  stepTeammateFootsteps,
+} from "../audio/coopFootsteps";
 import type { FootstepContext } from "../audio/useTheWanderersAudio";
 import {
   THE_WANDERERS_AUDIO_IDS,
   type TheWanderersAudioId,
 } from "../data/audio";
+import { preloadEvolutionSkillArt } from "../data/evolutionSkillArt";
 import { resolveMovementAbilityIconUrl } from "../data/movementVisualSet";
 import type {
   AffinityPath,
@@ -67,6 +72,7 @@ import {
   findActiveBossIntro,
 } from "../logic/bossIntroCutscene";
 import type { CompanionInstance } from "../logic/companions";
+import { type LiveCoopVisuals, readCoopVisuals } from "../logic/coop/visuals";
 import type { CoopPartyMember } from "../logic/coopMultiplayer";
 import {
   buildDueHostWorldUpdate,
@@ -254,12 +260,19 @@ import {
   buildFeatheredPathMask,
   drawFeatheredPathMask,
 } from "./canvas/featheredPathRenderer";
+import { heroBodyScale, heroSpriteSize } from "./canvas/heroSize";
 import {
   drawBramblewickFence,
   drawHavenEastGateFence,
   drawOverworldWildsScenery,
 } from "./canvas/overworldRenderer";
 import { drawRadialFloorOverlay } from "./canvas/radialRoomsRenderer";
+import {
+  drawTeammateBody,
+  drawTeammateGroundVisuals,
+  drawTeammateOverheadVisuals,
+  type TeammateDrawContext,
+} from "./canvas/teammateVisualsRenderer";
 import {
   drawWorldPondAndBridge,
   TerrainChunkCache,
@@ -316,7 +329,6 @@ import {
   drawSolarOverwhelmAura,
   drawStarfallHopOverlay,
   drawSwiftWindForeground,
-  drawTeammate,
   drawVisualSetSlot,
   drawWeaponPickup,
   drawWispWalkForm,
@@ -645,7 +657,13 @@ type DynamicDrawable =
       kind: "citadel-wall";
       y: number;
     }
-  | { entity: CompanionInstance; kind: "companion"; y: number }
+  | {
+      entity: CompanionInstance;
+      kind: "companion";
+      /** Set for a teammate's companion; defaults to the local player. */
+      ownerPosition?: GridPoint;
+      y: number;
+    }
   | { entity: CustomWorldProp; kind: "custom-prop"; y: number }
   | { entity: DyingEnemy; kind: "dying"; y: number }
   | { entity: EnemyInstance; kind: "enemy"; y: number }
@@ -3309,10 +3327,11 @@ function drawAfterimages(
   height: number,
   state: WandererState,
   image: HTMLImageElement | null,
+  characterScale: number,
 ): void {
   if (state.afterimages.length === 0) return;
   const scale = camera.pixelsPerUnit * camera.zoom;
-  const spriteSize = Math.max(66, Math.min(118, scale * 1.44));
+  const spriteSize = heroSpriteSize(scale, characterScale);
 
   for (const ghost of state.afterimages) {
     const pos = worldToScreen(ghost.point, camera, width, height);
@@ -3433,7 +3452,7 @@ function drawCharacter(
 ): void {
   const pos = worldToScreen(state.position, camera, width, height);
   const scale = camera.pixelsPerUnit * camera.zoom;
-  const spriteSize = Math.max(66, Math.min(118, scale * 1.44)) * characterScale;
+  const spriteSize = heroSpriteSize(scale, characterScale);
   const isCharging = Boolean(chargeVisual);
   const isInhaling = Boolean(inhaleVisual);
   const inhaleRatio = Math.min(1, Math.max(0, inhaleVisual?.chargeRatio ?? 0));
@@ -4205,10 +4224,17 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
             movementAimLockRef.current = lock;
             gameplayRef.current = castRes.gameplay;
             stateRef.current = castRes.wanderer;
-            playMovementCastSound(
+            const moveCue = playMovementCastSound(
               getEquippedMovementAbility(gameplayRef.current)?.id,
               onPlaySoundRef.current,
             );
+            if (moveCue && network.current && coopSessionRef?.current) {
+              queuePartySound(
+                coopSessionRef.current,
+                moveCue,
+                stateRef.current.position,
+              );
+            }
             if (gameplayRef.current.passiveTriggers.length > 0) {
               const dodgeProc = firePassiveTriggers(
                 gameplayRef.current,
@@ -4904,6 +4930,15 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
                 mana: Math.max(0, stateRef.current.mana - equippedEvo.manaCost),
               };
               playCombatEventSounds(released.events, onPlaySoundRef.current);
+              if (network.current && coopSessionRef?.current) {
+                for (const cue of collectRelayablePartyCues(released.events)) {
+                  queuePartySound(
+                    coopSessionRef.current,
+                    cue,
+                    stateRef.current.position,
+                  );
+                }
+              }
             }
           } else {
             gameplayRef.current = cancelEvolutionAbilityCharge(
@@ -5120,6 +5155,9 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
     const dynamicDrawables: DynamicDrawable[] = [];
     const interpolatedTeammates = new Map<string, GridPoint>();
     const allyFogPositions = new Map<string, GridPoint>();
+    const allyFootsteps = createCoopFootstepTracker();
+    const allyCompanionPositions = new Map<string, GridPoint>();
+    const preloadedAllySkills = new Map<string, string>();
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     const dustPuffs: DustPuff[] = [];
     let prevActivity: WandererActivity = stateRef.current.activity;
@@ -5662,7 +5700,7 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
           if (room?.isHost && coopSession) queueEnemyAction(coopSession, beat);
         }
         playCombatEventSounds(stepResult.events, onPlaySoundRef.current);
-        if (room && coopSession && zoneRef.current !== "home") {
+        if (room && coopSession) {
           for (const cue of collectRelayablePartyCues(stepResult.events)) {
             queuePartySound(coopSession, cue, nextState.position);
           }
@@ -5755,6 +5793,16 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
         if (hasLivingTeammatesRef) {
           hasLivingTeammatesRef.current = peerStep.hasLivingTeammates;
         }
+        if (!isBackground) {
+          stepTeammateFootsteps(
+            allyFootsteps,
+            peerStep.teammates,
+            nextState.position,
+            clampedDt,
+            (pt) => getSurfaceAt(pt, world),
+            onPlayFootstepRef.current,
+          );
+        }
         if (!inHomeTown) {
           for (const ally of peerStep.teammates) {
             const lastFog = allyFogPositions.get(ally.id);
@@ -5786,12 +5834,6 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
         ) {
           intentTime.current = now;
           const events = drainQueuedCoopEvents(coopSession);
-          const playerPacket = buildLocalCoopPlayerState(
-            coopSession,
-            gameplayRef.current,
-            nextState,
-            now,
-          );
           const worldPacket =
             room.isHost && !inHomeTown
               ? buildDueHostWorldUpdate(
@@ -5801,6 +5843,13 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
                   now,
                 )
               : undefined;
+          const playerPacket = buildLocalCoopPlayerState(
+            coopSession,
+            gameplayRef.current,
+            nextState,
+            now,
+            { deferVisuals: Boolean(worldPacket && !worldPacket.partial) },
+          );
           void room
             .syncCoopFrame({
               events: events.length > 0 ? events : undefined,
@@ -5811,10 +5860,17 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
             .then((ack) => {
               if (ack.ok || coopSessionRef?.current !== coopSession) return;
               const errorCode: string = ack.error.code;
-              if (errorCode === "TIMEOUT" || errorCode === "NOT_A_MEMBER") {
+              if (
+                errorCode === "TIMEOUT" ||
+                errorCode === "NOT_A_MEMBER" ||
+                errorCode === "INVALID_REQUEST"
+              ) {
                 requeueCoopEvents(coopSession, events);
                 if (worldPacket && !worldPacket.partial) {
                   coopSession.lastFullWorldAtMs = 0;
+                }
+                if (playerPacket.visuals) {
+                  coopSession.lastVisualsSignature = null;
                 }
               }
             });
@@ -6265,6 +6321,41 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
           ctx.restore();
         }
       }
+      const allyVisuals = new Map<string, LiveCoopVisuals>();
+      const allies = teammatesRef?.current ?? [];
+      for (const ally of allies) {
+        const peer = coopSessionRef?.current?.remotePlayers[ally.id];
+        if (!peer) continue;
+        const skillKey = peer.state.skillIds?.join(",") ?? "";
+        if (skillKey && preloadedAllySkills.get(ally.id) !== skillKey) {
+          preloadedAllySkills.set(ally.id, skillKey);
+          preloadEvolutionSkillArt(peer.state.skillIds ?? []);
+        }
+        const visuals = readCoopVisuals(peer, performance.now());
+        if (visuals) allyVisuals.set(ally.id, visuals);
+      }
+      const teammateDraw: TeammateDrawContext = {
+        camera: nextCamera,
+        ctx,
+        height,
+        timeSeconds,
+        width,
+      };
+      /** Local effects followed by every teammate's. */
+      const withAllies = <T,>(
+        local: readonly T[] | undefined,
+        pick: (visuals: LiveCoopVisuals) => readonly T[] | undefined,
+      ): readonly T[] => {
+        if (allyVisuals.size === 0) return local ?? [];
+        return [
+          ...(local ?? []),
+          ...[...allyVisuals.values()].flatMap((entry) => pick(entry) ?? []),
+        ];
+      };
+      const groundHazards = withAllies(
+        gameplayRef.current.groundHazards,
+        (entry) => entry.hazards,
+      );
       drawActiveAuras(
         ctx,
         gameplayRef.current.activeAuras,
@@ -6274,17 +6365,20 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
         height,
         timeSeconds,
       );
-      if (gameplayRef.current.groundHazards.length > 0) {
+      if (groundHazards.length > 0) {
         drawGroundHazards(
           ctx,
-          gameplayRef.current.groundHazards,
+          groundHazards,
           nextCamera,
           width,
           height,
           timeSeconds,
         );
       }
-      const citadels = gameplayRef.current.evolutionRuntime?.citadels;
+      const citadels = withAllies(
+        gameplayRef.current.evolutionRuntime?.citadels,
+        (entry) => entry.evolution?.citadels,
+      );
       if (citadels && citadels.length > 0) {
         drawRuneCitadelsGround(
           ctx,
@@ -6295,7 +6389,10 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
           timeSeconds,
         );
       }
-      const firestorms = gameplayRef.current.evolutionRuntime?.firestorms;
+      const firestorms = withAllies(
+        gameplayRef.current.evolutionRuntime?.firestorms,
+        (entry) => entry.evolution?.firestorms,
+      );
       if (firestorms && firestorms.length > 0) {
         drawArchmageFirestormsGround(
           ctx,
@@ -6306,7 +6403,10 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
           timeSeconds,
         );
       }
-      const basaltCrowns = gameplayRef.current.evolutionRuntime?.basaltCrowns;
+      const basaltCrowns = withAllies(
+        gameplayRef.current.evolutionRuntime?.basaltCrowns,
+        (entry) => entry.evolution?.basaltCrowns,
+      );
       if (basaltCrowns && basaltCrowns.length > 0) {
         drawBasaltCrownsGround(
           ctx,
@@ -6317,13 +6417,17 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
           timeSeconds,
         );
       }
-      const fallenStars = gameplayRef.current.evolutionRuntime?.fallenStars;
+      const localStars = gameplayRef.current.evolutionRuntime?.fallenStars;
+      const fallenStars = withAllies(
+        localStars,
+        (entry) => entry.evolution?.fallenStars,
+      );
       if (fallenStars && fallenStars.length > 0) {
         const hasStarfallHopEquipped =
           gameplayRef.current.equippedMovementAbility?.id ===
           "evo-move-ember-meteor";
         const nearestHopStar = hasStarfallHopEquipped
-          ? findNearestFallenStar(fallenStars, nextState.position, {
+          ? findNearestFallenStar(localStars ?? [], nextState.position, {
               cursor: hoverPointRef.current ?? undefined,
             })
           : undefined;
@@ -6337,8 +6441,9 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
           nearestHopStar?.id,
         );
       }
-      const echoes = gameplayRef.current.evolutionRuntime?.echoes;
-      if (echoes && echoes.length > 0) {
+      const localEchoes = gameplayRef.current.evolutionRuntime?.echoes;
+      const echoes = withAllies(localEchoes, (entry) => entry.echoes);
+      if (echoes.length > 0) {
         drawEvolutionEchoes(
           ctx,
           echoes,
@@ -6348,7 +6453,10 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
           timeSeconds,
         );
       }
-      const firePhantoms = gameplayRef.current.evolutionRuntime?.firePhantoms;
+      const firePhantoms = withAllies(
+        gameplayRef.current.evolutionRuntime?.firePhantoms,
+        (entry) => entry.evolution?.firePhantoms,
+      );
       if (firePhantoms && firePhantoms.length > 0) {
         drawEvolutionFirePhantoms(
           ctx,
@@ -6383,7 +6491,7 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
           width,
           height,
           timeSeconds,
-          echoes,
+          localEchoes,
         );
       }
       if ((gameplayRef.current.combatShards?.length ?? 0) > 0) {
@@ -6442,6 +6550,11 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
         height,
         timeSeconds,
       );
+
+      for (const ally of allies) {
+        const visuals = allyVisuals.get(ally.id);
+        if (visuals) drawTeammateGroundVisuals(teammateDraw, ally, visuals);
+      }
 
       // Tower lore signs render through `drawNpc` as interactive signposts with `[G]` modal reading.
       for (const forage of gameplayRef.current.foragePickups) {
@@ -6556,6 +6669,10 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
         ctx.restore();
       }
 
+      const bodyScale = heroBodyScale(
+        gameplayRef.current.stats.characterScale,
+        gameplayRef.current.powerLab?.activeMovementEffects,
+      );
       drawAfterimages(
         ctx,
         nextCamera,
@@ -6563,6 +6680,7 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
         height,
         nextState,
         imageRef.current,
+        bodyScale,
       );
 
       // Collect ONLY visible dynamic actors (zero closures) and O(n)-merge with pre-sorted props
@@ -6592,6 +6710,31 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
         });
       }
       const interpAlpha = 1 - 0.82 ** (clampedDt * 60);
+      const companionBlend = 1 - Math.exp(-clampedDt * 16);
+      for (const ally of allies) {
+        for (const companion of allyVisuals.get(ally.id)?.companions ?? []) {
+          const key = `${ally.id}:${companion.id}`;
+          const target = companion.position;
+          const last = allyCompanionPositions.get(key);
+          const isNear =
+            last && Math.hypot(target.x - last.x, target.y - last.y) < 4;
+          const position = isNear
+            ? {
+                x: last.x + (target.x - last.x) * companionBlend,
+                y: last.y + (target.y - last.y) * companionBlend,
+              }
+            : { ...target };
+          allyCompanionPositions.set(key, position);
+          if (!inView(position.x, position.y)) continue;
+          dynamicDrawables.push({
+            entity: { ...companion, position },
+            kind: "companion",
+            ownerPosition: ally.position,
+            y: position.y,
+          });
+        }
+      }
+      if (allyCompanionPositions.size > 128) allyCompanionPositions.clear();
       for (const teammate of teammatesRef?.current ?? []) {
         let smooth = interpolatedTeammates.get(teammate.id);
         if (!smooth || inCoopWilds) {
@@ -6645,7 +6788,7 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
           y: isOpenDoor ? npc.position.y + 4 : npc.position.y,
         });
       }
-      for (const hazard of gameplayRef.current.groundHazards) {
+      for (const hazard of groundHazards) {
         if (hazard.visualParticleSlot !== "evo-worldtree") continue;
         dynamicDrawables.push({
           entity: hazard,
@@ -6818,7 +6961,7 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
             width,
             height,
             timeSeconds,
-            nextState.position,
+            item.ownerPosition ?? nextState.position,
           );
         } else if (item.kind === "npc") {
           const isStairsPortal =
@@ -6841,13 +6984,10 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
             stairsMeta?.lockLabel,
           );
         } else if (item.kind === "teammate") {
-          drawTeammate(
-            ctx,
+          drawTeammateBody(
+            teammateDraw,
             item.entity,
-            nextCamera,
-            width,
-            height,
-            timeSeconds,
+            allyVisuals.get(item.entity.id),
           );
         } else if (item.kind === "worldtree") {
           drawWorldtreeCanopy(
@@ -6993,11 +7133,6 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
             gameplayRef.current.powerLab?.activeMovementEffects?.some(
               (fx) => fx.kind === "cyclone" && fx.visualTheme === "solar-wheel",
             ) ?? false;
-          const cragChargeMult =
-            activeCragRoll?.kind === "ramming-roll" &&
-            activeCragRoll.phase === "charging"
-              ? 1 + (activeCragRoll.chargeRatio ?? 0) * 0.92
-              : 1;
           if (!isCragRollingBall && !isSolarWheelSpinning) {
             const activeEvoInhale =
               gameplayRef.current.evolutionRuntime?.activeCharge;
@@ -7022,7 +7157,7 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
               imageRef.current,
               motionQuery.matches,
               effectiveDodgeConfig.dodgeCooldownSeconds,
-              gameplayRef.current.stats.characterScale * cragChargeMult,
+              bodyScale,
               gameplayRef.current.playerInvulnSeconds,
               gameplayRef.current.playerHurtFlashSeconds,
               gameplayRef.current.playerHurtDir,
@@ -7261,9 +7396,16 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
         "overhead",
         nextState.position,
       );
+      for (const ally of allies) {
+        const visuals = allyVisuals.get(ally.id);
+        if (visuals) drawTeammateOverheadVisuals(teammateDraw, ally, visuals);
+      }
       drawPlayerProjectiles(
         ctx,
-        gameplayRef.current.playerProjectiles,
+        withAllies(
+          gameplayRef.current.playerProjectiles,
+          (entry) => entry.projectiles,
+        ),
         nextCamera,
         width,
         height,
@@ -7815,10 +7957,17 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
           movementAimLockRef.current = lock;
           gameplayRef.current = castRes.gameplay;
           stateRef.current = castRes.wanderer;
-          playMovementCastSound(
+          const moveCue = playMovementCastSound(
             getEquippedMovementAbility(gameplayRef.current)?.id,
             onPlaySoundRef.current,
           );
+          if (moveCue && network.current && coopSessionRef?.current) {
+            queuePartySound(
+              coopSessionRef.current,
+              moveCue,
+              stateRef.current.position,
+            );
+          }
           if (gameplayRef.current.passiveTriggers.length > 0) {
             const dodgeProc = firePassiveTriggers(
               gameplayRef.current,
@@ -8150,6 +8299,15 @@ export const GridPlaneCanvas = memo(function GridPlaneCanvas({
           mana: Math.max(0, stateRef.current.mana - equippedEvo.manaCost),
         };
         playCombatEventSounds(released.events, onPlaySoundRef.current);
+        if (network.current && coopSessionRef?.current) {
+          for (const cue of collectRelayablePartyCues(released.events)) {
+            queuePartySound(
+              coopSessionRef.current,
+              cue,
+              stateRef.current.position,
+            );
+          }
+        }
       }
       return;
     }

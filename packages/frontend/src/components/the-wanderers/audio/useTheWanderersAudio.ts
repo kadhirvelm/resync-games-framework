@@ -37,10 +37,14 @@ interface PlayEffectOptions {
 export interface FootstepContext {
   /** Alternates between left and right foot for subtle natural asymmetry. */
   foot: "left" | "right";
+  /** Remote teammate footsteps use their own throttle so they never suppress local steps. */
+  remote?: boolean;
   /** Normalized movement speed in `[0.25, 1.15]` to scale step weight & loudness. */
   speedRatio: number;
   /** Ground material directly beneath the character's feet. */
   surface: GroundSurface;
+  /** Optional distance-attenuated volume scale in `[0, 1]` (defaults to `1`). */
+  volumeScale?: number;
 }
 
 /** localStorage key persisting the player's mute toggle across refreshes. */
@@ -2513,6 +2517,7 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
   const stepBagRef = useRef<number[]>([]);
   const lastVariationRef = useRef<number>(-1);
   const lastStepTimeRef = useRef<number>(0);
+  const lastPartyStepTimeRef = useRef<number>(0);
   const alternateImpact = useRef(new Set<TheWanderersAudioId>());
   const lastPartyTimeRef = useRef<Partial<Record<TheWanderersAudioId, number>>>(
     {},
@@ -2822,10 +2827,20 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
 
   const playFootstep = useCallback(
     (context: FootstepContext) => {
-      if (!unlocked || muted || sfxVolumeRef.current <= 0.001) return;
+      const ctx = audioCtxRef.current;
+      const noise = noiseBufferRef.current;
+      if (!ctx || !noise || muted || sfxVolumeRef.current <= 0.001) return;
+      const volumeScale = Math.max(0, Math.min(1, context.volumeScale ?? 1));
+      const effectiveVolume = sfxVolumeRef.current * volumeScale;
+      if (effectiveVolume <= 0.001) return;
+
       const nowMs = performance.now();
-      if (nowMs - lastStepTimeRef.current < MIN_STEP_INTERVAL_MS) return;
-      lastStepTimeRef.current = nowMs;
+      const throttleRef = context.remote
+        ? lastPartyStepTimeRef
+        : lastStepTimeRef;
+      const minIntervalMs = context.remote ? 110 : MIN_STEP_INTERVAL_MS;
+      if (nowMs - throttleRef.current < minIntervalMs) return;
+      throttleRef.current = nowMs;
 
       const idx = nextVariationIndex(
         stepBagRef.current,
@@ -2835,21 +2850,12 @@ export function useTheWanderersAudio(): TheWanderersAudioHandle {
       const variation = STEP_VARIATIONS[idx] ?? STEP_VARIATIONS[0];
       if (!variation) return;
 
-      const ctx = audioCtxRef.current;
-      const noise = noiseBufferRef.current;
-      if (!ctx || !noise) return;
       if (ctx.state === "suspended") {
         void ctx.resume().catch(() => undefined);
       }
-      playLayeredFootstepSynth(
-        ctx,
-        noise,
-        context,
-        variation,
-        sfxVolumeRef.current,
-      );
+      playLayeredFootstepSynth(ctx, noise, context, variation, effectiveVolume);
     },
-    [muted, unlocked],
+    [muted],
   );
 
   const playEffect = useCallback(

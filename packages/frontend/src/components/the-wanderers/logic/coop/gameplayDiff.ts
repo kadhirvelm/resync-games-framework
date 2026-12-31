@@ -12,6 +12,7 @@ import {
   nextCoopEventId,
   queueLocalEvent,
 } from "./session";
+import { isSnapshotProjectile } from "./visuals";
 
 /** Instant enemy attack recorded while the host simulated a frame. */
 export interface CapturedEnemyAoe {
@@ -377,6 +378,23 @@ function diffDroppedPickups(
   }
 }
 
+/**
+ * Diffs only local attack, shot and beam visuals (used in Haven Town where
+ * combat/pickup sync is disabled so teammates still see casts).
+ * @param session - Active co-op session
+ * @param prevGame - Gameplay state before this frame
+ * @param nextGame - Gameplay state after this frame
+ * @param nowMs - Frame timestamp
+ */
+export function captureCoopVisualDiff(
+  session: CoopWildsSession,
+  prevGame: GameplayState,
+  nextGame: GameplayState,
+  nowMs = performance.now(),
+): void {
+  diffAttackVisuals(session, prevGame, nextGame, nowMs);
+}
+
 /** Reports the local player's attacks so teammates can see them. */
 function diffAttackVisuals(
   session: CoopWildsSession,
@@ -391,18 +409,24 @@ function diffAttackVisuals(
     const prevEffectIds = new Set(prevGame.activeEffects.map((e) => e.id));
     for (const eff of nextGame.activeEffects) {
       if (prevEffectIds.has(eff.id)) continue;
-      if (eff.id.startsWith("coop-")) continue;
+      if (eff.id.includes("coop-")) continue;
       if (eff.kind !== "slash" && eff.kind !== "nova") continue;
       const ev: WanderersCoopEvent = {
         actorId: session.localPlayerId,
         affinity: eff.affinity,
         angle: eff.angle,
+        arc: eff.arc,
         color: eff.color,
+        contracts: eff.contracts,
+        durationSeconds: eff.durationSeconds,
+        effectId: eff.id,
         effectKind: eff.kind,
         eventId: nextCoopEventId(session, "vfx"),
         kind: "vfx-cast",
         origin: { ...eff.origin },
         radius: eff.radius,
+        singleSpriteScale: eff.singleSpriteScale,
+        sweepDirection: eff.sweepDirection,
         variant: eff.variant,
         ...(eff.visualSourceKey === "player-ability" && eff.visualParticleSlot
           ? { visualSlot: eff.visualParticleSlot }
@@ -421,6 +445,7 @@ function diffAttackVisuals(
     for (const proj of nextGame.playerProjectiles) {
       if (prevProjIds.has(proj.id)) continue;
       if (proj.id.startsWith("coop-proj-")) continue;
+      if (isSnapshotProjectile(proj)) continue;
       const ev: WanderersCoopEvent = {
         actorId: session.localPlayerId,
         affinity: proj.affinity,
@@ -433,6 +458,7 @@ function diffAttackVisuals(
         origin: { ...proj.position },
         radius: proj.radius,
         range: proj.maxRange,
+        speed: proj.speed,
         weaponKind: proj.weaponKind,
       };
       queueLocalEvent(session, ev);
@@ -441,13 +467,14 @@ function diffAttackVisuals(
 
   const nextVisualCues = nextGame.powerLab?.visualCues;
   if (nextVisualCues && nextVisualCues.length > 0) {
+    const refreshBeams = nowMs - session.lastBeamVfxAtMs >= 90;
     const prevCueIds = new Set(
       (prevGame.powerLab?.visualCues ?? []).map((c) => c.id),
     );
     for (const cue of nextVisualCues) {
       if (cue.kind !== "beam" || !cue.target) continue;
       if (cue.id.startsWith("coop-beam-")) continue;
-      if (prevCueIds.has(cue.id) && nowMs - session.lastBeamVfxAtMs < 90) {
+      if (prevCueIds.has(cue.id) && !refreshBeams) {
         continue;
       }
       session.lastBeamVfxAtMs = nowMs;
@@ -461,6 +488,7 @@ function diffAttackVisuals(
         beamTarget: { ...cue.target },
         beamWidth: cue.radius ?? 0.35,
         color: cue.color,
+        effectId: cue.id,
         effectKind: "beam",
         eventId: nextCoopEventId(session, "vfx-beam"),
         kind: "vfx-cast",
